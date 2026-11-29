@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,11 +27,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Grade
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -61,13 +65,17 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.ClassSessionEntity
+import com.example.data.local.PersonalNoteEntity
 import com.example.ui.MainUiState
 import com.example.ui.components.AssignmentCard
+import com.example.ui.components.GradeBadge
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoStatStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.util.ClassLiveStatus
+import com.example.ui.util.CourseGradeDisplay
 import com.example.ui.util.DueDateFormatter
+import com.example.ui.util.GradeFormatter
 
 @Composable
 fun TodayScreen(
@@ -79,12 +87,25 @@ fun TodayScreen(
     onOpenScheduleTab: () -> Unit,
     onOpenClassesTab: () -> Unit,
     onAddClassClick: () -> Unit,
+    onImportScheduleScreenshotClick: () -> Unit,
     onEditClassClick: (ClassSessionEntity) -> Unit,
+    onOpenNotesTab: () -> Unit,
+    onAddNoteClick: () -> Unit,
+    onEditNoteClick: (PersonalNoteEntity) -> Unit,
+    onToggleNoteComplete: (PersonalNoteEntity) -> Unit,
+    onToggleNotePin: (PersonalNoteEntity) -> Unit,
+    onCourseClick: (String) -> Unit,
+    onOpenAccountTab: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val nowMillis = System.currentTimeMillis()
     val totalTodayTasks = uiState.dueTodayPendingItems.size + uiState.dueTodayCompletedItems.size
     val doneTodayTasks = uiState.dueTodayCompletedItems.size
     val progress = if (totalTodayTasks > 0) doneTodayTasks.toFloat() / totalTodayTasks.toFloat() else 1f
+    val gradedCourses = uiState.courses.mapNotNull { course ->
+        GradeFormatter.formatCourseGrade(course)?.let { course to it }
+    }
+    val effectiveName = uiState.account.studentName.ifBlank { uiState.signedInDisplayName }.trim()
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -106,8 +127,13 @@ fun TodayScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (uiState.account.studentName.isNotBlank()) {
-                            val firstName = uiState.account.studentName.substringBefore(" ")
+                        text = if (effectiveName.isNotBlank()) {
+                            val firstName = if (effectiveName.contains(",")) {
+                                effectiveName.substringAfter(",").trim().substringBefore(" ")
+                                    .ifBlank { effectiveName.substringBefore(",").trim() }
+                            } else {
+                                effectiveName.substringBefore(" ").trimEnd(',')
+                            }
                             stringResource(R.string.today_greeting_named, firstName)
                         } else {
                             stringResource(R.string.today_greeting_default)
@@ -284,6 +310,92 @@ fun TodayScreen(
             }
         }
 
+        // LIVE CANVAS CLASS GRADES STRIP
+        if (gradedCourses.isNotEmpty()) {
+            item(key = "section_today_grades") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Grade,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.today_section_grades),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        TextButton(
+                            onClick = onOpenAccountTab,
+                            modifier = Modifier.testTag("today_all_grades_button")
+                        ) {
+                            Text(stringResource(R.string.today_view_all_grades))
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(gradedCourses, key = { "today_grade_${it.first.id}" }) { (course, gradeDisplay) ->
+                            val accent = courseAccentColor(course.colorIndex)
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .width(156.dp)
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .clickable { onCourseClick(course.id) }
+                                    .testTag("today_grade_card_${course.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(accent)
+                                        )
+                                        Text(
+                                            text = course.courseCode.ifBlank { course.name },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    GradeBadge(grade = gradeDisplay)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // TODAY'S CLASSES SECTION
         item(key = "section_today_classes_header") {
             Row(
@@ -339,28 +451,172 @@ fun TodayScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = stringResource(R.string.today_no_classes_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = stringResource(R.string.today_no_classes_body),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilledTonalButton(
+                                onClick = onImportScheduleScreenshotClick,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("today_import_screenshot_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DocumentScanner,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.import_today_cta))
+                            }
+                            OutlinedButton(
+                                onClick = onAddClassClick,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("today_add_class_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.today_add_class_cta))
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            items(uiState.todayClasses, key = { "today_class_${it.id}" }) { session ->
+                val matchedGrade = GradeFormatter.findMatchingCourseForSession(session, uiState.courses)
+                    ?.let { GradeFormatter.formatCourseGrade(it) }
+                TodayClassRowCard(
+                    session = session,
+                    matchedGrade = matchedGrade,
+                    remindersGloballyOn = uiState.account.classRemindersEnabled,
+                    onClick = { onEditClassClick(session) }
+                )
+            }
+        }
+
+        // NOTES & PERSONAL TO-DOS PREVIEW SECTION
+        item(key = "section_today_notes_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.StickyNote2,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.today_section_notes),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (uiState.activeNotesCount > 0) {
+                        CountPill(
+                            count = uiState.activeNotesCount,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = onAddNoteClick,
+                        modifier = Modifier.testTag("today_quick_add_note_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text(stringResource(R.string.today_add_note_cta))
+                    }
+                    if (uiState.personalNotes.isNotEmpty()) {
+                        TextButton(
+                            onClick = onOpenNotesTab,
+                            modifier = Modifier.testTag("today_all_notes_button")
+                        ) {
+                            Text(stringResource(R.string.today_view_all_notes))
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (uiState.todayPreviewNotes.isEmpty()) {
+            item(key = "today_no_notes_card") {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable(onClick = onAddNoteClick)
+                        .testTag("today_empty_notes_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.today_no_notes_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.today_no_notes_body),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
                         FilledTonalButton(
-                            onClick = onAddClassClick,
+                            onClick = onAddNoteClick,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier.testTag("today_add_class_button")
+                            modifier = Modifier.testTag("today_add_note_cta_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Add,
@@ -368,17 +624,19 @@ fun TodayScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(stringResource(R.string.today_add_class_cta))
+                            Text(stringResource(R.string.today_add_note_cta))
                         }
                     }
                 }
             }
         } else {
-            items(uiState.todayClasses, key = { "today_class_${it.id}" }) { session ->
-                TodayClassRowCard(
-                    session = session,
-                    remindersGloballyOn = uiState.account.classRemindersEnabled,
-                    onClick = { onEditClassClick(session) }
+            items(uiState.todayPreviewNotes, key = { "today_note_${it.id}" }) { note ->
+                PersonalNoteCard(
+                    note = note,
+                    nowMillis = nowMillis,
+                    onClick = { onEditNoteClick(note) },
+                    onToggleComplete = { onToggleNoteComplete(note) },
+                    onTogglePin = { onToggleNotePin(note) }
                 )
             }
         }
@@ -613,6 +871,7 @@ fun TodayScreen(
 @Composable
 private fun TodayClassRowCard(
     session: ClassSessionEntity,
+    matchedGrade: CourseGradeDisplay?,
     remindersGloballyOn: Boolean,
     onClick: () -> Unit
 ) {
@@ -684,16 +943,24 @@ private fun TodayClassRowCard(
                         color = MaterialTheme.colorScheme.primary
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = pillContainer
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = statusLabel,
-                            style = MonoBadgeStyle,
-                            color = pillContent,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
+                        if (matchedGrade != null) {
+                            GradeBadge(grade = matchedGrade, compact = true)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = pillContainer
+                        ) {
+                            Text(
+                                text = statusLabel,
+                                style = MonoBadgeStyle,
+                                color = pillContent,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
 

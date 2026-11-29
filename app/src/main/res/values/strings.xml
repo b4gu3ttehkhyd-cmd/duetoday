@@ -4,8 +4,24 @@
     <!-- Navigation -->
     <string name="nav_today">Today</string>
     <string name="nav_classes">Classes</string>
-    <string name="nav_upcoming">Due Dates</string>
+    <string name="nav_upcoming">Due</string>
+    <string name="nav_notes">Notes</string>
     <string name="nav_courses">Account</string>
+
+    <!-- Google / Gmail Sign-In Screen -->
+    <string name="auth_eyebrow">CLOUD SYNC</string>
+    <string name="auth_title">Sign in with your Gmail</string>
+    <string name="auth_subtitle">Keep your class schedule, Canvas grades, due dates, and personal notes synced automatically across your phone and tablet.</string>
+    <string name="auth_feature_devices_title">Sync across all your devices</string>
+    <string name="auth_feature_devices_body">Sign in with the same Gmail on your phone or tablet and everything stays up to date in real time.</string>
+    <string name="auth_feature_notes_title">Classes, grades &amp; notes together</string>
+    <string name="auth_feature_notes_body">Track Canvas assignments, live class grades, weekly schedules, and custom reminders in one calm place.</string>
+    <string name="auth_feature_reminders_title">Auto-sync &amp; smart alerts</string>
+    <string name="auth_feature_reminders_body">Refreshes automatically whenever you open the app and notifies you before classes, due dates, and notes.</string>
+    <string name="auth_sign_in_google_cta">Continue with Google</string>
+    <string name="auth_signing_in">Signing in with Google…</string>
+    <string name="auth_checking_session">Checking your account…</string>
+    <string name="auth_privacy_note">Your schedule, notes, and grades are private to your Google account. Canvas access tokens remain encrypted locally on your device.</string>
 
     <!-- Connect Screen -->
     <string name="connect_eyebrow">CANVAS LMS SYNC</string>
@@ -58,6 +74,13 @@
     <string name="today_all_caught_up_body">Nothing else is due today. Check Due Dates to get ahead on this week\'s assignments.</string>
     <string name="today_all_caught_up_cd">Stacked notebooks and sage plant showing all work is complete</string>
     <string name="today_view_schedule">View All Due Dates</string>
+    <string name="today_section_notes">Notes &amp; To-Dos</string>
+    <string name="today_add_note_cta">Add Note</string>
+    <string name="today_view_all_notes">All Notes</string>
+    <string name="today_no_notes_title">Jot down personal tasks &amp; reminders</string>
+    <string name="today_no_notes_body">Keep track of club tasks, errands, or study reminders alongside your classes and Canvas due dates.</string>
+    <string name="today_section_grades">Class Grades</string>
+    <string name="today_view_all_grades">All Grades</string>
 
     <!-- Class Schedule & Reminders Screen -->
     <string name="classes_title">Class Schedule</string>
@@ -122,11 +145,25 @@
     <string name="courses_disconnect_message">This removes your saved Canvas token and cached assignments from this device. Your class schedule stays saved.</string>
     <string name="courses_disconnect_confirm">Disconnect</string>
     <string name="courses_cancel">Cancel</string>
-    <string name="courses_section_enrolled">Synced Canvas Courses</string>
-    <string name="courses_empty_hint">Courses appear automatically once synced from Canvas.</string>
+    <string name="courses_section_enrolled">Courses &amp; Grades</string>
+    <string name="courses_empty_hint">Courses and grades appear automatically once synced from Canvas.</string>
+    <string name="courses_no_grade">No grade yet</string>
     <string name="courses_due_count">%1$d due</string>
     <string name="courses_overdue_count">%1$d overdue</string>
     <string name="courses_all_caught_up">All caught up</string>
+    <string name="account_google_sync_title">Google Cloud Sync</string>
+    <string name="account_google_sync_active">Synced across devices</string>
+    <string name="account_google_sync_syncing">Syncing across devices…</string>
+    <string name="account_google_sync_now">Sync Cloud</string>
+    <string name="account_google_sign_out">Sign Out</string>
+    <string name="account_sign_out_title">Sign out of Google?</string>
+    <string name="account_sign_out_message">Your classes, grades, and notes stay safely backed up to your Google account so you can sign back in anytime.</string>
+    <string name="account_sign_out_confirm">Sign Out</string>
+    <string name="courses_section_reminders">Assignment Reminders</string>
+    <string name="courses_pref_assignment_reminders">Notify before Canvas due dates</string>
+    <string name="courses_pref_assignment_reminders_sub">Alerts for upcoming uncompleted assignments</string>
+    <string name="courses_pref_assignment_lead_label">Remind me before due</string>
+    <string name="courses_pref_assignment_lead_chip">%1$dh before</string>
     <string name="courses_section_preferences">Display Preferences</string>
     <string name="courses_pref_show_completed">Show completed items in Today</string>
     <string name="courses_pref_show_completed_sub">Keep checked-off and submitted work visible</string>
@@ -148,8 +185,69 @@
     <string name="detail_close_cd">Close details</string>
 
     <!-- Notifications -->
-    <string name="notif_channel_name">Class Schedule Reminders</string>
-    <string name="notif_channel_desc">Alerts before your scheduled classes and daily morning summaries</string>
+    <string name="notif_channel_name">Classes, Deadlines &amp; Notes</string>
+    <string name="notif_channel_desc">Alerts before scheduled classes, upcoming Canvas deadlines, and personal note reminders</string>
+
+    <!-- Notes & Personal To-Dos -->
+    <string name="notes_title">Notes &amp; Reminders</string>
+    <string name="notes_subtitle">%1$d to do • %2$d with reminders</string>
+    <string name="notes_filter_active">To Do</string>
+    <string name="notes_filter_reminders">Reminders</string>
+    <string name="notes_filter_pinned">Pinned</string>
+    <string name="notes_filter_done">Done</string>
+    <string name="notes_empty_active_title">No active notes yet</string>
+    <string name="notes_empty_reminders_title">No scheduled note reminders</string>
+    <string name="notes_empty_pinned_title">No pinned notes yet</string>
+    <string name="notes_empty_done_title">No completed notes yet</string>
+    <string name="notes_empty_body">Add personal tasks, study notes, or quick reminders and DueToday will notify you right on time.</string>
+    <string name="notes_add_fab">Add Note</string>
+
+    <!-- Add / Edit Note Sheet -->
+    <string name="note_sheet_add_title">New Note or Reminder</string>
+    <string name="note_sheet_edit_title">Edit Note</string>
+    <string name="note_sheet_title_label">What do you need to do?</string>
+    <string name="note_sheet_title_placeholder">e.g. Bring lab goggles or email coach</string>
+    <string name="note_sheet_body_label">Details / Notes (optional)</string>
+    <string name="note_sheet_body_placeholder">Add checklist items, links, or extra context…</string>
+    <string name="note_sheet_pin_toggle">Pin to top &amp; Today</string>
+    <string name="note_sheet_reminder_toggle">Remind me</string>
+    <string name="note_sheet_reminder_sub">Send a notification at a specific date and time</string>
+    <string name="note_preset_1h">In 1 hour</string>
+    <string name="note_preset_tonight">Tonight 7:00 PM</string>
+    <string name="note_preset_tomorrow_morning">Tomorrow 8:00 AM</string>
+    <string name="note_sheet_date_label">Date</string>
+    <string name="note_sheet_time_label">Time</string>
+    <string name="note_sheet_color_label">Color Tag</string>
+    <string name="note_sheet_save">Save Note</string>
+    <string name="note_sheet_delete">Delete</string>
+
+    <!-- Screenshot Schedule Import (Alma / HKAA) -->
+    <string name="import_banner_title">HKAA Alma Schedule</string>
+    <string name="import_banner_body">Open hkaa.getalma.com in Chrome (Google Sign-In works natively), then screenshot &amp; share to DueToday or pick it here.</string>
+    <string name="import_banner_cta">Scan Screenshot</string>
+    <string name="import_open_alma_cta">Open Alma</string>
+    <string name="import_today_cta">Import Screenshot</string>
+    <string name="import_sheet_shortcut_title">Have an Alma or HKAA screenshot?</string>
+    <string name="import_sheet_shortcut_sub">Auto-extract your entire timetable in one tap</string>
+    <string name="import_scanning_title">Reading your schedule…</string>
+    <string name="import_scanning_body">Pulling out class names, days, times, rooms, and teachers from %1$d screenshot(s).</string>
+    <string name="import_error_title">Couldn\'t read schedule</string>
+    <string name="import_retry">Try Again</string>
+    <string name="import_pick_other">Pick Another</string>
+    <string name="import_review_title">Review Extracted Schedule</string>
+    <string name="import_review_summary">%1$d of %2$d classes selected • %3$d weekly sessions</string>
+    <string name="import_mode_label">Existing schedule</string>
+    <string name="import_mode_add">Add to current</string>
+    <string name="import_mode_replace">Replace current</string>
+    <string name="import_reminders_label">Class reminders for imported classes</string>
+    <string name="import_reminders_off">Off</string>
+    <string name="import_confirm_cta">Import %1$d Classes</string>
+    <string name="import_confirm_empty">Select at least 1 class</string>
+    <string name="import_edit_draft_title">Edit Extracted Class</string>
+    <string name="import_edit_save">Done</string>
+    <string name="cd_screenshot_preview">Selected schedule screenshot preview</string>
+    <string name="cd_edit_extracted_class">Edit extracted class</string>
+    <string name="cd_remove_extracted_class">Remove extracted class</string>
 
     <!-- Content descriptions -->
     <string name="cd_sync_button">Sync with Canvas</string>
@@ -158,4 +256,7 @@
     <string name="cd_open_course_schedule">View course deadlines</string>
     <string name="cd_edit_class">Edit class</string>
     <string name="cd_delete_class">Delete class</string>
+    <string name="cd_delete_note">Delete note</string>
+    <string name="cd_mark_note_done">Toggle note completion</string>
+    <string name="cd_pin_note">Pin or unpin note</string>
 </resources>

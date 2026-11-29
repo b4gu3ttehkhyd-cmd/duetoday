@@ -14,12 +14,42 @@ data class CanvasUserDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class CanvasCourseEnrollmentDto(
+    val type: String? = null,
+    val role: String? = null,
+    @Json(name = "enrollment_state") val enrollmentState: String? = null,
+    @Json(name = "computed_current_score") val computedCurrentScore: Double? = null,
+    @Json(name = "computed_current_grade") val computedCurrentGrade: String? = null,
+    @Json(name = "computed_final_score") val computedFinalScore: Double? = null,
+    @Json(name = "computed_final_grade") val computedFinalGrade: String? = null,
+    @Json(name = "current_period_computed_current_score") val currentPeriodScore: Double? = null,
+    @Json(name = "current_period_computed_current_grade") val currentPeriodGrade: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CanvasEnrollmentGradesDto(
+    @Json(name = "current_score") val currentScore: Double? = null,
+    @Json(name = "current_grade") val currentGrade: String? = null,
+    @Json(name = "final_score") val finalScore: Double? = null,
+    @Json(name = "final_grade") val finalGrade: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CanvasUserEnrollmentDto(
+    @Json(name = "course_id") val courseId: Long? = null,
+    val type: String? = null,
+    @Json(name = "enrollment_state") val enrollmentState: String? = null,
+    val grades: CanvasEnrollmentGradesDto? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class CanvasCourseDto(
     val id: Long,
     val name: String? = null,
     @Json(name = "course_code") val courseCode: String? = null,
     @Json(name = "workflow_state") val workflowState: String? = null,
-    @Json(name = "access_restricted_by_date") val accessRestrictedByDate: Boolean? = null
+    @Json(name = "access_restricted_by_date") val accessRestrictedByDate: Boolean? = null,
+    val enrollments: List<CanvasCourseEnrollmentDto>? = null
 )
 
 @JsonClass(generateAdapter = true)

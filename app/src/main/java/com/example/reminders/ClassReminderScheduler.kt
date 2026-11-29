@@ -14,20 +14,29 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.local.AcademicItemEntity
 import com.example.data.local.ClassSessionEntity
+import com.example.data.local.PersonalNoteEntity
 import com.example.data.security.AccountMetadata
 import com.example.ui.util.DueDateFormatter
 import java.util.Calendar
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 /**
- * Schedules Play-Policy compliant class schedule reminders using AlarmManager.setAndAllowWhileIdle
- * (requires no restricted exact-alarm special permissions) and posts rich notifications.
+ * Schedules Play-Policy compliant reminders using AlarmManager.setAndAllowWhileIdle
+ * (requires no restricted exact-alarm special permissions) for:
+ *  - Recurring weekly classes + daily morning class summary
+ *  - Upcoming Canvas assignments / tasks before they are due
+ *  - Personal Notes / To-Dos at custom reminder timestamps
  */
 object ClassReminderScheduler {
 
     const val CHANNEL_ID = "duetoday_class_reminders"
     const val ACTION_CLASS_REMINDER = "com.example.action.CLASS_REMINDER"
     const val ACTION_MORNING_SUMMARY = "com.example.action.MORNING_SUMMARY"
+    const val ACTION_ASSIGNMENT_REMINDER = "com.example.action.ASSIGNMENT_REMINDER"
+    const val ACTION_NOTE_REMINDER = "com.example.action.NOTE_REMINDER"
 
     const val EXTRA_SESSION_ID = "extra_session_id"
     const val EXTRA_CLASS_NAME = "extra_class_name"
@@ -35,8 +44,19 @@ object ClassReminderScheduler {
     const val EXTRA_START_MINUTE = "extra_start_minute"
     const val EXTRA_LEAD_MINUTES = "extra_lead_minutes"
 
+    const val EXTRA_ITEM_ID = "extra_item_id"
+    const val EXTRA_ITEM_TITLE = "extra_item_title"
+    const val EXTRA_ITEM_COURSE = "extra_item_course"
+    const val EXTRA_ITEM_DUE_MILLIS = "extra_item_due_millis"
+
+    const val EXTRA_NOTE_ID = "extra_note_id"
+    const val EXTRA_NOTE_TITLE = "extra_note_title"
+    const val EXTRA_NOTE_BODY = "extra_note_body"
+
     private const val MORNING_SUMMARY_REQUEST_CODE = 900_001
     private const val CLASS_SESSION_REQUEST_BASE = 200_000
+    private const val ASSIGNMENT_REQUEST_BASE = 400_000
+    private const val NOTE_REQUEST_BASE = 600_000
 
     fun ensureNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -69,15 +89,17 @@ object ClassReminderScheduler {
     fun rescheduleAll(
         context: Context,
         sessions: List<ClassSessionEntity>,
-        metadata: AccountMetadata
+        metadata: AccountMetadata,
+        items: List<AcademicItemEntity> = emptyList(),
+        notes: List<PersonalNoteEntity> = emptyList()
     ) {
         ensureNotificationChannel(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
-        // Cancel morning summary first
+        // 1. Morning class summary
         cancelMorningSummary(context, alarmManager)
 
-        // Schedule or cancel each class session
+        // 2. Weekly class reminders
         sessions.forEach { session ->
             cancelSessionReminder(context, alarmManager, session.id)
             if (metadata.classRemindersEnabled && session.reminderEnabled) {
@@ -93,11 +115,51 @@ object ClassReminderScheduler {
                 minute = metadata.morningSummaryMinute
             )
         }
+
+        // 3. Upcoming Canvas assignment / task due-date reminders (next 14 days, capped to 25 soonest)
+        val now = System.currentTimeMillis()
+        val leadMillis = TimeUnit.HOURS.toMillis(metadata.assignmentReminderLeadHours.coerceIn(1, 48).toLong())
+        val horizonMillis = now + TimeUnit.DAYS.toMillis(14)
+
+        items.forEach { item ->
+            cancelAssignmentReminder(context, alarmManager, item.id)
+        }
+
+        if (metadata.assignmentRemindersEnabled) {
+            items
+                .filter { item ->
+                    val due = item.dueAtMillis
+                    !item.isDone && due != null && due in (now + 60_000L)..horizonMillis
+                }
+                .sortedBy { it.dueAtMillis }
+                .take(25)
+                .forEach { item ->
+                    val due = item.dueAtMillis ?: return@forEach
+                    val triggerAt = due - leadMillis
+                    if (triggerAt > now + 5_000L) {
+                        scheduleAssignmentReminder(context, alarmManager, item, triggerAt)
+                    }
+                }
+        }
+
+        // 4. Personal Notes / To-Do reminders
+        notes.forEach { note ->
+            cancelNoteReminder(context, alarmManager, note.id)
+            val remindAt = note.remindAtMillis
+            if (!note.isCompleted && remindAt != null && remindAt > now + 5_000L) {
+                scheduleNoteReminder(context, alarmManager, note, remindAt)
+            }
+        }
     }
 
     fun cancelSessionReminder(context: Context, sessionId: Long) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         cancelSessionReminder(context, alarmManager, sessionId)
+    }
+
+    fun cancelNoteReminder(context: Context, noteId: Long) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        cancelNoteReminder(context, alarmManager, noteId)
     }
 
     private fun cancelSessionReminder(context: Context, alarmManager: AlarmManager, sessionId: Long) {
@@ -107,6 +169,38 @@ object ClassReminderScheduler {
         val pi = PendingIntent.getBroadcast(
             context,
             sessionRequestCode(sessionId),
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (pi != null) {
+            alarmManager.cancel(pi)
+            pi.cancel()
+        }
+    }
+
+    private fun cancelAssignmentReminder(context: Context, alarmManager: AlarmManager, itemId: String) {
+        val intent = Intent(context, ClassReminderReceiver::class.java).apply {
+            action = ACTION_ASSIGNMENT_REMINDER
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            assignmentRequestCode(itemId),
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (pi != null) {
+            alarmManager.cancel(pi)
+            pi.cancel()
+        }
+    }
+
+    private fun cancelNoteReminder(context: Context, alarmManager: AlarmManager, noteId: Long) {
+        val intent = Intent(context, ClassReminderReceiver::class.java).apply {
+            action = ACTION_NOTE_REMINDER
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            noteRequestCode(noteId),
             intent,
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         )
@@ -162,6 +256,53 @@ object ClassReminderScheduler {
         alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
     }
 
+    private fun scheduleAssignmentReminder(
+        context: Context,
+        alarmManager: AlarmManager,
+        item: AcademicItemEntity,
+        triggerAtMillis: Long
+    ) {
+        val intent = Intent(context, ClassReminderReceiver::class.java).apply {
+            action = ACTION_ASSIGNMENT_REMINDER
+            putExtra(EXTRA_ITEM_ID, item.id)
+            putExtra(EXTRA_ITEM_TITLE, item.title)
+            putExtra(EXTRA_ITEM_COURSE, item.courseName)
+            putExtra(EXTRA_ITEM_DUE_MILLIS, item.dueAtMillis ?: 0L)
+        }
+
+        val pi = PendingIntent.getBroadcast(
+            context,
+            assignmentRequestCode(item.id),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+    }
+
+    private fun scheduleNoteReminder(
+        context: Context,
+        alarmManager: AlarmManager,
+        note: PersonalNoteEntity,
+        triggerAtMillis: Long
+    ) {
+        val intent = Intent(context, ClassReminderReceiver::class.java).apply {
+            action = ACTION_NOTE_REMINDER
+            putExtra(EXTRA_NOTE_ID, note.id)
+            putExtra(EXTRA_NOTE_TITLE, note.title)
+            putExtra(EXTRA_NOTE_BODY, note.body)
+        }
+
+        val pi = PendingIntent.getBroadcast(
+            context,
+            noteRequestCode(note.id),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+    }
+
     private fun scheduleMorningSummary(
         context: Context,
         alarmManager: AlarmManager,
@@ -207,7 +348,7 @@ object ClassReminderScheduler {
             set(Calendar.MILLISECOND, 0)
         }
         val currentDay = classCal.get(Calendar.DAY_OF_WEEK)
-        var daysUntil = (targetCalendarDay - currentDay + 7) % 7
+        val daysUntil = (targetCalendarDay - currentDay + 7) % 7
         classCal.add(Calendar.DAY_OF_YEAR, daysUntil)
         classCal.set(Calendar.HOUR_OF_DAY, startMinuteOfDay / 60)
         classCal.set(Calendar.MINUTE, startMinuteOfDay % 60)
@@ -256,15 +397,7 @@ object ClassReminderScheduler {
             }
         }
 
-        val openAppIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentPi = PendingIntent.getActivity(
-            context,
-            900_010,
-            openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val contentPi = buildOpenAppPendingIntent(context, 900_010)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
@@ -308,34 +441,116 @@ object ClassReminderScheduler {
             }
         }
 
-        val openAppIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentPi = PendingIntent.getActivity(
-            context,
-            sessionRequestCode(sessionId),
-            openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
+        val notifId = sessionRequestCode(sessionId)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-            .setContentIntent(contentPi)
+            .setContentIntent(buildOpenAppPendingIntent(context, notifId))
             .build()
 
         return try {
-            NotificationManagerCompat.from(context).notify(sessionRequestCode(sessionId), notification)
+            NotificationManagerCompat.from(context).notify(notifId, notification)
             true
         } catch (_: SecurityException) {
             false
         }
     }
 
+    fun postAssignmentDueNotification(
+        context: Context,
+        itemId: String,
+        title: String,
+        courseName: String,
+        dueAtMillis: Long
+    ): Boolean {
+        if (!hasNotificationPermission(context)) return false
+        ensureNotificationChannel(context)
+
+        val dueFormatted = if (dueAtMillis > 0L) {
+            DueDateFormatter.formatFullDueDateTime(dueAtMillis, isAllDay = false)
+        } else {
+            "Due soon"
+        }
+        val body = buildString {
+            if (courseName.isNotBlank()) {
+                append(courseName).append(" • ")
+            }
+            append("Due ").append(dueFormatted)
+        }
+
+        val notifId = assignmentRequestCode(itemId)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Due soon: $title")
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(buildOpenAppPendingIntent(context, notifId))
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    fun postPersonalNoteNotification(
+        context: Context,
+        noteId: Long,
+        title: String,
+        body: String
+    ): Boolean {
+        if (!hasNotificationPermission(context)) return false
+        ensureNotificationChannel(context)
+
+        val contentText = body.trim().ifBlank { "Personal reminder from DueToday" }
+        val notifId = noteRequestCode(noteId)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(contentText)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(buildOpenAppPendingIntent(context, notifId))
+
+        if (body.trim().length > 50) {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(body.trim()))
+        }
+
+        return try {
+            NotificationManagerCompat.from(context).notify(notifId, builder.build())
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    private fun buildOpenAppPendingIntent(context: Context, requestCode: Int): PendingIntent {
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     private fun sessionRequestCode(sessionId: Long): Int {
-        return CLASS_SESSION_REQUEST_BASE + (sessionId % 50_000L).toInt()
+        return CLASS_SESSION_REQUEST_BASE + (abs(sessionId) % 50_000L).toInt()
+    }
+
+    private fun assignmentRequestCode(itemId: String): Int {
+        return ASSIGNMENT_REQUEST_BASE + (abs(itemId.hashCode()) % 50_000)
+    }
+
+    private fun noteRequestCode(noteId: Long): Int {
+        return NOTE_REQUEST_BASE + (abs(noteId) % 50_000L).toInt()
     }
 }

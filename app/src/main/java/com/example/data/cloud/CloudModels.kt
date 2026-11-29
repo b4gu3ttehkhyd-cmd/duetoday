@@ -1,0 +1,331 @@
+package com.example.data.cloud
+
+import androidx.annotation.Keep
+import com.example.data.local.AcademicItemEntity
+import com.example.data.local.ClassSessionEntity
+import com.example.data.local.CourseEntity
+import com.example.data.local.PersonalNoteEntity
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+import java.security.MessageDigest
+
+@Keep
+@IgnoreExtraProperties
+data class CloudUserProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    val showCompletedInToday: Boolean = true,
+    val classRemindersEnabled: Boolean = false,
+    val morningSummaryEnabled: Boolean = true,
+    val morningSummaryHour: Long = 7L,
+    val morningSummaryMinute: Long = 30L,
+    val assignmentRemindersEnabled: Boolean = true,
+    val assignmentReminderLeadHours: Long = 2L,
+    val canvasSchoolHost: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudClassSession(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val localId: Long = 0L,
+    val className: String = "",
+    val courseCode: String = "",
+    val location: String = "",
+    val instructor: String = "",
+    val dayOfWeek: Long = 1L,
+    val startMinuteOfDay: Long = 540L,
+    val endMinuteOfDay: Long = 590L,
+    val colorIndex: Long = 0L,
+    val reminderEnabled: Boolean = true,
+    val reminderMinutesBefore: Long = 15L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toEntity(): ClassSessionEntity = ClassSessionEntity(
+        id = localId.coerceAtLeast(1L),
+        className = className,
+        courseCode = courseCode,
+        location = location,
+        instructor = instructor,
+        dayOfWeek = dayOfWeek.toInt().coerceIn(1, 7),
+        startMinuteOfDay = startMinuteOfDay.toInt().coerceIn(0, 1439),
+        endMinuteOfDay = endMinuteOfDay.toInt().coerceIn(0, 1439),
+        colorIndex = colorIndex.toInt().coerceIn(0, 7),
+        reminderEnabled = reminderEnabled,
+        reminderMinutesBefore = reminderMinutesBefore.toInt().coerceIn(0, 180)
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CloudPersonalNote(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val localId: Long = 0L,
+    val title: String = "",
+    val body: String = "",
+    val remindAtMillis: Long? = null,
+    val completed: Boolean = false,
+    val pinned: Boolean = false,
+    val colorIndex: Long = 0L,
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toEntity(): PersonalNoteEntity = PersonalNoteEntity(
+        id = localId.coerceAtLeast(1L),
+        title = title,
+        body = body,
+        remindAtMillis = remindAtMillis,
+        isCompleted = completed,
+        isPinned = pinned,
+        colorIndex = colorIndex.toInt().coerceIn(0, 7),
+        createdAtMillis = createdAtMillis.coerceAtLeast(0L),
+        updatedAtMillis = updatedAtMillis.coerceAtLeast(0L)
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CloudAcademicItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val itemId: String = "",
+    val courseId: String = "",
+    val courseName: String = "",
+    val courseColorIndex: Long = 0L,
+    val title: String = "",
+    val itemType: String = "ASSIGNMENT",
+    val dueAtMillis: Long? = null,
+    val allDay: Boolean = false,
+    val pointsPossible: Double? = null,
+    val descriptionPlain: String = "",
+    val htmlUrl: String? = null,
+    val canvasSubmitted: Boolean = false,
+    val canvasGraded: Boolean = false,
+    val canvasMissing: Boolean = false,
+    val localCompleted: Boolean = false,
+    val syncedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toEntity(): AcademicItemEntity = AcademicItemEntity(
+        id = itemId.ifBlank { id },
+        courseId = courseId.ifBlank { "cloud_course" },
+        courseName = courseName,
+        courseColorIndex = courseColorIndex.toInt().coerceIn(0, 7),
+        title = title,
+        itemType = ALLOWED_ITEM_TYPES.firstOrNull { it == itemType } ?: "ASSIGNMENT",
+        dueAtMillis = dueAtMillis,
+        isAllDay = allDay,
+        pointsPossible = pointsPossible,
+        descriptionPlain = descriptionPlain,
+        htmlUrl = htmlUrl,
+        canvasSubmitted = canvasSubmitted,
+        canvasGraded = canvasGraded,
+        canvasMissing = canvasMissing,
+        localCompleted = localCompleted,
+        syncedAtMillis = syncedAtMillis.coerceAtLeast(0L)
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CloudCourse(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val courseId: String = "",
+    val name: String = "",
+    val courseCode: String = "",
+    val colorIndex: Long = 0L,
+    val currentScore: Double? = null,
+    val currentGrade: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toEntity(): CourseEntity = CourseEntity(
+        id = courseId.ifBlank { id },
+        name = name,
+        courseCode = courseCode,
+        colorIndex = colorIndex.toInt().coerceIn(0, 7),
+        currentScore = currentScore,
+        currentGrade = currentGrade
+    )
+}
+
+internal val ALLOWED_ITEM_TYPES = setOf("ASSIGNMENT", "QUIZ", "DISCUSSION", "EVENT", "TODO")
+
+object CloudDocIds {
+    fun classSessionDocId(localId: Long): String = "s_${localId.coerceAtLeast(1L)}"
+
+    fun personalNoteDocId(localId: Long): String = "n_${localId.coerceAtLeast(1L)}"
+
+    fun courseDocId(rawCourseId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(rawCourseId.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }.take(32)
+        return "crs_$hex"
+    }
+
+    fun academicItemDocId(rawItemId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(rawItemId.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }.take(32)
+        return "item_$hex"
+    }
+}
+
+object CloudPayloadMappers {
+
+    fun classSessionCreateMap(userId: String, entity: ClassSessionEntity): Map<String, Any> = mapOf(
+        "userId" to userId,
+        "localId" to entity.id.coerceAtLeast(1L),
+        "className" to entity.className.trim().ifBlank { "Class" }.take(160),
+        "courseCode" to entity.courseCode.trim().take(80),
+        "location" to entity.location.trim().take(160),
+        "instructor" to entity.instructor.trim().take(120),
+        "dayOfWeek" to entity.dayOfWeek.coerceIn(1, 7).toLong(),
+        "startMinuteOfDay" to entity.startMinuteOfDay.coerceIn(0, 1439).toLong(),
+        "endMinuteOfDay" to entity.endMinuteOfDay.coerceIn(0, 1439).toLong(),
+        "colorIndex" to entity.colorIndex.coerceIn(0, 7).toLong(),
+        "reminderEnabled" to entity.reminderEnabled,
+        "reminderMinutesBefore" to entity.reminderMinutesBefore.coerceIn(0, 180).toLong(),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    fun classSessionUpdateMap(entity: ClassSessionEntity): Map<String, Any> = mapOf(
+        "className" to entity.className.trim().ifBlank { "Class" }.take(160),
+        "courseCode" to entity.courseCode.trim().take(80),
+        "location" to entity.location.trim().take(160),
+        "instructor" to entity.instructor.trim().take(120),
+        "dayOfWeek" to entity.dayOfWeek.coerceIn(1, 7).toLong(),
+        "startMinuteOfDay" to entity.startMinuteOfDay.coerceIn(0, 1439).toLong(),
+        "endMinuteOfDay" to entity.endMinuteOfDay.coerceIn(0, 1439).toLong(),
+        "colorIndex" to entity.colorIndex.coerceIn(0, 7).toLong(),
+        "reminderEnabled" to entity.reminderEnabled,
+        "reminderMinutesBefore" to entity.reminderMinutesBefore.coerceIn(0, 180).toLong(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    fun personalNoteCreateMap(userId: String, entity: PersonalNoteEntity): Map<String, Any> {
+        val raw = mutableMapOf<String, Any?>(
+            "userId" to userId,
+            "localId" to entity.id.coerceAtLeast(1L),
+            "title" to entity.title.trim().ifBlank { "Note" }.take(300),
+            "body" to entity.body.trim().take(5000),
+            "remindAtMillis" to entity.remindAtMillis?.coerceAtLeast(0L),
+            "completed" to entity.isCompleted,
+            "pinned" to entity.isPinned,
+            "colorIndex" to entity.colorIndex.coerceIn(0, 7).toLong(),
+            "createdAtMillis" to entity.createdAtMillis.coerceAtLeast(0L),
+            "updatedAtMillis" to entity.updatedAtMillis.coerceAtLeast(0L),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+
+    fun personalNoteUpdateMap(entity: PersonalNoteEntity): Map<String, Any> = mapOf(
+        "title" to entity.title.trim().ifBlank { "Note" }.take(300),
+        "body" to entity.body.trim().take(5000),
+        "remindAtMillis" to (entity.remindAtMillis?.coerceAtLeast(0L) ?: FieldValue.delete()),
+        "completed" to entity.isCompleted,
+        "pinned" to entity.isPinned,
+        "colorIndex" to entity.colorIndex.coerceIn(0, 7).toLong(),
+        "updatedAtMillis" to entity.updatedAtMillis.coerceAtLeast(0L),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    fun academicItemCreateMap(userId: String, entity: AcademicItemEntity): Map<String, Any> {
+        val safeType = ALLOWED_ITEM_TYPES.firstOrNull { it == entity.itemType } ?: "ASSIGNMENT"
+        val raw = mutableMapOf<String, Any?>(
+            "userId" to userId,
+            "itemId" to entity.id.trim().ifBlank { "item" }.take(256),
+            "courseId" to entity.courseId.trim().ifBlank { "course" }.take(128),
+            "courseName" to entity.courseName.trim().take(200),
+            "courseColorIndex" to entity.courseColorIndex.coerceIn(0, 7).toLong(),
+            "title" to entity.title.trim().ifBlank { "Assignment" }.take(400),
+            "itemType" to safeType,
+            "dueAtMillis" to entity.dueAtMillis?.coerceAtLeast(0L),
+            "allDay" to entity.isAllDay,
+            "pointsPossible" to entity.pointsPossible?.takeIf { it >= 0.0 && !it.isNaN() && !it.isInfinite() },
+            "descriptionPlain" to entity.descriptionPlain.take(8000),
+            "htmlUrl" to entity.htmlUrl?.takeIf { it.isNotBlank() }?.take(1000),
+            "canvasSubmitted" to entity.canvasSubmitted,
+            "canvasGraded" to entity.canvasGraded,
+            "canvasMissing" to entity.canvasMissing,
+            "localCompleted" to entity.localCompleted,
+            "syncedAtMillis" to entity.syncedAtMillis.coerceAtLeast(0L),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+
+    fun academicItemUpdateMap(entity: AcademicItemEntity): Map<String, Any> {
+        val safeType = ALLOWED_ITEM_TYPES.firstOrNull { it == entity.itemType } ?: "ASSIGNMENT"
+        return mapOf(
+            "courseId" to entity.courseId.trim().ifBlank { "course" }.take(128),
+            "courseName" to entity.courseName.trim().take(200),
+            "courseColorIndex" to entity.courseColorIndex.coerceIn(0, 7).toLong(),
+            "title" to entity.title.trim().ifBlank { "Assignment" }.take(400),
+            "itemType" to safeType,
+            "dueAtMillis" to (entity.dueAtMillis?.coerceAtLeast(0L) ?: FieldValue.delete()),
+            "allDay" to entity.isAllDay,
+            "pointsPossible" to (entity.pointsPossible?.takeIf { it >= 0.0 && !it.isNaN() && !it.isInfinite() }
+                ?: FieldValue.delete()),
+            "descriptionPlain" to entity.descriptionPlain.take(8000),
+            "htmlUrl" to (entity.htmlUrl?.takeIf { it.isNotBlank() }?.take(1000) ?: FieldValue.delete()),
+            "canvasSubmitted" to entity.canvasSubmitted,
+            "canvasGraded" to entity.canvasGraded,
+            "canvasMissing" to entity.canvasMissing,
+            "localCompleted" to entity.localCompleted,
+            "syncedAtMillis" to entity.syncedAtMillis.coerceAtLeast(0L),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    fun courseCreateMap(userId: String, entity: CourseEntity): Map<String, Any> {
+        val validScore = entity.currentScore?.takeIf { it in 0.0..200.0 && !it.isNaN() && !it.isInfinite() }
+        val validGrade = entity.currentGrade?.trim()?.takeIf { it.isNotEmpty() }?.take(24)
+        val raw = mutableMapOf<String, Any?>(
+            "userId" to userId,
+            "courseId" to entity.id.trim().ifBlank { "course" }.take(128),
+            "name" to entity.name.trim().ifBlank { "Course" }.take(200),
+            "courseCode" to entity.courseCode.trim().take(120),
+            "colorIndex" to entity.colorIndex.coerceIn(0, 7).toLong(),
+            "currentScore" to validScore,
+            "currentGrade" to validGrade,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+
+    fun courseUpdateMap(entity: CourseEntity): Map<String, Any> {
+        val validScore = entity.currentScore?.takeIf { it in 0.0..200.0 && !it.isNaN() && !it.isInfinite() }
+        val validGrade = entity.currentGrade?.trim()?.takeIf { it.isNotEmpty() }?.take(24)
+        return mapOf(
+            "name" to entity.name.trim().ifBlank { "Course" }.take(200),
+            "courseCode" to entity.courseCode.trim().take(120),
+            "colorIndex" to entity.colorIndex.coerceIn(0, 7).toLong(),
+            "currentScore" to (validScore ?: FieldValue.delete()),
+            "currentGrade" to (validGrade ?: FieldValue.delete()),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+}

@@ -12,8 +12,16 @@ interface CanvasApiService {
     @GET("api/v1/courses")
     suspend fun getActiveCourses(
         @Query("enrollment_state") enrollmentState: String = "active",
+        @Query("include[]") includeFields: List<String> = listOf("total_scores", "current_grading_period_scores"),
         @Query("per_page") perPage: Int = 50
     ): List<CanvasCourseDto>
+
+    @GET("api/v1/users/self/enrollments")
+    suspend fun getStudentEnrollments(
+        @Query("type[]") types: List<String> = listOf("StudentEnrollment"),
+        @Query("state[]") states: List<String> = listOf("active"),
+        @Query("per_page") perPage: Int = 50
+    ): List<CanvasUserEnrollmentDto>
 
     @GET("api/v1/planner/items")
     suspend fun getPlannerItems(

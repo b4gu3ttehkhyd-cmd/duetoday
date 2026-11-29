@@ -1,10 +1,16 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.IntentCompat
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,11 +25,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -37,37 +45,102 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ai.ScheduleScreenshotExtractor
+import com.example.ai.configureAppCheck
+import com.example.auth.authStateFlow
+import com.example.auth.signOutGoogle
+import com.example.data.cloud.CloudSyncRepository
+import com.example.data.local.DueTodayDatabase
+import com.example.data.repository.CanvasRepository
+import com.example.data.security.SecureCredentialsStore
 import com.example.ui.AppTab
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
+import com.example.ui.ScreenshotImportUiState
 import com.example.ui.components.AddEditClassSheet
+import com.example.ui.components.AddEditNoteSheet
 import com.example.ui.components.AssignmentDetailSheet
+import com.example.ui.components.ScheduleImportSheet
 import com.example.ui.screens.AccountCoursesScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ClassScheduleScreen
 import com.example.ui.screens.ConnectScreen
+import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.theme.DueTodayTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
+    private var pendingSharedImages by mutableStateOf<List<Uri>>(emptyList())
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Configure Firebase App Check with launch intent before any UI or ViewModel creation.
+        configureAppCheck(this, intent)
+        extractSharedImageUris(intent)?.let { uris ->
+            pendingSharedImages = uris
+        }
         enableEdgeToEdge()
         setContent {
             DueTodayTheme {
-                DueTodayApp()
+                DueTodayAuthGate(
+                    sharedImageUris = pendingSharedImages,
+                    onConsumeSharedImages = { pendingSharedImages = emptyList() }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractSharedImageUris(intent)?.let { uris ->
+            pendingSharedImages = uris
+        }
+    }
+
+    private fun extractSharedImageUris(intent: Intent?): List<Uri>? {
+        if (intent == null) return null
+        val type = intent.type.orEmpty()
+        if (!type.startsWith("image/")) return null
+        return when (intent.action) {
+            Intent.ACTION_SEND -> {
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    ?.let { listOf(it) }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    ?.filterNotNull()
+                    ?.take(5)
+                    ?.takeIf { it.isNotEmpty() }
+            }
+            else -> null
         }
     }
 }
@@ -103,6 +176,13 @@ private val appDestinations = listOf(
         testTag = "nav_tab_due_dates"
     ),
     NavDestination(
+        tab = AppTab.NOTES,
+        labelRes = R.string.nav_notes,
+        selectedIcon = Icons.Filled.StickyNote2,
+        unselectedIcon = Icons.Outlined.StickyNote2,
+        testTag = "nav_tab_notes"
+    ),
+    NavDestination(
         tab = AppTab.ACCOUNT,
         labelRes = R.string.nav_courses,
         selectedIcon = Icons.Filled.School,
@@ -112,11 +192,109 @@ private val appDestinations = listOf(
 )
 
 @Composable
+fun DueTodayAuthGate(
+    sharedImageUris: List<Uri> = emptyList(),
+    onConsumeSharedImages: () -> Unit = {}
+) {
+    val authFlow = remember { Firebase.auth.authStateFlow() }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(onAuthSuccess = { /* authStateFlow switches to authenticated app automatically */ })
+        return
+    }
+
+    val appContext = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(appContext) { CredentialManager.create(appContext) }
+
+    key(user.uid) {
+        val factory = remember(user.uid) {
+            viewModelFactory {
+                initializer {
+                    val databaseId = appContext.getString(R.string.firestore_database_id)
+                    val firestore = FirebaseFirestore.getInstance(databaseId)
+                    val cloudSync = CloudSyncRepository(db = firestore)
+                    val repo = CanvasRepository(
+                        context = appContext,
+                        database = DueTodayDatabase.getInstance(appContext),
+                        credentialsStore = SecureCredentialsStore(appContext),
+                        cloudSync = cloudSync,
+                        signedInUserId = user.uid,
+                        signedInDisplayName = user.displayName.orEmpty(),
+                        signedInEmail = user.email.orEmpty()
+                    )
+                    MainViewModel(
+                        signedInEmail = user.email.orEmpty(),
+                        signedInDisplayName = user.displayName.orEmpty(),
+                        repository = repo,
+                        scheduleExtractor = ScheduleScreenshotExtractor(appContext)
+                    )
+                }
+            }
+        }
+        val mainViewModel: MainViewModel = viewModel(key = user.uid, factory = factory)
+
+        // Auto-sync Canvas and cloud state whenever the app opens or resumes from background
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner, mainViewModel) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    mainViewModel.onAppResumed()
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+
+        DueTodayApp(
+            sharedImageUris = sharedImageUris,
+            onConsumeSharedImages = onConsumeSharedImages,
+            onSignOut = {
+                signOutGoogle(
+                    credentialManager = credentialManager,
+                    scope = scope,
+                    onBeforeSignOut = { mainViewModel.prepareForSignOut() }
+                )
+            },
+            viewModel = mainViewModel
+        )
+    }
+}
+
+@Composable
 fun DueTodayApp(
-    viewModel: MainViewModel = viewModel()
+    sharedImageUris: List<Uri> = emptyList(),
+    onConsumeSharedImages: () -> Unit = {},
+    onSignOut: () -> Unit = {},
+    viewModel: MainViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val importState by viewModel.screenshotImportState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(sharedImageUris) {
+        if (sharedImageUris.isNotEmpty()) {
+            viewModel.importScheduleFromScreenshots(sharedImageUris)
+            onConsumeSharedImages()
+        }
+    }
+
+    // Zero-permission Android Photo Picker supporting 1 or multiple schedule screenshots
+    val schedulePhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importScheduleFromScreenshots(uris)
+        }
+    }
+
+    val launchSchedulePhotoPicker: () -> Unit = {
+        schedulePhotoPicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
@@ -179,8 +357,8 @@ fun DueTodayApp(
                 }
             },
             floatingActionButton = {
-                if (uiState.selectedTab == AppTab.CLASSES) {
-                    ExtendedFloatingActionButton(
+                when (uiState.selectedTab) {
+                    AppTab.CLASSES -> ExtendedFloatingActionButton(
                         onClick = { viewModel.openAddClassSheet() },
                         icon = {
                             Icon(
@@ -193,6 +371,22 @@ fun DueTodayApp(
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.testTag("classes_add_fab")
                     )
+
+                    AppTab.NOTES -> ExtendedFloatingActionButton(
+                        onClick = { viewModel.openAddNoteSheet() },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null
+                            )
+                        },
+                        text = { Text(stringResource(R.string.notes_add_fab)) },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.testTag("notes_add_fab")
+                    )
+
+                    else -> Unit
                 }
             }
         ) { innerPadding ->
@@ -233,6 +427,8 @@ fun DueTodayApp(
                     MainTabContent(
                         uiState = uiState,
                         viewModel = viewModel,
+                        onLaunchScheduleImport = launchSchedulePhotoPicker,
+                        onSignOut = onSignOut,
                         modifier = Modifier
                             .fillMaxSize()
                             .widthIn(max = 840.dp)
@@ -273,7 +469,45 @@ fun DueTodayApp(
                     reminderMinutesBefore = lead
                 )
             },
-            onDelete = { session -> viewModel.deleteClassSession(session) }
+            onDelete = { session -> viewModel.deleteClassSession(session) },
+            onImportFromScreenshot = launchSchedulePhotoPicker
+        )
+    }
+
+    // Add / Edit Personal Note & Reminder Sheet
+    if (uiState.showAddEditNoteSheet) {
+        AddEditNoteSheet(
+            editingNote = uiState.editingNote,
+            onDismiss = { viewModel.closeAddEditNoteSheet() },
+            onSave = { id, title, body, remindAtMillis, isPinned, colorIndex ->
+                viewModel.savePersonalNote(
+                    editingNoteId = id,
+                    title = title,
+                    body = body,
+                    remindAtMillis = remindAtMillis,
+                    isPinned = isPinned,
+                    colorIndex = colorIndex
+                )
+            },
+            onDelete = { note -> viewModel.deletePersonalNote(note) }
+        )
+    }
+
+    // Alma / HKAA Screenshot Schedule Import & Review Sheet
+    if (importState !is ScreenshotImportUiState.Idle) {
+        ScheduleImportSheet(
+            state = importState,
+            hasExistingClasses = uiState.allClassSessions.isNotEmpty(),
+            onDismiss = { viewModel.dismissScreenshotImport() },
+            onPickOtherScreenshots = launchSchedulePhotoPicker,
+            onRetry = { viewModel.retryScreenshotImport() },
+            onToggleDraftSelected = { viewModel.toggleDraftSelected(it) },
+            onUpdateDraft = { viewModel.updateImportDraft(it) },
+            onSetReplaceExisting = { viewModel.setImportReplaceExisting(it) },
+            onSetReminderSettings = { enabled, mins ->
+                viewModel.setImportReminderSettings(enabled, mins)
+            },
+            onConfirmImport = { viewModel.confirmImportDrafts() }
         )
     }
 }
@@ -282,6 +516,8 @@ fun DueTodayApp(
 private fun MainTabContent(
     uiState: MainUiState,
     viewModel: MainViewModel,
+    onLaunchScheduleImport: () -> Unit,
+    onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Crossfade(
@@ -302,13 +538,22 @@ private fun MainTabContent(
                     viewModel.selectClassDay(com.example.ui.util.DueDateFormatter.currentIsoDayOfWeek())
                     viewModel.openAddClassSheet()
                 },
-                onEditClassClick = { viewModel.openEditClassSheet(it) }
+                onImportScheduleScreenshotClick = onLaunchScheduleImport,
+                onEditClassClick = { viewModel.openEditClassSheet(it) },
+                onOpenNotesTab = { viewModel.selectTab(AppTab.NOTES) },
+                onAddNoteClick = { viewModel.openAddNoteSheet() },
+                onEditNoteClick = { viewModel.openEditNoteSheet(it) },
+                onToggleNoteComplete = { viewModel.toggleNoteCompleted(it) },
+                onToggleNotePin = { viewModel.toggleNotePinned(it) },
+                onCourseClick = { viewModel.openCourseInDueDates(it) },
+                onOpenAccountTab = { viewModel.selectTab(AppTab.ACCOUNT) }
             )
 
             AppTab.CLASSES -> ClassScheduleScreen(
                 uiState = uiState,
                 onSelectDay = { viewModel.selectClassDay(it) },
                 onAddClassClick = { viewModel.openAddClassSheet() },
+                onImportFromScreenshotClick = onLaunchScheduleImport,
                 onEditClassClick = { viewModel.openEditClassSheet(it) },
                 onToggleReminders = { viewModel.setClassRemindersEnabled(it) },
                 onUpdateMorningSummary = { enabled, hour, minute ->
@@ -327,13 +572,27 @@ private fun MainTabContent(
                 onOpenConnect = { viewModel.openConnectScreen() }
             )
 
+            AppTab.NOTES -> NotesScreen(
+                uiState = uiState,
+                onSelectFilter = { viewModel.selectNotesFilter(it) },
+                onAddNoteClick = { viewModel.openAddNoteSheet() },
+                onEditNoteClick = { viewModel.openEditNoteSheet(it) },
+                onToggleComplete = { viewModel.toggleNoteCompleted(it) },
+                onTogglePin = { viewModel.toggleNotePinned(it) }
+            )
+
             AppTab.ACCOUNT -> AccountCoursesScreen(
                 uiState = uiState,
                 onSyncNow = { viewModel.syncCanvas() },
+                onSyncCloudNow = { viewModel.syncCloudNow() },
+                onSignOut = onSignOut,
                 onUpdateLink = { viewModel.openConnectScreen() },
                 onDisconnect = { viewModel.disconnectCanvas() },
                 onCourseClick = { viewModel.openCourseInDueDates(it) },
-                onToggleShowCompleted = { viewModel.setShowCompletedInToday(it) }
+                onToggleShowCompleted = { viewModel.setShowCompletedInToday(it) },
+                onUpdateAssignmentReminders = { enabled, leadHours ->
+                    viewModel.setAssignmentReminderSettings(enabled, leadHours)
+                }
             )
         }
     }

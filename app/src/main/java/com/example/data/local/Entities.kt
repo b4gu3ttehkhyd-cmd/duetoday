@@ -8,7 +8,9 @@ data class CourseEntity(
     @PrimaryKey val id: String,
     val name: String,
     val courseCode: String,
-    val colorIndex: Int
+    val colorIndex: Int,
+    val currentScore: Double? = null,
+    val currentGrade: String? = null
 )
 
 @Entity(tableName = "academic_items")
@@ -51,4 +53,20 @@ data class ClassSessionEntity(
     val colorIndex: Int,
     val reminderEnabled: Boolean = true,
     val reminderMinutesBefore: Int = 15
+)
+
+/**
+ * Represents a personal note or to-do task with an optional scheduled reminder timestamp.
+ */
+@Entity(tableName = "personal_notes")
+data class PersonalNoteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val title: String,
+    val body: String = "",
+    val remindAtMillis: Long? = null,
+    val isCompleted: Boolean = false,
+    val isPinned: Boolean = false,
+    val colorIndex: Int = 0,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
 )

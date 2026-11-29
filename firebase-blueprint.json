@@ -1,0 +1,411 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile & Sync Preferences",
+      "description": "Authenticated user's profile metadata and synced reminder/display preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User's display name from Google Sign-In."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User's Gmail/Google email address (owner-private PII)."
+        },
+        "showCompletedInToday": {
+          "type": "boolean",
+          "description": "Whether completed items appear on the Today screen."
+        },
+        "classRemindersEnabled": {
+          "type": "boolean",
+          "description": "Master toggle for class schedule notifications."
+        },
+        "morningSummaryEnabled": {
+          "type": "boolean",
+          "description": "Whether the daily morning class summary alert is enabled."
+        },
+        "morningSummaryHour": {
+          "type": "integer",
+          "description": "Hour of day (0-23) for morning summary."
+        },
+        "morningSummaryMinute": {
+          "type": "integer",
+          "description": "Minute of hour (0-59) for morning summary."
+        },
+        "assignmentRemindersEnabled": {
+          "type": "boolean",
+          "description": "Whether Canvas assignment due reminders are enabled."
+        },
+        "assignmentReminderLeadHours": {
+          "type": "integer",
+          "description": "Hours before due date (1-48) to notify."
+        },
+        "canvasSchoolHost": {
+          "type": "string",
+          "description": "Optional display hostname of linked Canvas instance (never stores secrets)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was first created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "email",
+        "showCompletedInToday",
+        "classRemindersEnabled",
+        "morningSummaryEnabled",
+        "morningSummaryHour",
+        "morningSummaryMinute",
+        "assignmentRemindersEnabled",
+        "assignmentReminderLeadHours",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudClassSession": {
+      "title": "Class Session",
+      "description": "A recurring weekly class session synced across the user's devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "localId": {
+          "type": "integer",
+          "description": "Stable positive integer ID used by local Room cache and alarm request codes."
+        },
+        "className": {
+          "type": "string",
+          "description": "Display name of the class."
+        },
+        "courseCode": {
+          "type": "string",
+          "description": "Optional course code or period label."
+        },
+        "location": {
+          "type": "string",
+          "description": "Optional classroom or meeting location."
+        },
+        "instructor": {
+          "type": "string",
+          "description": "Optional teacher or professor name."
+        },
+        "dayOfWeek": {
+          "type": "integer",
+          "description": "ISO day of week (1 = Monday .. 7 = Sunday)."
+        },
+        "startMinuteOfDay": {
+          "type": "integer",
+          "description": "Start time in minutes from midnight (0..1439)."
+        },
+        "endMinuteOfDay": {
+          "type": "integer",
+          "description": "End time in minutes from midnight (0..1439)."
+        },
+        "colorIndex": {
+          "type": "integer",
+          "description": "Accent palette color index (0..7)."
+        },
+        "reminderEnabled": {
+          "type": "boolean",
+          "description": "Whether a notification fires before this class."
+        },
+        "reminderMinutesBefore": {
+          "type": "integer",
+          "description": "Lead time in minutes before class starts (0..180)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "localId",
+        "className",
+        "courseCode",
+        "location",
+        "instructor",
+        "dayOfWeek",
+        "startMinuteOfDay",
+        "endMinuteOfDay",
+        "colorIndex",
+        "reminderEnabled",
+        "reminderMinutesBefore",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudPersonalNote": {
+      "title": "Personal Note",
+      "description": "A personal note or to-do task with optional scheduled reminder synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "localId": {
+          "type": "integer",
+          "description": "Stable positive integer ID used by local Room cache and reminder alarm codes."
+        },
+        "title": {
+          "type": "string",
+          "description": "Note or task title."
+        },
+        "body": {
+          "type": "string",
+          "description": "Optional note details."
+        },
+        "remindAtMillis": {
+          "type": "integer",
+          "description": "Optional epoch millis when a reminder notification should fire."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the note/task is checked off."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the note is pinned to the top and Today view."
+        },
+        "colorIndex": {
+          "type": "integer",
+          "description": "Accent palette color index (0..7)."
+        },
+        "createdAtMillis": {
+          "type": "integer",
+          "description": "Client creation epoch millis for display ordering."
+        },
+        "updatedAtMillis": {
+          "type": "integer",
+          "description": "Client update epoch millis for display ordering."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "localId",
+        "title",
+        "body",
+        "completed",
+        "pinned",
+        "colorIndex",
+        "createdAtMillis",
+        "updatedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudAcademicItem": {
+      "title": "Synced Academic Item",
+      "description": "A Canvas assignment, quiz, discussion, or event cached and synced across the user's devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "itemId": {
+          "type": "string",
+          "description": "Original Canvas or ICS item identifier."
+        },
+        "courseId": {
+          "type": "string",
+          "description": "Associated course identifier."
+        },
+        "courseName": {
+          "type": "string",
+          "description": "Course display name or code."
+        },
+        "courseColorIndex": {
+          "type": "integer",
+          "description": "Course accent palette index (0..7)."
+        },
+        "title": {
+          "type": "string",
+          "description": "Assignment or event title."
+        },
+        "itemType": {
+          "type": "string",
+          "enum": ["ASSIGNMENT", "QUIZ", "DISCUSSION", "EVENT", "TODO"],
+          "description": "Academic item category."
+        },
+        "dueAtMillis": {
+          "type": "integer",
+          "description": "Optional due timestamp in epoch millis."
+        },
+        "allDay": {
+          "type": "boolean",
+          "description": "Whether the deadline is an all-day date."
+        },
+        "pointsPossible": {
+          "type": "number",
+          "description": "Optional point value."
+        },
+        "descriptionPlain": {
+          "type": "string",
+          "description": "Plain-text summary of assignment instructions."
+        },
+        "htmlUrl": {
+          "type": "string",
+          "description": "Optional HTTPS link to view item in Canvas."
+        },
+        "canvasSubmitted": {
+          "type": "boolean",
+          "description": "Whether submitted in Canvas."
+        },
+        "canvasGraded": {
+          "type": "boolean",
+          "description": "Whether graded in Canvas."
+        },
+        "canvasMissing": {
+          "type": "boolean",
+          "description": "Whether flagged missing in Canvas."
+        },
+        "localCompleted": {
+          "type": "boolean",
+          "description": "Whether the student manually checked this item off."
+        },
+        "syncedAtMillis": {
+          "type": "integer",
+          "description": "Epoch millis when last synced from Canvas."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "itemId",
+        "courseId",
+        "courseName",
+        "courseColorIndex",
+        "title",
+        "itemType",
+        "allDay",
+        "descriptionPlain",
+        "canvasSubmitted",
+        "canvasGraded",
+        "canvasMissing",
+        "localCompleted",
+        "syncedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudCourse": {
+      "title": "Synced Canvas Course & Grade",
+      "description": "A Canvas course with its current letter grade and percentage score synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "courseId": {
+          "type": "string",
+          "description": "Original Canvas course identifier."
+        },
+        "name": {
+          "type": "string",
+          "description": "Course title."
+        },
+        "courseCode": {
+          "type": "string",
+          "description": "Course code."
+        },
+        "colorIndex": {
+          "type": "integer",
+          "description": "Accent palette color index (0..7)."
+        },
+        "currentScore": {
+          "type": "number",
+          "description": "Optional current numeric percentage score (e.g. 94.5)."
+        },
+        "currentGrade": {
+          "type": "string",
+          "description": "Optional current letter grade (e.g. A-)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "courseId",
+        "name",
+        "courseCode",
+        "colorIndex",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-private profile and reminder/display preferences for each signed-in student."
+    },
+    "/users/{userId}/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/CloudCourse" },
+      "description": "Synced Canvas courses and current grades for the signed-in user."
+    },
+    "/users/{userId}/class_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/CloudClassSession" },
+      "description": "Weekly class schedule sessions synced across all devices for the signed-in user."
+    },
+    "/users/{userId}/personal_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/CloudPersonalNote" },
+      "description": "Personal notes, to-dos, and custom reminders synced across all devices for the signed-in user."
+    },
+    "/users/{userId}/academic_items/{itemId}": {
+      "schema": { "$ref": "#/entities/CloudAcademicItem" },
+      "description": "Synced Canvas assignments, due dates, and completion states for the signed-in user."
+    }
+  }
+}

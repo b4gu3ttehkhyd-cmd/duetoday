@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,7 +28,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
@@ -34,6 +38,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,16 +65,20 @@ import com.example.data.local.ClassSessionEntity
 import com.example.reminders.ClassReminderScheduler
 import com.example.ui.MainUiState
 import com.example.ui.components.ClassTimePickerDialog
+import com.example.ui.components.GradeBadge
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.util.ClassLiveStatus
+import com.example.ui.util.CourseGradeDisplay
 import com.example.ui.util.DueDateFormatter
+import com.example.ui.util.GradeFormatter
 
 @Composable
 fun ClassScheduleScreen(
     uiState: MainUiState,
     onSelectDay: (Int) -> Unit,
     onAddClassClick: () -> Unit,
+    onImportFromScreenshotClick: () -> Unit,
     onEditClassClick: (ClassSessionEntity) -> Unit,
     onToggleReminders: (Boolean) -> Unit,
     onUpdateMorningSummary: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
@@ -147,6 +156,99 @@ fun ClassScheduleScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // Import from Alma / HKAA Screenshot Card
+        item(key = "alma_screenshot_import_card") {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.DocumentScanner,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.import_banner_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = stringResource(R.string.import_banner_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = onImportFromScreenshotClick,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.testTag("classes_import_screenshot_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DocumentScanner,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.import_banner_cta))
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        val almaIntent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://hkaa.getalma.com")
+                                        )
+                                        context.startActivity(almaIntent)
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.testTag("classes_open_alma_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(stringResource(R.string.import_open_alma_cta))
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -426,25 +528,45 @@ fun ClassScheduleScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Button(
-                            onClick = onAddClassClick,
-                            modifier = Modifier.testTag("classes_empty_add_button")
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.classes_add_fab))
+                            Button(
+                                onClick = onImportFromScreenshotClick,
+                                modifier = Modifier.testTag("classes_empty_import_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DocumentScanner,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.import_banner_cta))
+                            }
+                            OutlinedButton(
+                                onClick = onAddClassClick,
+                                modifier = Modifier.testTag("classes_empty_add_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.classes_add_fab))
+                            }
                         }
                     }
                 }
             }
         } else {
             items(uiState.selectedDayClasses, key = { "session_${it.id}" }) { session ->
+                val matchedGrade = GradeFormatter.findMatchingCourseForSession(session, uiState.courses)
+                    ?.let { GradeFormatter.formatCourseGrade(it) }
                 ClassTimetableCard(
                     session = session,
+                    matchedGrade = matchedGrade,
                     isToday = uiState.selectedClassDayIso == todayIso,
                     remindersGloballyOn = uiState.account.classRemindersEnabled,
                     onClick = { onEditClassClick(session) }
@@ -473,6 +595,7 @@ fun ClassScheduleScreen(
 @Composable
 private fun ClassTimetableCard(
     session: ClassSessionEntity,
+    matchedGrade: CourseGradeDisplay?,
     isToday: Boolean,
     remindersGloballyOn: Boolean,
     onClick: () -> Unit
@@ -561,26 +684,35 @@ private fun ClassTimetableCard(
                         modifier = Modifier.weight(1f)
                     )
 
-                    if (liveStatus != null) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = when (liveStatus.first) {
-                                ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.tertiaryContainer
-                                ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.secondaryContainer
-                                else -> MaterialTheme.colorScheme.surfaceVariant
-                            }
-                        ) {
-                            Text(
-                                text = liveStatus.second,
-                                style = MaterialTheme.typography.labelSmall,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (matchedGrade != null) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            GradeBadge(grade = matchedGrade, compact = true)
+                        }
+                        if (liveStatus != null) {
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
                                 color = when (liveStatus.first) {
-                                    ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.onTertiaryContainer
-                                    ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.onSecondaryContainer
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                            )
+                                    ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.tertiaryContainer
+                                    ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.secondaryContainer
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                }
+                            ) {
+                                Text(
+                                    text = liveStatus.second,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when (liveStatus.first) {
+                                        ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.onTertiaryContainer
+                                        ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                     }
                 }

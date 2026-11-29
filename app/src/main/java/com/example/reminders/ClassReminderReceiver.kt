@@ -11,8 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * Receives scheduled class reminder and morning class summary alarms, posts the notification,
- * and schedules the next recurring alarm.
+ * Receives scheduled class reminders, morning class summaries, Canvas due-date alerts,
+ * and personal note reminders, posting notifications and re-scheduling recurring alarms.
  */
 class ClassReminderReceiver : BroadcastReceiver() {
 
@@ -59,11 +59,50 @@ class ClassReminderReceiver : BroadcastReceiver() {
                             }
                         }
                     }
+
+                    ClassReminderScheduler.ACTION_ASSIGNMENT_REMINDER -> {
+                        val itemId = intent.getStringExtra(ClassReminderScheduler.EXTRA_ITEM_ID).orEmpty()
+                        if (itemId.isNotBlank() && metadata.assignmentRemindersEnabled) {
+                            val currentItem = db.canvasDao().getItemById(itemId)
+                            if (currentItem != null && !currentItem.isDone) {
+                                ClassReminderScheduler.postAssignmentDueNotification(
+                                    context = appContext,
+                                    itemId = currentItem.id,
+                                    title = currentItem.title,
+                                    courseName = currentItem.courseName,
+                                    dueAtMillis = currentItem.dueAtMillis ?: 0L
+                                )
+                            }
+                        }
+                    }
+
+                    ClassReminderScheduler.ACTION_NOTE_REMINDER -> {
+                        val noteId = intent.getLongExtra(ClassReminderScheduler.EXTRA_NOTE_ID, -1L)
+                        if (noteId > 0L) {
+                            val currentNote = db.personalNoteDao().getNoteById(noteId)
+                            if (currentNote != null && !currentNote.isCompleted) {
+                                ClassReminderScheduler.postPersonalNoteNotification(
+                                    context = appContext,
+                                    noteId = currentNote.id,
+                                    title = currentNote.title,
+                                    body = currentNote.body
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Re-schedule future recurring alarms
                 val allSessions = db.classScheduleDao().getAllSessionsOnce()
-                ClassReminderScheduler.rescheduleAll(appContext, allSessions, metadata)
+                val allItems = db.canvasDao().getAllItemsOnce()
+                val allNotes = db.personalNoteDao().getAllNotesOnce()
+                ClassReminderScheduler.rescheduleAll(
+                    context = appContext,
+                    sessions = allSessions,
+                    metadata = metadata,
+                    items = allItems,
+                    notes = allNotes
+                )
             } finally {
                 pendingResult.finish()
             }

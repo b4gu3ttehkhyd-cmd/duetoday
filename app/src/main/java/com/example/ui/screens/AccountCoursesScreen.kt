@@ -1,8 +1,13 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,20 +22,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SyncProblem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -46,29 +57,49 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.repository.CloudSyncStatus
 import com.example.data.security.ConnectionMode
+import com.example.reminders.ClassReminderScheduler
 import com.example.ui.MainUiState
+import com.example.ui.components.GradeBadge
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.util.DueDateFormatter
+import com.example.ui.util.GradeFormatter
 
 @Composable
 fun AccountCoursesScreen(
     uiState: MainUiState,
     onSyncNow: () -> Unit,
+    onSyncCloudNow: () -> Unit,
+    onSignOut: () -> Unit,
     onUpdateLink: () -> Unit,
     onDisconnect: () -> Unit,
     onCourseClick: (String) -> Unit,
     onToggleShowCompleted: (Boolean) -> Unit,
+    onUpdateAssignmentReminders: (enabled: Boolean, leadHours: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var showDisconnectDialog by remember { mutableStateOf(false) }
+    var showSignOutDialog by remember { mutableStateOf(false) }
+    var notifPermissionDenied by remember { mutableStateOf(false) }
     val now = System.currentTimeMillis()
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notifPermissionDenied = !granted
+        if (granted) {
+            onUpdateAssignmentReminders(true, uiState.account.assignmentReminderLeadHours)
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -81,6 +112,138 @@ fun AccountCoursesScreen(
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
+        }
+
+        // Google / Gmail Cross-Device Sync Card
+        item(key = "google_cloud_sync_card") {
+            val cloudStatus = uiState.cloudSyncStatus
+            val displayInitial = (uiState.signedInDisplayName.firstOrNull()
+                ?: uiState.signedInEmail.firstOrNull()
+                ?: 'G').uppercaseChar().toString()
+
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("google_account_sync_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = displayInitial,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = uiState.signedInDisplayName.ifBlank {
+                                    stringResource(R.string.account_google_sync_title)
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (uiState.signedInEmail.isNotBlank()) {
+                                Text(
+                                    text = uiState.signedInEmail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when (cloudStatus) {
+                                        is CloudSyncStatus.Synced -> Icons.Outlined.CloudDone
+                                        is CloudSyncStatus.Syncing -> Icons.Outlined.CloudSync
+                                        is CloudSyncStatus.Error -> Icons.Outlined.SyncProblem
+                                    },
+                                    contentDescription = null,
+                                    tint = when (cloudStatus) {
+                                        is CloudSyncStatus.Synced -> MaterialTheme.colorScheme.tertiary
+                                        is CloudSyncStatus.Syncing -> MaterialTheme.colorScheme.secondary
+                                        is CloudSyncStatus.Error -> MaterialTheme.colorScheme.error
+                                    },
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = when (cloudStatus) {
+                                        is CloudSyncStatus.Synced -> stringResource(R.string.account_google_sync_active)
+                                        is CloudSyncStatus.Syncing -> stringResource(R.string.account_google_sync_syncing)
+                                        is CloudSyncStatus.Error -> cloudStatus.message
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when (cloudStatus) {
+                                        is CloudSyncStatus.Synced -> MaterialTheme.colorScheme.tertiary
+                                        is CloudSyncStatus.Syncing -> MaterialTheme.colorScheme.secondary
+                                        is CloudSyncStatus.Error -> MaterialTheme.colorScheme.error
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onSyncCloudNow,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("account_sync_cloud_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudSync,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.account_google_sync_now))
+                        }
+
+                        OutlinedButton(
+                            onClick = { showSignOutDialog = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("account_google_sign_out_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Logout,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.account_google_sign_out))
+                        }
+                    }
+                }
+            }
         }
 
         // School Canvas Connection Card
@@ -249,6 +412,120 @@ fun AccountCoursesScreen(
             }
         }
 
+        // Assignment Due Reminders Card
+        item(key = "assignment_reminders_section") {
+            Text(
+                text = stringResource(R.string.courses_section_reminders),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+
+        item(key = "assignment_reminders_card") {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.courses_pref_assignment_reminders),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.courses_pref_assignment_reminders_sub),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = uiState.account.assignmentRemindersEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled &&
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !ClassReminderScheduler.hasNotificationPermission(context)
+                                ) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    notifPermissionDenied = false
+                                    onUpdateAssignmentReminders(enabled, uiState.account.assignmentReminderLeadHours)
+                                }
+                            },
+                            modifier = Modifier.testTag("pref_assignment_reminders_switch")
+                        )
+                    }
+
+                    if (notifPermissionDenied) {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = stringResource(R.string.classes_reminders_permission_denied),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    if (uiState.account.assignmentRemindersEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = stringResource(R.string.courses_pref_assignment_lead_label),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(1, 2, 6, 24).forEach { hours ->
+                                    FilterChip(
+                                        selected = uiState.account.assignmentReminderLeadHours == hours,
+                                        onClick = { onUpdateAssignmentReminders(true, hours) },
+                                        label = {
+                                            Text(stringResource(R.string.courses_pref_assignment_lead_chip, hours))
+                                        },
+                                        modifier = Modifier.testTag("pref_assignment_lead_${hours}h")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Display Preferences Card
         item(key = "preferences_section") {
             Text(
@@ -327,6 +604,7 @@ fun AccountCoursesScreen(
                     !it.isDone && (it.canvasMissing || (it.dueAtMillis != null && it.dueAtMillis < now))
                 }
                 val accent = courseAccentColor(course.colorIndex)
+                val gradeDisplay = GradeFormatter.formatCourseGrade(course)
 
                 Surface(
                     modifier = Modifier
@@ -352,7 +630,10 @@ fun AccountCoursesScreen(
                                 .background(accent)
                         )
 
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
                             Text(
                                 text = course.name,
                                 style = MaterialTheme.typography.titleSmall,
@@ -360,46 +641,51 @@ fun AccountCoursesScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (course.courseCode.isNotBlank() && course.courseCode != course.name) {
-                                Text(
-                                    text = course.courseCode,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (course.courseCode.isNotBlank() && course.courseCode != course.name) {
+                                    Text(
+                                        text = course.courseCode,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (overdueCount > 0) {
+                                    Text(
+                                        text = stringResource(R.string.courses_overdue_count, overdueCount),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else if (pendingCount > 0) {
+                                    Text(
+                                        text = stringResource(R.string.courses_due_count, pendingCount),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                } else {
+                                    Text(
+                                        text = stringResource(R.string.courses_all_caught_up),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.tertiary
+                                    )
+                                }
                             }
                         }
 
-                        if (overdueCount > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.errorContainer
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.courses_overdue_count, overdueCount),
-                                    style = MonoBadgeStyle,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        } else if (pendingCount > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.courses_due_count, pendingCount),
-                                    style = MonoBadgeStyle,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
+                        if (gradeDisplay != null) {
+                            GradeBadge(
+                                grade = gradeDisplay,
+                                modifier = Modifier.testTag("course_grade_badge_${course.id}")
+                            )
                         } else {
                             Text(
-                                text = stringResource(R.string.courses_all_caught_up),
+                                text = stringResource(R.string.courses_no_grade),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.tertiary
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                             )
                         }
 
@@ -439,6 +725,33 @@ fun AccountCoursesScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDisconnectDialog = false }) {
+                    Text(stringResource(R.string.courses_cancel))
+                }
+            }
+        )
+    }
+
+    if (showSignOutDialog) {
+        AlertDialog(
+            onDismissRequest = { showSignOutDialog = false },
+            title = { Text(stringResource(R.string.account_sign_out_title)) },
+            text = { Text(stringResource(R.string.account_sign_out_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSignOutDialog = false
+                        onSignOut()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier.testTag("confirm_sign_out_button")
+                ) {
+                    Text(stringResource(R.string.account_sign_out_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutDialog = false }) {
                     Text(stringResource(R.string.courses_cancel))
                 }
             }

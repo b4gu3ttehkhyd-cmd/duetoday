@@ -31,7 +31,9 @@ data class AccountMetadata(
     val classRemindersEnabled: Boolean = false,
     val morningSummaryEnabled: Boolean = true,
     val morningSummaryHour: Int = 7,
-    val morningSummaryMinute: Int = 30
+    val morningSummaryMinute: Int = 30,
+    val assignmentRemindersEnabled: Boolean = true,
+    val assignmentReminderLeadHours: Int = 2
 ) {
     val isConnected: Boolean
         get() = mode != ConnectionMode.NONE && schoolHost.isNotBlank()
@@ -120,6 +122,47 @@ class SecureCredentialsStore(context: Context) {
         _metadata.value = readMetadata()
     }
 
+    fun setAssignmentReminderSettings(enabled: Boolean, leadHours: Int) {
+        prefs.edit()
+            .putBoolean(KEY_ASSIGNMENT_REMINDERS_ENABLED, enabled)
+            .putInt(KEY_ASSIGNMENT_REMINDER_LEAD_HOURS, leadHours.coerceIn(1, 48))
+            .apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun getLastSignedInUid(): String? = prefs.getString(KEY_LAST_SIGNED_IN_UID, null)
+
+    fun setLastSignedInUid(uid: String?) {
+        val editor = prefs.edit()
+        if (uid.isNullOrBlank()) {
+            editor.remove(KEY_LAST_SIGNED_IN_UID)
+        } else {
+            editor.putString(KEY_LAST_SIGNED_IN_UID, uid)
+        }
+        editor.apply()
+    }
+
+    fun applyCloudPreferences(
+        showCompletedInToday: Boolean,
+        classRemindersEnabled: Boolean,
+        morningSummaryEnabled: Boolean,
+        morningSummaryHour: Int,
+        morningSummaryMinute: Int,
+        assignmentRemindersEnabled: Boolean,
+        assignmentReminderLeadHours: Int
+    ) {
+        prefs.edit()
+            .putBoolean(KEY_SHOW_COMPLETED, showCompletedInToday)
+            .putBoolean(KEY_CLASS_REMINDERS_ENABLED, classRemindersEnabled)
+            .putBoolean(KEY_MORNING_SUMMARY_ENABLED, morningSummaryEnabled)
+            .putInt(KEY_MORNING_SUMMARY_HOUR, morningSummaryHour.coerceIn(0, 23))
+            .putInt(KEY_MORNING_SUMMARY_MINUTE, morningSummaryMinute.coerceIn(0, 59))
+            .putBoolean(KEY_ASSIGNMENT_REMINDERS_ENABLED, assignmentRemindersEnabled)
+            .putInt(KEY_ASSIGNMENT_REMINDER_LEAD_HOURS, assignmentReminderLeadHours.coerceIn(1, 48))
+            .apply()
+        _metadata.value = readMetadata()
+    }
+
     fun readSecret(): String? {
         val payload = prefs.getString(KEY_SECRET_PAYLOAD, null) ?: return null
         return decryptSecret(payload)
@@ -153,7 +196,9 @@ class SecureCredentialsStore(context: Context) {
             classRemindersEnabled = prefs.getBoolean(KEY_CLASS_REMINDERS_ENABLED, false),
             morningSummaryEnabled = prefs.getBoolean(KEY_MORNING_SUMMARY_ENABLED, true),
             morningSummaryHour = prefs.getInt(KEY_MORNING_SUMMARY_HOUR, 7),
-            morningSummaryMinute = prefs.getInt(KEY_MORNING_SUMMARY_MINUTE, 30)
+            morningSummaryMinute = prefs.getInt(KEY_MORNING_SUMMARY_MINUTE, 30),
+            assignmentRemindersEnabled = prefs.getBoolean(KEY_ASSIGNMENT_REMINDERS_ENABLED, true),
+            assignmentReminderLeadHours = prefs.getInt(KEY_ASSIGNMENT_REMINDER_LEAD_HOURS, 2)
         )
     }
 
@@ -219,5 +264,8 @@ class SecureCredentialsStore(context: Context) {
         private const val KEY_MORNING_SUMMARY_ENABLED = "morning_summary_enabled"
         private const val KEY_MORNING_SUMMARY_HOUR = "morning_summary_hour"
         private const val KEY_MORNING_SUMMARY_MINUTE = "morning_summary_minute"
+        private const val KEY_ASSIGNMENT_REMINDERS_ENABLED = "assignment_reminders_enabled"
+        private const val KEY_ASSIGNMENT_REMINDER_LEAD_HOURS = "assignment_reminder_lead_hours"
+        private const val KEY_LAST_SIGNED_IN_UID = "last_signed_in_google_uid"
     }
 }

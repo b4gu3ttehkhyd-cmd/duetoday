@@ -85,6 +85,34 @@ object UrlSecurityValidator {
         return url.toHttpUrlOrNull()?.host ?: url.removePrefix("https://").substringBefore("/")
     }
 
+    /**
+     * Detects common misspellings of "*.instructure.com" (e.g. "hkaa.instrcture.com")
+     * and returns the likely intended host, or null if no typo pattern matches.
+     */
+    fun suggestCanvasHostCorrection(urlOrHost: String): String? {
+        val host = extractHostDisplay(urlOrHost).lowercase(Locale.US)
+        val typoSuffixes = listOf(
+            ".instrcture.com",
+            ".instructur.com",
+            ".instructre.com",
+            ".intructure.com",
+            ".instucture.com",
+            ".instruture.com",
+            ".instructure.con",
+            ".instructure.cm",
+            ".instructure.co"
+        )
+        for (typo in typoSuffixes) {
+            if (host.endsWith(typo)) {
+                val prefix = host.removeSuffix(typo)
+                if (prefix.isNotEmpty()) {
+                    return "$prefix.instructure.com"
+                }
+            }
+        }
+        return null
+    }
+
     private fun validateSafeHttpsHost(url: HttpUrl): Result<Unit> {
         if (!url.isHttps) {
             return Result.failure(IllegalArgumentException("Only secure HTTPS connections are allowed."))

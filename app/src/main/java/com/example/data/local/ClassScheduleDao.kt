@@ -29,4 +29,15 @@ interface ClassScheduleDao {
 
     @Query("DELETE FROM class_sessions WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM class_sessions")
+    suspend fun deleteAllSessions()
+
+    @androidx.room.Transaction
+    suspend fun replaceAllSessions(sessions: List<ClassSessionEntity>) {
+        deleteAllSessions()
+        if (sessions.isNotEmpty()) {
+            insertSessions(sessions)
+        }
+    }
 }

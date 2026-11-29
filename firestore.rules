@@ -1,0 +1,314 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Primitives ---
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Validation Helpers (Anti-Update-Gap) ---
+
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() <= 200 &&
+        data.showCompletedInToday is bool &&
+        data.classRemindersEnabled is bool &&
+        data.morningSummaryEnabled is bool &&
+        data.morningSummaryHour is int && data.morningSummaryHour >= 0 && data.morningSummaryHour <= 23 &&
+        data.morningSummaryMinute is int && data.morningSummaryMinute >= 0 && data.morningSummaryMinute <= 59 &&
+        data.assignmentRemindersEnabled is bool &&
+        data.assignmentReminderLeadHours is int && data.assignmentReminderLeadHours >= 1 && data.assignmentReminderLeadHours <= 48 &&
+        (!('canvasSchoolHost' in data) || data.canvasSchoolHost == null || (data.canvasSchoolHost is string && data.canvasSchoolHost.size() <= 200)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidClassSession(data, userId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.localId is int && data.localId >= 1 &&
+        data.className is string && data.className.size() >= 1 && data.className.size() <= 160 &&
+        data.courseCode is string && data.courseCode.size() <= 80 &&
+        data.location is string && data.location.size() <= 160 &&
+        data.instructor is string && data.instructor.size() <= 120 &&
+        data.dayOfWeek is int && data.dayOfWeek >= 1 && data.dayOfWeek <= 7 &&
+        data.startMinuteOfDay is int && data.startMinuteOfDay >= 0 && data.startMinuteOfDay <= 1439 &&
+        data.endMinuteOfDay is int && data.endMinuteOfDay >= 0 && data.endMinuteOfDay <= 1439 &&
+        data.colorIndex is int && data.colorIndex >= 0 && data.colorIndex <= 7 &&
+        data.reminderEnabled is bool &&
+        data.reminderMinutesBefore is int && data.reminderMinutesBefore >= 0 && data.reminderMinutesBefore <= 180 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPersonalNote(data, userId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.localId is int && data.localId >= 1 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
+        data.body is string && data.body.size() <= 5000 &&
+        (!('remindAtMillis' in data) || data.remindAtMillis == null || (data.remindAtMillis is int && data.remindAtMillis >= 0)) &&
+        data.completed is bool &&
+        data.pinned is bool &&
+        data.colorIndex is int && data.colorIndex >= 0 && data.colorIndex <= 7 &&
+        data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+        data.updatedAtMillis is int && data.updatedAtMillis >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAcademicItem(data, userId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 256 &&
+        data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+        data.courseName is string && data.courseName.size() <= 200 &&
+        data.courseColorIndex is int && data.courseColorIndex >= 0 && data.courseColorIndex <= 7 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 400 &&
+        data.itemType in ['ASSIGNMENT', 'QUIZ', 'DISCUSSION', 'EVENT', 'TODO'] &&
+        (!('dueAtMillis' in data) || data.dueAtMillis == null || (data.dueAtMillis is int && data.dueAtMillis >= 0)) &&
+        data.allDay is bool &&
+        (!('pointsPossible' in data) || data.pointsPossible == null || (data.pointsPossible is number && data.pointsPossible >= 0)) &&
+        data.descriptionPlain is string && data.descriptionPlain.size() <= 8000 &&
+        (!('htmlUrl' in data) || data.htmlUrl == null || (data.htmlUrl is string && data.htmlUrl.size() <= 1000)) &&
+        data.canvasSubmitted is bool &&
+        data.canvasGraded is bool &&
+        data.canvasMissing is bool &&
+        data.localCompleted is bool &&
+        data.syncedAtMillis is int && data.syncedAtMillis >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCourse(data, userId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        data.courseCode is string && data.courseCode.size() <= 120 &&
+        data.colorIndex is int && data.colorIndex >= 0 && data.colorIndex <= 7 &&
+        (!('currentScore' in data) || data.currentScore == null || (data.currentScore is number && data.currentScore >= 0 && data.currentScore <= 200)) &&
+        (!('currentGrade' in data) || data.currentGrade == null || (data.currentGrade is string && data.currentGrade.size() <= 24)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Collection Rules ---
+
+    // Owner-private User Profile & Preferences (isolates PII like email)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'email',
+          'showCompletedInToday', 'classRemindersEnabled',
+          'morningSummaryEnabled', 'morningSummaryHour', 'morningSummaryMinute',
+          'assignmentRemindersEnabled', 'assignmentReminderLeadHours',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'email',
+          'showCompletedInToday', 'classRemindersEnabled',
+          'morningSummaryEnabled', 'morningSummaryHour', 'morningSummaryMinute',
+          'assignmentRemindersEnabled', 'assignmentReminderLeadHours',
+          'canvasSchoolHost', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'email',
+            'showCompletedInToday', 'classRemindersEnabled',
+            'morningSummaryEnabled', 'morningSummaryHour', 'morningSummaryMinute',
+            'assignmentRemindersEnabled', 'assignmentReminderLeadHours',
+            'canvasSchoolHost', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Synced Canvas Courses & Grades
+      match /courses/{courseId} {
+        allow get: if isOwner(userId) && isValidId(courseId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(courseId) &&
+          incoming().keys().hasAll([
+            'userId', 'courseId', 'name', 'courseCode', 'colorIndex',
+            'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'courseId', 'name', 'courseCode', 'colorIndex',
+            'currentScore', 'currentGrade', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidCourse(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(courseId) &&
+          isValidCourse(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().courseId == existing().courseId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'courseCode', 'colorIndex', 'currentScore', 'currentGrade', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(courseId);
+      }
+
+      // Weekly Class Schedule Sessions
+      match /class_sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(sessionId) &&
+          incoming().keys().hasAll([
+            'userId', 'localId', 'className', 'courseCode', 'location', 'instructor',
+            'dayOfWeek', 'startMinuteOfDay', 'endMinuteOfDay', 'colorIndex',
+            'reminderEnabled', 'reminderMinutesBefore', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'localId', 'className', 'courseCode', 'location', 'instructor',
+            'dayOfWeek', 'startMinuteOfDay', 'endMinuteOfDay', 'colorIndex',
+            'reminderEnabled', 'reminderMinutesBefore', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidClassSession(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(sessionId) &&
+          isValidClassSession(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().localId == existing().localId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'className', 'courseCode', 'location', 'instructor',
+              'dayOfWeek', 'startMinuteOfDay', 'endMinuteOfDay', 'colorIndex',
+              'reminderEnabled', 'reminderMinutesBefore', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+      }
+
+      // Personal Notes & Custom Reminders
+      match /personal_notes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(noteId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(noteId) &&
+          incoming().keys().hasAll([
+            'userId', 'localId', 'title', 'body', 'completed', 'pinned',
+            'colorIndex', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'localId', 'title', 'body', 'remindAtMillis', 'completed', 'pinned',
+            'colorIndex', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidPersonalNote(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(noteId) &&
+          isValidPersonalNote(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().localId == existing().localId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().createdAtMillis == existing().createdAtMillis &&
+          (
+            // Action: Edit note content, pin, reminder, or completion status
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'body', 'remindAtMillis', 'completed', 'pinned',
+              'colorIndex', 'updatedAtMillis', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(noteId);
+      }
+
+      // Synced Canvas Academic Items & Completion States
+      match /academic_items/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(itemId) &&
+          incoming().keys().hasAll([
+            'userId', 'itemId', 'courseId', 'courseName', 'courseColorIndex',
+            'title', 'itemType', 'allDay', 'descriptionPlain',
+            'canvasSubmitted', 'canvasGraded', 'canvasMissing', 'localCompleted',
+            'syncedAtMillis', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'itemId', 'courseId', 'courseName', 'courseColorIndex',
+            'title', 'itemType', 'dueAtMillis', 'allDay', 'pointsPossible',
+            'descriptionPlain', 'htmlUrl', 'canvasSubmitted', 'canvasGraded',
+            'canvasMissing', 'localCompleted', 'syncedAtMillis', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidAcademicItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(itemId) &&
+          isValidAcademicItem(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().itemId == existing().itemId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Action: Toggle completion locally
+            incoming().diff(existing()).affectedKeys().hasOnly(['localCompleted', 'updatedAt']) ||
+            // Action: Refresh assignment metadata from Canvas sync
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'courseId', 'courseName', 'courseColorIndex', 'title', 'itemType',
+              'dueAtMillis', 'allDay', 'pointsPossible', 'descriptionPlain', 'htmlUrl',
+              'canvasSubmitted', 'canvasGraded', 'canvasMissing', 'localCompleted',
+              'syncedAtMillis', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+    }
+  }
+}

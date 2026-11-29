@@ -27,6 +27,15 @@ interface CanvasDao {
     @Query("SELECT id FROM academic_items WHERE localCompleted = 1")
     suspend fun getLocallyCompletedIds(): List<String>
 
+    @Query("SELECT * FROM courses")
+    suspend fun getAllCoursesOnce(): List<CourseEntity>
+
+    @Query("SELECT * FROM academic_items")
+    suspend fun getAllItemsOnce(): List<AcademicItemEntity>
+
+    @Query("SELECT * FROM academic_items WHERE id = :itemId LIMIT 1")
+    suspend fun getItemById(itemId: String): AcademicItemEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCourses(courses: List<CourseEntity>)
 
@@ -41,6 +50,18 @@ interface CanvasDao {
 
     @Query("UPDATE academic_items SET localCompleted = :completed WHERE id = :itemId")
     suspend fun setLocalCompleted(itemId: String, completed: Boolean)
+
+    @Transaction
+    suspend fun replaceCourses(courses: List<CourseEntity>) {
+        deleteAllCourses()
+        if (courses.isNotEmpty()) insertCourses(courses)
+    }
+
+    @Transaction
+    suspend fun replaceItems(items: List<AcademicItemEntity>) {
+        deleteAllItems()
+        if (items.isNotEmpty()) insertItems(items)
+    }
 
     @Transaction
     suspend fun replaceCache(courses: List<CourseEntity>, items: List<AcademicItemEntity>) {
