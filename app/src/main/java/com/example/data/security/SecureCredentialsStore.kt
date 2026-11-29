@@ -1,0 +1,223 @@
+package com.example.data.security
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+enum class ConnectionMode {
+    NONE,
+    CANVAS_API,
+    ICS_FEED
+}
+
+data class AccountMetadata(
+    val mode: ConnectionMode = ConnectionMode.NONE,
+    val schoolHost: String = "",
+    val baseUrl: String = "",
+    val studentName: String = "",
+    val lastSyncEpochMillis: Long = 0L,
+    val showCompletedInToday: Boolean = true,
+    val onboardingSkipped: Boolean = false,
+    val classRemindersEnabled: Boolean = false,
+    val morningSummaryEnabled: Boolean = true,
+    val morningSummaryHour: Int = 7,
+    val morningSummaryMinute: Int = 30
+) {
+    val isConnected: Boolean
+        get() = mode != ConnectionMode.NONE && schoolHost.isNotBlank()
+}
+
+/**
+ * Encrypts school Canvas access tokens and private calendar feed URLs using Android Keystore
+ * AES-256-GCM before storing them in private SharedPreferences.
+ */
+class SecureCredentialsStore(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _metadata = MutableStateFlow(readMetadata())
+    val metadata: StateFlow<AccountMetadata> = _metadata.asStateFlow()
+
+    fun saveApiConnection(
+        baseUrl: String,
+        schoolHost: String,
+        accessToken: String,
+        studentName: String,
+        syncTimeMillis: Long
+    ) {
+        val encryptedToken = encryptSecret(accessToken)
+        prefs.edit()
+            .putString(KEY_MODE, ConnectionMode.CANVAS_API.name)
+            .putString(KEY_BASE_URL, baseUrl)
+            .putString(KEY_SCHOOL_HOST, schoolHost)
+            .putString(KEY_STUDENT_NAME, studentName)
+            .putString(KEY_SECRET_PAYLOAD, encryptedToken)
+            .putLong(KEY_LAST_SYNC, syncTimeMillis)
+            .putBoolean(KEY_ONBOARDING_SKIPPED, false)
+            .apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun saveIcsConnection(
+        icsUrl: String,
+        schoolHost: String,
+        syncTimeMillis: Long
+    ) {
+        val encryptedUrl = encryptSecret(icsUrl)
+        prefs.edit()
+            .putString(KEY_MODE, ConnectionMode.ICS_FEED.name)
+            .putString(KEY_BASE_URL, "https://$schoolHost/")
+            .putString(KEY_SCHOOL_HOST, schoolHost)
+            .putString(KEY_STUDENT_NAME, "")
+            .putString(KEY_SECRET_PAYLOAD, encryptedUrl)
+            .putLong(KEY_LAST_SYNC, syncTimeMillis)
+            .putBoolean(KEY_ONBOARDING_SKIPPED, false)
+            .apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun setOnboardingSkipped(skipped: Boolean) {
+        prefs.edit().putBoolean(KEY_ONBOARDING_SKIPPED, skipped).apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun updateLastSync(syncTimeMillis: Long, studentName: String? = null) {
+        val editor = prefs.edit().putLong(KEY_LAST_SYNC, syncTimeMillis)
+        if (!studentName.isNullOrBlank()) {
+            editor.putString(KEY_STUDENT_NAME, studentName)
+        }
+        editor.apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun setShowCompletedInToday(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_COMPLETED, show).apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun setClassRemindersEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CLASS_REMINDERS_ENABLED, enabled).apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun setMorningSummarySettings(enabled: Boolean, hour: Int, minute: Int) {
+        prefs.edit()
+            .putBoolean(KEY_MORNING_SUMMARY_ENABLED, enabled)
+            .putInt(KEY_MORNING_SUMMARY_HOUR, hour.coerceIn(0, 23))
+            .putInt(KEY_MORNING_SUMMARY_MINUTE, minute.coerceIn(0, 59))
+            .apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun readSecret(): String? {
+        val payload = prefs.getString(KEY_SECRET_PAYLOAD, null) ?: return null
+        return decryptSecret(payload)
+    }
+
+    fun clearConnection() {
+        prefs.edit()
+            .remove(KEY_MODE)
+            .remove(KEY_BASE_URL)
+            .remove(KEY_SCHOOL_HOST)
+            .remove(KEY_STUDENT_NAME)
+            .remove(KEY_SECRET_PAYLOAD)
+            .remove(KEY_LAST_SYNC)
+            .putBoolean(KEY_ONBOARDING_SKIPPED, false)
+            .apply()
+        _metadata.value = readMetadata()
+    }
+
+    private fun readMetadata(): AccountMetadata {
+        val modeName = prefs.getString(KEY_MODE, ConnectionMode.NONE.name)
+        val mode = runCatching { ConnectionMode.valueOf(modeName ?: ConnectionMode.NONE.name) }
+            .getOrDefault(ConnectionMode.NONE)
+        return AccountMetadata(
+            mode = mode,
+            schoolHost = prefs.getString(KEY_SCHOOL_HOST, "") ?: "",
+            baseUrl = prefs.getString(KEY_BASE_URL, "") ?: "",
+            studentName = prefs.getString(KEY_STUDENT_NAME, "") ?: "",
+            lastSyncEpochMillis = prefs.getLong(KEY_LAST_SYNC, 0L),
+            showCompletedInToday = prefs.getBoolean(KEY_SHOW_COMPLETED, true),
+            onboardingSkipped = prefs.getBoolean(KEY_ONBOARDING_SKIPPED, false),
+            classRemindersEnabled = prefs.getBoolean(KEY_CLASS_REMINDERS_ENABLED, false),
+            morningSummaryEnabled = prefs.getBoolean(KEY_MORNING_SUMMARY_ENABLED, true),
+            morningSummaryHour = prefs.getInt(KEY_MORNING_SUMMARY_HOUR, 7),
+            morningSummaryMinute = prefs.getInt(KEY_MORNING_SUMMARY_MINUTE, 30)
+        )
+    }
+
+    private fun getOrCreateKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+
+        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        keyGenerator.init(spec)
+        return keyGenerator.generateKey()
+    }
+
+    private fun encryptSecret(plainText: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val iv = cipher.iv
+        val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+        val combined = ByteArray(1 + iv.size + cipherBytes.size)
+        combined[0] = iv.size.toByte()
+        System.arraycopy(iv, 0, combined, 1, iv.size)
+        System.arraycopy(cipherBytes, 0, combined, 1 + iv.size, cipherBytes.size)
+        return Base64.encodeToString(combined, Base64.NO_WRAP)
+    }
+
+    private fun decryptSecret(encoded: String): String? {
+        return runCatching {
+            val combined = Base64.decode(encoded, Base64.NO_WRAP)
+            if (combined.size < 14) return null
+            val ivLength = combined[0].toInt() and 0xFF
+            if (combined.size <= 1 + ivLength) return null
+            val iv = combined.copyOfRange(1, 1 + ivLength)
+            val cipherBytes = combined.copyOfRange(1 + ivLength, combined.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "duetoday_secure_account"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val KEY_ALIAS = "duetoday_canvas_credential_key"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+
+        private const val KEY_MODE = "connection_mode"
+        private const val KEY_BASE_URL = "base_url"
+        private const val KEY_SCHOOL_HOST = "school_host"
+        private const val KEY_STUDENT_NAME = "student_name"
+        private const val KEY_SECRET_PAYLOAD = "secret_payload"
+        private const val KEY_LAST_SYNC = "last_sync"
+        private const val KEY_SHOW_COMPLETED = "show_completed_today"
+        private const val KEY_ONBOARDING_SKIPPED = "onboarding_skipped"
+        private const val KEY_CLASS_REMINDERS_ENABLED = "class_reminders_enabled"
+        private const val KEY_MORNING_SUMMARY_ENABLED = "morning_summary_enabled"
+        private const val KEY_MORNING_SUMMARY_HOUR = "morning_summary_hour"
+        private const val KEY_MORNING_SUMMARY_MINUTE = "morning_summary_minute"
+    }
+}

@@ -1,0 +1,161 @@
+<resources>
+    <string name="app_name">DueToday</string>
+
+    <!-- Navigation -->
+    <string name="nav_today">Today</string>
+    <string name="nav_classes">Classes</string>
+    <string name="nav_upcoming">Due Dates</string>
+    <string name="nav_courses">Account</string>
+
+    <!-- Connect Screen -->
+    <string name="connect_eyebrow">CANVAS LMS SYNC</string>
+    <string name="connect_title">Link your school Canvas account</string>
+    <string name="connect_subtitle">See what you have to do today, track your class schedule with reminders, and never miss a due date.</string>
+    <string name="connect_mode_token">Access Token</string>
+    <string name="connect_mode_ics">Calendar Link</string>
+    <string name="connect_domain_label">School Canvas URL</string>
+    <string name="connect_domain_placeholder">e.g. myschool.instructure.com</string>
+    <string name="connect_token_label">Personal Access Token</string>
+    <string name="connect_token_placeholder">Paste your Canvas token</string>
+    <string name="connect_ics_label">Canvas Calendar Feed URL (.ics)</string>
+    <string name="connect_ics_placeholder">https://myschool.instructure.com/feeds/calendars/…</string>
+    <string name="connect_button">Connect &amp; Sync</string>
+    <string name="connect_syncing">Connecting to Canvas…</string>
+    <string name="connect_skip">Set up class schedule first</string>
+    <string name="connect_cancel">Back to dashboard</string>
+    <string name="connect_help_title">How to get this from Canvas</string>
+    <string name="connect_help_token_steps">1. Sign in to your school Canvas in a browser.\n2. Tap Account → Settings.\n3. Scroll to Approved Integrations.\n4. Tap + New Access Token, name it DueToday, and paste the token here.</string>
+    <string name="connect_help_ics_steps">1. Sign in to your school Canvas in a browser.\n2. Open Calendar from the left menu.\n3. Tap Calendar Feed on the right panel (or bottom).\n4. Copy the .ics link and paste it above. Works even if your school disables API tokens.</string>
+    <string name="connect_privacy_note">Your school credentials stay encrypted on this device and connect directly to your school\'s HTTPS Canvas server.</string>
+    <string name="connect_hero_cd">Student desk with academic planner and deadline cards</string>
+    <string name="connect_toggle_token_visibility">Toggle token visibility</string>
+
+    <!-- Today Screen -->
+    <string name="today_greeting_named">Hi, %1$s</string>
+    <string name="today_greeting_default">Today\'s Agenda</string>
+    <string name="today_sync_now">Sync Canvas</string>
+    <string name="today_syncing">Syncing…</string>
+    <string name="today_last_synced">Synced %1$s</string>
+    <string name="today_not_synced">Canvas not linked yet</string>
+    <string name="today_link_canvas_cta">Link School Canvas</string>
+    <string name="today_link_canvas_banner_title">Sync your Canvas deadlines</string>
+    <string name="today_link_canvas_banner_body">Connect your school Canvas account to automatically pull today\'s assignments, quizzes, and due dates.</string>
+    <string name="today_stat_classes">Classes</string>
+    <string name="today_stat_due_today">Due Today</string>
+    <string name="today_stat_overdue">Overdue</string>
+    <string name="today_stat_this_week">This Week</string>
+    <string name="today_progress_label">%1$d of %2$d done today</string>
+    <string name="today_section_classes">Today\'s Classes</string>
+    <string name="today_manage_classes">Manage</string>
+    <string name="today_no_classes_title">No classes scheduled for today</string>
+    <string name="today_no_classes_body">Add your weekly class timetable to see your classes here and get reminders before they start.</string>
+    <string name="today_add_class_cta">Add Class</string>
+    <string name="today_section_overdue">Needs Attention</string>
+    <string name="today_section_due_today">Due Today</string>
+    <string name="today_section_coming_up">Up Next (Next 3 Days)</string>
+    <string name="today_section_completed">Completed Today</string>
+    <string name="today_all_caught_up_title">All clear for today</string>
+    <string name="today_all_caught_up_body">Nothing else is due today. Check Due Dates to get ahead on this week\'s assignments.</string>
+    <string name="today_all_caught_up_cd">Stacked notebooks and sage plant showing all work is complete</string>
+    <string name="today_view_schedule">View All Due Dates</string>
+
+    <!-- Class Schedule & Reminders Screen -->
+    <string name="classes_title">Class Schedule</string>
+    <string name="classes_add_fab">Add Class</string>
+    <string name="classes_empty_day_title">No classes on %1$s</string>
+    <string name="classes_empty_day_body">Tap Add Class to enter your class times, rooms, and start-of-class reminders.</string>
+    <string name="classes_reminders_title">Class Reminders</string>
+    <string name="classes_reminders_sub">Alerts before each class &amp; morning class summary</string>
+    <string name="classes_reminders_permission_denied">Notifications are blocked. Enable notifications in Android Settings to receive class reminders.</string>
+    <string name="classes_morning_summary_title">Morning summary of today\'s classes</string>
+    <string name="classes_morning_summary_time">Daily at %1$s</string>
+    <string name="classes_send_test_reminder">Send Test Reminder</string>
+    <string name="classes_test_reminder_sent">Sent a reminder preview of today\'s classes</string>
+    <string name="classes_reminder_before_chip">%1$dm before</string>
+    <string name="classes_reminder_off_chip">No alert</string>
+
+    <!-- Add / Edit Class Sheet -->
+    <string name="class_sheet_add_title">Add Class to Schedule</string>
+    <string name="class_sheet_edit_title">Edit Class</string>
+    <string name="class_sheet_from_canvas">Quick-fill from Canvas courses</string>
+    <string name="class_sheet_name_label">Class Name</string>
+    <string name="class_sheet_name_placeholder">e.g. Biology 101</string>
+    <string name="class_sheet_location_label">Room / Location (optional)</string>
+    <string name="class_sheet_location_placeholder">e.g. Science Hall 204 or Zoom</string>
+    <string name="class_sheet_instructor_label">Instructor (optional)</string>
+    <string name="class_sheet_instructor_placeholder">e.g. Prof. Rivera</string>
+    <string name="class_sheet_days_label">Days of Week</string>
+    <string name="class_sheet_start_time">Starts</string>
+    <string name="class_sheet_end_time">Ends</string>
+    <string name="class_sheet_color_label">Course Color</string>
+    <string name="class_sheet_reminder_toggle">Remind me before this class</string>
+    <string name="class_sheet_lead_time_label">Reminder lead time</string>
+    <string name="class_sheet_save">Save Class</string>
+    <string name="class_sheet_delete">Delete Class</string>
+
+    <!-- Upcoming / Due Dates Screen -->
+    <string name="schedule_title">When Stuff Is Due</string>
+    <string name="schedule_search_placeholder">Search assignments or courses…</string>
+    <string name="schedule_filter_all_courses">All Courses</string>
+    <string name="schedule_filter_pending">To Do</string>
+    <string name="schedule_filter_all">All</string>
+    <string name="schedule_filter_done">Done</string>
+    <string name="schedule_empty_title">No matching deadlines</string>
+    <string name="schedule_empty_body">Try clearing your search or switching filters, or sync your school Canvas account.</string>
+    <string name="schedule_bucket_overdue">Overdue</string>
+    <string name="schedule_bucket_today">Today</string>
+    <string name="schedule_bucket_tomorrow">Tomorrow</string>
+    <string name="schedule_bucket_this_week">Later This Week</string>
+    <string name="schedule_bucket_next_week">Next Week</string>
+    <string name="schedule_bucket_later">Upcoming Later</string>
+    <string name="schedule_bucket_undated">No Due Date</string>
+
+    <!-- Courses & Account Screen -->
+    <string name="courses_title">Account &amp; Courses</string>
+    <string name="courses_account_connected_api">Canvas API Connected</string>
+    <string name="courses_account_connected_ics">Calendar Feed Connected</string>
+    <string name="courses_account_not_connected">Canvas Not Linked</string>
+    <string name="courses_link_now">Link Canvas Account</string>
+    <string name="courses_switch_account">Update Link</string>
+    <string name="courses_disconnect">Disconnect</string>
+    <string name="courses_disconnect_title">Disconnect school account?</string>
+    <string name="courses_disconnect_message">This removes your saved Canvas token and cached assignments from this device. Your class schedule stays saved.</string>
+    <string name="courses_disconnect_confirm">Disconnect</string>
+    <string name="courses_cancel">Cancel</string>
+    <string name="courses_section_enrolled">Synced Canvas Courses</string>
+    <string name="courses_empty_hint">Courses appear automatically once synced from Canvas.</string>
+    <string name="courses_due_count">%1$d due</string>
+    <string name="courses_overdue_count">%1$d overdue</string>
+    <string name="courses_all_caught_up">All caught up</string>
+    <string name="courses_section_preferences">Display Preferences</string>
+    <string name="courses_pref_show_completed">Show completed items in Today</string>
+    <string name="courses_pref_show_completed_sub">Keep checked-off and submitted work visible</string>
+
+    <!-- Assignment Detail Sheet -->
+    <string name="detail_due_label">Due</string>
+    <string name="detail_points_label">Points</string>
+    <string name="detail_status_label">Status</string>
+    <string name="detail_notes_label">Details</string>
+    <string name="detail_mark_done">Mark Done</string>
+    <string name="detail_mark_undone">Mark To Do</string>
+    <string name="detail_open_in_canvas">Open in Canvas</string>
+    <string name="detail_status_submitted">Submitted</string>
+    <string name="detail_status_graded">Graded</string>
+    <string name="detail_status_missing">Missing</string>
+    <string name="detail_status_done_local">Checked off</string>
+    <string name="detail_status_pending">To Do</string>
+    <string name="detail_no_due_date">No due date listed</string>
+    <string name="detail_close_cd">Close details</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_name">Class Schedule Reminders</string>
+    <string name="notif_channel_desc">Alerts before your scheduled classes and daily morning summaries</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_sync_button">Sync with Canvas</string>
+    <string name="cd_clear_search">Clear search query</string>
+    <string name="cd_mark_item_done">Toggle task completion</string>
+    <string name="cd_open_course_schedule">View course deadlines</string>
+    <string name="cd_edit_class">Edit class</string>
+    <string name="cd_delete_class">Delete class</string>
+</resources>

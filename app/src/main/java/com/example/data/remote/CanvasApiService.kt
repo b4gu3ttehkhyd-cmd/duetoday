@@ -1,0 +1,46 @@
+package com.example.data.remote
+
+import retrofit2.http.GET
+import retrofit2.http.Path
+import retrofit2.http.Query
+
+interface CanvasApiService {
+
+    @GET("api/v1/users/self")
+    suspend fun getCurrentUser(): CanvasUserDto
+
+    @GET("api/v1/courses")
+    suspend fun getActiveCourses(
+        @Query("enrollment_state") enrollmentState: String = "active",
+        @Query("per_page") perPage: Int = 50
+    ): List<CanvasCourseDto>
+
+    @GET("api/v1/planner/items")
+    suspend fun getPlannerItems(
+        @Query("start_date") startDateIso: String,
+        @Query("end_date") endDateIso: String,
+        @Query("per_page") perPage: Int = 100
+    ): List<CanvasPlannerItemDto>
+
+    @GET("api/v1/users/self/todo")
+    suspend fun getTodoItems(
+        @Query("per_page") perPage: Int = 50
+    ): List<CanvasTodoItemDto>
+
+    @GET("api/v1/users/self/missing_submissions")
+    suspend fun getMissingSubmissions(
+        @Query("per_page") perPage: Int = 50
+    ): List<CanvasAssignmentDto>
+
+    @GET("api/v1/users/self/upcoming_events")
+    suspend fun getUpcomingEvents(): List<CanvasUpcomingEventDto>
+
+    @GET("api/v1/courses/{courseId}/assignments")
+    suspend fun getCourseAssignments(
+        @Path("courseId") courseId: Long,
+        @Query("bucket") bucket: String = "upcoming",
+        @Query("order_by") orderBy: String = "due_at",
+        @Query("include[]") includeSubmission: String = "submission",
+        @Query("per_page") perPage: Int = 40
+    ): List<CanvasAssignmentDto>
+}

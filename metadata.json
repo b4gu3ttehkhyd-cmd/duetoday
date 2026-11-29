@@ -1,0 +1,6 @@
+{
+  "name": "DueToday",
+  "description": "Link your school Canvas LMS account to see today's tasks, overdue alerts, and upcoming assignment due dates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
