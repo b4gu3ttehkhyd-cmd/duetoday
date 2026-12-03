@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Grade
@@ -63,6 +64,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ai.StudyContextBuilder
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.ClassSessionEntity
 import com.example.data.local.PersonalNoteEntity
@@ -96,6 +98,7 @@ fun TodayScreen(
     onToggleNotePin: (PersonalNoteEntity) -> Unit,
     onCourseClick: (String) -> Unit,
     onOpenAccountTab: () -> Unit,
+    onOpenGemini: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val nowMillis = System.currentTimeMillis()
@@ -305,6 +308,83 @@ fun TodayScreen(
                                 strokeCap = StrokeCap.Round
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // GEMINI LIVE WORK-SYNCED STUDY HELPER CARD
+        item(key = "today_gemini_sync_card") {
+            val digest = StudyContextBuilder.buildDigest(uiState)
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(onClick = onOpenGemini)
+                    .testTag("today_gemini_sync_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gemini_banner_eyebrow),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                        Text(
+                            text = stringResource(R.string.gemini_banner_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (digest.hasAnyWork) {
+                                stringResource(
+                                    R.string.gemini_banner_body_counts,
+                                    digest.dueTodayCount,
+                                    digest.overdueCount,
+                                    digest.classesTodayCount,
+                                    digest.courseCount
+                                )
+                            } else {
+                                stringResource(R.string.gemini_banner_body_empty)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onOpenGemini,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("today_open_gemini_button")
+                    ) {
+                        Text(stringResource(R.string.gemini_banner_cta))
                     }
                 }
             }

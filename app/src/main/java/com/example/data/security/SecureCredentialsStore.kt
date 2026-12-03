@@ -33,7 +33,11 @@ data class AccountMetadata(
     val morningSummaryHour: Int = 7,
     val morningSummaryMinute: Int = 30,
     val assignmentRemindersEnabled: Boolean = true,
-    val assignmentReminderLeadHours: Int = 2
+    val assignmentReminderLeadHours: Int = 2,
+    val workspaceSyncEnabled: Boolean = false,
+    val workspaceLastSyncMillis: Long = 0L,
+    val workspaceSyncedEventsCount: Int = 0,
+    val workspaceSyncedTasksCount: Int = 0
 ) {
     val isConnected: Boolean
         get() = mode != ConnectionMode.NONE && schoolHost.isNotBlank()
@@ -163,6 +167,51 @@ class SecureCredentialsStore(context: Context) {
         _metadata.value = readMetadata()
     }
 
+    fun setWorkspaceSyncEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WORKSPACE_SYNC_ENABLED, enabled).apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun updateWorkspaceSyncResult(
+        syncTimeMillis: Long,
+        eventsCount: Int,
+        tasksCount: Int
+    ) {
+        prefs.edit()
+            .putBoolean(KEY_WORKSPACE_SYNC_ENABLED, true)
+            .putLong(KEY_WORKSPACE_LAST_SYNC, syncTimeMillis)
+            .putInt(KEY_WORKSPACE_EVENTS_COUNT, eventsCount)
+            .putInt(KEY_WORKSPACE_TASKS_COUNT, tasksCount)
+            .apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun getWorkspaceCalendarId(): String? = prefs.getString(KEY_WORKSPACE_CALENDAR_ID, null)
+    fun setWorkspaceCalendarId(id: String?) {
+        prefs.edit().apply {
+            if (id.isNullOrBlank()) remove(KEY_WORKSPACE_CALENDAR_ID) else putString(KEY_WORKSPACE_CALENDAR_ID, id)
+        }.apply()
+    }
+
+    fun getWorkspaceTaskListId(): String? = prefs.getString(KEY_WORKSPACE_TASKLIST_ID, null)
+    fun setWorkspaceTaskListId(id: String?) {
+        prefs.edit().apply {
+            if (id.isNullOrBlank()) remove(KEY_WORKSPACE_TASKLIST_ID) else putString(KEY_WORKSPACE_TASKLIST_ID, id)
+        }.apply()
+    }
+
+    fun clearWorkspaceSync() {
+        prefs.edit()
+            .putBoolean(KEY_WORKSPACE_SYNC_ENABLED, false)
+            .remove(KEY_WORKSPACE_LAST_SYNC)
+            .remove(KEY_WORKSPACE_EVENTS_COUNT)
+            .remove(KEY_WORKSPACE_TASKS_COUNT)
+            .remove(KEY_WORKSPACE_CALENDAR_ID)
+            .remove(KEY_WORKSPACE_TASKLIST_ID)
+            .apply()
+        _metadata.value = readMetadata()
+    }
+
     fun readSecret(): String? {
         val payload = prefs.getString(KEY_SECRET_PAYLOAD, null) ?: return null
         return decryptSecret(payload)
@@ -198,7 +247,11 @@ class SecureCredentialsStore(context: Context) {
             morningSummaryHour = prefs.getInt(KEY_MORNING_SUMMARY_HOUR, 7),
             morningSummaryMinute = prefs.getInt(KEY_MORNING_SUMMARY_MINUTE, 30),
             assignmentRemindersEnabled = prefs.getBoolean(KEY_ASSIGNMENT_REMINDERS_ENABLED, true),
-            assignmentReminderLeadHours = prefs.getInt(KEY_ASSIGNMENT_REMINDER_LEAD_HOURS, 2)
+            assignmentReminderLeadHours = prefs.getInt(KEY_ASSIGNMENT_REMINDER_LEAD_HOURS, 2),
+            workspaceSyncEnabled = prefs.getBoolean(KEY_WORKSPACE_SYNC_ENABLED, false),
+            workspaceLastSyncMillis = prefs.getLong(KEY_WORKSPACE_LAST_SYNC, 0L),
+            workspaceSyncedEventsCount = prefs.getInt(KEY_WORKSPACE_EVENTS_COUNT, 0),
+            workspaceSyncedTasksCount = prefs.getInt(KEY_WORKSPACE_TASKS_COUNT, 0)
         )
     }
 
@@ -267,5 +320,11 @@ class SecureCredentialsStore(context: Context) {
         private const val KEY_ASSIGNMENT_REMINDERS_ENABLED = "assignment_reminders_enabled"
         private const val KEY_ASSIGNMENT_REMINDER_LEAD_HOURS = "assignment_reminder_lead_hours"
         private const val KEY_LAST_SIGNED_IN_UID = "last_signed_in_google_uid"
+        private const val KEY_WORKSPACE_SYNC_ENABLED = "workspace_sync_enabled"
+        private const val KEY_WORKSPACE_LAST_SYNC = "workspace_last_sync"
+        private const val KEY_WORKSPACE_EVENTS_COUNT = "workspace_events_count"
+        private const val KEY_WORKSPACE_TASKS_COUNT = "workspace_tasks_count"
+        private const val KEY_WORKSPACE_CALENDAR_ID = "workspace_calendar_id"
+        private const val KEY_WORKSPACE_TASKLIST_ID = "workspace_tasklist_id"
     }
 }

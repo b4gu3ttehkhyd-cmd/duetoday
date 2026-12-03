@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -11,7 +12,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.IntentCompat
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -28,6 +34,7 @@ import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.School
@@ -68,14 +75,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ai.GeminiStudyAssistant
 import com.example.ai.ScheduleScreenshotExtractor
 import com.example.ai.configureAppCheck
+import com.example.auth.GoogleWorkspaceAuthHelper
 import com.example.auth.authStateFlow
 import com.example.auth.signOutGoogle
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.local.DueTodayDatabase
 import com.example.data.repository.CanvasRepository
 import com.example.data.security.SecureCredentialsStore
+import com.example.data.workspace.GoogleWorkspaceSyncManager
 import com.example.ui.AppTab
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
@@ -88,6 +98,7 @@ import com.example.ui.screens.AccountCoursesScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ClassScheduleScreen
 import com.example.ui.screens.ConnectScreen
+import com.example.ui.screens.GeminiStudyScreen
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.TodayScreen
@@ -216,20 +227,30 @@ fun DueTodayAuthGate(
                     val databaseId = appContext.getString(R.string.firestore_database_id)
                     val firestore = FirebaseFirestore.getInstance(databaseId)
                     val cloudSync = CloudSyncRepository(db = firestore)
+                    val database = DueTodayDatabase.getInstance(appContext)
+                    val credentialsStore = SecureCredentialsStore(appContext)
                     val repo = CanvasRepository(
                         context = appContext,
-                        database = DueTodayDatabase.getInstance(appContext),
-                        credentialsStore = SecureCredentialsStore(appContext),
+                        database = database,
+                        credentialsStore = credentialsStore,
                         cloudSync = cloudSync,
                         signedInUserId = user.uid,
                         signedInDisplayName = user.displayName.orEmpty(),
                         signedInEmail = user.email.orEmpty()
                     )
+                    val workspaceSyncManager = GoogleWorkspaceSyncManager(
+                        database = database,
+                        credentialsStore = credentialsStore
+                    )
                     MainViewModel(
+                        appContext = appContext,
                         signedInEmail = user.email.orEmpty(),
                         signedInDisplayName = user.displayName.orEmpty(),
                         repository = repo,
-                        scheduleExtractor = ScheduleScreenshotExtractor(appContext)
+                        credentialsStore = credentialsStore,
+                        workspaceSyncManager = workspaceSyncManager,
+                        scheduleExtractor = ScheduleScreenshotExtractor(appContext),
+                        studyAssistant = GeminiStudyAssistant(appContext)
                     )
                 }
             }
@@ -272,7 +293,31 @@ fun DueTodayApp(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val importState by viewModel.screenshotImportState.collectAsStateWithLifecycle()
+    val geminiState by viewModel.geminiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+
+    val workspaceConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        if (activityResult.resultCode == Activity.RESULT_OK) {
+            val token = GoogleWorkspaceAuthHelper.extractTokenFromConsentResult(context, activityResult.data)
+            if (!token.isNullOrBlank()) {
+                viewModel.syncToGoogleWorkspaceWithToken(token)
+            } else {
+                viewModel.onWorkspaceAuthorizationError("Google Calendar & Tasks permission did not return a token.")
+            }
+        }
+    }
+
+    val launchWorkspaceSyncOrConnect: () -> Unit = {
+        GoogleWorkspaceAuthHelper.authorizeOrLaunchConsent(
+            context = context,
+            consentLauncher = workspaceConsentLauncher,
+            onAccessTokenReady = { token -> viewModel.syncToGoogleWorkspaceWithToken(token) },
+            onError = { msg -> viewModel.onWorkspaceAuthorizationError(msg) }
+        )
+    }
 
     LaunchedEffect(sharedImageUris) {
         if (sharedImageUris.isNotEmpty()) {
@@ -292,6 +337,21 @@ fun DueTodayApp(
 
     val launchSchedulePhotoPicker: () -> Unit = {
         schedulePhotoPicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    // Zero-permission Android Photo Picker for attaching homework/worksheet images to Gemini
+    val geminiPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 3)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.attachGeminiImages(uris)
+        }
+    }
+
+    val launchGeminiPhotoPicker: () -> Unit = {
+        geminiPhotoPicker.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
         )
     }
@@ -358,6 +418,20 @@ fun DueTodayApp(
             },
             floatingActionButton = {
                 when (uiState.selectedTab) {
+                    AppTab.TODAY, AppTab.DUE_DATES -> ExtendedFloatingActionButton(
+                        onClick = { viewModel.openGeminiHelper() },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null
+                            )
+                        },
+                        text = { Text(stringResource(R.string.gemini_fab_label)) },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.testTag("ask_gemini_fab")
+                    )
+
                     AppTab.CLASSES -> ExtendedFloatingActionButton(
                         onClick = { viewModel.openAddClassSheet() },
                         icon = {
@@ -428,6 +502,7 @@ fun DueTodayApp(
                         uiState = uiState,
                         viewModel = viewModel,
                         onLaunchScheduleImport = launchSchedulePhotoPicker,
+                        onConnectOrSyncWorkspace = launchWorkspaceSyncOrConnect,
                         onSignOut = onSignOut,
                         modifier = Modifier
                             .fillMaxSize()
@@ -443,7 +518,8 @@ fun DueTodayApp(
         AssignmentDetailSheet(
             item = item,
             onDismiss = { viewModel.closeItemDetail() },
-            onToggleComplete = { viewModel.toggleItemCompleted(item) }
+            onToggleComplete = { viewModel.toggleItemCompleted(item) },
+            onAskGemini = { viewModel.openGeminiForAssignment(item) }
         )
     }
 
@@ -510,6 +586,34 @@ fun DueTodayApp(
             onConfirmImport = { viewModel.confirmImportDrafts() }
         )
     }
+
+    // Full-screen Gemini Study Helper Overlay (automatically synced with live coursework)
+    AnimatedVisibility(
+        visible = geminiState.isOpen,
+        enter = fadeIn() + slideInVertically { it / 6 },
+        exit = fadeOut() + slideOutVertically { it / 6 }
+    ) {
+        BackHandler {
+            viewModel.closeGeminiHelper()
+        }
+        GeminiStudyScreen(
+            mainUiState = uiState,
+            geminiState = geminiState,
+            onDismiss = { viewModel.closeGeminiHelper() },
+            onSendPrompt = { viewModel.sendGeminiMessage(it) },
+            onPickImages = launchGeminiPhotoPicker,
+            onRemovePendingImage = { viewModel.removeGeminiPendingImage(it) },
+            onRetryLast = { viewModel.retryLastGeminiMessage() },
+            onClearChat = { viewModel.clearGeminiChat() },
+            onSaveReplyAsNote = { viewModel.saveGeminiReplyAsNote(it) },
+            onRefreshSync = { viewModel.syncCanvas(silentOnSuccess = false) },
+            onSyncWorkspace = launchWorkspaceSyncOrConnect,
+            onOpenConnect = {
+                viewModel.closeGeminiHelper()
+                viewModel.openConnectScreen()
+            }
+        )
+    }
 }
 
 @Composable
@@ -517,6 +621,7 @@ private fun MainTabContent(
     uiState: MainUiState,
     viewModel: MainViewModel,
     onLaunchScheduleImport: () -> Unit,
+    onConnectOrSyncWorkspace: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -546,7 +651,8 @@ private fun MainTabContent(
                 onToggleNoteComplete = { viewModel.toggleNoteCompleted(it) },
                 onToggleNotePin = { viewModel.toggleNotePinned(it) },
                 onCourseClick = { viewModel.openCourseInDueDates(it) },
-                onOpenAccountTab = { viewModel.selectTab(AppTab.ACCOUNT) }
+                onOpenAccountTab = { viewModel.selectTab(AppTab.ACCOUNT) },
+                onOpenGemini = { viewModel.openGeminiHelper() }
             )
 
             AppTab.CLASSES -> ClassScheduleScreen(
@@ -585,6 +691,8 @@ private fun MainTabContent(
                 uiState = uiState,
                 onSyncNow = { viewModel.syncCanvas() },
                 onSyncCloudNow = { viewModel.syncCloudNow() },
+                onConnectOrSyncWorkspace = onConnectOrSyncWorkspace,
+                onDisconnectWorkspace = { viewModel.disconnectGoogleWorkspaceSync() },
                 onSignOut = onSignOut,
                 onUpdateLink = { viewModel.openConnectScreen() },
                 onDisconnect = { viewModel.disconnectCanvas() },

@@ -1,12 +1,18 @@
 package com.example.ui
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.ChatRole
 import com.example.ai.ExtractedClassDraft
+import com.example.ai.GeminiChatMessage
+import com.example.ai.GeminiStudyAssistant
 import com.example.ai.ScheduleScreenshotExtractor
+import com.example.ai.StudyContextBuilder
+import com.example.auth.GoogleWorkspaceAuthHelper
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.ClassSessionEntity
 import com.example.data.local.CourseEntity
@@ -14,10 +20,15 @@ import com.example.data.local.PersonalNoteEntity
 import com.example.data.repository.CanvasRepository
 import com.example.data.repository.CloudSyncStatus
 import com.example.data.security.AccountMetadata
+import com.example.data.security.SecureCredentialsStore
+import com.example.data.workspace.GoogleWorkspaceSyncManager
+import com.example.data.workspace.WorkspaceAuthExpiredException
 import com.example.ui.util.DueBucket
 import com.example.ui.util.DueDateFormatter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +37,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 private const val TAG = "MainViewModel"
 
@@ -53,6 +65,13 @@ sealed interface ScreenshotImportUiState {
     ) : ScreenshotImportUiState
 }
 
+data class GeminiStudyUiState(
+    val isOpen: Boolean = false,
+    val isStreaming: Boolean = false,
+    val messages: List<GeminiChatMessage> = emptyList(),
+    val pendingImages: List<Bitmap> = emptyList()
+)
+
 enum class AppTab {
     TODAY,
     CLASSES,
@@ -79,6 +98,19 @@ data class DueGroup(
     val items: List<AcademicItemEntity>
 )
 
+sealed interface WorkspaceSyncStatus {
+    data object Disabled : WorkspaceSyncStatus
+    data object Syncing : WorkspaceSyncStatus
+    data class Synced(
+        val lastSyncedMillis: Long,
+        val eventsCount: Int,
+        val tasksCount: Int
+    ) : WorkspaceSyncStatus
+
+    data object NeedsReconnect : WorkspaceSyncStatus
+    data class Error(val message: String) : WorkspaceSyncStatus
+}
+
 private data class UiControlState(
     val selectedTab: AppTab = AppTab.TODAY,
     val selectedClassDayIso: Int = DueDateFormatter.currentIsoDayOfWeek(),
@@ -94,13 +126,15 @@ private data class UiControlState(
     val editingClassSession: ClassSessionEntity? = null,
     val notesFilter: NotesFilter = NotesFilter.ACTIVE,
     val showAddEditNoteSheet: Boolean = false,
-    val editingNote: PersonalNoteEntity? = null
+    val editingNote: PersonalNoteEntity? = null,
+    val workspaceSyncOverride: WorkspaceSyncStatus? = null
 )
 
 data class MainUiState(
     val signedInEmail: String = "",
     val signedInDisplayName: String = "",
     val cloudSyncStatus: CloudSyncStatus = CloudSyncStatus.Syncing,
+    val workspaceSyncStatus: WorkspaceSyncStatus = WorkspaceSyncStatus.Disabled,
     val account: AccountMetadata = AccountMetadata(),
     val courses: List<CourseEntity> = emptyList(),
     val allItems: List<AcademicItemEntity> = emptyList(),
@@ -137,10 +171,14 @@ data class MainUiState(
 )
 
 class MainViewModel(
+    private val appContext: Context,
     private val signedInEmail: String,
     private val signedInDisplayName: String,
     private val repository: CanvasRepository,
-    private val scheduleExtractor: ScheduleScreenshotExtractor
+    private val credentialsStore: SecureCredentialsStore,
+    private val workspaceSyncManager: GoogleWorkspaceSyncManager,
+    private val scheduleExtractor: ScheduleScreenshotExtractor,
+    private val studyAssistant: GeminiStudyAssistant
 ) : ViewModel() {
 
     private val controls = MutableStateFlow(UiControlState())
@@ -148,6 +186,11 @@ class MainViewModel(
     private val _screenshotImportState = MutableStateFlow<ScreenshotImportUiState>(ScreenshotImportUiState.Idle)
     val screenshotImportState: StateFlow<ScreenshotImportUiState> = _screenshotImportState.asStateFlow()
 
+    private val _geminiState = MutableStateFlow(GeminiStudyUiState())
+    val geminiState: StateFlow<GeminiStudyUiState> = _geminiState.asStateFlow()
+
+    private var geminiStreamJob: Job? = null
+    private var workspaceAutoSyncJob: Job? = null
     private var lastImportUris: List<Uri> = emptyList()
     private var lastAutoSyncAttemptMillis: Long = 0L
 
@@ -256,10 +299,21 @@ class MainViewModel(
         val showConnect = !hasEnteredApp || ctrl.showConnectOverlay
         val selectedDetail = ctrl.selectedItemIdForDetail?.let { id -> items.firstOrNull { it.id == id } }
 
+        val effectiveWorkspaceStatus = ctrl.workspaceSyncOverride ?: if (account.workspaceSyncEnabled) {
+            WorkspaceSyncStatus.Synced(
+                lastSyncedMillis = account.workspaceLastSyncMillis,
+                eventsCount = account.workspaceSyncedEventsCount,
+                tasksCount = account.workspaceSyncedTasksCount
+            )
+        } else {
+            WorkspaceSyncStatus.Disabled
+        }
+
         MainUiState(
             signedInEmail = signedInEmail,
             signedInDisplayName = signedInDisplayName,
             cloudSyncStatus = cloudStatus,
+            workspaceSyncStatus = effectiveWorkspaceStatus,
             account = account,
             courses = courses,
             allItems = items,
@@ -311,6 +365,8 @@ class MainViewModel(
             if (repository.accountMetadata.value.isConnected) {
                 lastAutoSyncAttemptMillis = System.currentTimeMillis()
                 syncCanvas(silentOnSuccess = true)
+            } else if (credentialsStore.metadata.value.workspaceSyncEnabled) {
+                scheduleWorkspaceAutoSync(delayMillis = 1_200L)
             }
         }
     }
@@ -345,11 +401,97 @@ class MainViewModel(
         }
     }
 
+    // --- Google Calendar & Google Tasks Sync (for Gemini Workspace Connectors) ---
+
+    fun syncToGoogleWorkspaceWithToken(accessToken: String) {
+        workspaceAutoSyncJob?.cancel()
+        viewModelScope.launch {
+            controls.update { it.copy(workspaceSyncOverride = WorkspaceSyncStatus.Syncing) }
+            val result = workspaceSyncManager.syncAll(accessToken)
+            result.fold(
+                onSuccess = { summary ->
+                    controls.update {
+                        it.copy(
+                            workspaceSyncOverride = null,
+                            snackbarMessage = "Synced ${summary.eventsCount} events & ${summary.tasksCount} tasks to Google Calendar & Tasks"
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    val status = if (error is WorkspaceAuthExpiredException) {
+                        WorkspaceSyncStatus.NeedsReconnect
+                    } else {
+                        WorkspaceSyncStatus.Error(error.localizedMessage ?: "Google Calendar & Tasks sync failed.")
+                    }
+                    controls.update {
+                        it.copy(
+                            workspaceSyncOverride = status,
+                            snackbarMessage = error.localizedMessage ?: "Google Calendar & Tasks sync failed."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun onWorkspaceAuthorizationError(message: String) {
+        controls.update {
+            it.copy(
+                workspaceSyncOverride = WorkspaceSyncStatus.Error(message),
+                snackbarMessage = message
+            )
+        }
+    }
+
+    fun disconnectGoogleWorkspaceSync() {
+        workspaceAutoSyncJob?.cancel()
+        credentialsStore.clearWorkspaceSync()
+        controls.update {
+            it.copy(
+                workspaceSyncOverride = null,
+                snackbarMessage = "Disconnected Google Calendar & Tasks sync"
+            )
+        }
+    }
+
+    private fun scheduleWorkspaceAutoSync(delayMillis: Long = 1_500L) {
+        if (!credentialsStore.metadata.value.workspaceSyncEnabled) return
+        workspaceAutoSyncJob?.cancel()
+        workspaceAutoSyncJob = viewModelScope.launch {
+            delay(delayMillis)
+            if (!credentialsStore.metadata.value.workspaceSyncEnabled) return@launch
+            controls.update { it.copy(workspaceSyncOverride = WorkspaceSyncStatus.Syncing) }
+            val silentToken = GoogleWorkspaceAuthHelper.getAccessTokenSilently(appContext)
+            if (silentToken.isNullOrBlank()) {
+                controls.update { it.copy(workspaceSyncOverride = WorkspaceSyncStatus.NeedsReconnect) }
+                return@launch
+            }
+            val result = workspaceSyncManager.syncAll(silentToken)
+            result.fold(
+                onSuccess = {
+                    controls.update { it.copy(workspaceSyncOverride = null) }
+                },
+                onFailure = { error ->
+                    val nextStatus = if (error is WorkspaceAuthExpiredException) {
+                        WorkspaceSyncStatus.NeedsReconnect
+                    } else {
+                        WorkspaceSyncStatus.Error(
+                            error.localizedMessage ?: "Background Google Calendar & Tasks sync failed"
+                        )
+                    }
+                    controls.update { it.copy(workspaceSyncOverride = nextStatus) }
+                }
+            )
+        }
+    }
+
     fun prepareForSignOut() {
+        workspaceAutoSyncJob?.cancel()
         repository.stopCloudSync()
     }
 
     override fun onCleared() {
+        workspaceAutoSyncJob?.cancel()
         repository.stopCloudSync()
         super.onCleared()
     }
@@ -397,6 +539,7 @@ class MainViewModel(
                             snackbarMessage = "Synced ${summary.itemCount} items across ${summary.courseCount} courses"
                         )
                     }
+                    scheduleWorkspaceAutoSync()
                 },
                 onFailure = { error ->
                     controls.update {
@@ -426,6 +569,7 @@ class MainViewModel(
                             snackbarMessage = "Synced ${summary.itemCount} calendar items"
                         )
                     }
+                    scheduleWorkspaceAutoSync()
                 },
                 onFailure = { error ->
                     controls.update {
@@ -456,6 +600,7 @@ class MainViewModel(
                             }
                         )
                     }
+                    scheduleWorkspaceAutoSync()
                 },
                 onFailure = { error ->
                     controls.update {
@@ -473,6 +618,7 @@ class MainViewModel(
         viewModelScope.launch {
             val nextCompleted = !item.localCompleted
             repository.toggleLocalCompleted(item.id, nextCompleted)
+            scheduleWorkspaceAutoSync()
         }
     }
 
@@ -522,6 +668,7 @@ class MainViewModel(
                     snackbarMessage = "Disconnected Canvas account"
                 )
             }
+            scheduleWorkspaceAutoSync()
         }
     }
 
@@ -594,6 +741,7 @@ class MainViewModel(
                     }
                 )
             }
+            scheduleWorkspaceAutoSync()
         }
     }
 
@@ -607,6 +755,7 @@ class MainViewModel(
                     snackbarMessage = "Removed ${session.className}"
                 )
             }
+            scheduleWorkspaceAutoSync()
         }
     }
 
@@ -828,6 +977,7 @@ class MainViewModel(
                     snackbarMessage = "Imported ${selectedDrafts.size} classes ($insertedCount weekly sessions)"
                 )
             }
+            scheduleWorkspaceAutoSync()
         }
     }
 
@@ -915,18 +1065,21 @@ class MainViewModel(
                     snackbarMessage = msg
                 )
             }
+            scheduleWorkspaceAutoSync()
         }
     }
 
     fun toggleNoteCompleted(note: PersonalNoteEntity) {
         viewModelScope.launch {
             repository.toggleNoteCompleted(note)
+            scheduleWorkspaceAutoSync()
         }
     }
 
     fun toggleNotePinned(note: PersonalNoteEntity) {
         viewModelScope.launch {
             repository.toggleNotePinned(note)
+            scheduleWorkspaceAutoSync()
         }
     }
 
@@ -940,10 +1093,254 @@ class MainViewModel(
                     snackbarMessage = "Deleted note"
                 )
             }
+            scheduleWorkspaceAutoSync()
         }
     }
 
     fun clearSnackbar() {
         controls.update { it.copy(snackbarMessage = null) }
+    }
+
+    // --- Gemini Study Helper (Live Synced with Courses, Grades, Deadlines, Classes & Notes) ---
+
+    fun openGeminiHelper() {
+        _geminiState.update { it.copy(isOpen = true) }
+    }
+
+    fun closeGeminiHelper() {
+        _geminiState.update { it.copy(isOpen = false) }
+    }
+
+    fun openGeminiForAssignment(item: AcademicItemEntity) {
+        val matchingCourse = uiState.value.courses.firstOrNull { it.id == item.courseId }
+        val prompt = StudyContextBuilder.buildAssignmentHelpPrompt(item, matchingCourse)
+        controls.update { it.copy(selectedItemIdForDetail = null) }
+        _geminiState.update { it.copy(isOpen = true) }
+        sendGeminiMessage(prompt)
+    }
+
+    fun clearGeminiChat() {
+        geminiStreamJob?.cancel()
+        _geminiState.update {
+            it.copy(
+                isStreaming = false,
+                messages = emptyList(),
+                pendingImages = emptyList()
+            )
+        }
+    }
+
+    fun attachGeminiImages(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val decoded = studyAssistant.decodeImages(uris)
+            if (decoded.isEmpty()) {
+                controls.update {
+                    it.copy(snackbarMessage = "Couldn't read the selected photo. Try a PNG or JPG image.")
+                }
+                return@launch
+            }
+            _geminiState.update { state ->
+                state.copy(pendingImages = (state.pendingImages + decoded).take(3))
+            }
+        }
+    }
+
+    fun removeGeminiPendingImage(index: Int) {
+        _geminiState.update { state ->
+            if (index in state.pendingImages.indices) {
+                val updated = state.pendingImages.toMutableList().apply { removeAt(index) }
+                state.copy(pendingImages = updated)
+            } else {
+                state
+            }
+        }
+    }
+
+    fun sendGeminiMessage(rawPrompt: String) {
+        val prompt = rawPrompt.trim()
+        val currentState = _geminiState.value
+        val attachedImages = currentState.pendingImages
+        if ((prompt.isEmpty() && attachedImages.isEmpty()) || currentState.isStreaming) return
+
+        val priorHistory = currentState.messages
+        val userMessage = GeminiChatMessage(
+            role = ChatRole.USER,
+            text = prompt,
+            images = attachedImages
+        )
+        val assistantPlaceholderId = UUID.randomUUID().toString()
+        val assistantPlaceholder = GeminiChatMessage(
+            id = assistantPlaceholderId,
+            role = ChatRole.ASSISTANT,
+            text = "",
+            isStreaming = true
+        )
+
+        _geminiState.update {
+            it.copy(
+                isOpen = true,
+                isStreaming = true,
+                pendingImages = emptyList(),
+                messages = priorHistory + userMessage + assistantPlaceholder
+            )
+        }
+
+        launchGeminiStream(
+            priorHistory = priorHistory,
+            userPrompt = prompt,
+            attachedImages = attachedImages,
+            assistantMessageId = assistantPlaceholderId
+        )
+    }
+
+    fun retryLastGeminiMessage() {
+        val currentState = _geminiState.value
+        if (currentState.isStreaming) return
+        val lastUserIdx = currentState.messages.indexOfLast { it.role == ChatRole.USER }
+        if (lastUserIdx == -1) return
+
+        val lastUserMsg = currentState.messages[lastUserIdx]
+        val priorHistory = currentState.messages.take(lastUserIdx)
+        val assistantPlaceholderId = UUID.randomUUID().toString()
+        val assistantPlaceholder = GeminiChatMessage(
+            id = assistantPlaceholderId,
+            role = ChatRole.ASSISTANT,
+            text = "",
+            isStreaming = true
+        )
+
+        _geminiState.update {
+            it.copy(
+                isStreaming = true,
+                messages = priorHistory + lastUserMsg + assistantPlaceholder
+            )
+        }
+
+        launchGeminiStream(
+            priorHistory = priorHistory,
+            userPrompt = lastUserMsg.text,
+            attachedImages = lastUserMsg.images,
+            assistantMessageId = assistantPlaceholderId
+        )
+    }
+
+    private fun launchGeminiStream(
+        priorHistory: List<GeminiChatMessage>,
+        userPrompt: String,
+        attachedImages: List<Bitmap>,
+        assistantMessageId: String
+    ) {
+        geminiStreamJob?.cancel()
+        val snapshotContext = StudyContextBuilder.buildWorkspaceSnapshot(uiState.value)
+
+        geminiStreamJob = viewModelScope.launch {
+            try {
+                val finalReply = studyAssistant.streamReply(
+                    syncedWorkspaceContext = snapshotContext,
+                    priorMessages = priorHistory,
+                    userPrompt = userPrompt,
+                    attachedImages = attachedImages,
+                    onStreamingText = { partialText ->
+                        _geminiState.update { state ->
+                            state.copy(
+                                messages = state.messages.map { msg ->
+                                    if (msg.id == assistantMessageId) {
+                                        msg.copy(text = partialText, isStreaming = true)
+                                    } else {
+                                        msg
+                                    }
+                                }
+                            )
+                        }
+                    }
+                )
+
+                _geminiState.update { state ->
+                    state.copy(
+                        isStreaming = false,
+                        messages = state.messages.map { msg ->
+                            if (msg.id == assistantMessageId) {
+                                if (finalReply.isNotBlank()) {
+                                    msg.copy(text = finalReply, isStreaming = false, isError = false)
+                                } else {
+                                    msg.copy(
+                                        text = "Gemini returned an empty response. Please try again.",
+                                        isStreaming = false,
+                                        isError = true
+                                    )
+                                }
+                            } else {
+                                msg
+                            }
+                        }
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Gemini Study Helper timed out", e)
+                updateAssistantError(
+                    assistantMessageId,
+                    "Gemini timed out while reviewing your work. Please try again."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Gemini Study Helper failed", e)
+                updateAssistantError(
+                    assistantMessageId,
+                    e.localizedMessage ?: "Couldn't reach Gemini right now. Please try again."
+                )
+            }
+        }
+    }
+
+    private fun updateAssistantError(messageId: String, errorText: String) {
+        _geminiState.update { state ->
+            state.copy(
+                isStreaming = false,
+                messages = state.messages.map { msg ->
+                    if (msg.id == messageId) {
+                        msg.copy(text = errorText, isStreaming = false, isError = true)
+                    } else {
+                        msg
+                    }
+                }
+            )
+        }
+    }
+
+    fun saveGeminiReplyAsNote(message: GeminiChatMessage) {
+        if (message.savedAsNote || message.text.isBlank()) return
+        val lines = message.text.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val rawTitle = lines.firstOrNull()
+            ?.trimStart('#', '-', '*', ' ')
+            ?.replace("**", "")
+            ?.replace("`", "")
+            ?.take(80)
+            ?.ifBlank { "Gemini Study Plan" }
+            ?: "Gemini Study Plan"
+        val bodyText = message.text.replace("**", "").trim()
+
+        viewModelScope.launch {
+            repository.savePersonalNote(
+                editingId = null,
+                title = rawTitle,
+                body = bodyText,
+                remindAtMillis = null,
+                isPinned = true,
+                colorIndex = 0
+            )
+            _geminiState.update { state ->
+                state.copy(
+                    messages = state.messages.map { msg ->
+                        if (msg.id == message.id) msg.copy(savedAsNote = true) else msg
+                    }
+                )
+            }
+            controls.update { it.copy(snackbarMessage = "Saved Gemini plan to Notes") }
+            scheduleWorkspaceAutoSync()
+        }
     }
 }

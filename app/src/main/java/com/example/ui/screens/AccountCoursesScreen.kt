@@ -28,9 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -67,6 +69,7 @@ import com.example.data.repository.CloudSyncStatus
 import com.example.data.security.ConnectionMode
 import com.example.reminders.ClassReminderScheduler
 import com.example.ui.MainUiState
+import com.example.ui.WorkspaceSyncStatus
 import com.example.ui.components.GradeBadge
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
@@ -78,6 +81,8 @@ fun AccountCoursesScreen(
     uiState: MainUiState,
     onSyncNow: () -> Unit,
     onSyncCloudNow: () -> Unit,
+    onConnectOrSyncWorkspace: () -> Unit,
+    onDisconnectWorkspace: () -> Unit,
     onSignOut: () -> Unit,
     onUpdateLink: () -> Unit,
     onDisconnect: () -> Unit,
@@ -240,6 +245,214 @@ fun AccountCoursesScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(stringResource(R.string.account_google_sign_out))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Google Calendar & Google Tasks Sync Card (for Gemini App Connectors)
+        item(key = "workspace_connector_sync_card") {
+            val wsStatus = uiState.workspaceSyncStatus
+            val isWsSyncing = wsStatus is WorkspaceSyncStatus.Syncing
+            val isWsConnected = uiState.account.workspaceSyncEnabled ||
+                wsStatus is WorkspaceSyncStatus.Synced ||
+                wsStatus is WorkspaceSyncStatus.NeedsReconnect
+
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (isWsConnected) {
+                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("workspace_connector_sync_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isWsConnected) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            },
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isWsConnected) {
+                                        Icons.Outlined.EventAvailable
+                                    } else {
+                                        Icons.Outlined.AutoAwesome
+                                    },
+                                    contentDescription = null,
+                                    tint = if (isWsConnected) {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    }
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.workspace_sync_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.workspace_sync_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    // Live status line
+                    when (wsStatus) {
+                        is WorkspaceSyncStatus.Syncing -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Text(
+                                    text = stringResource(R.string.workspace_sync_syncing),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
+
+                        is WorkspaceSyncStatus.Synced -> {
+                            val rel = DueDateFormatter.formatRelativeSyncTime(wsStatus.lastSyncedMillis)
+                            Text(
+                                text = stringResource(
+                                    R.string.workspace_sync_status_synced,
+                                    wsStatus.eventsCount,
+                                    wsStatus.tasksCount,
+                                    rel
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+
+                        is WorkspaceSyncStatus.NeedsReconnect -> {
+                            Text(
+                                text = stringResource(R.string.workspace_sync_status_needs_reconnect),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+
+                        is WorkspaceSyncStatus.Error -> {
+                            Text(
+                                text = wsStatus.message,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+
+                        WorkspaceSyncStatus.Disabled -> {
+                            Text(
+                                text = stringResource(R.string.workspace_sync_status_off),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    // Gemini app connector guidance tip when connected
+                    if (isWsConnected) {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = stringResource(R.string.workspace_sync_gemini_tip),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = onConnectOrSyncWorkspace,
+                                enabled = !isWsSyncing,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("workspace_sync_now_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (wsStatus is WorkspaceSyncStatus.NeedsReconnect) {
+                                        stringResource(R.string.workspace_sync_reconnect_cta)
+                                    } else {
+                                        stringResource(R.string.workspace_sync_now_cta)
+                                    }
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onDisconnectWorkspace,
+                                enabled = !isWsSyncing,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("workspace_disconnect_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.LinkOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.workspace_sync_disconnect))
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onConnectOrSyncWorkspace,
+                            enabled = !isWsSyncing,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("workspace_connect_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.EventAvailable,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.workspace_sync_connect_cta))
                         }
                     }
                 }

@@ -114,6 +114,7 @@ class CanvasRepository(
                 classScheduleDao.deleteAllSessions()
                 personalNoteDao.deleteAllNotes()
                 credentialsStore.clearConnection()
+                credentialsStore.clearWorkspaceSync()
                 rescheduleRemindersInternal()
             }
             credentialsStore.setLastSignedInUid(uid)

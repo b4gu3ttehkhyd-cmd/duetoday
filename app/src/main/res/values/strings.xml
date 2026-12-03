@@ -259,4 +259,52 @@
     <string name="cd_delete_note">Delete note</string>
     <string name="cd_mark_note_done">Toggle note completion</string>
     <string name="cd_pin_note">Pin or unpin note</string>
+
+    <!-- Gemini Study Helper & Work Sync -->
+    <string name="gemini_fab_label">Ask Gemini</string>
+    <string name="gemini_banner_eyebrow">SYNCED WITH YOUR WORK</string>
+    <string name="gemini_banner_title">Ask Gemini about your coursework</string>
+    <string name="gemini_banner_body_counts">%1$d due today • %2$d overdue • %3$d classes • %4$d courses</string>
+    <string name="gemini_banner_body_empty">Get study plans, assignment breakdowns, and class prep synced to your schedule.</string>
+    <string name="gemini_banner_cta">Open Helper</string>
+    <string name="gemini_screen_title">Gemini Study Helper</string>
+    <string name="gemini_synced_status">Synced with %1$d tasks • %2$d courses • %3$d notes</string>
+    <string name="gemini_synced_empty">Ready • Link Canvas or add classes to sync work</string>
+    <string name="gemini_welcome_title">I know what work you have</string>
+    <string name="gemini_welcome_body">Your Canvas assignments, live grades, weekly classes, and personal notes are automatically synced here. Ask for a study plan, help starting an assignment, or attach a photo of a problem.</string>
+    <string name="gemini_input_placeholder">Ask about a deadline, grade, or homework…</string>
+    <string name="gemini_thinking">Reviewing your synced work…</string>
+    <string name="gemini_save_note">Save to Notes</string>
+    <string name="gemini_saved_note">Saved to Notes</string>
+    <string name="gemini_copy">Copy</string>
+    <string name="gemini_copied">Copied</string>
+    <string name="gemini_retry">Retry</string>
+    <string name="gemini_new_chat">New chat</string>
+    <string name="gemini_attach_photo">Attach homework photo</string>
+    <string name="gemini_send">Send message</string>
+    <string name="gemini_close">Close Gemini helper</string>
+    <string name="gemini_refresh_sync">Refresh Canvas work</string>
+    <string name="gemini_chip_courses">%1$d courses</string>
+    <string name="gemini_chip_due_today">%1$d due today</string>
+    <string name="gemini_chip_overdue">%1$d overdue</string>
+    <string name="gemini_chip_classes_today">%1$d classes today</string>
+    <string name="gemini_chip_notes">%1$d notes</string>
+    <string name="detail_ask_gemini">Ask Gemini for Help</string>
+
+    <!-- Google Calendar & Google Tasks Sync (Gemini App Connectors) -->
+    <string name="workspace_sync_title">Gemini App Connector Sync</string>
+    <string name="workspace_sync_subtitle">Syncs classes &amp; deadlines to Google Calendar, and only uncompleted due work to Google Tasks.</string>
+    <string name="workspace_sync_connect_cta">Connect Calendar &amp; Tasks</string>
+    <string name="workspace_sync_reconnect_cta">Reconnect Permission</string>
+    <string name="workspace_sync_now_cta">Sync Now</string>
+    <string name="workspace_sync_syncing">Syncing Calendar &amp; Tasks…</string>
+    <string name="workspace_sync_disconnect">Disconnect</string>
+    <string name="workspace_sync_status_off">Off — connect to share coursework with the Gemini app</string>
+    <string name="workspace_sync_status_synced">%1$d events • %2$d tasks • %3$s</string>
+    <string name="workspace_sync_status_needs_reconnect">Permission expired — tap Reconnect</string>
+    <string name="workspace_sync_gemini_tip">In the Gemini app: turn on Google Calendar &amp; Google Tasks under Apps / Extensions to ask Gemini about your DueToday work.</string>
+    <string name="workspace_sync_chip_synced">Calendar &amp; Tasks synced</string>
+    <string name="workspace_sync_chip_connect">Sync to Gemini App</string>
+    <string name="workspace_sync_chip_syncing">Syncing Calendar…</string>
+    <string name="workspace_sync_chip_reconnect">Reconnect Calendar</string>
 </resources>
