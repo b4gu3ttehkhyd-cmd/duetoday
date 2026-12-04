@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,14 +33,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DocumentScanner
-import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -73,6 +73,7 @@ import com.example.ui.util.CourseGradeDisplay
 import com.example.ui.util.DueDateFormatter
 import com.example.ui.util.GradeFormatter
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ClassScheduleScreen(
     uiState: MainUiState,
@@ -138,121 +139,322 @@ fun ClassScheduleScreen(
     val countsByDay = remember(uiState.allClassSessions) {
         uiState.allClassSessions.groupingBy { it.dayOfWeek }.eachCount()
     }
+    val selectedDayIsToday = uiState.selectedClassDayIso == todayIso
+    val classCount = uiState.selectedDayClasses.size
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // iOS-aligned Header: Eyebrow + Class Schedule title + compact Scan Schedule tonal pill
         item(key = "classes_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(R.string.classes_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "${DueDateFormatter.fullDayLabel(uiState.selectedClassDayIso)} • ${uiState.selectedDayClasses.size} class${if (uiState.selectedDayClasses.size == 1) "" else "es"}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.classes_eyebrow),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    Text(
+                        text = stringResource(R.string.classes_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                FilledTonalButton(
+                    onClick = onImportFromScreenshotClick,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.testTag("classes_import_screenshot_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DocumentScanner,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.classes_scan_cta),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 
-        // Import from Alma / HKAA Screenshot Card
-        item(key = "alma_screenshot_import_card") {
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
-                modifier = Modifier.fillMaxWidth()
+        // 7-Day Selector Strip (immediately under header, matching iOS)
+        item(key = "weekday_strip") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.DocumentScanner,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
+                for (isoDay in 1..7) {
+                    val isSelected = uiState.selectedClassDayIso == isoDay
+                    val isToday = isoDay == todayIso
+                    val count = countsByDay[isoDay] ?: 0
 
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectDay(isoDay) }
+                            .testTag("schedule_day_tab_$isoDay"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = when {
+                                isSelected -> MaterialTheme.colorScheme.primary
+                                isToday -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                            }
+                        )
                     ) {
-                        Text(
-                            text = stringResource(R.string.import_banner_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        Text(
-                            text = stringResource(R.string.import_banner_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Button(
-                                onClick = onImportFromScreenshotClick,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary
-                                ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                modifier = Modifier.testTag("classes_import_screenshot_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DocumentScanner,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.import_banner_cta))
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    runCatching {
-                                        val almaIntent = Intent(
-                                            Intent.ACTION_VIEW,
-                                            Uri.parse("https://hkaa.getalma.com")
-                                        )
-                                        context.startActivity(almaIntent)
-                                    }
+                            Text(
+                                text = DueDateFormatter.shortDayLabel(isoDay),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = when {
+                                    isSelected -> MaterialTheme.colorScheme.onPrimary
+                                    isToday -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurface
                                 },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier.testTag("classes_open_alma_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(stringResource(R.string.import_open_alma_cta))
-                            }
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            count > 0 && isSelected -> MaterialTheme.colorScheme.onPrimary
+                                            count > 0 -> MaterialTheme.colorScheme.secondary
+                                            else -> Color.Transparent
+                                        }
+                                    )
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Class Reminder Controls Card
+        // Day Subheader: Friday + Today badge (or Back to Today button) | 6 classes
+        item(key = "day_subheader") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = DueDateFormatter.fullDayLabel(uiState.selectedClassDayIso),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (selectedDayIsToday) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = stringResource(R.string.classes_today_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    } else {
+                        TextButton(
+                            onClick = { onSelectDay(todayIso) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(32.dp)
+                                .testTag("classes_back_to_today_button")
+                        ) {
+                            Text(stringResource(R.string.classes_back_to_today))
+                        }
+                    }
+                }
+
+                Text(
+                    text = if (classCount == 1) {
+                        stringResource(R.string.classes_count_single)
+                    } else {
+                        stringResource(R.string.classes_count_plural, classCount)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Day's Classes List or Empty State
+        if (uiState.selectedDayClasses.isEmpty()) {
+            item(key = "empty_day_card") {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.classes_empty_day_title,
+                                DueDateFormatter.fullDayLabel(uiState.selectedClassDayIso)
+                            ),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.classes_empty_day_body),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onImportFromScreenshotClick,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.testTag("classes_empty_import_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DocumentScanner,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.import_banner_cta),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onAddClassClick,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.testTag("classes_empty_add_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.classes_add_fab),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            items(uiState.selectedDayClasses, key = { "session_${it.id}" }) { session ->
+                val matchedGrade = GradeFormatter.findMatchingCourseForSession(session, uiState.courses)
+                    ?.let { GradeFormatter.formatCourseGrade(it) }
+                IosStyleClassCard(
+                    session = session,
+                    matchedGrade = matchedGrade,
+                    showLiveStatus = selectedDayIsToday,
+                    remindersGloballyOn = uiState.account.classRemindersEnabled,
+                    onClick = { onEditClassClick(session) },
+                    modifier = Modifier.testTag("class_session_card_${session.id}")
+                )
+            }
+        }
+
+        // HKAA Alma quick link + Class Reminders placed below the timetable (matching clean iOS top layout)
+        item(key = "alma_portal_card") {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.import_banner_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        text = stringResource(R.string.import_banner_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                val almaIntent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://hkaa.getalma.com")
+                                )
+                                context.startActivity(almaIntent)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("classes_open_alma_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.classes_open_alma_full),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // Class Reminder Controls Card (full Android functionality cleanly tucked below classes)
         item(key = "class_reminders_card") {
             Surface(
                 shape = MaterialTheme.shapes.large,
@@ -405,6 +607,7 @@ fun ClassScheduleScreen(
                             onClick = { triggerTestReminder() },
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(48.dp)
                                 .testTag("send_test_class_reminder_button")
                         ) {
                             Icon(
@@ -420,162 +623,8 @@ fun ClassScheduleScreen(
             }
         }
 
-        // 7-Day Selector Row
-        item(key = "weekday_strip") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                for (isoDay in 1..7) {
-                    val isSelected = uiState.selectedClassDayIso == isoDay
-                    val isToday = isoDay == todayIso
-                    val count = countsByDay[isoDay] ?: 0
-
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onSelectDay(isoDay) }
-                            .testTag("schedule_day_tab_$isoDay"),
-                        shape = RoundedCornerShape(14.dp),
-                        color = when {
-                            isSelected -> MaterialTheme.colorScheme.primary
-                            isToday -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                            else -> MaterialTheme.colorScheme.surface
-                        },
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-                            }
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = DueDateFormatter.shortDayLabel(isoDay),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            count > 0 && isSelected -> MaterialTheme.colorScheme.secondaryContainer
-                                            count > 0 -> MaterialTheme.colorScheme.secondary
-                                            isToday && isSelected -> MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.5f)
-                                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                                        }
-                                    )
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Day's Classes List or Empty State
-        if (uiState.selectedDayClasses.isEmpty()) {
-            item(key = "empty_day_card") {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(52.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Schedule,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = stringResource(
-                                R.string.classes_empty_day_title,
-                                DueDateFormatter.fullDayLabel(uiState.selectedClassDayIso)
-                            ),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = stringResource(R.string.classes_empty_day_body),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(
-                                onClick = onImportFromScreenshotClick,
-                                modifier = Modifier.testTag("classes_empty_import_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DocumentScanner,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.import_banner_cta))
-                            }
-                            OutlinedButton(
-                                onClick = onAddClassClick,
-                                modifier = Modifier.testTag("classes_empty_add_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Add,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.classes_add_fab))
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            items(uiState.selectedDayClasses, key = { "session_${it.id}" }) { session ->
-                val matchedGrade = GradeFormatter.findMatchingCourseForSession(session, uiState.courses)
-                    ?.let { GradeFormatter.formatCourseGrade(it) }
-                ClassTimetableCard(
-                    session = session,
-                    matchedGrade = matchedGrade,
-                    isToday = uiState.selectedClassDayIso == todayIso,
-                    remindersGloballyOn = uiState.account.classRemindersEnabled,
-                    onClick = { onEditClassClick(session) }
-                )
-            }
-        }
-
         item(key = "classes_bottom_spacer") {
-            Spacer(modifier = Modifier.height(76.dp))
+            Spacer(modifier = Modifier.height(84.dp))
         }
     }
 
@@ -592,27 +641,40 @@ fun ClassScheduleScreen(
     }
 }
 
+/**
+ * Clean iOS-aligned class card matching `.item-card` in web/js/app.js (`renderClassCard`):
+ * - 4dp left accent bar
+ * - Full-width title + status badge / grade badge on the first line (no vertical time gutter truncating titles)
+ * - Optional monospace course code
+ * - Compact single metadata line: `8:00 AM – 8:10 AM • C209 • Joy Kuttappan (Joy) • 🔔 15m`
+ */
 @Composable
-private fun ClassTimetableCard(
+fun IosStyleClassCard(
     session: ClassSessionEntity,
     matchedGrade: CourseGradeDisplay?,
-    isToday: Boolean,
+    showLiveStatus: Boolean,
     remindersGloballyOn: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val accent = courseAccentColor(session.colorIndex)
-    val liveStatus = if (isToday) {
+    val liveStatus = if (showLiveStatus) {
         DueDateFormatter.evaluateClassStatusToday(session.startMinuteOfDay, session.endMinuteOfDay)
     } else {
         null
     }
 
+    val metaParts = buildList {
+        add(DueDateFormatter.formatTimeRange(session.startMinuteOfDay, session.endMinuteOfDay))
+        if (session.location.isNotBlank()) add(session.location)
+        if (session.instructor.isNotBlank()) add(session.instructor)
+    }.joinToString(" • ")
+
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onClick)
-            .testTag("class_session_card_${session.id}"),
+            .clickable(onClick = onClick),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
@@ -620,7 +682,7 @@ private fun ClassTimetableCard(
             color = if (liveStatus?.first == ClassLiveStatus.HAPPENING_NOW) {
                 MaterialTheme.colorScheme.tertiary
             } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
             }
         ),
         tonalElevation = 1.dp
@@ -629,162 +691,113 @@ private fun ClassTimetableCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top
         ) {
             Box(
                 modifier = Modifier
-                    .width(6.dp)
+                    .width(4.dp)
                     .fillMaxHeight()
+                    .clip(RoundedCornerShape(999.dp))
                     .background(accent)
             )
 
-            // Time Gutter
             Column(
-                modifier = Modifier
-                    .width(96.dp)
-                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = DueDateFormatter.formatMinuteOfDay(session.startMinuteOfDay),
-                    style = MonoBadgeStyle,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = DueDateFormatter.formatMinuteOfDay(session.endMinuteOfDay),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .fillMaxHeight()
-                    .padding(vertical = 10.dp)
-                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-            )
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Top
                 ) {
                     Text(
                         text = session.className,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (matchedGrade != null) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            GradeBadge(grade = matchedGrade, compact = true)
-                        }
-                        if (liveStatus != null) {
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = when (liveStatus.first) {
-                                    ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.tertiaryContainer
-                                    ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.secondaryContainer
-                                    else -> MaterialTheme.colorScheme.surfaceVariant
-                                }
-                            ) {
-                                Text(
-                                    text = liveStatus.second,
-                                    style = MaterialTheme.typography.labelSmall,
+                    if (matchedGrade != null || liveStatus != null) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (matchedGrade != null) {
+                                GradeBadge(grade = matchedGrade, compact = true)
+                            }
+                            if (liveStatus != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
                                     color = when (liveStatus.first) {
-                                        ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.onTertiaryContainer
-                                        ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.onSecondaryContainer
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                )
+                                        ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.secondaryContainer
+                                        ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.primaryContainer
+                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                    }
+                                ) {
+                                    Text(
+                                        text = liveStatus.second,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = when (liveStatus.first) {
+                                            ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.onSecondaryContainer
+                                            ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.onPrimaryContainer
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                if (session.location.isNotBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.LocationOn,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = session.location,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                if (session.instructor.isNotBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.Person,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = session.instructor,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val activeAlert = remindersGloballyOn && session.reminderEnabled
-                    Icon(
-                        imageVector = if (activeAlert) {
-                            Icons.Outlined.NotificationsActive
-                        } else {
-                            Icons.Outlined.NotificationsOff
-                        },
-                        contentDescription = null,
-                        tint = if (activeAlert) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        },
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
+                if (session.courseCode.isNotBlank()) {
                     Text(
-                        text = if (session.reminderEnabled) {
-                            stringResource(R.string.classes_reminder_before_chip, session.reminderMinutesBefore)
-                        } else {
-                            stringResource(R.string.classes_reminder_off_chip)
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (activeAlert) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
+                        text = session.courseCode,
+                        style = MonoBadgeStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = metaParts,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (remindersGloballyOn && session.reminderEnabled) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = stringResource(R.string.classes_reminder_before_chip, session.reminderMinutesBefore),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
             }
         }

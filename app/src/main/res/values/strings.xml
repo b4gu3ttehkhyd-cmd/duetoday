@@ -75,18 +75,37 @@
     <string name="today_all_caught_up_cd">Stacked notebooks and sage plant showing all work is complete</string>
     <string name="today_view_schedule">View All Due Dates</string>
     <string name="today_section_notes">Notes &amp; To-Dos</string>
+    <string name="today_notes_title_ios">Notes &amp; Reminders</string>
+    <string name="today_notes_view_all">View All</string>
+    <string name="today_notes_empty_short">Capture quick study notes or reminders.</string>
     <string name="today_add_note_cta">Add Note</string>
     <string name="today_view_all_notes">All Notes</string>
     <string name="today_no_notes_title">Jot down personal tasks &amp; reminders</string>
     <string name="today_no_notes_body">Keep track of club tasks, errands, or study reminders alongside your classes and Canvas due dates.</string>
     <string name="today_section_grades">Class Grades</string>
     <string name="today_view_all_grades">All Grades</string>
+    <string name="today_all_clear_bar">All clear for today</string>
+    <string name="today_section_classes_day">Today\'s Classes (%1$s)</string>
+    <string name="today_no_classes_short">No classes scheduled today.</string>
+    <string name="today_due_all_deadlines">All Deadlines</string>
+    <string name="today_needs_attention_count">Needs Attention (%1$d)</string>
+    <string name="today_needs_attention_see_all">See All</string>
+    <string name="today_completed_count">Completed Today (%1$d)</string>
+    <string name="today_nothing_else_due_connected">Check Up Next below or open Due to plan ahead.</string>
+    <string name="today_nothing_else_due_unconnected">Connect Canvas in Account or Due Dates to automatically sync your assignments here.</string>
 
     <!-- Class Schedule & Reminders Screen -->
+    <string name="classes_eyebrow">WEEKLY TIMETABLE</string>
     <string name="classes_title">Class Schedule</string>
+    <string name="classes_scan_cta">Scan Schedule</string>
+    <string name="classes_today_badge">Today</string>
+    <string name="classes_back_to_today">Back to Today</string>
+    <string name="classes_count_single">1 class</string>
+    <string name="classes_count_plural">%1$d classes</string>
+    <string name="classes_open_alma_full">Open HKAA Alma (hkaa.getalma.com)</string>
     <string name="classes_add_fab">Add Class</string>
     <string name="classes_empty_day_title">No classes on %1$s</string>
-    <string name="classes_empty_day_body">Tap Add Class to enter your class times, rooms, and start-of-class reminders.</string>
+    <string name="classes_empty_day_body">Add your lectures, labs, or study blocks and they will sync across your devices.</string>
     <string name="classes_reminders_title">Class Reminders</string>
     <string name="classes_reminders_sub">Alerts before each class &amp; morning class summary</string>
     <string name="classes_reminders_permission_denied">Notifications are blocked. Enable notifications in Android Settings to receive class reminders.</string>
@@ -117,8 +136,10 @@
     <string name="class_sheet_delete">Delete Class</string>
 
     <!-- Upcoming / Due Dates Screen -->
+    <string name="due_eyebrow">CANVAS DEADLINES</string>
+    <string name="due_sync_short">Sync</string>
     <string name="schedule_title">When Stuff Is Due</string>
-    <string name="schedule_search_placeholder">Search assignments or courses…</string>
+    <string name="schedule_search_placeholder">Search assignments, quizzes, courses…</string>
     <string name="schedule_filter_all_courses">All Courses</string>
     <string name="schedule_filter_pending">To Do</string>
     <string name="schedule_filter_all">All</string>
@@ -134,6 +155,13 @@
     <string name="schedule_bucket_undated">No Due Date</string>
 
     <!-- Courses & Account Screen -->
+    <string name="account_eyebrow">SYNC &amp; PREFERENCES</string>
+    <string name="account_title_ios">Account</string>
+    <string name="account_cloud_active_badge">Cloud Active</string>
+    <string name="account_canvas_auto_sync_title">Canvas Auto-Sync</string>
+    <string name="account_canvas_auto_sync_on">Auto-Sync On</string>
+    <string name="account_canvas_not_connected_badge">Not Connected</string>
+    <string name="account_synced_courses_count">Synced Courses (%1$d)</string>
     <string name="courses_title">Account &amp; Courses</string>
     <string name="courses_account_connected_api">Canvas API Connected</string>
     <string name="courses_account_connected_ics">Calendar Feed Connected</string>
@@ -191,6 +219,7 @@
     <string name="notif_channel_desc">Alerts before scheduled classes, upcoming Canvas deadlines, and personal note reminders</string>
 
     <!-- Notes & Personal To-Dos -->
+    <string name="notes_eyebrow">PERSONAL PLANNER</string>
     <string name="notes_title">Notes &amp; Reminders</string>
     <string name="notes_subtitle">%1$d to do • %2$d with reminders</string>
     <string name="notes_filter_active">To Do</string>
@@ -269,6 +298,8 @@
     <string name="gemini_banner_title">Ask Gemini about your coursework</string>
     <string name="gemini_banner_body_counts">%1$d due today • %2$d overdue • %3$d classes • %4$d courses</string>
     <string name="gemini_banner_body_empty">Get study plans, assignment breakdowns, and class prep synced to your schedule.</string>
+    <string name="gemini_promo_sub_ios">Plan today around your classes, grades &amp; Canvas deadlines.</string>
+    <string name="gemini_promo_open">Open</string>
     <string name="gemini_banner_cta">Open Helper</string>
     <string name="gemini_screen_title">Gemini Study Helper</string>
     <string name="gemini_synced_status">Synced with %1$d tasks • %2$d courses • %3$d notes</string>

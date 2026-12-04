@@ -847,7 +847,8 @@ private fun MainTabContent(
                 onSelectStatus = { viewModel.selectStatusFilter(it) },
                 onItemClick = { viewModel.openItemDetail(it) },
                 onToggleComplete = onRequestToggleItem,
-                onOpenConnect = { viewModel.openConnectScreen() }
+                onOpenConnect = { viewModel.openConnectScreen() },
+                onSyncNow = { viewModel.syncCanvas() }
             )
 
             AppTab.NOTES -> NotesScreen(

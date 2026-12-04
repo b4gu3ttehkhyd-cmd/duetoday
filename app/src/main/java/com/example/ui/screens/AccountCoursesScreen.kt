@@ -117,11 +117,18 @@ fun AccountCoursesScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(key = "courses_header") {
-            Text(
-                text = stringResource(R.string.courses_title),
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.account_eyebrow),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+                Text(
+                    text = stringResource(R.string.account_title_ios),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
         }
 
         // Google / Gmail Cross-Device Sync Card
@@ -216,6 +223,22 @@ fun AccountCoursesScreen(
                                 )
                             }
                         }
+
+                        if (cloudStatus is CloudSyncStatus.Synced) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.account_cloud_active_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     }
 
                     Row(
@@ -234,7 +257,12 @@ fun AccountCoursesScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.account_google_sync_now))
+                            Text(
+                                text = stringResource(R.string.account_google_sync_now),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
                         OutlinedButton(
@@ -249,7 +277,12 @@ fun AccountCoursesScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.account_google_sign_out))
+                            Text(
+                                text = stringResource(R.string.account_google_sign_out),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -723,6 +756,34 @@ fun AccountCoursesScreen(
                                 )
                             }
                         }
+
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (uiState.account.isConnected) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (uiState.account.isConnected) {
+                                        R.string.account_canvas_auto_sync_on
+                                    } else {
+                                        R.string.account_canvas_not_connected_badge
+                                    }
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (uiState.account.isConnected) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
                     }
 
                     if (uiState.account.isConnected) {
@@ -743,7 +804,11 @@ fun AccountCoursesScreen(
                                         strokeWidth = 2.dp
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(stringResource(R.string.today_syncing))
+                                    Text(
+                                        text = stringResource(R.string.today_syncing),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 } else {
                                     Icon(
                                         imageVector = Icons.Outlined.Refresh,
@@ -751,7 +816,12 @@ fun AccountCoursesScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(stringResource(R.string.today_sync_now))
+                                    Text(
+                                        text = stringResource(R.string.today_sync_now),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
 
@@ -767,7 +837,12 @@ fun AccountCoursesScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.courses_switch_account))
+                                Text(
+                                    text = stringResource(R.string.courses_switch_account),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
 
@@ -969,7 +1044,7 @@ fun AccountCoursesScreen(
         // Enrolled Courses Section
         item(key = "enrolled_courses_header") {
             Text(
-                text = stringResource(R.string.courses_section_enrolled),
+                text = stringResource(R.string.account_synced_courses_count, uiState.courses.size),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(top = 4.dp)

@@ -73,7 +73,12 @@ fun NotesScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(key = "notes_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.notes_eyebrow),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
                 Text(
                     text = stringResource(R.string.notes_title),
                     style = MaterialTheme.typography.headlineMedium,
@@ -198,7 +203,7 @@ fun NotesScreen(
         }
 
         item(key = "notes_bottom_spacer") {
-            Spacer(modifier = Modifier.height(76.dp))
+            Spacer(modifier = Modifier.height(84.dp))
         }
     }
 }

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <resources>
-    <string name="firestore_database_id" translatable="false">ai-studio-android-duetoday-35bd3707-3e5f-4150-9d57-74cf43f3b6eb</string>
-    <string name="recaptcha_site_key" translatable="false">6LdmoDguAAAAADW1H7zoXLG9F1iH2rUqgr6THTAB</string>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-duetoday-41138c53-fc75-4b3d-98ad-ca294ce06f43</string>
+    <string name="recaptcha_site_key" translatable="false">6Lf9YD4uAAAAAM0xy7GB3BdKuBMtHfXGqrDNTWF_</string>
 </resources>
