@@ -1,4 +1,4 @@
-import { canonicalAcademicKeys } from './formatters.js?v=25';
+import { canonicalAcademicKeys } from './formatters.js?v=26';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
@@ -421,14 +421,48 @@ function installGlobalAssertionGuard() {
   });
 }
 
-async function probeFirestoreRestWeb(projectId, targetDbId, uid, idToken) {
+async function getOptionalAppCheckHeaders() {
+  if (appCheckInstance && firebaseModules?.appCheckMod?.getToken) {
+    try {
+      const appCheckRes = await firebaseModules.appCheckMod.getToken(appCheckInstance, false);
+      if (appCheckRes?.token) {
+        return { 'X-Firebase-AppCheck': appCheckRes.token };
+      }
+    } catch {
+      // Optional when App Check is not enforced
+    }
+  }
+  return {};
+}
+
+function decodeJwtDiagnostic(idToken, expectedProjectId, expectedUid) {
+  try {
+    const parts = String(idToken || '').split('.');
+    if (parts.length < 2) return { aud: '', sub: '', tag: 'tok:malformed' };
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+    const payload = JSON.parse(atob(b64 + pad));
+    const aud = String(payload?.aud || '');
+    const sub = String(payload?.sub || payload?.user_id || '');
+    const prov = String(payload?.firebase?.sign_in_provider || 'none');
+    const audTag = aud === expectedProjectId ? 'aud=ok' : `aud=${aud || 'empty'}`;
+    const subTag = sub === expectedUid
+      ? `uid=${sub.slice(0, 6)}`
+      : `uid!=${sub.slice(0, 6)}/${String(expectedUid).slice(0, 6)}`;
+    return { aud, sub, prov, tag: `${audTag} ${subTag} prov=${prov}` };
+  } catch {
+    return { aud: '', sub: '', prov: '', tag: 'tok:unparsed' };
+  }
+}
+
+async function probeFirestoreRestWeb(projectId, targetDbId, uid, idToken, extraHeaders = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 6500);
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(targetDbId)}/documents/users/${encodeURIComponent(uid)}`;
     const res = await fetch(url, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${idToken}` },
+      headers: { ...extraHeaders, Authorization: `Bearer ${idToken}` },
       signal: controller.signal
     });
     let errStatus = '';
@@ -462,22 +496,25 @@ export async function probeWorkspaceRestHealth(uidOverride = '', { forceTokenRef
   } catch {
     return { ok: false, message: `Sign-in token unavailable for ${projectId} — try signing out and back in.` };
   }
+  const extraHeaders = await getOptionalAppCheckHeaders();
+  const jwtDiag = decodeJwtDiagnostic(idToken, projectId, uid);
   try {
     const [userProbe, coursesProbe] = await Promise.all([
-      probeFirestoreRestWeb(projectId, dbId, uid, idToken),
-      probeFirestoreRestPathWeb(projectId, dbId, `users/${encodeURIComponent(uid)}/courses?pageSize=1`, idToken).catch(() => null)
+      probeFirestoreRestWeb(projectId, dbId, uid, idToken, extraHeaders),
+      probeFirestoreRestPathWeb(projectId, dbId, `users/${encodeURIComponent(uid)}/courses?pageSize=1`, idToken, extraHeaders).catch(() => null)
     ]);
     const effective = userProbe.status === 403 || userProbe.status === 401
       ? userProbe
       : (coursesProbe && coursesProbe.status >= 400 ? coursesProbe : userProbe);
     const msgLower = (effective.errMsg || '').toLowerCase();
     const shortMsg = (effective.errMsg || '').slice(0, 140) || `HTTP ${effective.status}`;
+    const probeTag = `[u:${userProbe.status} c:${coursesProbe?.status ?? 'err'} ${jwtDiag.tag}]`;
     if (effective.status === 200 || effective.status === 404 && !(msgLower.includes('database') && msgLower.includes('does not exist'))) {
       return { ok: true, status: effective.status };
     }
     if (effective.status === 404 && msgLower.includes('database') && msgLower.includes('does not exist')) {
       if (dbId !== '(default)') {
-        const defProbe = await probeFirestoreRestWeb(projectId, '(default)', uid, idToken).catch(() => null);
+        const defProbe = await probeFirestoreRestWeb(projectId, '(default)', uid, idToken, extraHeaders).catch(() => null);
         const defaultExists = defProbe && (defProbe.status === 200 || (defProbe.status === 404 && !defProbe.errMsg.toLowerCase().includes('database')));
         if (defaultExists) {
           return { ok: false, status: 404, message: `Firestore DB '${dbId}' not found in '${projectId}' ('(default)' exists). Check FIRESTORE_DATABASE_ID.` };
@@ -489,13 +526,16 @@ export async function probeWorkspaceRestHealth(uidOverride = '', { forceTokenRef
       return { ok: false, status: 403, message: `Cloud Firestore API is disabled in '${projectId}'. Enable Firestore in Firebase Console.` };
     }
     if ((effective.status === 401 || effective.status === 403) && (msgLower.includes('app check') || msgLower.includes('attestation'))) {
-      return { ok: false, status: effective.status, message: `Firebase App Check rejected Web on '${projectId}' (${dbId}).` };
+      return { ok: false, status: effective.status, message: `Firebase App Check rejected Web on '${projectId}' (${dbId}). ${probeTag}` };
+    }
+    if ((effective.status === 401 || effective.status === 403) && jwtDiag.aud && jwtDiag.aud !== projectId) {
+      return { ok: false, status: effective.status, message: `Signed-in session belongs to '${jwtDiag.aud}' instead of '${projectId}' — sign out in Account and sign back in. ${probeTag}` };
     }
     if (effective.status === 403) {
-      return { ok: false, status: 403, message: `Firestore rules denied access on '${projectId}' (${dbId}): ${shortMsg}` };
+      return { ok: false, status: 403, message: `Firestore rules denied access on '${projectId}' (${dbId}): ${shortMsg} ${probeTag}` };
     }
     if (effective.status === 401) {
-      return { ok: false, status: 401, message: `Firebase auth rejected on '${projectId}' (${dbId}): ${shortMsg}` };
+      return { ok: false, status: 401, message: `Firebase auth rejected on '${projectId}' (${dbId}): ${shortMsg} ${probeTag}` };
     }
     if (effective.status === 429 || effective.errStatus === 'RESOURCE_EXHAUSTED') {
       return { ok: false, status: 429, message: `Firestore daily quota exceeded on '${projectId}'.` };
@@ -506,14 +546,14 @@ export async function probeWorkspaceRestHealth(uidOverride = '', { forceTokenRef
   }
 }
 
-async function probeFirestoreRestPathWeb(projectId, targetDbId, docSubPath, idToken) {
+async function probeFirestoreRestPathWeb(projectId, targetDbId, docSubPath, idToken, extraHeaders = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 6500);
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(targetDbId)}/documents/${docSubPath}`;
     const res = await fetch(url, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${idToken}` },
+      headers: { ...extraHeaders, Authorization: `Bearer ${idToken}` },
       signal: controller.signal
     });
     let errStatus = '';
