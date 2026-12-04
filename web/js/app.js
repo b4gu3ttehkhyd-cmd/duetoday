@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=22';
+import { el, icon } from './dom.js?v=23';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -22,7 +22,7 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=22';
+} from './formatters.js?v=23';
 import {
   deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
@@ -34,6 +34,7 @@ import {
   isAiAvailable,
   isOfflineFirestoreError,
   onAuthChanged,
+  purgeStaleFirestoreIndexedDb,
   reconnectCloudSync,
   saveCanvasIntegrationCloud,
   saveClassSessionsCloud,
@@ -47,8 +48,8 @@ import {
   updateAcademicItemStatus,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=22';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=22';
+} from './firebase.js?v=23';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=23';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
@@ -56,13 +57,13 @@ import {
   renderIosInstallModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=22';
+} from './modals.js?v=23';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=22';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=22';
+} from './ai.js?v=23';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=23';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -72,8 +73,8 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=22';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=22';
+} from './canvas.js?v=23';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=23';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -84,7 +85,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=22';
+} from './focus-tab.js?v=23';
+
+const WEB_APP_VERSION = 'v23';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -266,6 +269,18 @@ function registerServiceWorker() {
         .then((reg) => {
           swRegistration = reg;
           lastSwUpdateCheckMs = Date.now();
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
+          reg.addEventListener('updatefound', () => {
+            const installing = reg.installing;
+            if (!installing) return;
+            installing.addEventListener('statechange', () => {
+              if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                installing.postMessage({ type: 'SKIP_WAITING' });
+              }
+            });
+          });
           return reg.update().catch(() => {});
         })
         .catch(() => {
@@ -281,29 +296,41 @@ async function checkForAppUpdate({ silent = false, forceReload = false } = {}) {
   lastSwUpdateCheckMs = now;
 
   try {
+    if (forceReload) {
+      if (!silent) showToast('Updating DueToday…');
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+        await Promise.all(
+          regs.map(async (reg) => {
+            try {
+              if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+              await reg.unregister();
+            } catch {
+              // Non-fatal
+            }
+          })
+        );
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys().catch(() => []);
+        await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
+      }
+      await purgeStaleFirestoreIndexedDb().catch(() => {});
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.set('v', `${WEB_APP_VERSION}_${Date.now()}`);
+      window.location.replace(nextUrl.toString());
+      return;
+    }
+
     if ('serviceWorker' in navigator) {
       const reg = swRegistration || (await navigator.serviceWorker.getRegistration());
       if (reg) {
         swRegistration = reg;
         await reg.update().catch(() => {});
-        if (reg.waiting || reg.installing) {
-          if (!silent) showToast('Installing update…');
-          return;
+        if (reg.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
         }
       }
-    }
-
-    if (forceReload) {
-      if ('caches' in window) {
-        const keys = await caches.keys().catch(() => []);
-        await Promise.all(
-          keys
-            .filter((k) => k.startsWith('duetoday-shell-'))
-            .map((k) => caches.delete(k))
-        );
-      }
-      showToast('Refreshing DueToday…');
-      setTimeout(() => window.location.reload(), 250);
     }
   } catch {
     if (forceReload) {
@@ -2673,9 +2700,14 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
             )
           ),
           el(
-            'span',
-            { className: state.syncError ? 'badge badge-warn' : 'badge badge-tertiary' },
-            state.cloudSyncing ? 'Syncing...' : state.syncError ? 'Cloud Paused' : 'Cloud Active'
+            'div',
+            { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' } },
+            el('span', { className: 'badge', title: 'Web app version' }, `Web ${WEB_APP_VERSION}`),
+            el(
+              'span',
+              { className: state.syncError ? 'badge badge-warn' : 'badge badge-tertiary' },
+              state.cloudSyncing ? 'Syncing...' : state.syncError ? 'Cloud Paused' : 'Cloud Active'
+            )
           )
         ),
         el(
@@ -3271,7 +3303,6 @@ async function bootstrap() {
         }
       });
 
-      runEnsureProfile();
       startCanvasAutoSyncLoop({ triggerIfStale: true });
     } else {
       state.profile = null;

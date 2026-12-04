@@ -1,4 +1,4 @@
-import { canonicalAcademicKeys } from './formatters.js?v=22';
+import { canonicalAcademicKeys } from './formatters.js?v=23';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
@@ -12,6 +12,14 @@ let appCheckInstance = null;
 let loadedCanvasProxyUrl = DEFAULT_CANVAS_PROXY_URL;
 let loadedProjectId = '';
 let loadedDatabaseId = '(default)';
+
+// Becomes true automatically if Firestore Web SDK hits WatchChangeAggregator/AsyncQueue
+// internal assertion (ca9/b815), seamlessly routing all reads/writes through Firestore REST.
+let sdkStreamBroken = false;
+let activeWorkspaceUid = '';
+let activeWorkspaceHandlers = null;
+let activeWorkspaceCleanup = null;
+let restFallbackActivated = false;
 
 export function isOfflineFirestoreError(err) {
   const code = String(err?.code || '').toLowerCase();
@@ -27,16 +35,22 @@ export function isOfflineFirestoreError(err) {
   );
 }
 
-function isInternalAssertionError(err) {
+export function isInternalAssertionError(err) {
   const msg = String(err?.message || err || '').toLowerCase();
-  return msg.includes('internal assertion failed') || msg.includes('unexpected state');
+  return (
+    msg.includes('internal assertion failed') ||
+    msg.includes('unexpected state') ||
+    msg.includes('asyncqueue is already failed') ||
+    msg.includes('(id: ca9)') ||
+    msg.includes('(id: b815)')
+  );
 }
 
 export function friendlyCloudError(err) {
   const code = String(err?.code || '').toLowerCase();
   const msg = String(err?.message || '');
   if (isInternalAssertionError(err)) {
-    return 'Cloud cache reset needed — tap Update Web App or refresh this page to finish syncing.';
+    return 'Switching cloud sync to safe REST mode…';
   }
   if (isOfflineFirestoreError(err)) {
     return 'Cloud unreachable right now — showing saved data. Tap Sync Cloud to retry.';
@@ -48,6 +62,362 @@ export function friendlyCloudError(err) {
     return 'Cloud database not found for this Firebase project — check Firebase configuration.';
   }
   return msg || 'Cloud sync paused — showing saved data.';
+}
+
+async function getAuthHeaders() {
+  const user = authInstance?.currentUser;
+  if (!user) throw new Error('Sign in required for cloud sync.');
+  const idToken = await withFirestoreTimeout(user.getIdToken(false), 5000, 'Auth token');
+  const headers = {
+    Authorization: `Bearer ${idToken}`,
+    'Content-Type': 'application/json'
+  };
+  if (appCheckInstance && firebaseModules?.appCheckMod?.getToken) {
+    try {
+      const appCheckRes = await firebaseModules.appCheckMod.getToken(appCheckInstance, false);
+      if (appCheckRes?.token) {
+        headers['X-Firebase-AppCheck'] = appCheckRes.token;
+      }
+    } catch {
+      // Optional when App Check is not enforced
+    }
+  }
+  return headers;
+}
+
+function restDatabaseRoot() {
+  const dbId = loadedDatabaseId || '(default)';
+  return `projects/${encodeURIComponent(loadedProjectId)}/databases/${encodeURIComponent(dbId)}/documents`;
+}
+
+function restDocumentName(relPath) {
+  const clean = String(relPath || '').replace(/^\/+/, '');
+  return `${restDatabaseRoot()}/${clean}`;
+}
+
+function restDocumentUrl(relPath) {
+  return `https://firestore.googleapis.com/v1/${restDocumentName(relPath)}`;
+}
+
+function encodeRestValue(value) {
+  if (value === null || value === undefined) return { nullValue: null };
+  if (typeof value === 'boolean') return { booleanValue: value };
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return { nullValue: null };
+    return Number.isInteger(value)
+      ? { integerValue: String(value) }
+      : { doubleValue: value };
+  }
+  if (typeof value === 'string') return { stringValue: value };
+  if (value instanceof Date) return { timestampValue: value.toISOString() };
+  if (Array.isArray(value)) {
+    return { arrayValue: { values: value.map((v) => encodeRestValue(v)) } };
+  }
+  if (typeof value === 'object') {
+    const fields = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) {
+        fields[k] = encodeRestValue(v);
+      }
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(value) };
+}
+
+function decodeRestValue(val) {
+  if (!val || typeof val !== 'object') return null;
+  if ('nullValue' in val) return null;
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('stringValue' in val) return String(val.stringValue);
+  if ('timestampValue' in val) return String(val.timestampValue);
+  if ('arrayValue' in val) {
+    return (val.arrayValue?.values || []).map((item) => decodeRestValue(item));
+  }
+  if ('mapValue' in val) {
+    const out = {};
+    for (const [k, v] of Object.entries(val.mapValue?.fields || {})) {
+      out[k] = decodeRestValue(v);
+    }
+    return out;
+  }
+  return null;
+}
+
+function decodeRestDoc(docJson) {
+  if (!docJson || typeof docJson !== 'object' || !docJson.name) return null;
+  const parts = String(docJson.name).split('/');
+  const docId = parts[parts.length - 1] || '';
+  const data = {};
+  for (const [k, v] of Object.entries(docJson.fields || {})) {
+    data[k] = decodeRestValue(v);
+  }
+  return { docId, id: docId, ...data };
+}
+
+const SERVER_TIMESTAMP_SENTINEL = { __serverTimestamp: true };
+const DELETE_FIELD_SENTINEL = { __deleteField: true };
+
+function buildRestWrite({ relPath, fields = {}, exists = undefined, updateOnlyFields = null }) {
+  const docName = restDocumentName(relPath);
+  const encodedFields = {};
+  const fieldPaths = [];
+  const fieldTransforms = [];
+
+  for (const [k, v] of Object.entries(fields)) {
+    if (v === SERVER_TIMESTAMP_SENTINEL) {
+      fieldTransforms.push({ fieldPath: k, setToServerValue: 'REQUEST_TIME' });
+    } else if (v === DELETE_FIELD_SENTINEL) {
+      fieldPaths.push(k);
+    } else if (v !== undefined) {
+      encodedFields[k] = encodeRestValue(v);
+      fieldPaths.push(k);
+    }
+  }
+
+  const write = {
+    update: {
+      name: docName,
+      fields: encodedFields
+    }
+  };
+  if (updateOnlyFields !== null) {
+    write.updateMask = { fieldPaths: Array.from(new Set(updateOnlyFields)) };
+  } else if (exists === true) {
+    write.updateMask = { fieldPaths: Array.from(new Set(fieldPaths)) };
+  }
+  if (fieldTransforms.length > 0) {
+    write.updateTransforms = fieldTransforms;
+  }
+  if (exists === true) {
+    write.currentDocument = { exists: true };
+  } else if (exists === false) {
+    write.currentDocument = { exists: false };
+  }
+  return write;
+}
+
+async function restGetDoc(relPath, headers) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const res = await fetch(restDocumentUrl(relPath), {
+      method: 'GET',
+      headers,
+      signal: controller.signal
+    });
+    if (res.status === 404) return null;
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = json?.error?.message || `Firestore HTTP ${res.status}`;
+      const err = new Error(msg);
+      if (res.status === 403) err.code = 'permission-denied';
+      throw err;
+    }
+    return decodeRestDoc(json);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function restListCollection(relPath, headers) {
+  const docs = [];
+  let pageToken = '';
+  for (let page = 0; page < 10; page++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const url = new URL(restDocumentUrl(relPath));
+      url.searchParams.set('pageSize', '250');
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
+      const res = await fetch(url.toString(), {
+        method: 'GET',
+        headers,
+        signal: controller.signal
+      });
+      if (res.status === 404) return [];
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = json?.error?.message || `Firestore HTTP ${res.status}`;
+        const err = new Error(msg);
+        if (res.status === 403) err.code = 'permission-denied';
+        throw err;
+      }
+      for (const d of json.documents || []) {
+        const parsed = decodeRestDoc(d);
+        if (parsed) docs.push(parsed);
+      }
+      pageToken = json.nextPageToken || '';
+      if (!pageToken) break;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return docs;
+}
+
+async function restCommitWrites(writes, headersOverride = null) {
+  if (!writes.length) return;
+  const headers = headersOverride || (await getAuthHeaders());
+  const url = `https://firestore.googleapis.com/v1/${restDatabaseRoot()}:commit`;
+  for (let i = 0; i < writes.length; i += 350) {
+    const chunk = writes.slice(i, i + 350);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ writes: chunk }),
+        signal: controller.signal
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = json?.error?.message || `Firestore commit HTTP ${res.status}`;
+        const err = new Error(msg);
+        if (res.status === 403) err.code = 'permission-denied';
+        if (res.status === 404) err.code = 'not-found';
+        throw err;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+async function restDeleteDoc(relPath) {
+  const headers = await getAuthHeaders();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const res = await fetch(restDocumentUrl(relPath), {
+      method: 'DELETE',
+      headers,
+      signal: controller.signal
+    });
+    if (res.status === 404 || res.ok) return;
+    const json = await res.json().catch(() => ({}));
+    throw new Error(json?.error?.message || `Firestore delete HTTP ${res.status}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function sortCourses(list) {
+  return [...list].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+}
+
+function sortClasses(list) {
+  return [...list].sort((a, b) => (a.dayOfWeek - b.dayOfWeek) || (a.startMinuteOfDay - b.startMinuteOfDay));
+}
+
+function sortNotes(list) {
+  return [...list].sort((a, b) => {
+    if (Boolean(a.completed) !== Boolean(b.completed)) return a.completed ? 1 : -1;
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+    const aRem = a.remindAtMillis ?? Number.MAX_SAFE_INTEGER;
+    const bRem = b.remindAtMillis ?? Number.MAX_SAFE_INTEGER;
+    if (aRem !== bRem) return aRem - bRem;
+    return (b.updatedAtMillis || 0) - (a.updatedAtMillis || 0);
+  });
+}
+
+function sortAcademicItems(list) {
+  return [...list].sort((a, b) => {
+    const aDue = a.dueAtMillis ?? Number.MAX_SAFE_INTEGER;
+    const bDue = b.dueAtMillis ?? Number.MAX_SAFE_INTEGER;
+    if (aDue !== bDue) return aDue - bDue;
+    return (a.title || '').localeCompare(b.title || '');
+  });
+}
+
+async function fetchWorkspaceViaRest(uid, handlers) {
+  if (!uid || !loadedProjectId) return false;
+  const headers = await getAuthHeaders();
+  const [profile, courses, classes, notes, items, canvasDoc] = await Promise.all([
+    restGetDoc(`users/${uid}`, headers),
+    restListCollection(`users/${uid}/courses`, headers),
+    restListCollection(`users/${uid}/class_sessions`, headers),
+    restListCollection(`users/${uid}/personal_notes`, headers),
+    restListCollection(`users/${uid}/academic_items`, headers),
+    restGetDoc(`users/${uid}/integrations/canvas`, headers).catch(() => null)
+  ]);
+
+  handlers?.onHealthy?.();
+  handlers?.onProfile?.(profile, { fromCache: false });
+  handlers?.onCourses?.(sortCourses(courses), { fromCache: false, empty: courses.length === 0 });
+  handlers?.onClasses?.(sortClasses(classes), { fromCache: false, empty: classes.length === 0 });
+  handlers?.onNotes?.(sortNotes(notes), { fromCache: false, empty: notes.length === 0 });
+  handlers?.onItems?.(sortAcademicItems(items), { fromCache: false, empty: items.length === 0 });
+  handlers?.onCanvasIntegration?.(canvasDoc, { fromCache: false });
+  return true;
+}
+
+function activateRestWorkspaceFallback() {
+  sdkStreamBroken = true;
+  if (!activeWorkspaceUid || !activeWorkspaceHandlers) return;
+  if (restFallbackActivated) return;
+  restFallbackActivated = true;
+
+  if (activeWorkspaceCleanup) {
+    try {
+      activeWorkspaceCleanup();
+    } catch {
+      // Ignore SDK teardown errors after queue assertion
+    }
+    activeWorkspaceCleanup = null;
+  }
+
+  const uid = activeWorkspaceUid;
+  const handlers = activeWorkspaceHandlers;
+  let stopped = false;
+
+  const runPull = () => {
+    if (stopped || activeWorkspaceUid !== uid) return;
+    fetchWorkspaceViaRest(uid, handlers).catch((restErr) => {
+      if (!stopped) {
+        handlers.onError?.(friendlyCloudError(restErr));
+      }
+    });
+  };
+
+  runPull();
+  const timer = setInterval(() => {
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+      runPull();
+    }
+  }, 20000);
+
+  activeWorkspaceCleanup = () => {
+    stopped = true;
+    clearInterval(timer);
+    restFallbackActivated = false;
+  };
+}
+
+let globalAssertionGuardInstalled = false;
+function installGlobalAssertionGuard() {
+  if (globalAssertionGuardInstalled || typeof window === 'undefined') return;
+  globalAssertionGuardInstalled = true;
+
+  window.addEventListener('error', (event) => {
+    const err = event?.error || event?.message || '';
+    if (isInternalAssertionError(err)) {
+      event.preventDefault?.();
+      console.warn('Caught Firestore Web SDK internal assertion; switching to REST sync.');
+      activateRestWorkspaceFallback();
+    }
+  });
+
+  window.addEventListener('unhandledrejection', (event) => {
+    if (isInternalAssertionError(event?.reason)) {
+      event.preventDefault?.();
+      console.warn('Caught Firestore Web SDK async rejection; switching to REST sync.');
+      activateRestWorkspaceFallback();
+    }
+  });
 }
 
 async function probeFirestoreRestWeb(projectId, targetDbId, uid, idToken) {
@@ -78,6 +448,9 @@ async function probeFirestoreRestWeb(projectId, targetDbId, uid, idToken) {
 }
 
 export async function diagnoseFirestoreRestError(err, uidOverride = '') {
+  if (isInternalAssertionError(err)) {
+    return 'Switching cloud sync to safe REST mode…';
+  }
   if (!isOfflineFirestoreError(err)) {
     return friendlyCloudError(err);
   }
@@ -181,10 +554,44 @@ async function loadFirebaseSdk() {
   return firebaseModules;
 }
 
+export async function purgeStaleFirestoreIndexedDb() {
+  try {
+    if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
+      const dbs = await Promise.race([
+        indexedDB.databases(),
+        new Promise((resolve) => setTimeout(() => resolve([]), 1000))
+      ]);
+      await Promise.all(
+        (dbs || [])
+          .map((d) => d?.name)
+          .filter((name) => typeof name === 'string' && name.startsWith('firestore/'))
+          .map(
+            (name) =>
+              new Promise((resolve) => {
+                try {
+                  const req = indexedDB.deleteDatabase(name);
+                  req.onsuccess = () => resolve();
+                  req.onerror = () => resolve();
+                  req.onblocked = () => resolve();
+                  setTimeout(resolve, 600);
+                } catch {
+                  resolve();
+                }
+              })
+          )
+      );
+    }
+  } catch {
+    // Non-fatal cleanup
+  }
+}
+
 export async function initFirebase() {
+  installGlobalAssertionGuard();
+
   let config = null;
   try {
-    const res = await fetch('./firebase-config.json', { cache: 'no-store' });
+    const res = await fetch(`./firebase-config.json?t=${Date.now()}`, { cache: 'no-store' });
     if (res.ok) {
       config = await res.json();
     }
@@ -231,58 +638,15 @@ export async function initFirebase() {
   const databaseId = config.databaseId || undefined;
   loadedDatabaseId = databaseId || '(default)';
 
-  // Purge any leftover Firestore IndexedDB persistence from earlier builds/projects
-  // so stale Watch target IDs never trigger "INTERNAL ASSERTION FAILED (ID: ca9 / b815)".
-  try {
-    if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
-      const dbs = await Promise.race([
-        indexedDB.databases(),
-        new Promise((resolve) => setTimeout(() => resolve([]), 1000))
-      ]);
-      await Promise.all(
-        (dbs || [])
-          .map((d) => d?.name)
-          .filter((name) => typeof name === 'string' && name.startsWith('firestore/'))
-          .map(
-            (name) =>
-              new Promise((resolve) => {
-                try {
-                  const req = indexedDB.deleteDatabase(name);
-                  req.onsuccess = () => resolve();
-                  req.onerror = () => resolve();
-                  req.onblocked = () => resolve();
-                  setTimeout(resolve, 600);
-                } catch {
-                  resolve();
-                }
-              })
-          )
-      );
-    }
-  } catch {
-    // Non-fatal cleanup
-  }
+  await purgeStaleFirestoreIndexedDb();
 
-  try {
-    if (typeof fsMod.initializeFirestore === 'function') {
-      const settings = {
-        experimentalAutoDetectLongPolling: true
-      };
-      if (typeof fsMod.memoryLocalCache === 'function') {
-        settings.localCache = fsMod.memoryLocalCache();
-      }
-      dbInstance = fsMod.initializeFirestore(appInstance, settings, databaseId);
-    } else {
-      dbInstance = databaseId
-        ? fsMod.getFirestore(appInstance, databaseId)
-        : fsMod.getFirestore(appInstance);
-    }
-  } catch (initErr) {
-    console.warn('Memory Firestore init fallback:', initErr?.message || initErr);
-    dbInstance = databaseId
-      ? fsMod.getFirestore(appInstance, databaseId)
-      : fsMod.getFirestore(appInstance);
-  }
+  // Use default in-memory Firestore settings without experimentalForceLongPolling /
+  // experimentalAutoDetectLongPolling, which trigger Firebase JS SDK issues #10008 / #10310
+  // (WatchChangeAggregator ca9 / AsyncQueue b815).
+  dbInstance = databaseId
+    ? fsMod.getFirestore(appInstance, databaseId)
+    : fsMod.getFirestore(appInstance);
+
   aiInstance = null;
   loadedCanvasProxyUrl = String(config.canvasProxyUrl || DEFAULT_CANVAS_PROXY_URL).trim().replace(/\/+$/, '');
 
@@ -361,23 +725,60 @@ export async function signOutAccount() {
 }
 
 export async function reconnectCloudSync() {
+  if (sdkStreamBroken) {
+    if (activeWorkspaceUid && activeWorkspaceHandlers) {
+      try {
+        await fetchWorkspaceViaRest(activeWorkspaceUid, activeWorkspaceHandlers);
+        return true;
+      } catch (err) {
+        console.warn('REST cloud refresh warning:', err?.message || err);
+        return false;
+      }
+    }
+    return true;
+  }
   if (!dbInstance || !firebaseModules?.fsMod?.enableNetwork) return false;
   try {
     await withFirestoreTimeout(firebaseModules.fsMod.enableNetwork(dbInstance), 4000, 'Reconnect cloud');
     return true;
   } catch (err) {
+    if (isInternalAssertionError(err)) {
+      activateRestWorkspaceFallback();
+      return true;
+    }
     console.warn('Cloud reconnect attempt warning:', err?.message || err);
     return false;
   }
 }
 
 export function subscribeUserWorkspace(uid, handlers) {
-  if (!dbInstance || !firebaseModules || !uid) return () => {};
+  if (!firebaseModules || !uid) return () => {};
+  activeWorkspaceUid = uid;
+  activeWorkspaceHandlers = handlers;
+
+  if (sdkStreamBroken || !dbInstance) {
+    activateRestWorkspaceFallback();
+    return () => {
+      if (activeWorkspaceUid === uid) {
+        activeWorkspaceUid = '';
+        activeWorkspaceHandlers = null;
+      }
+      if (activeWorkspaceCleanup) {
+        activeWorkspaceCleanup();
+        activeWorkspaceCleanup = null;
+      }
+    };
+  }
+
   const { fsMod } = firebaseModules;
   const userRef = fsMod.doc(dbInstance, 'users', uid);
 
   const unsubs = [];
   const handleError = (err) => {
+    if (isInternalAssertionError(err)) {
+      activateRestWorkspaceFallback();
+      return;
+    }
     handlers.onError?.(friendlyCloudError(err));
     if (isOfflineFirestoreError(err)) {
       diagnoseFirestoreRestError(err, uid)
@@ -406,9 +807,7 @@ export function subscribeUserWorkspace(uid, handlers) {
       fsMod.collection(userRef, 'courses'),
       (snap) => {
         if (!snap.metadata?.fromCache) handlers.onHealthy?.();
-        const list = snap.docs
-          .map((d) => ({ docId: d.id, ...d.data() }))
-          .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        const list = sortCourses(snap.docs.map((d) => ({ docId: d.id, ...d.data() })));
         handlers.onCourses?.(list, {
           fromCache: Boolean(snap.metadata?.fromCache),
           empty: snap.empty
@@ -423,9 +822,7 @@ export function subscribeUserWorkspace(uid, handlers) {
       fsMod.collection(userRef, 'class_sessions'),
       (snap) => {
         if (!snap.metadata?.fromCache) handlers.onHealthy?.();
-        const list = snap.docs
-          .map((d) => ({ docId: d.id, ...d.data() }))
-          .sort((a, b) => (a.dayOfWeek - b.dayOfWeek) || (a.startMinuteOfDay - b.startMinuteOfDay));
+        const list = sortClasses(snap.docs.map((d) => ({ docId: d.id, ...d.data() })));
         handlers.onClasses?.(list, {
           fromCache: Boolean(snap.metadata?.fromCache),
           empty: snap.empty
@@ -440,16 +837,7 @@ export function subscribeUserWorkspace(uid, handlers) {
       fsMod.collection(userRef, 'personal_notes'),
       (snap) => {
         if (!snap.metadata?.fromCache) handlers.onHealthy?.();
-        const list = snap.docs
-          .map((d) => ({ docId: d.id, ...d.data() }))
-          .sort((a, b) => {
-            if (Boolean(a.completed) !== Boolean(b.completed)) return a.completed ? 1 : -1;
-            if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-            const aRem = a.remindAtMillis ?? Number.MAX_SAFE_INTEGER;
-            const bRem = b.remindAtMillis ?? Number.MAX_SAFE_INTEGER;
-            if (aRem !== bRem) return aRem - bRem;
-            return (b.updatedAtMillis || 0) - (a.updatedAtMillis || 0);
-          });
+        const list = sortNotes(snap.docs.map((d) => ({ docId: d.id, ...d.data() })));
         handlers.onNotes?.(list, {
           fromCache: Boolean(snap.metadata?.fromCache),
           empty: snap.empty
@@ -464,14 +852,7 @@ export function subscribeUserWorkspace(uid, handlers) {
       fsMod.collection(userRef, 'academic_items'),
       (snap) => {
         if (!snap.metadata?.fromCache) handlers.onHealthy?.();
-        const list = snap.docs
-          .map((d) => ({ docId: d.id, ...d.data() }))
-          .sort((a, b) => {
-            const aDue = a.dueAtMillis ?? Number.MAX_SAFE_INTEGER;
-            const bDue = b.dueAtMillis ?? Number.MAX_SAFE_INTEGER;
-            if (aDue !== bDue) return aDue - bDue;
-            return (a.title || '').localeCompare(b.title || '');
-          });
+        const list = sortAcademicItems(snap.docs.map((d) => ({ docId: d.id, ...d.data() })));
         handlers.onItems?.(list, {
           fromCache: Boolean(snap.metadata?.fromCache),
           empty: snap.empty
@@ -490,13 +871,17 @@ export function subscribeUserWorkspace(uid, handlers) {
         });
       },
       (err) => {
+        if (isInternalAssertionError(err)) {
+          activateRestWorkspaceFallback();
+          return;
+        }
         console.warn('Canvas integration listener warning:', err?.code || err?.message || err);
         handlers.onCanvasIntegrationError?.(err);
       }
     )
   );
 
-  return () => {
+  const sdkTeardown = () => {
     unsubs.forEach((fn) => {
       try {
         fn();
@@ -505,108 +890,218 @@ export function subscribeUserWorkspace(uid, handlers) {
       }
     });
   };
+  activeWorkspaceCleanup = sdkTeardown;
+
+  return () => {
+    if (activeWorkspaceUid === uid) {
+      activeWorkspaceUid = '';
+      activeWorkspaceHandlers = null;
+    }
+    if (activeWorkspaceCleanup) {
+      activeWorkspaceCleanup();
+      activeWorkspaceCleanup = null;
+    } else {
+      sdkTeardown();
+    }
+  };
 }
 
 function generateLocalId() {
   return Math.floor(100_000 + Math.random() * 1_899_999_999);
 }
 
-export async function ensureUserProfile(user) {
-  if (!dbInstance || !firebaseModules || !user?.uid) return;
-  const { fsMod } = firebaseModules;
-  const ref = fsMod.doc(dbInstance, 'users', user.uid);
+async function runSdkOrRest(sdkOp, restOp) {
+  if (sdkStreamBroken || !dbInstance || !firebaseModules) {
+    return restOp();
+  }
   try {
-    if (typeof fsMod.getDocFromCache === 'function') {
-      const cached = await fsMod.getDocFromCache(ref).catch(() => null);
-      if (cached?.exists()) return;
-    }
-    const snap = await withFirestoreTimeout(fsMod.getDoc(ref), 9000, 'Profile fetch');
-    if (!snap.exists()) {
-      await commitWriteWithTimeout(
-        fsMod.setDoc(ref, {
-          userId: user.uid,
-          displayName: (user.displayName || '').trim().slice(0, 120),
-          email: (user.email || '').trim().slice(0, 200),
-          showCompletedInToday: true,
-          classRemindersEnabled: false,
-          morningSummaryEnabled: true,
-          morningSummaryHour: 7,
-          morningSummaryMinute: 30,
-          assignmentRemindersEnabled: true,
-          assignmentReminderLeadHours: 2,
-          createdAt: fsMod.serverTimestamp(),
-          updatedAt: fsMod.serverTimestamp()
-        }),
-        9000,
-        'Profile create'
-      );
-    }
+    return await sdkOp();
   } catch (err) {
-    if (isOfflineFirestoreError(err)) {
-      console.warn('Profile initialization deferred until online:', err?.message || err);
-      return;
+    if (isInternalAssertionError(err)) {
+      activateRestWorkspaceFallback();
+      return restOp();
     }
     throw err;
   }
 }
 
+export async function ensureUserProfile(user) {
+  if (!user?.uid) return;
+  const profileFields = {
+    userId: user.uid,
+    displayName: (user.displayName || '').trim().slice(0, 120),
+    email: (user.email || '').trim().slice(0, 200),
+    showCompletedInToday: true,
+    classRemindersEnabled: false,
+    morningSummaryEnabled: true,
+    morningSummaryHour: 7,
+    morningSummaryMinute: 30,
+    assignmentRemindersEnabled: true,
+    assignmentReminderLeadHours: 2
+  };
+
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      const ref = fsMod.doc(dbInstance, 'users', user.uid);
+      try {
+        const snap = await withFirestoreTimeout(fsMod.getDoc(ref), 9000, 'Profile fetch');
+        if (!snap.exists()) {
+          await commitWriteWithTimeout(
+            fsMod.setDoc(ref, {
+              ...profileFields,
+              createdAt: fsMod.serverTimestamp(),
+              updatedAt: fsMod.serverTimestamp()
+            }),
+            9000,
+            'Profile create'
+          );
+        }
+      } catch (err) {
+        if (isOfflineFirestoreError(err)) {
+          console.warn('Profile initialization deferred until online:', err?.message || err);
+          return;
+        }
+        throw err;
+      }
+    },
+    async () => {
+      const headers = await getAuthHeaders();
+      const existing = await restGetDoc(`users/${user.uid}`, headers);
+      if (!existing) {
+        await restCommitWrites(
+          [
+            buildRestWrite({
+              relPath: `users/${user.uid}`,
+              fields: {
+                ...profileFields,
+                createdAt: SERVER_TIMESTAMP_SENTINEL,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL
+              },
+              exists: false
+            })
+          ],
+          headers
+        );
+      }
+    }
+  );
+}
+
 export async function updateShowCompletedPref(uid, showCompleted) {
-  if (!dbInstance || !firebaseModules || !uid) return;
-  const { fsMod } = firebaseModules;
-  const ref = fsMod.doc(dbInstance, 'users', uid);
-  await commitWriteWithTimeout(
-    fsMod.updateDoc(ref, {
-      showCompletedInToday: Boolean(showCompleted),
-      updatedAt: fsMod.serverTimestamp()
-    }),
-    8000,
-    'Preference update'
+  if (!uid) return;
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      const ref = fsMod.doc(dbInstance, 'users', uid);
+      await commitWriteWithTimeout(
+        fsMod.updateDoc(ref, {
+          showCompletedInToday: Boolean(showCompleted),
+          updatedAt: fsMod.serverTimestamp()
+        }),
+        8000,
+        'Preference update'
+      );
+    },
+    async () => {
+      await restCommitWrites([
+        buildRestWrite({
+          relPath: `users/${uid}`,
+          fields: {
+            showCompletedInToday: Boolean(showCompleted),
+            updatedAt: SERVER_TIMESTAMP_SENTINEL
+          },
+          exists: true,
+          updateOnlyFields: ['showCompletedInToday']
+        })
+      ]);
+      if (activeWorkspaceHandlers && activeWorkspaceUid === uid) {
+        fetchWorkspaceViaRest(uid, activeWorkspaceHandlers).catch(() => {});
+      }
+    }
   );
 }
 
 export async function toggleAcademicItemCompleted(uid, docId, nextCompleted) {
-  if (!dbInstance || !firebaseModules || !uid || !docId) return;
-  const { fsMod } = firebaseModules;
-  const ref = fsMod.doc(dbInstance, 'users', uid, 'academic_items', docId);
-  await commitWriteWithTimeout(
-    fsMod.updateDoc(ref, {
-      localCompleted: Boolean(nextCompleted),
-      updatedAt: fsMod.serverTimestamp()
-    }),
-    8000,
-    'Assignment update'
+  if (!uid || !docId) return;
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      const ref = fsMod.doc(dbInstance, 'users', uid, 'academic_items', docId);
+      await commitWriteWithTimeout(
+        fsMod.updateDoc(ref, {
+          localCompleted: Boolean(nextCompleted),
+          updatedAt: fsMod.serverTimestamp()
+        }),
+        8000,
+        'Assignment update'
+      );
+    },
+    async () => {
+      await restCommitWrites([
+        buildRestWrite({
+          relPath: `users/${uid}/academic_items/${docId}`,
+          fields: {
+            localCompleted: Boolean(nextCompleted),
+            updatedAt: SERVER_TIMESTAMP_SENTINEL
+          },
+          exists: true,
+          updateOnlyFields: ['localCompleted']
+        })
+      ]);
+    }
   );
 }
 
 export async function updateAcademicItemStatus(uid, docIdsOrId, { localCompleted, canvasSubmitted, canvasGraded }) {
-  if (!dbInstance || !firebaseModules || !uid || !docIdsOrId) return;
-  const { fsMod } = firebaseModules;
+  if (!uid || !docIdsOrId) return;
   const ids = Array.from(new Set((Array.isArray(docIdsOrId) ? docIdsOrId : [docIdsOrId]).filter(Boolean)));
   if (!ids.length) return;
-  await commitWriteWithTimeout(
-    Promise.all(
-      ids.map((docId) => {
-        const ref = fsMod.doc(dbInstance, 'users', uid, 'academic_items', docId);
-        return fsMod.updateDoc(ref, {
-          localCompleted: Boolean(localCompleted),
-          canvasSubmitted: Boolean(canvasSubmitted),
-          canvasGraded: Boolean(canvasGraded),
-          updatedAt: fsMod.serverTimestamp()
-        }).catch((err) => {
-          if (err?.code === 'not-found' && ids.length > 1) return;
-          throw err;
-        });
-      })
-    ),
-    8000,
-    'Assignment status update'
+
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      await commitWriteWithTimeout(
+        Promise.all(
+          ids.map((docId) => {
+            const ref = fsMod.doc(dbInstance, 'users', uid, 'academic_items', docId);
+            return fsMod.updateDoc(ref, {
+              localCompleted: Boolean(localCompleted),
+              canvasSubmitted: Boolean(canvasSubmitted),
+              canvasGraded: Boolean(canvasGraded),
+              updatedAt: fsMod.serverTimestamp()
+            }).catch((err) => {
+              if (err?.code === 'not-found' && ids.length > 1) return;
+              throw err;
+            });
+          })
+        ),
+        8000,
+        'Assignment status update'
+      );
+    },
+    async () => {
+      const headers = await getAuthHeaders();
+      const writes = ids.map((docId) =>
+        buildRestWrite({
+          relPath: `users/${uid}/academic_items/${docId}`,
+          fields: {
+            localCompleted: Boolean(localCompleted),
+            canvasSubmitted: Boolean(canvasSubmitted),
+            canvasGraded: Boolean(canvasGraded),
+            updatedAt: SERVER_TIMESTAMP_SENTINEL
+          },
+          exists: true,
+          updateOnlyFields: ['localCompleted', 'canvasSubmitted', 'canvasGraded']
+        })
+      );
+      await restCommitWrites(writes, headers);
+    }
   );
 }
 
 export async function saveClassSessionsCloud(uid, payload) {
-  if (!dbInstance || !firebaseModules || !uid) return;
-  const { fsMod } = firebaseModules;
-
+  if (!uid) return;
   const cleanName = (payload.className || '').trim().slice(0, 160);
   if (!cleanName) throw new Error('Class name is required.');
   const days = Array.from(new Set(payload.daysOfWeek || []))
@@ -626,119 +1121,231 @@ export async function saveClassSessionsCloud(uid, payload) {
     reminderMinutesBefore: Math.max(0, Math.min(180, Math.round(Number(payload.reminderMinutesBefore) || 15)))
   };
 
-  const batch = fsMod.writeBatch(dbInstance);
-
-  if (payload.editingDocId && payload.editingLocalId) {
-    const primaryDay = days[0];
-    const editRef = fsMod.doc(dbInstance, 'users', uid, 'class_sessions', payload.editingDocId);
-    batch.update(editRef, {
-      ...baseFields,
-      dayOfWeek: primaryDay,
-      updatedAt: fsMod.serverTimestamp()
-    });
-
-    for (const extraDay of days.slice(1)) {
-      const localId = generateLocalId();
-      const docId = `s_${localId}`;
-      const ref = fsMod.doc(dbInstance, 'users', uid, 'class_sessions', docId);
-      batch.set(ref, {
-        userId: uid,
-        localId,
-        ...baseFields,
-        dayOfWeek: extraDay,
-        createdAt: fsMod.serverTimestamp(),
-        updatedAt: fsMod.serverTimestamp()
-      });
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      const batch = fsMod.writeBatch(dbInstance);
+      if (payload.editingDocId && payload.editingLocalId) {
+        const primaryDay = days[0];
+        const editRef = fsMod.doc(dbInstance, 'users', uid, 'class_sessions', payload.editingDocId);
+        batch.update(editRef, {
+          ...baseFields,
+          dayOfWeek: primaryDay,
+          updatedAt: fsMod.serverTimestamp()
+        });
+        for (const extraDay of days.slice(1)) {
+          const localId = generateLocalId();
+          const docId = `s_${localId}`;
+          const ref = fsMod.doc(dbInstance, 'users', uid, 'class_sessions', docId);
+          batch.set(ref, {
+            userId: uid,
+            localId,
+            ...baseFields,
+            dayOfWeek: extraDay,
+            createdAt: fsMod.serverTimestamp(),
+            updatedAt: fsMod.serverTimestamp()
+          });
+        }
+      } else {
+        for (const day of days) {
+          const localId = generateLocalId();
+          const docId = `s_${localId}`;
+          const ref = fsMod.doc(dbInstance, 'users', uid, 'class_sessions', docId);
+          batch.set(ref, {
+            userId: uid,
+            localId,
+            ...baseFields,
+            dayOfWeek: day,
+            createdAt: fsMod.serverTimestamp(),
+            updatedAt: fsMod.serverTimestamp()
+          });
+        }
+      }
+      await commitWriteWithTimeout(batch.commit(), 8000, 'Class save');
+    },
+    async () => {
+      const writes = [];
+      if (payload.editingDocId && payload.editingLocalId) {
+        writes.push(
+          buildRestWrite({
+            relPath: `users/${uid}/class_sessions/${payload.editingDocId}`,
+            fields: {
+              ...baseFields,
+              dayOfWeek: days[0],
+              updatedAt: SERVER_TIMESTAMP_SENTINEL
+            },
+            exists: true,
+            updateOnlyFields: [...Object.keys(baseFields), 'dayOfWeek']
+          })
+        );
+        for (const extraDay of days.slice(1)) {
+          const localId = generateLocalId();
+          writes.push(
+            buildRestWrite({
+              relPath: `users/${uid}/class_sessions/s_${localId}`,
+              fields: {
+                userId: uid,
+                localId,
+                ...baseFields,
+                dayOfWeek: extraDay,
+                createdAt: SERVER_TIMESTAMP_SENTINEL,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL
+              }
+            })
+          );
+        }
+      } else {
+        for (const day of days) {
+          const localId = generateLocalId();
+          writes.push(
+            buildRestWrite({
+              relPath: `users/${uid}/class_sessions/s_${localId}`,
+              fields: {
+                userId: uid,
+                localId,
+                ...baseFields,
+                dayOfWeek: day,
+                createdAt: SERVER_TIMESTAMP_SENTINEL,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL
+              }
+            })
+          );
+        }
+      }
+      await restCommitWrites(writes);
+      if (activeWorkspaceHandlers && activeWorkspaceUid === uid) {
+        fetchWorkspaceViaRest(uid, activeWorkspaceHandlers).catch(() => {});
+      }
     }
-  } else {
-    for (const day of days) {
-      const localId = generateLocalId();
-      const docId = `s_${localId}`;
-      const ref = fsMod.doc(dbInstance, 'users', uid, 'class_sessions', docId);
-      batch.set(ref, {
-        userId: uid,
-        localId,
-        ...baseFields,
-        dayOfWeek: day,
-        createdAt: fsMod.serverTimestamp(),
-        updatedAt: fsMod.serverTimestamp()
-      });
-    }
-  }
-
-  await commitWriteWithTimeout(batch.commit(), 8000, 'Class save');
+  );
 }
 
 export async function deleteClassSessionCloud(uid, docId) {
-  if (!dbInstance || !firebaseModules || !uid || !docId) return;
-  const { fsMod } = firebaseModules;
-  await commitWriteWithTimeout(
-    fsMod.deleteDoc(fsMod.doc(dbInstance, 'users', uid, 'class_sessions', docId)),
-    8000,
-    'Class delete'
+  if (!uid || !docId) return;
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      await commitWriteWithTimeout(
+        fsMod.deleteDoc(fsMod.doc(dbInstance, 'users', uid, 'class_sessions', docId)),
+        8000,
+        'Class delete'
+      );
+    },
+    async () => {
+      await restDeleteDoc(`users/${uid}/class_sessions/${docId}`);
+      if (activeWorkspaceHandlers && activeWorkspaceUid === uid) {
+        fetchWorkspaceViaRest(uid, activeWorkspaceHandlers).catch(() => {});
+      }
+    }
   );
 }
 
 export async function saveExtractedClassesBatchCloud(uid, drafts) {
-  if (!dbInstance || !firebaseModules || !uid) return 0;
-  const { fsMod } = firebaseModules;
+  if (!uid) return 0;
   const selected = (drafts || []).filter((d) => d.selected && d.className && d.daysOfWeek?.length);
   if (!selected.length) return 0;
 
-  let savedCount = 0;
-  let batch = fsMod.writeBatch(dbInstance);
-  let opsInBatch = 0;
+  return runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      let savedCount = 0;
+      let batch = fsMod.writeBatch(dbInstance);
+      let opsInBatch = 0;
 
-  for (const draft of selected) {
-    const cleanName = String(draft.className || '').trim().slice(0, 160);
-    if (!cleanName) continue;
-    const baseFields = {
-      className: cleanName,
-      courseCode: String(draft.courseCode || '').trim().slice(0, 80),
-      location: String(draft.location || '').trim().slice(0, 160),
-      instructor: String(draft.instructor || '').trim().slice(0, 120),
-      startMinuteOfDay: Math.max(0, Math.min(1439, Math.round(Number(draft.startMinuteOfDay) || 540))),
-      endMinuteOfDay: Math.max(0, Math.min(1439, Math.round(Number(draft.endMinuteOfDay) || 590))),
-      colorIndex: Math.max(0, Math.min(7, Math.round(Number(draft.colorIndex) || 0))),
-      reminderEnabled: true,
-      reminderMinutesBefore: 15
-    };
-    const days = Array.from(new Set(draft.daysOfWeek))
-      .map((d) => Math.max(1, Math.min(7, Math.round(Number(d)))))
-      .sort((a, b) => a - b);
+      for (const draft of selected) {
+        const cleanName = String(draft.className || '').trim().slice(0, 160);
+        if (!cleanName) continue;
+        const baseFields = {
+          className: cleanName,
+          courseCode: String(draft.courseCode || '').trim().slice(0, 80),
+          location: String(draft.location || '').trim().slice(0, 160),
+          instructor: String(draft.instructor || '').trim().slice(0, 120),
+          startMinuteOfDay: Math.max(0, Math.min(1439, Math.round(Number(draft.startMinuteOfDay) || 540))),
+          endMinuteOfDay: Math.max(0, Math.min(1439, Math.round(Number(draft.endMinuteOfDay) || 590))),
+          colorIndex: Math.max(0, Math.min(7, Math.round(Number(draft.colorIndex) || 0))),
+          reminderEnabled: true,
+          reminderMinutesBefore: 15
+        };
+        const days = Array.from(new Set(draft.daysOfWeek))
+          .map((d) => Math.max(1, Math.min(7, Math.round(Number(d)))))
+          .sort((a, b) => a - b);
 
-    for (const day of days) {
-      const localId = generateLocalId();
-      const docId = `s_${localId}`;
-      const ref = fsMod.doc(dbInstance, 'users', uid, 'class_sessions', docId);
-      batch.set(ref, {
-        userId: uid,
-        localId,
-        ...baseFields,
-        dayOfWeek: day,
-        createdAt: fsMod.serverTimestamp(),
-        updatedAt: fsMod.serverTimestamp()
-      });
-      savedCount += 1;
-      opsInBatch += 1;
-      if (opsInBatch >= 400) {
-        await commitWriteWithTimeout(batch.commit(), 8000, 'Schedule batch save');
-        batch = fsMod.writeBatch(dbInstance);
-        opsInBatch = 0;
+        for (const day of days) {
+          const localId = generateLocalId();
+          const docId = `s_${localId}`;
+          const ref = fsMod.doc(dbInstance, 'users', uid, 'class_sessions', docId);
+          batch.set(ref, {
+            userId: uid,
+            localId,
+            ...baseFields,
+            dayOfWeek: day,
+            createdAt: fsMod.serverTimestamp(),
+            updatedAt: fsMod.serverTimestamp()
+          });
+          savedCount += 1;
+          opsInBatch += 1;
+          if (opsInBatch >= 400) {
+            await commitWriteWithTimeout(batch.commit(), 8000, 'Schedule batch save');
+            batch = fsMod.writeBatch(dbInstance);
+            opsInBatch = 0;
+          }
+        }
       }
-    }
-  }
 
-  if (opsInBatch > 0) {
-    await commitWriteWithTimeout(batch.commit(), 8000, 'Schedule batch save');
-  }
-  return savedCount;
+      if (opsInBatch > 0) {
+        await commitWriteWithTimeout(batch.commit(), 8000, 'Schedule batch save');
+      }
+      return savedCount;
+    },
+    async () => {
+      const writes = [];
+      let savedCount = 0;
+      for (const draft of selected) {
+        const cleanName = String(draft.className || '').trim().slice(0, 160);
+        if (!cleanName) continue;
+        const baseFields = {
+          className: cleanName,
+          courseCode: String(draft.courseCode || '').trim().slice(0, 80),
+          location: String(draft.location || '').trim().slice(0, 160),
+          instructor: String(draft.instructor || '').trim().slice(0, 120),
+          startMinuteOfDay: Math.max(0, Math.min(1439, Math.round(Number(draft.startMinuteOfDay) || 540))),
+          endMinuteOfDay: Math.max(0, Math.min(1439, Math.round(Number(draft.endMinuteOfDay) || 590))),
+          colorIndex: Math.max(0, Math.min(7, Math.round(Number(draft.colorIndex) || 0))),
+          reminderEnabled: true,
+          reminderMinutesBefore: 15
+        };
+        const days = Array.from(new Set(draft.daysOfWeek))
+          .map((d) => Math.max(1, Math.min(7, Math.round(Number(d)))))
+          .sort((a, b) => a - b);
+        for (const day of days) {
+          const localId = generateLocalId();
+          writes.push(
+            buildRestWrite({
+              relPath: `users/${uid}/class_sessions/s_${localId}`,
+              fields: {
+                userId: uid,
+                localId,
+                ...baseFields,
+                dayOfWeek: day,
+                createdAt: SERVER_TIMESTAMP_SENTINEL,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL
+              }
+            })
+          );
+          savedCount += 1;
+        }
+      }
+      await restCommitWrites(writes);
+      if (activeWorkspaceHandlers && activeWorkspaceUid === uid) {
+        fetchWorkspaceViaRest(uid, activeWorkspaceHandlers).catch(() => {});
+      }
+      return savedCount;
+    }
+  );
 }
 
 export async function savePersonalNoteCloud(uid, payload) {
-  if (!dbInstance || !firebaseModules || !uid) return;
-  const { fsMod } = firebaseModules;
-
+  if (!uid) return;
   const cleanTitle = (payload.title || '').trim().slice(0, 300);
   if (!cleanTitle) throw new Error('Note title is required.');
   const cleanBody = (payload.body || '').trim().slice(0, 5000);
@@ -748,80 +1355,160 @@ export async function savePersonalNoteCloud(uid, payload) {
     : null;
   const nowMs = Date.now();
 
-  if (payload.editingDocId) {
-    const ref = fsMod.doc(dbInstance, 'users', uid, 'personal_notes', payload.editingDocId);
-    await commitWriteWithTimeout(
-      fsMod.updateDoc(ref, {
-        title: cleanTitle,
-        body: cleanBody,
-        remindAtMillis: remindAtMillis !== null ? remindAtMillis : fsMod.deleteField(),
-        completed: Boolean(payload.completed),
-        pinned: Boolean(payload.pinned),
-        colorIndex,
-        updatedAtMillis: nowMs,
-        updatedAt: fsMod.serverTimestamp()
-      }),
-      8000,
-      'Note update'
-    );
-  } else {
-    const localId = generateLocalId();
-    const docId = `n_${localId}`;
-    const ref = fsMod.doc(dbInstance, 'users', uid, 'personal_notes', docId);
-    const data = {
-      userId: uid,
-      localId,
-      title: cleanTitle,
-      body: cleanBody,
-      completed: false,
-      pinned: Boolean(payload.pinned),
-      colorIndex,
-      createdAtMillis: nowMs,
-      updatedAtMillis: nowMs,
-      createdAt: fsMod.serverTimestamp(),
-      updatedAt: fsMod.serverTimestamp()
-    };
-    if (remindAtMillis !== null) {
-      data.remindAtMillis = remindAtMillis;
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      if (payload.editingDocId) {
+        const ref = fsMod.doc(dbInstance, 'users', uid, 'personal_notes', payload.editingDocId);
+        await commitWriteWithTimeout(
+          fsMod.updateDoc(ref, {
+            title: cleanTitle,
+            body: cleanBody,
+            remindAtMillis: remindAtMillis !== null ? remindAtMillis : fsMod.deleteField(),
+            completed: Boolean(payload.completed),
+            pinned: Boolean(payload.pinned),
+            colorIndex,
+            updatedAtMillis: nowMs,
+            updatedAt: fsMod.serverTimestamp()
+          }),
+          8000,
+          'Note update'
+        );
+      } else {
+        const localId = generateLocalId();
+        const docId = `n_${localId}`;
+        const ref = fsMod.doc(dbInstance, 'users', uid, 'personal_notes', docId);
+        const data = {
+          userId: uid,
+          localId,
+          title: cleanTitle,
+          body: cleanBody,
+          completed: false,
+          pinned: Boolean(payload.pinned),
+          colorIndex,
+          createdAtMillis: nowMs,
+          updatedAtMillis: nowMs,
+          createdAt: fsMod.serverTimestamp(),
+          updatedAt: fsMod.serverTimestamp()
+        };
+        if (remindAtMillis !== null) data.remindAtMillis = remindAtMillis;
+        await commitWriteWithTimeout(fsMod.setDoc(ref, data), 8000, 'Note create');
+      }
+    },
+    async () => {
+      if (payload.editingDocId) {
+        const updateMask = ['title', 'body', 'remindAtMillis', 'completed', 'pinned', 'colorIndex', 'updatedAtMillis'];
+        await restCommitWrites([
+          buildRestWrite({
+            relPath: `users/${uid}/personal_notes/${payload.editingDocId}`,
+            fields: {
+              title: cleanTitle,
+              body: cleanBody,
+              remindAtMillis: remindAtMillis !== null ? remindAtMillis : DELETE_FIELD_SENTINEL,
+              completed: Boolean(payload.completed),
+              pinned: Boolean(payload.pinned),
+              colorIndex,
+              updatedAtMillis: nowMs,
+              updatedAt: SERVER_TIMESTAMP_SENTINEL
+            },
+            exists: true,
+            updateOnlyFields: updateMask
+          })
+        ]);
+      } else {
+        const localId = generateLocalId();
+        const fields = {
+          userId: uid,
+          localId,
+          title: cleanTitle,
+          body: cleanBody,
+          completed: false,
+          pinned: Boolean(payload.pinned),
+          colorIndex,
+          createdAtMillis: nowMs,
+          updatedAtMillis: nowMs,
+          createdAt: SERVER_TIMESTAMP_SENTINEL,
+          updatedAt: SERVER_TIMESTAMP_SENTINEL
+        };
+        if (remindAtMillis !== null) fields.remindAtMillis = remindAtMillis;
+        await restCommitWrites([
+          buildRestWrite({
+            relPath: `users/${uid}/personal_notes/n_${localId}`,
+            fields
+          })
+        ]);
+      }
+      if (activeWorkspaceHandlers && activeWorkspaceUid === uid) {
+        fetchWorkspaceViaRest(uid, activeWorkspaceHandlers).catch(() => {});
+      }
     }
-    await commitWriteWithTimeout(fsMod.setDoc(ref, data), 8000, 'Note create');
-  }
+  );
 }
 
 export async function toggleNoteFieldCloud(uid, note, field, nextValue) {
-  if (!dbInstance || !firebaseModules || !uid || !note?.docId) return;
-  const { fsMod } = firebaseModules;
-  const ref = fsMod.doc(dbInstance, 'users', uid, 'personal_notes', note.docId);
-  await commitWriteWithTimeout(
-    fsMod.updateDoc(ref, {
-      [field]: Boolean(nextValue),
-      updatedAtMillis: Date.now(),
-      updatedAt: fsMod.serverTimestamp()
-    }),
-    8000,
-    'Note toggle'
+  if (!uid || !note?.docId) return;
+  const nowMs = Date.now();
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      const ref = fsMod.doc(dbInstance, 'users', uid, 'personal_notes', note.docId);
+      await commitWriteWithTimeout(
+        fsMod.updateDoc(ref, {
+          [field]: Boolean(nextValue),
+          updatedAtMillis: nowMs,
+          updatedAt: fsMod.serverTimestamp()
+        }),
+        8000,
+        'Note toggle'
+      );
+    },
+    async () => {
+      await restCommitWrites([
+        buildRestWrite({
+          relPath: `users/${uid}/personal_notes/${note.docId}`,
+          fields: {
+            [field]: Boolean(nextValue),
+            updatedAtMillis: nowMs,
+            updatedAt: SERVER_TIMESTAMP_SENTINEL
+          },
+          exists: true,
+          updateOnlyFields: [field, 'updatedAtMillis']
+        })
+      ]);
+      if (activeWorkspaceHandlers && activeWorkspaceUid === uid) {
+        fetchWorkspaceViaRest(uid, activeWorkspaceHandlers).catch(() => {});
+      }
+    }
   );
 }
 
 export async function deletePersonalNoteCloud(uid, docId) {
-  if (!dbInstance || !firebaseModules || !uid || !docId) return;
-  const { fsMod } = firebaseModules;
-  await commitWriteWithTimeout(
-    fsMod.deleteDoc(fsMod.doc(dbInstance, 'users', uid, 'personal_notes', docId)),
-    8000,
-    'Note delete'
+  if (!uid || !docId) return;
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      await commitWriteWithTimeout(
+        fsMod.deleteDoc(fsMod.doc(dbInstance, 'users', uid, 'personal_notes', docId)),
+        8000,
+        'Note delete'
+      );
+    },
+    async () => {
+      await restDeleteDoc(`users/${uid}/personal_notes/${docId}`);
+      if (activeWorkspaceHandlers && activeWorkspaceUid === uid) {
+        fetchWorkspaceViaRest(uid, activeWorkspaceHandlers).catch(() => {});
+      }
+    }
   );
 }
 
 export async function saveCanvasIntegrationCloud(uid, conn) {
-  if (!dbInstance || !firebaseModules || !uid || !conn) return;
-  const { fsMod } = firebaseModules;
+  if (!uid || !conn) return;
   const accessToken = String(conn.accessToken || '').trim();
   const icsFeedUrl = String(conn.icsFeedUrl || '').trim();
   if (!accessToken && !icsFeedUrl) return;
 
   const mode = accessToken ? 'CANVAS_API' : 'ICS_FEED';
-  const ref = fsMod.doc(dbInstance, 'users', uid, 'integrations', 'canvas');
   const fields = {
     mode,
     schoolHost: String(conn.schoolHost || '').trim().slice(0, 200),
@@ -830,46 +1517,88 @@ export async function saveCanvasIntegrationCloud(uid, conn) {
     proxyUrl: String(conn.proxyUrl || '').trim().slice(0, 500),
     studentName: String(conn.studentName || '').trim().slice(0, 160),
     lastSyncMillis: Math.max(0, Math.round(Number(conn.lastSyncMillis) || 0)),
-    autoSyncEnabled: conn.autoSyncEnabled !== false,
-    updatedAt: fsMod.serverTimestamp()
+    autoSyncEnabled: conn.autoSyncEnabled !== false
   };
 
   try {
-    let exists = false;
-    if (typeof fsMod.getDocFromCache === 'function') {
-      const cached = await fsMod.getDocFromCache(ref).catch(() => null);
-      if (cached?.exists()) exists = true;
-    }
-    if (!exists) {
-      const existingSnap = await withFirestoreTimeout(fsMod.getDoc(ref), 8000, 'Canvas config lookup');
-      exists = existingSnap.exists();
-    }
-    if (exists) {
-      await commitWriteWithTimeout(fsMod.updateDoc(ref, fields), 8000, 'Canvas config update');
-    } else {
-      await commitWriteWithTimeout(
-        fsMod.setDoc(ref, {
-          userId: uid,
-          ...fields,
-          createdAt: fsMod.serverTimestamp()
-        }),
-        8000,
-        'Canvas config create'
-      );
-    }
+    await runSdkOrRest(
+      async () => {
+        const { fsMod } = firebaseModules;
+        const ref = fsMod.doc(dbInstance, 'users', uid, 'integrations', 'canvas');
+        const existingSnap = await withFirestoreTimeout(fsMod.getDoc(ref), 8000, 'Canvas config lookup');
+        if (existingSnap.exists()) {
+          await commitWriteWithTimeout(
+            fsMod.updateDoc(ref, { ...fields, updatedAt: fsMod.serverTimestamp() }),
+            8000,
+            'Canvas config update'
+          );
+        } else {
+          await commitWriteWithTimeout(
+            fsMod.setDoc(ref, {
+              userId: uid,
+              ...fields,
+              createdAt: fsMod.serverTimestamp(),
+              updatedAt: fsMod.serverTimestamp()
+            }),
+            8000,
+            'Canvas config create'
+          );
+        }
+      },
+      async () => {
+        const headers = await getAuthHeaders();
+        const existing = await restGetDoc(`users/${uid}/integrations/canvas`, headers);
+        if (existing) {
+          await restCommitWrites(
+            [
+              buildRestWrite({
+                relPath: `users/${uid}/integrations/canvas`,
+                fields: { ...fields, updatedAt: SERVER_TIMESTAMP_SENTINEL },
+                exists: true,
+                updateOnlyFields: Object.keys(fields)
+              })
+            ],
+            headers
+          );
+        } else {
+          await restCommitWrites(
+            [
+              buildRestWrite({
+                relPath: `users/${uid}/integrations/canvas`,
+                fields: {
+                  userId: uid,
+                  ...fields,
+                  createdAt: SERVER_TIMESTAMP_SENTINEL,
+                  updatedAt: SERVER_TIMESTAMP_SENTINEL
+                },
+                exists: false
+              })
+            ],
+            headers
+          );
+        }
+      }
+    );
   } catch (err) {
     console.warn('Could not save Canvas connection to cloud:', err?.code || err?.message || err);
   }
 }
 
 export async function deleteCanvasIntegrationCloud(uid) {
-  if (!dbInstance || !firebaseModules || !uid) return;
-  const { fsMod } = firebaseModules;
+  if (!uid) return;
   try {
-    await commitWriteWithTimeout(
-      fsMod.deleteDoc(fsMod.doc(dbInstance, 'users', uid, 'integrations', 'canvas')),
-      8000,
-      'Canvas config delete'
+    await runSdkOrRest(
+      async () => {
+        const { fsMod } = firebaseModules;
+        await commitWriteWithTimeout(
+          fsMod.deleteDoc(fsMod.doc(dbInstance, 'users', uid, 'integrations', 'canvas')),
+          8000,
+          'Canvas config delete'
+        );
+      },
+      async () => {
+        await restDeleteDoc(`users/${uid}/integrations/canvas`);
+      }
     );
   } catch (err) {
     console.warn('Could not delete Canvas connection from cloud:', err?.code || err?.message || err);
@@ -886,72 +1615,24 @@ async function sha256Hex32(rawText) {
 }
 
 /**
- * Writes Canvas courses & assignments to Firestore using the exact same SHA-256 doc IDs
- * and schema rules as Android (CloudModels.kt + firestore.rules), preserving localCompleted.
+ * Syncs Canvas courses & assignments to Firestore via REST (zero WatchStream interference)
+ * or SDK, preserving localCompleted across legacy IDs and device platforms.
  */
-export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = [], items = [], meta = {} }) {
-  if (!dbInstance || !firebaseModules || !uid) {
-    return { coursesCount: courses.length, itemsCount: items.length, cloudDeferred: true };
-  }
-  const { fsMod } = firebaseModules;
-  const userRef = fsMod.doc(dbInstance, 'users', uid);
+async function syncCanvasWorkspaceViaRest(uid, { schoolHost, courses = [], items = [], meta = {} }) {
+  const headers = await getAuthHeaders();
+  const [userSnap, existingCourseDocs, existingItemDocs] = await Promise.all([
+    restGetDoc(`users/${uid}`, headers).catch(() => null),
+    restListCollection(`users/${uid}/courses`, headers),
+    restListCollection(`users/${uid}/academic_items`, headers)
+  ]);
 
-  await reconnectCloudSync();
+  const existingCourseIds = new Set(existingCourseDocs.map((d) => d.docId));
+  const existingItemsById = new Map(existingItemDocs.map((d) => [d.docId, d]));
 
-  let readFromServer = true;
-  let userSnap = null;
-  let existingCoursesSnap = null;
-  let existingItemsSnap = null;
-
-  try {
-    const getDocFn = typeof fsMod.getDocFromServer === 'function' ? fsMod.getDocFromServer : fsMod.getDoc;
-    const getDocsFn = typeof fsMod.getDocsFromServer === 'function' ? fsMod.getDocsFromServer : fsMod.getDocs;
-    [userSnap, existingCoursesSnap, existingItemsSnap] = await withFirestoreTimeout(
-      Promise.all([
-        getDocFn(userRef).catch(() => null),
-        getDocsFn(fsMod.collection(userRef, 'courses')),
-        getDocsFn(fsMod.collection(userRef, 'academic_items'))
-      ]),
-      10000,
-      'Cloud inventory lookup'
-    );
-  } catch (err) {
-    readFromServer = false;
-    if (!isOfflineFirestoreError(err)) throw err;
-    if (typeof fsMod.getDocsFromCache === 'function') {
-      const [cachedUser, cachedCourses, cachedItems] = await Promise.all([
-        fsMod.getDocFromCache(userRef).catch(() => null),
-        fsMod.getDocsFromCache(fsMod.collection(userRef, 'courses')).catch(() => null),
-        fsMod.getDocsFromCache(fsMod.collection(userRef, 'academic_items')).catch(() => null)
-      ]);
-      userSnap = cachedUser;
-      existingCoursesSnap = cachedCourses;
-      existingItemsSnap = cachedItems;
-    }
-    const hasAnyCachedDocs =
-      Boolean(existingCoursesSnap?.docs?.length) || Boolean(existingItemsSnap?.docs?.length);
-    if (!hasAnyCachedDocs) {
-      const detailedError = await diagnoseFirestoreRestError(err, uid).catch(() => friendlyCloudError(err));
-      return {
-        coursesCount: Math.min(courses.length, 60),
-        itemsCount: Math.min(items.length, 200),
-        cloudDeferred: true,
-        cloudError: detailedError
-      };
-    }
-  }
-
-  const existingCourseDocs = existingCoursesSnap?.docs || [];
-  const existingItemDocs = existingItemsSnap?.docs || [];
-  const existingCourseIds = new Set(existingCourseDocs.map((d) => d.id));
-  const existingItemsById = new Map(existingItemDocs.map((d) => [d.id, d.data() || {}]));
-
-  // Preserve `localCompleted` across legacy IDs (e.g. `assign_123` -> `asgn_123`) & duplicate docs
   const preservedDoneKeys = new Set();
-  for (const d of existingItemDocs) {
-    const data = d.data() || {};
+  for (const data of existingItemDocs) {
     if (data.localCompleted) {
-      for (const k of canonicalAcademicKeys({ docId: d.id, ...data })) {
+      for (const k of canonicalAcademicKeys(data)) {
         preservedDoneKeys.add(k);
       }
     }
@@ -959,33 +1640,21 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
 
   const targetCourseDocIds = new Set();
   const targetItemDocIds = new Set();
-
   const ALLOWED_TYPES = new Set(['ASSIGNMENT', 'QUIZ', 'DISCUSSION', 'EVENT', 'TODO']);
-  let batch = fsMod.writeBatch(dbInstance);
-  let ops = 0;
-  let cloudDeferred = false;
+  const writes = [];
 
-  const commitBatchBounded = async () => {
-    const res = await commitWriteWithTimeout(batch.commit(), 10000, 'Canvas cloud batch');
-    if (res.queuedOffline) {
-      cloudDeferred = true;
-    }
-    batch = fsMod.writeBatch(dbInstance);
-    ops = 0;
-  };
-
-  const commitIfFull = async () => {
-    if (ops >= 400) {
-      await commitBatchBounded();
-    }
-  };
-
-  if (schoolHost && userSnap?.exists()) {
-    batch.update(userRef, {
-      canvasSchoolHost: String(schoolHost).trim().slice(0, 200),
-      updatedAt: fsMod.serverTimestamp()
-    });
-    ops += 1;
+  if (schoolHost && userSnap) {
+    writes.push(
+      buildRestWrite({
+        relPath: `users/${uid}`,
+        fields: {
+          canvasSchoolHost: String(schoolHost).trim().slice(0, 200),
+          updatedAt: SERVER_TIMESTAMP_SENTINEL
+        },
+        exists: true,
+        updateOnlyFields: ['canvasSchoolHost']
+      })
+    );
   }
 
   const boundedCourses = courses.slice(0, 60);
@@ -995,7 +1664,6 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
     if (!rawCid || !cleanName) continue;
     const docId = `crs_${await sha256Hex32(rawCid)}`;
     targetCourseDocIds.add(docId);
-    const ref = fsMod.doc(dbInstance, 'users', uid, 'courses', docId);
     const validScore = typeof c.currentScore === 'number' && c.currentScore >= 0 && c.currentScore <= 200 && !Number.isNaN(c.currentScore)
       ? c.currentScore
       : null;
@@ -1006,33 +1674,36 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
     const code = String(c.courseCode || '').trim().slice(0, 120);
 
     if (existingCourseIds.has(docId)) {
-      batch.update(ref, {
-        name: cleanName,
-        courseCode: code,
-        colorIndex: colorIdx,
-        currentScore: validScore !== null ? validScore : fsMod.deleteField(),
-        currentGrade: validGrade !== null ? validGrade : fsMod.deleteField(),
-        updatedAt: fsMod.serverTimestamp()
-      });
-    } else if (readFromServer) {
+      writes.push(
+        buildRestWrite({
+          relPath: `users/${uid}/courses/${docId}`,
+          fields: {
+            name: cleanName,
+            courseCode: code,
+            colorIndex: colorIdx,
+            currentScore: validScore !== null ? validScore : DELETE_FIELD_SENTINEL,
+            currentGrade: validGrade !== null ? validGrade : DELETE_FIELD_SENTINEL,
+            updatedAt: SERVER_TIMESTAMP_SENTINEL
+          },
+          exists: true,
+          updateOnlyFields: ['name', 'courseCode', 'colorIndex', 'currentScore', 'currentGrade']
+        })
+      );
+    } else {
       const payload = {
         userId: uid,
         courseId: rawCid,
         name: cleanName,
         courseCode: code,
         colorIndex: colorIdx,
-        createdAt: fsMod.serverTimestamp(),
-        updatedAt: fsMod.serverTimestamp()
+        createdAt: SERVER_TIMESTAMP_SENTINEL,
+        updatedAt: SERVER_TIMESTAMP_SENTINEL
       };
       if (validScore !== null) payload.currentScore = validScore;
       if (validGrade !== null) payload.currentGrade = validGrade;
-      batch.set(ref, payload);
+      writes.push(buildRestWrite({ relPath: `users/${uid}/courses/${docId}`, fields: payload }));
       existingCourseIds.add(docId);
-    } else {
-      continue;
     }
-    ops += 1;
-    await commitIfFull();
   }
 
   const boundedItems = items.slice(0, 200);
@@ -1043,7 +1714,6 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
     if (!rawItemId || !cleanTitle) continue;
     const docId = `item_${await sha256Hex32(rawItemId)}`;
     targetItemDocIds.add(docId);
-    const ref = fsMod.doc(dbInstance, 'users', uid, 'academic_items', docId);
     const safeType = ALLOWED_TYPES.has(it.itemType) ? it.itemType : 'ASSIGNMENT';
     const dueAt = typeof it.dueAtMillis === 'number' && it.dueAtMillis >= 0 ? Math.round(it.dueAtMillis) : null;
     const pts = typeof it.pointsPossible === 'number' && it.pointsPossible >= 0 && !Number.isNaN(it.pointsPossible)
@@ -1061,25 +1731,36 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
     );
 
     if (prev) {
-      batch.update(ref, {
-        courseId: rawCid,
-        courseName: String(it.courseName || 'Canvas').trim().slice(0, 200),
-        courseColorIndex: colorIdx,
-        title: cleanTitle,
-        itemType: safeType,
-        dueAtMillis: dueAt !== null ? dueAt : fsMod.deleteField(),
-        allDay: Boolean(it.allDay),
-        pointsPossible: pts !== null ? pts : fsMod.deleteField(),
-        descriptionPlain: desc,
-        htmlUrl: htmlUrl !== null ? htmlUrl : fsMod.deleteField(),
-        canvasSubmitted: Boolean(it.canvasSubmitted),
-        canvasGraded: Boolean(it.canvasGraded),
-        canvasMissing: Boolean(it.canvasMissing),
-        localCompleted: isLocalDone,
-        syncedAtMillis: syncedAt,
-        updatedAt: fsMod.serverTimestamp()
-      });
-    } else if (readFromServer) {
+      writes.push(
+        buildRestWrite({
+          relPath: `users/${uid}/academic_items/${docId}`,
+          fields: {
+            courseId: rawCid,
+            courseName: String(it.courseName || 'Canvas').trim().slice(0, 200),
+            courseColorIndex: colorIdx,
+            title: cleanTitle,
+            itemType: safeType,
+            dueAtMillis: dueAt !== null ? dueAt : DELETE_FIELD_SENTINEL,
+            allDay: Boolean(it.allDay),
+            pointsPossible: pts !== null ? pts : DELETE_FIELD_SENTINEL,
+            descriptionPlain: desc,
+            htmlUrl: htmlUrl !== null ? htmlUrl : DELETE_FIELD_SENTINEL,
+            canvasSubmitted: Boolean(it.canvasSubmitted),
+            canvasGraded: Boolean(it.canvasGraded),
+            canvasMissing: Boolean(it.canvasMissing),
+            localCompleted: isLocalDone,
+            syncedAtMillis: syncedAt,
+            updatedAt: SERVER_TIMESTAMP_SENTINEL
+          },
+          exists: true,
+          updateOnlyFields: [
+            'courseId', 'courseName', 'courseColorIndex', 'title', 'itemType',
+            'dueAtMillis', 'allDay', 'pointsPossible', 'descriptionPlain', 'htmlUrl',
+            'canvasSubmitted', 'canvasGraded', 'canvasMissing', 'localCompleted', 'syncedAtMillis'
+          ]
+        })
+      );
+    } else {
       const payload = {
         userId: uid,
         itemId: rawItemId,
@@ -1095,47 +1776,67 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
         canvasMissing: Boolean(it.canvasMissing),
         localCompleted: isLocalDone,
         syncedAtMillis: syncedAt,
-        createdAt: fsMod.serverTimestamp(),
-        updatedAt: fsMod.serverTimestamp()
+        createdAt: SERVER_TIMESTAMP_SENTINEL,
+        updatedAt: SERVER_TIMESTAMP_SENTINEL
       };
       if (dueAt !== null) payload.dueAtMillis = dueAt;
       if (pts !== null) payload.pointsPossible = pts;
       if (htmlUrl !== null) payload.htmlUrl = htmlUrl;
-      batch.set(ref, payload);
+      writes.push(buildRestWrite({ relPath: `users/${uid}/academic_items/${docId}`, fields: payload }));
       existingItemsById.set(docId, payload);
-    } else {
-      continue;
     }
-    ops += 1;
-    await commitIfFull();
   }
 
-  // Only prune removed courses/items when server inventory & Canvas endpoints both succeeded
-  const canPruneCourses = readFromServer && meta.canPruneCourses !== false && boundedCourses.length > 0;
-  const canPruneItems = readFromServer && meta.canPruneItems !== false && boundedItems.length > 0;
-
+  const canPruneCourses = meta.canPruneCourses !== false && boundedCourses.length > 0;
+  const canPruneItems = meta.canPruneItems !== false && boundedItems.length > 0;
   if (canPruneCourses) {
     for (const d of existingCourseDocs) {
-      if (!targetCourseDocIds.has(d.id)) {
-        batch.delete(d.ref);
-        ops += 1;
-        await commitIfFull();
+      if (!targetCourseDocIds.has(d.docId)) {
+        writes.push({ delete: restDocumentName(`users/${uid}/courses/${d.docId}`) });
       }
     }
   }
   if (canPruneItems) {
     for (const d of existingItemDocs) {
-      if (!targetItemDocIds.has(d.id)) {
-        batch.delete(d.ref);
-        ops += 1;
-        await commitIfFull();
+      if (!targetItemDocIds.has(d.docId)) {
+        writes.push({ delete: restDocumentName(`users/${uid}/academic_items/${d.docId}`) });
       }
     }
   }
 
-  if (ops > 0) {
-    await commitBatchBounded();
+  await restCommitWrites(writes, headers);
+  if (sdkStreamBroken && activeWorkspaceHandlers && activeWorkspaceUid === uid) {
+    fetchWorkspaceViaRest(uid, activeWorkspaceHandlers).catch(() => {});
   }
+  return { coursesCount: boundedCourses.length, itemsCount: boundedItems.length, cloudDeferred: false };
+}
 
-  return { coursesCount: boundedCourses.length, itemsCount: boundedItems.length, cloudDeferred };
+/**
+ * Writes Canvas courses & assignments to Firestore using the exact same SHA-256 doc IDs
+ * and schema rules as Android (CloudModels.kt + firestore.rules), preserving localCompleted.
+ */
+export async function syncCanvasWorkspaceToCloud(uid, payload) {
+  if (!uid) {
+    return {
+      coursesCount: payload?.courses?.length || 0,
+      itemsCount: payload?.items?.length || 0,
+      cloudDeferred: true
+    };
+  }
+  // Always use Firestore REST batch commit for large Canvas workspace syncs so
+  // concurrent cold getDocsFromServer + WatchStream never triggers SDK issue #10008/#10310 (ca9/b815).
+  try {
+    return await syncCanvasWorkspaceViaRest(uid, payload || {});
+  } catch (err) {
+    if (isOfflineFirestoreError(err) || /network|fetch|abort/i.test(String(err?.message || ''))) {
+      const detailedError = await diagnoseFirestoreRestError(err, uid).catch(() => friendlyCloudError(err));
+      return {
+        coursesCount: Math.min(payload?.courses?.length || 0, 60),
+        itemsCount: Math.min(payload?.items?.length || 0, 200),
+        cloudDeferred: true,
+        cloudError: detailedError
+      };
+    }
+    throw err;
+  }
 }
