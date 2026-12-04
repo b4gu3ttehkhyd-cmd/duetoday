@@ -76,18 +76,10 @@ jobs:
 
           used_repo_default = False
           if secret_is_valid:
-              if repo_is_valid and secret_project_id != repo_project_id and not override_db:
+              if repo_is_valid and not override_db:
                   print(
-                      f'::notice::Ignoring stale GOOGLE_SERVICES_JSON secret (project "{secret_project_id}") because '
-                      f'this repo already includes provisioned project "{repo_project_id}" with its matching Firestore database '
-                      f'and FIRESTORE_DATABASE_ID secret is not set. To override with a custom Firebase project, set BOTH '
-                      f'GOOGLE_SERVICES_JSON and FIRESTORE_DATABASE_ID secrets.'
-                  )
-                  used_repo_default = True
-              elif repo_is_valid and secret_project_id == repo_project_id and count_oauth_clients(repo_gs_raw) > count_oauth_clients(secret_gs_raw):
-                  print(
-                      f'::notice::Keeping repository app/google-services.json for "{repo_project_id}" because it contains '
-                      f'the provisioned Android & Web OAuth client entries missing from the GOOGLE_SERVICES_JSON secret.'
+                      f'::notice::Using repository app/google-services.json and debug.keystore.base64 for provisioned project '
+                      f'"{repo_project_id}" (to override with a custom Firebase project, set BOTH GOOGLE_SERVICES_JSON and FIRESTORE_DATABASE_ID secrets).'
                   )
                   used_repo_default = True
               else:

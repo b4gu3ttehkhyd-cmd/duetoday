@@ -1,4 +1,4 @@
-import { canonicalAcademicKeys } from './formatters.js?v=24';
+import { canonicalAcademicKeys } from './formatters.js?v=25';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
@@ -448,11 +448,97 @@ async function probeFirestoreRestWeb(projectId, targetDbId, uid, idToken) {
   }
 }
 
+export async function probeWorkspaceRestHealth(uidOverride = '', { forceTokenRefresh = false } = {}) {
+  const projectId = loadedProjectId;
+  const dbId = loadedDatabaseId || '(default)';
+  const user = authInstance?.currentUser;
+  const uid = uidOverride || user?.uid || '';
+  if (!projectId || !uid || !user) {
+    return { ok: false, message: 'Sign in required for cloud sync.' };
+  }
+  let idToken = '';
+  try {
+    idToken = await withFirestoreTimeout(user.getIdToken(forceTokenRefresh), 5000, 'Auth token');
+  } catch {
+    return { ok: false, message: `Sign-in token unavailable for ${projectId} — try signing out and back in.` };
+  }
+  try {
+    const [userProbe, coursesProbe] = await Promise.all([
+      probeFirestoreRestWeb(projectId, dbId, uid, idToken),
+      probeFirestoreRestPathWeb(projectId, dbId, `users/${encodeURIComponent(uid)}/courses?pageSize=1`, idToken).catch(() => null)
+    ]);
+    const effective = userProbe.status === 403 || userProbe.status === 401
+      ? userProbe
+      : (coursesProbe && coursesProbe.status >= 400 ? coursesProbe : userProbe);
+    const msgLower = (effective.errMsg || '').toLowerCase();
+    const shortMsg = (effective.errMsg || '').slice(0, 140) || `HTTP ${effective.status}`;
+    if (effective.status === 200 || effective.status === 404 && !(msgLower.includes('database') && msgLower.includes('does not exist'))) {
+      return { ok: true, status: effective.status };
+    }
+    if (effective.status === 404 && msgLower.includes('database') && msgLower.includes('does not exist')) {
+      if (dbId !== '(default)') {
+        const defProbe = await probeFirestoreRestWeb(projectId, '(default)', uid, idToken).catch(() => null);
+        const defaultExists = defProbe && (defProbe.status === 200 || (defProbe.status === 404 && !defProbe.errMsg.toLowerCase().includes('database')));
+        if (defaultExists) {
+          return { ok: false, status: 404, message: `Firestore DB '${dbId}' not found in '${projectId}' ('(default)' exists). Check FIRESTORE_DATABASE_ID.` };
+        }
+      }
+      return { ok: false, status: 404, message: `Firestore DB '${dbId}' does not exist in '${projectId}'. Create Firestore Database in Firebase Console.` };
+    }
+    if (effective.status === 403 && (msgLower.includes('api has not been used') || msgLower.includes('disabled'))) {
+      return { ok: false, status: 403, message: `Cloud Firestore API is disabled in '${projectId}'. Enable Firestore in Firebase Console.` };
+    }
+    if ((effective.status === 401 || effective.status === 403) && (msgLower.includes('app check') || msgLower.includes('attestation'))) {
+      return { ok: false, status: effective.status, message: `Firebase App Check rejected Web on '${projectId}' (${dbId}).` };
+    }
+    if (effective.status === 403) {
+      return { ok: false, status: 403, message: `Firestore rules denied access on '${projectId}' (${dbId}): ${shortMsg}` };
+    }
+    if (effective.status === 401) {
+      return { ok: false, status: 401, message: `Firebase auth rejected on '${projectId}' (${dbId}): ${shortMsg}` };
+    }
+    if (effective.status === 429 || effective.errStatus === 'RESOURCE_EXHAUSTED') {
+      return { ok: false, status: 429, message: `Firestore daily quota exceeded on '${projectId}'.` };
+    }
+    return { ok: false, status: effective.status, message: `Firestore HTTP ${effective.status} on '${projectId}' (${dbId}): ${shortMsg}` };
+  } catch (netErr) {
+    return { ok: false, status: 0, message: `Cannot reach firestore.googleapis.com (${netErr?.name || 'NetworkError'}). Check Wi-Fi, VPN, or Private DNS.` };
+  }
+}
+
+async function probeFirestoreRestPathWeb(projectId, targetDbId, docSubPath, idToken) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6500);
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(targetDbId)}/documents/${docSubPath}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${idToken}` },
+      signal: controller.signal
+    });
+    let errStatus = '';
+    let errMsg = '';
+    try {
+      const json = await res.json();
+      if (json?.error) {
+        errStatus = String(json.error.status || '');
+        errMsg = String(json.error.message || '');
+      }
+    } catch {
+      // Non-JSON body
+    }
+    return { status: res.status, errStatus, errMsg };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function diagnoseFirestoreRestError(err, uidOverride = '') {
   if (isInternalAssertionError(err)) {
     return 'Switching cloud sync to safe REST mode…';
   }
-  if (!isOfflineFirestoreError(err)) {
+  const code = String(err?.code || '').toLowerCase();
+  if (!isOfflineFirestoreError(err) && code !== 'permission-denied') {
     return friendlyCloudError(err);
   }
   const projectId = loadedProjectId;
@@ -462,49 +548,16 @@ export async function diagnoseFirestoreRestError(err, uidOverride = '') {
   if (!projectId || !uid || !user) {
     return friendlyCloudError(err);
   }
-  let idToken = '';
-  try {
-    idToken = await withFirestoreTimeout(user.getIdToken(false), 4000, 'Auth token');
-  } catch {
-    return `Sign-in token unavailable for ${projectId} — try signing out and back in.`;
+  const health = await probeWorkspaceRestHealth(uid, { forceTokenRefresh: code === 'permission-denied' });
+  if (health.ok) {
+    if (code === 'permission-denied') {
+      return '';
+    }
+    return `Firestore HTTPS works (${projectId} / ${dbId}), but live stream failed (${err?.code || 'offline'}). Try refreshing or disabling ad-blocker/VPN.`;
   }
-  try {
-    const probe = await probeFirestoreRestWeb(projectId, dbId, uid, idToken);
-    const msgLower = probe.errMsg.toLowerCase();
-    const shortMsg = probe.errMsg.slice(0, 120) || `HTTP ${probe.status}`;
-    if (probe.status === 404 && msgLower.includes('database') && msgLower.includes('does not exist')) {
-      if (dbId !== '(default)') {
-        const defProbe = await probeFirestoreRestWeb(projectId, '(default)', uid, idToken).catch(() => null);
-        const defaultExists = defProbe && (defProbe.status === 200 || (defProbe.status === 404 && !defProbe.errMsg.toLowerCase().includes('database')));
-        if (defaultExists) {
-          return `Firestore DB '${dbId}' not found in '${projectId}' ('(default)' exists). Check FIRESTORE_DATABASE_ID.`;
-        }
-      }
-      return `Firestore DB '${dbId}' does not exist in '${projectId}'. Create Firestore Database in Firebase Console.`;
-    }
-    if (probe.status === 403 && (msgLower.includes('api has not been used') || msgLower.includes('disabled'))) {
-      return `Cloud Firestore API is disabled in '${projectId}'. Enable Firestore in Firebase Console.`;
-    }
-    if ((probe.status === 401 || probe.status === 403) && (msgLower.includes('app check') || msgLower.includes('attestation'))) {
-      return `Firebase App Check rejected Web on '${projectId}' (${dbId}).`;
-    }
-    if (probe.status === 403) {
-      return `Firestore rules denied access on '${projectId}' (${dbId}): ${shortMsg}`;
-    }
-    if (probe.status === 401) {
-      return `Firebase auth rejected on '${projectId}' (${dbId}): ${shortMsg}`;
-    }
-    if (probe.status === 429 || probe.errStatus === 'RESOURCE_EXHAUSTED') {
-      return `Firestore daily quota exceeded on '${projectId}'.`;
-    }
-    if (probe.status === 200 || probe.status === 404) {
-      return `Firestore HTTPS works (${projectId} / ${dbId}), but live stream failed (${err?.code || 'offline'}). Try refreshing or disabling ad-blocker/VPN.`;
-    }
-    return `Firestore HTTP ${probe.status} on '${projectId}' (${dbId}): ${shortMsg}`;
-  } catch (netErr) {
-    return `Cannot reach firestore.googleapis.com (${netErr?.name || 'NetworkError'}). Check Wi-Fi, VPN, or Private DNS.`;
-  }
+  return health.message || friendlyCloudError(err);
 }
+
 
 class FirestoreTimeoutError extends Error {
   constructor(message) {
@@ -725,30 +778,45 @@ export async function signOutAccount() {
   await firebaseModules.authMod.signOut(authInstance);
 }
 
-export async function reconnectCloudSync() {
-  if (sdkStreamBroken) {
-    if (activeWorkspaceUid && activeWorkspaceHandlers) {
+export async function reconnectCloudSync(uidOverride = '') {
+  const user = authInstance?.currentUser;
+  const uid = uidOverride || activeWorkspaceUid || user?.uid || '';
+  if (!uid || !user) {
+    return { ok: false, message: 'Sign in required for cloud sync.' };
+  }
+
+  const health = await probeWorkspaceRestHealth(uid, { forceTokenRefresh: true });
+  if (!health.ok) {
+    return {
+      ok: false,
+      message: health.message || 'Cloud sync access failed — try signing out and signing back in.'
+    };
+  }
+
+  if (sdkStreamBroken || !dbInstance || !firebaseModules?.fsMod?.enableNetwork) {
+    if (activeWorkspaceUid === uid && activeWorkspaceHandlers) {
       try {
-        await fetchWorkspaceViaRest(activeWorkspaceUid, activeWorkspaceHandlers);
-        return true;
+        await fetchWorkspaceViaRest(uid, activeWorkspaceHandlers);
+        return { ok: true, mode: 'rest' };
       } catch (err) {
         console.warn('REST cloud refresh warning:', err?.message || err);
-        return false;
+        return { ok: false, message: friendlyCloudError(err) };
       }
     }
-    return true;
+    return { ok: true, mode: 'rest' };
   }
-  if (!dbInstance || !firebaseModules?.fsMod?.enableNetwork) return false;
+
   try {
     await withFirestoreTimeout(firebaseModules.fsMod.enableNetwork(dbInstance), 4000, 'Reconnect cloud');
-    return true;
+    return { ok: true, mode: 'sdk' };
   } catch (err) {
     if (isInternalAssertionError(err)) {
       activateRestWorkspaceFallback();
-      return true;
+      return { ok: true, mode: 'rest' };
     }
-    console.warn('Cloud reconnect attempt warning:', err?.message || err);
-    return false;
+    console.warn('Cloud reconnect attempt warning (switching to REST):', err?.message || err);
+    activateRestWorkspaceFallback();
+    return { ok: true, mode: 'rest' };
   }
 }
 
@@ -783,10 +851,33 @@ export function subscribeUserWorkspace(uid, handlers) {
   const userRef = fsMod.doc(dbInstance, 'users', uid);
 
   const unsubs = [];
+  let handledPermProbe = false;
   const handleError = (err) => {
     if (activeWorkspaceUid !== uid) return;
     if (isInternalAssertionError(err)) {
       activateRestWorkspaceFallback();
+      return;
+    }
+    const code = String(err?.code || '').toLowerCase();
+    if (code === 'permission-denied') {
+      if (handledPermProbe) return;
+      handledPermProbe = true;
+      probeWorkspaceRestHealth(uid, { forceTokenRefresh: true })
+        .then((health) => {
+          if (activeWorkspaceUid !== uid) return;
+          if (health.ok) {
+            console.warn('Firestore Web SDK stream reported permission-denied while REST works; switching to REST sync.');
+            handlers.onHealthy?.();
+            activateRestWorkspaceFallback();
+          } else {
+            handlers.onError?.(health.message || friendlyCloudError(err));
+          }
+        })
+        .catch(() => {
+          if (activeWorkspaceUid === uid) {
+            handlers.onError?.(friendlyCloudError(err));
+          }
+        });
       return;
     }
     handlers.onError?.(friendlyCloudError(err));
