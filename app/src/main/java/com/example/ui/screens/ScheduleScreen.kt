@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -16,7 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -51,6 +58,7 @@ import com.example.data.local.AcademicItemEntity
 import com.example.ui.MainUiState
 import com.example.ui.ScheduleStatusFilter
 import com.example.ui.components.AssignmentCard
+import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.util.DueBucket
@@ -65,15 +73,17 @@ fun ScheduleScreen(
     onToggleComplete: (AcademicItemEntity) -> Unit,
     onOpenConnect: () -> Unit,
     onSyncNow: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState()
 ) {
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // iOS-aligned Header: Eyebrow + When Stuff Is Due + compact Sync / Link Canvas pill
-        item(key = "schedule_header") {
+        item(key = "schedule_header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -154,12 +164,14 @@ fun ScheduleScreen(
         }
 
         if (!uiState.account.isConnected && uiState.allItems.isEmpty()) {
-            item(key = "schedule_not_linked") {
+            item(key = "schedule_not_linked", contentType = "empty_card") {
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
                 ) {
                     Column(
                         modifier = Modifier
@@ -203,7 +215,7 @@ fun ScheduleScreen(
         }
 
         // Search input
-        item(key = "schedule_search") {
+        item(key = "schedule_search", contentType = "search") {
             OutlinedTextField(
                 value = uiState.searchQuery,
                 onValueChange = onSearchChange,
@@ -212,7 +224,14 @@ fun ScheduleScreen(
                     Icon(imageVector = Icons.Outlined.Search, contentDescription = null)
                 },
                 trailingIcon = {
-                    if (uiState.searchQuery.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = uiState.searchQuery.isNotEmpty(),
+                        enter = fadeIn(DueTodayMotion.fastFadeTween(140)) + scaleIn(
+                            initialScale = 0.8f,
+                            animationSpec = DueTodayMotion.expressiveSpring()
+                        ),
+                        exit = fadeOut(DueTodayMotion.fastFadeTween(120)) + scaleOut(targetScale = 0.8f)
+                    ) {
                         IconButton(
                             onClick = { onSearchChange("") },
                             modifier = Modifier.testTag("schedule_clear_search")
@@ -233,7 +252,7 @@ fun ScheduleScreen(
         }
 
         // Status filter segmented control
-        item(key = "schedule_status_filter") {
+        item(key = "schedule_status_filter", contentType = "status_filter") {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 val options = listOf(
                     ScheduleStatusFilter.PENDING to stringResource(R.string.schedule_filter_pending),
@@ -255,7 +274,7 @@ fun ScheduleScreen(
 
         // Course Filter Chips
         if (uiState.courses.isNotEmpty()) {
-            item(key = "schedule_course_chips") {
+            item(key = "schedule_course_chips", contentType = "course_chips") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -294,11 +313,13 @@ fun ScheduleScreen(
 
         // Grouped Deadline Buckets
         if (uiState.filteredDueGroups.isEmpty()) {
-            item(key = "schedule_empty") {
+            item(key = "schedule_empty", contentType = "empty_card") {
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
                 ) {
                     Column(
                         modifier = Modifier
@@ -328,7 +349,10 @@ fun ScheduleScreen(
             }
         } else {
             uiState.filteredDueGroups.forEach { group ->
-                item(key = "bucket_header_${group.bucket.name}") {
+                item(
+                    key = "bucket_header_${group.bucket.name}",
+                    contentType = "bucket_header"
+                ) {
                     val bucketTitle = when (group.bucket) {
                         DueBucket.OVERDUE -> stringResource(R.string.schedule_bucket_overdue)
                         DueBucket.TODAY -> stringResource(R.string.schedule_bucket_today)
@@ -348,6 +372,7 @@ fun ScheduleScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem()
                             .padding(top = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -365,19 +390,25 @@ fun ScheduleScreen(
                     }
                 }
 
-                items(group.items, key = { "due_${group.bucket.name}_${it.id}" }) { item ->
+                items(
+                    items = group.items,
+                    key = { "due_${group.bucket.name}_${it.id}" },
+                    contentType = { "assignment_card" }
+                ) { item ->
                     AssignmentCard(
                         item = item,
                         onClick = { onItemClick(item) },
                         onToggleComplete = { onToggleComplete(item) },
-                        showFullDate = group.bucket != DueBucket.TODAY
+                        showFullDate = group.bucket != DueBucket.TODAY,
+                        modifier = Modifier.animateItem()
                     )
                 }
             }
         }
 
-        item(key = "schedule_bottom_spacer") {
+        item(key = "schedule_bottom_spacer", contentType = "spacer") {
             Spacer(modifier = Modifier.height(84.dp))
         }
     }
 }
+

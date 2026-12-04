@@ -6,19 +6,26 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,7 +33,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,7 +63,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -66,8 +80,12 @@ import com.example.reminders.ClassReminderScheduler
 import com.example.ui.MainUiState
 import com.example.ui.components.ClassTimePickerDialog
 import com.example.ui.components.GradeBadge
+import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.directionalSlideTransition
+import com.example.ui.theme.pressScale
+import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.ClassLiveStatus
 import com.example.ui.util.CourseGradeDisplay
 import com.example.ui.util.DueDateFormatter
@@ -84,10 +102,11 @@ fun ClassScheduleScreen(
     onToggleReminders: (Boolean) -> Unit,
     onUpdateMorningSummary: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
     onSendTestReminder: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val context = LocalContext.current
-    val todayIso = DueDateFormatter.currentIsoDayOfWeek()
+    val todayIso = remember(uiState.selectedClassDayIso) { DueDateFormatter.currentIsoDayOfWeek() }
     var permissionDeniedWarning by remember { mutableStateOf(false) }
     var showMorningTimePicker by remember { mutableStateOf(false) }
 
@@ -141,14 +160,22 @@ fun ClassScheduleScreen(
     }
     val selectedDayIsToday = uiState.selectedClassDayIso == todayIso
     val classCount = uiState.selectedDayClasses.size
+    val sessionGrades = remember(uiState.selectedDayClasses, uiState.courses) {
+        uiState.selectedDayClasses.associate { session ->
+            val grade = GradeFormatter.findMatchingCourseForSession(session, uiState.courses)
+                ?.let { GradeFormatter.formatCourseGrade(it) }
+            session.id to grade
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // iOS-aligned Header: Eyebrow + Class Schedule title + compact Scan Schedule tonal pill
-        item(key = "classes_header") {
+        item(key = "classes_header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -195,7 +222,7 @@ fun ClassScheduleScreen(
         }
 
         // 7-Day Selector Strip (immediately under header, matching iOS)
-        item(key = "weekday_strip") {
+        item(key = "weekday_strip", contentType = "weekday_strip") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -204,27 +231,50 @@ fun ClassScheduleScreen(
                     val isSelected = uiState.selectedClassDayIso == isoDay
                     val isToday = isoDay == todayIso
                     val count = countsByDay[isoDay] ?: 0
-
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onSelectDay(isoDay) }
-                            .testTag("schedule_day_tab_$isoDay"),
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) {
+                    val pillInteraction = remember { MutableInteractionSource() }
+                    val pillBg by animateColorAsState(
+                        targetValue = if (isSelected) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.surface
                         },
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = when {
-                                isSelected -> MaterialTheme.colorScheme.primary
-                                isToday -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-                            }
-                        )
+                        animationSpec = DueTodayMotion.fastFadeTween(180),
+                        label = "day_pill_bg"
+                    )
+                    val pillBorder by animateColorAsState(
+                        targetValue = when {
+                            isSelected -> MaterialTheme.colorScheme.primary
+                            isToday -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                        },
+                        animationSpec = DueTodayMotion.fastFadeTween(180),
+                        label = "day_pill_border"
+                    )
+                    val pillTextColor by animateColorAsState(
+                        targetValue = when {
+                            isSelected -> MaterialTheme.colorScheme.onPrimary
+                            isToday -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                        animationSpec = DueTodayMotion.fastFadeTween(180),
+                        label = "day_pill_text"
+                    )
+                    val dotScale by animateFloatAsState(
+                        targetValue = if (count > 0) (if (isSelected) 1.2f else 1f) else 0f,
+                        animationSpec = DueTodayMotion.expressiveSpring(),
+                        label = "day_dot_scale"
+                    )
+
+                    Surface(
+                        onClick = { onSelectDay(isoDay) },
+                        interactionSource = pillInteraction,
+                        modifier = Modifier
+                            .weight(1f)
+                            .pressScale(pillInteraction, pressedScale = 0.94f)
+                            .testTag("schedule_day_tab_$isoDay"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = pillBg,
+                        border = BorderStroke(width = 1.dp, color = pillBorder)
                     ) {
                         Column(
                             modifier = Modifier.padding(vertical = 10.dp),
@@ -234,17 +284,17 @@ fun ClassScheduleScreen(
                             Text(
                                 text = DueDateFormatter.shortDayLabel(isoDay),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = when {
-                                    isSelected -> MaterialTheme.colorScheme.onPrimary
-                                    isToday -> MaterialTheme.colorScheme.primary
-                                    else -> MaterialTheme.colorScheme.onSurface
-                                },
+                                color = pillTextColor,
                                 maxLines = 1,
                                 softWrap = false
                             )
                             Box(
                                 modifier = Modifier
                                     .size(5.dp)
+                                    .graphicsLayer {
+                                        scaleX = dotScale
+                                        scaleY = dotScale
+                                    }
                                     .clip(CircleShape)
                                     .background(
                                         when {
@@ -261,65 +311,80 @@ fun ClassScheduleScreen(
         }
 
         // Day Subheader: Friday + Today badge (or Back to Today button) | 6 classes
-        item(key = "day_subheader") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        item(key = "day_subheader", contentType = "day_subheader") {
+            AnimatedContent(
+                targetState = uiState.selectedClassDayIso,
+                transitionSpec = directionalSlideTransition { oldDay, newDay -> newDay > oldDay },
+                label = "day_subheader_transition"
+            ) { dayIso ->
+                val dayIsToday = dayIso == todayIso
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = DueDateFormatter.fullDayLabel(uiState.selectedClassDayIso),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (selectedDayIsToday) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = stringResource(R.string.classes_today_badge),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    } else {
-                        TextButton(
-                            onClick = { onSelectDay(todayIso) },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .testTag("classes_back_to_today_button")
-                        ) {
-                            Text(stringResource(R.string.classes_back_to_today))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = DueDateFormatter.fullDayLabel(dayIso),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        if (dayIsToday) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.classes_today_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { onSelectDay(todayIso) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .testTag("classes_back_to_today_button")
+                            ) {
+                                Text(stringResource(R.string.classes_back_to_today))
+                            }
                         }
                     }
-                }
 
-                Text(
-                    text = if (classCount == 1) {
-                        stringResource(R.string.classes_count_single)
-                    } else {
-                        stringResource(R.string.classes_count_plural, classCount)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                    AnimatedContent(
+                        targetState = classCount,
+                        transitionSpec = { tickerContentTransform() },
+                        label = "day_class_count"
+                    ) { count ->
+                        Text(
+                            text = if (count == 1) {
+                                stringResource(R.string.classes_count_single)
+                            } else {
+                                stringResource(R.string.classes_count_plural, count)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
 
         // Day's Classes List or Empty State
         if (uiState.selectedDayClasses.isEmpty()) {
-            item(key = "empty_day_card") {
+            item(key = "empty_day_card", contentType = "empty_card") {
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
                 ) {
                     Column(
                         modifier = Modifier
@@ -385,22 +450,26 @@ fun ClassScheduleScreen(
                 }
             }
         } else {
-            items(uiState.selectedDayClasses, key = { "session_${it.id}" }) { session ->
-                val matchedGrade = GradeFormatter.findMatchingCourseForSession(session, uiState.courses)
-                    ?.let { GradeFormatter.formatCourseGrade(it) }
+            items(
+                items = uiState.selectedDayClasses,
+                key = { "session_${it.id}" },
+                contentType = { "class_card" }
+            ) { session ->
                 IosStyleClassCard(
                     session = session,
-                    matchedGrade = matchedGrade,
+                    matchedGrade = sessionGrades[session.id],
                     showLiveStatus = selectedDayIsToday,
                     remindersGloballyOn = uiState.account.classRemindersEnabled,
                     onClick = { onEditClassClick(session) },
-                    modifier = Modifier.testTag("class_session_card_${session.id}")
+                    modifier = Modifier
+                        .animateItem()
+                        .testTag("class_session_card_${session.id}")
                 )
             }
         }
 
         // HKAA Alma quick link + Class Reminders placed below the timetable (matching clean iOS top layout)
-        item(key = "alma_portal_card") {
+        item(key = "alma_portal_card", contentType = "alma_portal_card") {
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
@@ -408,6 +477,7 @@ fun ClassScheduleScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp)
+                    .animateItem()
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -455,22 +525,28 @@ fun ClassScheduleScreen(
         }
 
         // Class Reminder Controls Card (full Android functionality cleanly tucked below classes)
-        item(key = "class_reminders_card") {
+        item(key = "class_reminders_card", contentType = "class_reminders_card") {
+            val reminderBorderColor by animateColorAsState(
+                targetValue = if (uiState.account.classRemindersEnabled) {
+                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                } else {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                },
+                animationSpec = DueTodayMotion.fastFadeTween(),
+                label = "class_reminders_border"
+            )
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (uiState.account.classRemindersEnabled) {
-                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
-                    } else {
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-                    }
-                ),
-                modifier = Modifier.fillMaxWidth()
+                border = BorderStroke(width = 1.dp, color = reminderBorderColor),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateItem()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -532,7 +608,11 @@ fun ClassScheduleScreen(
                         )
                     }
 
-                    if (permissionDeniedWarning) {
+                    AnimatedVisibility(
+                        visible = permissionDeniedWarning,
+                        enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
+                        exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
+                    ) {
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.errorContainer,
@@ -547,83 +627,89 @@ fun ClassScheduleScreen(
                         }
                     }
 
-                    if (uiState.account.classRemindersEnabled) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                    AnimatedVisibility(
+                        visible = uiState.account.classRemindersEnabled,
+                        enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
+                        exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.WbSunny,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.classes_morning_summary_title),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        val timeFormatted = DueDateFormatter.formatMinuteOfDay(
+                                            uiState.account.morningSummaryHour * 60 + uiState.account.morningSummaryMinute
+                                        )
+                                        TextButton(
+                                            onClick = { showMorningTimePicker = true },
+                                            contentPadding = PaddingValues(0.dp),
+                                            modifier = Modifier
+                                                .height(28.dp)
+                                                .testTag("morning_summary_time_button")
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.classes_morning_summary_time, timeFormatted),
+                                                style = MonoBadgeStyle
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Switch(
+                                    checked = uiState.account.morningSummaryEnabled,
+                                    onCheckedChange = { enabled ->
+                                        onUpdateMorningSummary(
+                                            enabled,
+                                            uiState.account.morningSummaryHour,
+                                            uiState.account.morningSummaryMinute
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("morning_summary_switch")
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = { triggerTestReminder() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("send_test_class_reminder_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.WbSunny,
+                                    imageVector = Icons.Outlined.NotificationsActive,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        text = stringResource(R.string.classes_morning_summary_title),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    val timeFormatted = DueDateFormatter.formatMinuteOfDay(
-                                        uiState.account.morningSummaryHour * 60 + uiState.account.morningSummaryMinute
-                                    )
-                                    TextButton(
-                                        onClick = { showMorningTimePicker = true },
-                                        contentPadding = PaddingValues(0.dp),
-                                        modifier = Modifier
-                                            .height(28.dp)
-                                            .testTag("morning_summary_time_button")
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.classes_morning_summary_time, timeFormatted),
-                                            style = MonoBadgeStyle
-                                        )
-                                    }
-                                }
+                                Text(stringResource(R.string.classes_send_test_reminder))
                             }
-
-                            Switch(
-                                checked = uiState.account.morningSummaryEnabled,
-                                onCheckedChange = { enabled ->
-                                    onUpdateMorningSummary(
-                                        enabled,
-                                        uiState.account.morningSummaryHour,
-                                        uiState.account.morningSummaryMinute
-                                    )
-                                },
-                                modifier = Modifier.testTag("morning_summary_switch")
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = { triggerTestReminder() },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("send_test_class_reminder_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.NotificationsActive,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.classes_send_test_reminder))
                         }
                     }
                 }
             }
         }
 
-        item(key = "classes_bottom_spacer") {
+        item(key = "classes_bottom_spacer", contentType = "spacer") {
             Spacer(modifier = Modifier.height(84.dp))
         }
     }
@@ -658,145 +744,149 @@ fun IosStyleClassCard(
     modifier: Modifier = Modifier
 ) {
     val accent = courseAccentColor(session.colorIndex)
-    val liveStatus = if (showLiveStatus) {
-        DueDateFormatter.evaluateClassStatusToday(session.startMinuteOfDay, session.endMinuteOfDay)
-    } else {
-        null
+    val liveStatus = remember(showLiveStatus, session.startMinuteOfDay, session.endMinuteOfDay) {
+        if (showLiveStatus) {
+            DueDateFormatter.evaluateClassStatusToday(session.startMinuteOfDay, session.endMinuteOfDay)
+        } else {
+            null
+        }
     }
 
-    val metaParts = buildList {
-        add(DueDateFormatter.formatTimeRange(session.startMinuteOfDay, session.endMinuteOfDay))
-        if (session.location.isNotBlank()) add(session.location)
-        if (session.instructor.isNotBlank()) add(session.instructor)
-    }.joinToString(" • ")
+    val metaParts = remember(session.startMinuteOfDay, session.endMinuteOfDay, session.location, session.instructor) {
+        buildList {
+            add(DueDateFormatter.formatTimeRange(session.startMinuteOfDay, session.endMinuteOfDay))
+            if (session.location.isNotBlank()) add(session.location)
+            if (session.instructor.isNotBlank()) add(session.instructor)
+        }.joinToString(" • ")
+    }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val borderColor by animateColorAsState(
+        targetValue = if (liveStatus?.first == ClassLiveStatus.HAPPENING_NOW) {
+            MaterialTheme.colorScheme.tertiary
+        } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+        },
+        animationSpec = DueTodayMotion.fastFadeTween(),
+        label = "class_card_border"
+    )
 
     Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
         modifier = modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onClick),
+            .pressScale(interactionSource),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (liveStatus?.first == ClassLiveStatus.HAPPENING_NOW) {
-                MaterialTheme.colorScheme.tertiary
-            } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-            }
-        ),
+        border = BorderStroke(width = 1.dp, color = borderColor),
         tonalElevation = 1.dp
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(accent)
-            )
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Text(
-                        text = session.className,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+                .drawBehind {
+                    val barWidth = 4.dp.toPx()
+                    drawRoundRect(
+                        color = accent,
+                        topLeft = Offset.Zero,
+                        size = Size(barWidth, size.height),
+                        cornerRadius = CornerRadius(barWidth, barWidth)
                     )
+                }
+                .padding(start = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Text(
+                    text = session.className,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
 
-                    if (matchedGrade != null || liveStatus != null) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (matchedGrade != null) {
-                                GradeBadge(grade = matchedGrade, compact = true)
-                            }
-                            if (liveStatus != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = when (liveStatus.first) {
-                                        ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.secondaryContainer
-                                        ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.primaryContainer
-                                        else -> MaterialTheme.colorScheme.surfaceVariant
-                                    }
-                                ) {
-                                    Text(
-                                        text = liveStatus.second,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = when (liveStatus.first) {
-                                            ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.onSecondaryContainer
-                                            ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.onPrimaryContainer
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
+                if (matchedGrade != null || liveStatus != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (matchedGrade != null) {
+                            GradeBadge(grade = matchedGrade, compact = true)
+                        }
+                        if (liveStatus != null) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = when (liveStatus.first) {
+                                    ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.secondaryContainer
+                                    ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.primaryContainer
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
                                 }
+                            ) {
+                                Text(
+                                    text = liveStatus.second,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when (liveStatus.first) {
+                                        ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.onPrimaryContainer
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
                             }
                         }
                     }
                 }
+            }
 
-                if (session.courseCode.isNotBlank()) {
-                    Text(
-                        text = session.courseCode,
-                        style = MonoBadgeStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            if (session.courseCode.isNotBlank()) {
+                Text(
+                    text = session.courseCode,
+                    style = MonoBadgeStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = metaParts,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (remindersGloballyOn && session.reminderEnabled) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.NotificationsActive,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = stringResource(R.string.classes_reminder_before_chip, session.reminderMinutesBefore),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.tertiary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = metaParts,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (remindersGloballyOn && session.reminderEnabled) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.NotificationsActive,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = stringResource(R.string.classes_reminder_before_chip, session.reminderMinutesBefore),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }

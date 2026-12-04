@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +21,7 @@ enum class ConnectionMode {
     ICS_FEED
 }
 
+@Immutable
 data class AccountMetadata(
     val mode: ConnectionMode = ConnectionMode.NONE,
     val schoolHost: String = "",

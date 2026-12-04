@@ -12,13 +12,18 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.IntentCompat
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.EventNote
@@ -70,9 +76,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -116,7 +124,11 @@ import com.example.ui.screens.GeminiStudyScreen
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.TodayScreen
+import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.DueTodayTheme
+import com.example.ui.theme.directionalSlideTransition
+import com.example.ui.theme.pressScale
+import com.example.ui.theme.tickerContentTransform
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
@@ -182,6 +194,13 @@ private sealed interface PendingMarkDoneTarget {
     data class Note(val note: PersonalNoteEntity) : PendingMarkDoneTarget {
         override val displayTitle: String get() = note.title
     }
+}
+
+private enum class FabMode {
+    GEMINI,
+    ADD_CLASS,
+    ADD_NOTE,
+    NONE
 }
 
 private data class NavDestination(
@@ -440,154 +459,219 @@ fun DueTodayApp(
         }
     }
 
-    if (uiState.shouldShowConnectScreen) {
-        ConnectScreen(
-            initialSchoolHost = uiState.account.schoolHost,
-            isSyncing = uiState.isSyncing,
-            errorMessage = uiState.connectError,
-            canDismiss = uiState.canDismissConnectScreen,
-            onConnectToken = { domain, token -> viewModel.connectWithToken(domain, token) },
-            onConnectIcs = { icsUrl -> viewModel.connectWithIcs(icsUrl) },
-            onSkipToClasses = { viewModel.skipOnboardingToClasses() },
-            onDismiss = { viewModel.dismissConnectScreen() }
-        )
-        return
-    }
-
-    // Secondary tabs return to Today on system back
-    if (uiState.selectedTab != AppTab.TODAY) {
-        BackHandler {
-            viewModel.selectTab(AppTab.TODAY)
-        }
-    }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavigationRail = maxWidth >= 600.dp
-
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            bottomBar = {
-                if (!useNavigationRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ) {
-                        appDestinations.forEach { dest ->
-                            val selected = uiState.selectedTab == dest.tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(dest.tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
-                                    )
-                                },
-                                label = { Text(stringResource(dest.labelRes)) },
-                                modifier = Modifier.testTag(dest.testTag)
-                            )
-                        }
-                    }
-                }
-            },
-            floatingActionButton = {
-                when (uiState.selectedTab) {
-                    AppTab.TODAY, AppTab.DUE_DATES -> ExtendedFloatingActionButton(
-                        onClick = { viewModel.openGeminiHelper() },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null
-                            )
-                        },
-                        text = { Text(stringResource(R.string.gemini_fab_label)) },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.testTag("ask_gemini_fab")
+    AnimatedContent(
+        targetState = uiState.shouldShowConnectScreen,
+        transitionSpec = {
+            if (targetState) {
+                (fadeIn(tween(240, easing = DueTodayMotion.EaseOutExpo)) +
+                    slideInVertically(tween(260, easing = DueTodayMotion.EaseOutExpo)) { it / 14 })
+                    .togetherWith(fadeOut(tween(170, easing = DueTodayMotion.EaseInOutStandard)))
+            } else {
+                fadeIn(tween(240, easing = DueTodayMotion.EaseOutExpo))
+                    .togetherWith(
+                        fadeOut(tween(180, easing = DueTodayMotion.EaseInOutStandard)) +
+                            slideOutVertically(tween(180, easing = DueTodayMotion.EaseInOutStandard)) { it / 14 }
                     )
-
-                    AppTab.CLASSES -> ExtendedFloatingActionButton(
-                        onClick = { viewModel.openAddClassSheet() },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = null
-                            )
-                        },
-                        text = { Text(stringResource(R.string.classes_add_fab)) },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.testTag("classes_add_fab")
-                    )
-
-                    AppTab.NOTES -> ExtendedFloatingActionButton(
-                        onClick = { viewModel.openAddNoteSheet() },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = null
-                            )
-                        },
-                        text = { Text(stringResource(R.string.notes_add_fab)) },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.testTag("notes_add_fab")
-                    )
-
-                    else -> Unit
+            }.using(SizeTransform(clip = false))
+        },
+        label = "connect_gate_transition"
+    ) { showConnect ->
+        if (showConnect) {
+            ConnectScreen(
+                initialSchoolHost = uiState.account.schoolHost,
+                isSyncing = uiState.isSyncing,
+                errorMessage = uiState.connectError,
+                canDismiss = uiState.canDismissConnectScreen,
+                onConnectToken = { domain, token -> viewModel.connectWithToken(domain, token) },
+                onConnectIcs = { icsUrl -> viewModel.connectWithIcs(icsUrl) },
+                onSkipToClasses = { viewModel.skipOnboardingToClasses() },
+                onDismiss = { viewModel.dismissConnectScreen() }
+            )
+        } else {
+            // Secondary tabs return to Today on system back
+            if (uiState.selectedTab != AppTab.TODAY) {
+                BackHandler {
+                    viewModel.selectTab(AppTab.TODAY)
                 }
             }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (useNavigationRail) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxHeight()
-                    ) {
-                        appDestinations.forEach { dest ->
-                            val selected = uiState.selectedTab == dest.tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(dest.tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
+
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useNavigationRail = maxWidth >= 600.dp
+                val fabMode = when (uiState.selectedTab) {
+                    AppTab.TODAY, AppTab.DUE_DATES -> FabMode.GEMINI
+                    AppTab.CLASSES -> FabMode.ADD_CLASS
+                    AppTab.NOTES -> FabMode.ADD_NOTE
+                    else -> FabMode.NONE
+                }
+
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                    bottomBar = {
+                        if (!useNavigationRail) {
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            ) {
+                                appDestinations.forEach { dest ->
+                                    val selected = uiState.selectedTab == dest.tab
+                                    val iconScale by animateFloatAsState(
+                                        targetValue = if (selected) 1.1f else 1f,
+                                        animationSpec = DueTodayMotion.expressiveSpring(),
+                                        label = "nav_bar_icon_scale_${dest.tab.name}"
                                     )
-                                },
-                                label = { Text(stringResource(dest.labelRes)) },
-                                modifier = Modifier.testTag(dest.testTag)
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { viewModel.selectTab(dest.tab) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = stringResource(dest.labelRes),
+                                                modifier = Modifier.graphicsLayer {
+                                                    scaleX = iconScale
+                                                    scaleY = iconScale
+                                                }
+                                            )
+                                        },
+                                        label = { Text(stringResource(dest.labelRes)) },
+                                        modifier = Modifier.testTag(dest.testTag)
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    floatingActionButton = {
+                        AnimatedContent(
+                            targetState = fabMode,
+                            transitionSpec = { tickerContentTransform() },
+                            label = "main_fab_transition"
+                        ) { mode ->
+                            when (mode) {
+                                FabMode.GEMINI -> {
+                                    val fabInteraction = remember { MutableInteractionSource() }
+                                    ExtendedFloatingActionButton(
+                                        onClick = { viewModel.openGeminiHelper() },
+                                        interactionSource = fabInteraction,
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.AutoAwesome,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        text = { Text(stringResource(R.string.gemini_fab_label)) },
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier
+                                            .pressScale(fabInteraction, pressedScale = 0.95f)
+                                            .testTag("ask_gemini_fab")
+                                    )
+                                }
+
+                                FabMode.ADD_CLASS -> {
+                                    val fabInteraction = remember { MutableInteractionSource() }
+                                    ExtendedFloatingActionButton(
+                                        onClick = { viewModel.openAddClassSheet() },
+                                        interactionSource = fabInteraction,
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Add,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        text = { Text(stringResource(R.string.classes_add_fab)) },
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier
+                                            .pressScale(fabInteraction, pressedScale = 0.95f)
+                                            .testTag("classes_add_fab")
+                                    )
+                                }
+
+                                FabMode.ADD_NOTE -> {
+                                    val fabInteraction = remember { MutableInteractionSource() }
+                                    ExtendedFloatingActionButton(
+                                        onClick = { viewModel.openAddNoteSheet() },
+                                        interactionSource = fabInteraction,
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Add,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        text = { Text(stringResource(R.string.notes_add_fab)) },
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier
+                                            .pressScale(fabInteraction, pressedScale = 0.95f)
+                                            .testTag("notes_add_fab")
+                                    )
+                                }
+
+                                FabMode.NONE -> Unit
+                            }
+                        }
+                    }
+                ) { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        if (useNavigationRail) {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxHeight()
+                            ) {
+                                appDestinations.forEach { dest ->
+                                    val selected = uiState.selectedTab == dest.tab
+                                    val iconScale by animateFloatAsState(
+                                        targetValue = if (selected) 1.1f else 1f,
+                                        animationSpec = DueTodayMotion.expressiveSpring(),
+                                        label = "nav_rail_icon_scale_${dest.tab.name}"
+                                    )
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { viewModel.selectTab(dest.tab) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = stringResource(dest.labelRes),
+                                                modifier = Modifier.graphicsLayer {
+                                                    scaleX = iconScale
+                                                    scaleY = iconScale
+                                                }
+                                            )
+                                        },
+                                        label = { Text(stringResource(dest.labelRes)) },
+                                        modifier = Modifier.testTag(dest.testTag)
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            MainTabContent(
+                                uiState = uiState,
+                                appUpdateState = appUpdateState,
+                                viewModel = viewModel,
+                                onLaunchScheduleImport = launchSchedulePhotoPicker,
+                                onConnectOrSyncWorkspace = launchWorkspaceSyncOrConnect,
+                                onOpenUpdateDownload = launchUpdateDownload,
+                                onSignOut = onSignOut,
+                                onRequestToggleItem = onRequestToggleItem,
+                                onRequestToggleNote = onRequestToggleNote,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .widthIn(max = 840.dp)
                             )
                         }
                     }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    MainTabContent(
-                        uiState = uiState,
-                        appUpdateState = appUpdateState,
-                        viewModel = viewModel,
-                        onLaunchScheduleImport = launchSchedulePhotoPicker,
-                        onConnectOrSyncWorkspace = launchWorkspaceSyncOrConnect,
-                        onOpenUpdateDownload = launchUpdateDownload,
-                        onSignOut = onSignOut,
-                        onRequestToggleItem = onRequestToggleItem,
-                        onRequestToggleNote = onRequestToggleNote,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 840.dp)
-                    )
                 }
             }
         }
@@ -755,8 +839,10 @@ fun DueTodayApp(
     // Full-screen Gemini Study Helper Overlay (automatically synced with live coursework)
     AnimatedVisibility(
         visible = geminiState.isOpen,
-        enter = fadeIn() + slideInVertically { it / 6 },
-        exit = fadeOut() + slideOutVertically { it / 6 }
+        enter = fadeIn(tween(240, easing = DueTodayMotion.EaseOutExpo)) +
+            slideInVertically(tween(260, easing = DueTodayMotion.EaseOutExpo)) { it / 8 },
+        exit = fadeOut(tween(180, easing = DueTodayMotion.EaseInOutStandard)) +
+            slideOutVertically(tween(200, easing = DueTodayMotion.EaseInOutStandard)) { it / 8 }
     ) {
         BackHandler {
             viewModel.closeGeminiHelper()
@@ -794,9 +880,18 @@ private fun MainTabContent(
     onRequestToggleNote: (PersonalNoteEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Crossfade(
+    val todayListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val classesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val dueDatesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val notesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val accountListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+
+    AnimatedContent(
         targetState = uiState.selectedTab,
-        label = "main_tab_crossfade",
+        transitionSpec = directionalSlideTransition { oldTab, newTab ->
+            newTab.ordinal > oldTab.ordinal
+        },
+        label = "main_tab_transition",
         modifier = modifier
     ) { tab ->
         when (tab) {
@@ -824,7 +919,8 @@ private fun MainTabContent(
                 onToggleNotePin = { viewModel.toggleNotePinned(it) },
                 onCourseClick = { viewModel.openCourseInDueDates(it) },
                 onOpenAccountTab = { viewModel.selectTab(AppTab.ACCOUNT) },
-                onOpenGemini = { viewModel.openGeminiHelper() }
+                onOpenGemini = { viewModel.openGeminiHelper() },
+                listState = todayListState
             )
 
             AppTab.CLASSES -> ClassScheduleScreen(
@@ -837,7 +933,8 @@ private fun MainTabContent(
                 onUpdateMorningSummary = { enabled, hour, minute ->
                     viewModel.setMorningSummary(enabled, hour, minute)
                 },
-                onSendTestReminder = { viewModel.sendTestClassReminder() }
+                onSendTestReminder = { viewModel.sendTestClassReminder() },
+                listState = classesListState
             )
 
             AppTab.DUE_DATES -> ScheduleScreen(
@@ -848,7 +945,8 @@ private fun MainTabContent(
                 onItemClick = { viewModel.openItemDetail(it) },
                 onToggleComplete = onRequestToggleItem,
                 onOpenConnect = { viewModel.openConnectScreen() },
-                onSyncNow = { viewModel.syncCanvas() }
+                onSyncNow = { viewModel.syncCanvas() },
+                listState = dueDatesListState
             )
 
             AppTab.NOTES -> NotesScreen(
@@ -857,7 +955,8 @@ private fun MainTabContent(
                 onAddNoteClick = { viewModel.openAddNoteSheet() },
                 onEditNoteClick = { viewModel.openEditNoteSheet(it) },
                 onToggleComplete = onRequestToggleNote,
-                onTogglePin = { viewModel.toggleNotePinned(it) }
+                onTogglePin = { viewModel.toggleNotePinned(it) },
+                listState = notesListState
             )
 
             AppTab.ACCOUNT -> AccountCoursesScreen(
@@ -876,7 +975,8 @@ private fun MainTabContent(
                 onToggleShowCompleted = { viewModel.setShowCompletedInToday(it) },
                 onUpdateAssignmentReminders = { enabled, leadHours ->
                     viewModel.setAssignmentReminderSettings(enabled, leadHours)
-                }
+                },
+                listState = accountListState
             )
         }
     }

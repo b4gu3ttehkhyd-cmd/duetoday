@@ -1,11 +1,18 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +76,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.directionalSlideTransition
+import com.example.ui.theme.pressScale
+import com.example.ui.theme.staggeredEntrance
 
 @Composable
 fun ConnectScreen(
@@ -133,6 +144,7 @@ fun ConnectScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(176.dp)
+                    .staggeredEntrance(index = 0)
                     .clip(MaterialTheme.shapes.large)
             ) {
                 Image(
@@ -181,7 +193,10 @@ fun ConnectScreen(
             }
 
             // Headline & Subtitle
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.staggeredEntrance(index = 1)
+            ) {
                 Text(
                     text = stringResource(R.string.connect_title),
                     style = MaterialTheme.typography.headlineMedium,
@@ -196,7 +211,9 @@ fun ConnectScreen(
 
             // Connection Mode Picker
             SingleChoiceSegmentedButtonRow(
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .staggeredEntrance(index = 2)
             ) {
                 SegmentedButton(
                     selected = selectedMethod == 0,
@@ -235,93 +252,111 @@ fun ConnectScreen(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .staggeredEntrance(index = 3)
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier
+                        .padding(18.dp)
+                        .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    if (selectedMethod == 0) {
-                        OutlinedTextField(
-                            value = schoolDomain,
-                            onValueChange = { schoolDomain = it },
-                            label = { Text(stringResource(R.string.connect_domain_label)) },
-                            placeholder = { Text(stringResource(R.string.connect_domain_placeholder)) },
-                            leadingIcon = {
-                                Icon(imageVector = Icons.Outlined.Link, contentDescription = null)
-                            },
-                            singleLine = true,
-                            enabled = !isSyncing,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Uri,
-                                imeAction = ImeAction.Next
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("canvas_domain_input")
-                        )
+                    AnimatedContent(
+                        targetState = selectedMethod,
+                        transitionSpec = directionalSlideTransition { oldMethod, newMethod ->
+                            newMethod > oldMethod
+                        },
+                        label = "connect_method_fields"
+                    ) { method ->
+                        if (method == 0) {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                OutlinedTextField(
+                                    value = schoolDomain,
+                                    onValueChange = { schoolDomain = it },
+                                    label = { Text(stringResource(R.string.connect_domain_label)) },
+                                    placeholder = { Text(stringResource(R.string.connect_domain_placeholder)) },
+                                    leadingIcon = {
+                                        Icon(imageVector = Icons.Outlined.Link, contentDescription = null)
+                                    },
+                                    singleLine = true,
+                                    enabled = !isSyncing,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Uri,
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("canvas_domain_input")
+                                )
 
-                        OutlinedTextField(
-                            value = accessToken,
-                            onValueChange = { accessToken = it },
-                            label = { Text(stringResource(R.string.connect_token_label)) },
-                            placeholder = { Text(stringResource(R.string.connect_token_placeholder)) },
-                            leadingIcon = {
-                                Icon(imageVector = Icons.Outlined.Key, contentDescription = null)
-                            },
-                            trailingIcon = {
-                                IconButton(onClick = { showToken = !showToken }) {
-                                    Icon(
-                                        imageVector = if (showToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                        contentDescription = stringResource(R.string.connect_toggle_token_visibility)
-                                    )
-                                }
-                            },
-                            visualTransformation = if (showToken) {
-                                VisualTransformation.None
-                            } else {
-                                PasswordVisualTransformation()
-                            },
-                            singleLine = true,
-                            enabled = !isSyncing,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("canvas_token_input")
-                        )
-                    } else {
-                        OutlinedTextField(
-                            value = icsUrl,
-                            onValueChange = { icsUrl = it },
-                            label = { Text(stringResource(R.string.connect_ics_label)) },
-                            placeholder = { Text(stringResource(R.string.connect_ics_placeholder)) },
-                            leadingIcon = {
-                                Icon(imageVector = Icons.Outlined.CalendarMonth, contentDescription = null)
-                            },
-                            minLines = 2,
-                            maxLines = 4,
-                            enabled = !isSyncing,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Uri,
-                                imeAction = ImeAction.Done
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("canvas_ics_input")
-                        )
+                                OutlinedTextField(
+                                    value = accessToken,
+                                    onValueChange = { accessToken = it },
+                                    label = { Text(stringResource(R.string.connect_token_label)) },
+                                    placeholder = { Text(stringResource(R.string.connect_token_placeholder)) },
+                                    leadingIcon = {
+                                        Icon(imageVector = Icons.Outlined.Key, contentDescription = null)
+                                    },
+                                    trailingIcon = {
+                                        IconButton(onClick = { showToken = !showToken }) {
+                                            Icon(
+                                                imageVector = if (showToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                contentDescription = stringResource(R.string.connect_toggle_token_visibility)
+                                            )
+                                        }
+                                    },
+                                    visualTransformation = if (showToken) {
+                                        VisualTransformation.None
+                                    } else {
+                                        PasswordVisualTransformation()
+                                    },
+                                    singleLine = true,
+                                    enabled = !isSyncing,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("canvas_token_input")
+                                )
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = icsUrl,
+                                onValueChange = { icsUrl = it },
+                                label = { Text(stringResource(R.string.connect_ics_label)) },
+                                placeholder = { Text(stringResource(R.string.connect_ics_placeholder)) },
+                                leadingIcon = {
+                                    Icon(imageVector = Icons.Outlined.CalendarMonth, contentDescription = null)
+                                },
+                                minLines = 2,
+                                maxLines = 4,
+                                enabled = !isSyncing,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Uri,
+                                    imeAction = ImeAction.Done
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("canvas_ics_input")
+                            )
+                        }
                     }
 
-                    if (!errorMessage.isNullOrBlank()) {
+                    AnimatedVisibility(
+                        visible = !errorMessage.isNullOrBlank(),
+                        enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
+                        exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
+                    ) {
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.errorContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = errorMessage,
+                                text = errorMessage.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.padding(12.dp)
@@ -329,6 +364,7 @@ fun ConnectScreen(
                         }
                     }
 
+                    val connectCtaInteraction = remember { MutableInteractionSource() }
                     Button(
                         onClick = {
                             if (selectedMethod == 0) {
@@ -338,9 +374,11 @@ fun ConnectScreen(
                             }
                         },
                         enabled = !isSyncing,
+                        interactionSource = connectCtaInteraction,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
+                            .pressScale(connectCtaInteraction)
                             .testTag("connect_submit_button")
                     ) {
                         if (isSyncing) {
@@ -376,6 +414,7 @@ fun ConnectScreen(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .staggeredEntrance(index = 4)
                     .clip(MaterialTheme.shapes.medium)
                     .clickable { showHelpSteps = !showHelpSteps }
                     .testTag("connect_help_toggle")

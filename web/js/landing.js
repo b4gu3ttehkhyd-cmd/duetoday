@@ -1,5 +1,5 @@
-import { el, icon } from './dom.js?v=14';
-import { formatFileSize } from './formatters.js?v=14';
+import { el, icon } from './dom.js?v=15';
+import { formatFileSize } from './formatters.js?v=15';
 
 function resolveApkDownload(buildInfo) {
   const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';
@@ -21,7 +21,8 @@ export function renderLandingHub({
   onSignIn,
   onOpenWorkspace,
   onOpenIosGuide,
-  onCopySha
+  onCopySha,
+  animateEnter = false
 }) {
   const { apkUrl, apkFilename, shortSha } = resolveApkDownload(buildInfo);
   const versionLabel = buildInfo?.versionName
@@ -172,10 +173,10 @@ export function renderLandingHub({
     { className: 'landing-shell' },
     el(
       'div',
-      { className: 'landing-inner' },
+      { className: `landing-inner${animateEnter ? ' anim-landing-enter' : ''}` },
       el(
         'header',
-        { className: 'landing-nav' },
+        { className: 'landing-nav', style: { '--stagger-i': '0' } },
         el(
           'div',
           { className: 'brand-lockup' },
@@ -187,7 +188,7 @@ export function renderLandingHub({
       ...callouts,
       el(
         'section',
-        { className: 'hero-card' },
+        { className: 'hero-card', style: { '--stagger-i': '1' } },
         el(
           'div',
           { className: 'hero-grid' },
@@ -216,7 +217,7 @@ export function renderLandingHub({
       ),
       el(
         'section',
-        { className: 'stack-md', 'aria-label': 'Download and install options' },
+        { className: 'stack-md', style: { '--stagger-i': '2' }, 'aria-label': 'Download and install options' },
         el(
           'div',
           { className: 'stack-sm', style: { gap: '4px' } },
@@ -233,7 +234,7 @@ export function renderLandingHub({
       ),
       el(
         'footer',
-        { className: 'row-between', style: { paddingTop: '8px', flexWrap: 'wrap' } },
+        { className: 'row-between', style: { '--stagger-i': '3', paddingTop: '8px', flexWrap: 'wrap' } },
         el('span', { className: 'muted', style: { fontSize: '13px' } }, 'DueToday Academic Planner • Real-time Firebase Sync'),
         el('span', { className: 'muted mono', style: { fontSize: '12px' } }, buildInfo?.commitSha ? `Build ${buildInfo.commitSha.slice(0, 7)}` : 'PWA Ready')
       )

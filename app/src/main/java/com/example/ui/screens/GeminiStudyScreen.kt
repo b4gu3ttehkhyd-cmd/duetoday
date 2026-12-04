@@ -1,6 +1,19 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -70,6 +83,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -89,8 +103,10 @@ import com.example.ai.StudySyncDigest
 import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
 import com.example.ui.WorkspaceSyncStatus
+import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.MonoBadgeStyle
+import com.example.ui.theme.tickerContentTransform
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -270,7 +286,11 @@ fun GeminiStudyScreen(
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (geminiState.pendingImages.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = geminiState.pendingImages.isNotEmpty(),
+                        enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
+                        exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -332,17 +352,23 @@ fun GeminiStudyScreen(
                                 .size(48.dp)
                                 .testTag("gemini_send_button")
                         ) {
-                            if (geminiState.isStreaming) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = stringResource(R.string.gemini_send)
-                                )
+                            AnimatedContent(
+                                targetState = geminiState.isStreaming,
+                                transitionSpec = { tickerContentTransform() },
+                                label = "gemini_send_icon"
+                            ) { streaming ->
+                                if (streaming) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = stringResource(R.string.gemini_send)
+                                    )
+                                }
                             }
                         }
                     }
@@ -433,9 +459,16 @@ fun GeminiStudyScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(geminiState.messages, key = { it.id }) { msg ->
+                    items(
+                        items = geminiState.messages,
+                        key = { it.id },
+                        contentType = { it.role.name }
+                    ) { msg ->
                         when (msg.role) {
-                            ChatRole.USER -> UserChatBubble(message = msg)
+                            ChatRole.USER -> UserChatBubble(
+                                message = msg,
+                                modifier = Modifier.animateItem()
+                            )
                             ChatRole.ASSISTANT -> AssistantChatBubble(
                                 message = msg,
                                 isCopied = copiedMessageId == msg.id,
@@ -444,13 +477,14 @@ fun GeminiStudyScreen(
                                     copiedMessageId = msg.id
                                 },
                                 onSaveAsNote = { onSaveReplyAsNote(msg) },
-                                onRetry = onRetryLast
+                                onRetry = onRetryLast,
+                                modifier = Modifier.animateItem()
                             )
                         }
                     }
 
                     if (!geminiState.isStreaming) {
-                        item(key = "gemini_followup_chips") {
+                        item(key = "gemini_followup_chips", contentType = "followup_chips") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -659,9 +693,12 @@ private fun PendingImageThumbnail(
 }
 
 @Composable
-private fun UserChatBubble(message: GeminiChatMessage) {
+private fun UserChatBubble(
+    message: GeminiChatMessage,
+    modifier: Modifier = Modifier
+) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End
     ) {
         Surface(
@@ -705,10 +742,11 @@ private fun AssistantChatBubble(
     isCopied: Boolean,
     onCopy: () -> Unit,
     onSaveAsNote: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Start
     ) {
         if (message.isError) {
@@ -762,7 +800,9 @@ private fun AssistantChatBubble(
             modifier = Modifier.fillMaxWidth(0.95f)
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier
+                    .padding(14.dp)
+                    .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (message.isStreaming && message.text.isBlank()) {
@@ -770,10 +810,7 @@ private fun AssistantChatBubble(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
+                        TypingDotsIndicator()
                         Text(
                             text = stringResource(R.string.gemini_thinking),
                             style = MaterialTheme.typography.bodyMedium,
@@ -837,6 +874,39 @@ private fun AssistantChatBubble(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TypingDotsIndicator() {
+    val transition = rememberInfiniteTransition(label = "typing_dots")
+    val dotColor = MaterialTheme.colorScheme.primary
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        for (i in 0..2) {
+            val anim by transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 480, easing = DueTodayMotion.EaseInOutStandard),
+                    repeatMode = RepeatMode.Reverse,
+                    initialStartOffset = StartOffset(i * 120)
+                ),
+                label = "typing_dot_$i"
+            )
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .graphicsLayer {
+                        translationY = -anim * 5f
+                        alpha = 0.45f + anim * 0.55f
+                    }
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
         }
     }
 }

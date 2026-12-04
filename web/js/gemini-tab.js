@@ -1,10 +1,12 @@
-import { el, icon } from './dom.js?v=14';
+import { el, icon } from './dom.js?v=15';
 import {
   buildStudyDigest,
   buildSuggestedPrompts,
   renderFormattedAiText,
   resizeImageFileToAttachment
-} from './ai.js?v=14';
+} from './ai.js?v=15';
+
+const seenMessageIds = new Set();
 
 /**
  * Updates an active streaming assistant message in-place so typing & scrolling stay smooth.
@@ -113,6 +115,7 @@ export function renderGeminiTab(container, {
   }
 
   if (!messages.length) {
+    seenMessageIds.clear();
     feed.appendChild(
       el(
         'div',
@@ -275,6 +278,8 @@ export function renderGeminiTab(container, {
 
 function renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry }) {
   const isUser = msg.role === 'user';
+  const isNew = Boolean(msg.id && !seenMessageIds.has(msg.id));
+  if (msg.id) seenMessageIds.add(msg.id);
   const bodyNode = el('div', {
     className: 'ai-msg-body',
     dataset: { aiMsgBody: msg.id }
@@ -342,7 +347,7 @@ function renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry }) {
 
   return el(
     'div',
-    { className: `ai-msg-row ${isUser ? 'user' : 'assistant'}` },
+    { className: `ai-msg-row ${isUser ? 'user' : 'assistant'}${isNew ? ' is-new' : ''}` },
     el(
       'div',
       { className: `ai-bubble ${isUser ? 'user' : msg.isError ? 'error' : 'assistant'}` },

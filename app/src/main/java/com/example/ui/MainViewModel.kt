@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.ChatRole
@@ -28,6 +30,7 @@ import com.example.data.workspace.WorkspaceAuthExpiredException
 import com.example.ui.util.DueBucket
 import com.example.ui.util.DueDateFormatter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -36,6 +39,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -67,6 +71,7 @@ sealed interface ScreenshotImportUiState {
     ) : ScreenshotImportUiState
 }
 
+@Stable
 data class GeminiStudyUiState(
     val isOpen: Boolean = false,
     val isStreaming: Boolean = false,
@@ -74,6 +79,7 @@ data class GeminiStudyUiState(
     val pendingImages: List<Bitmap> = emptyList()
 )
 
+@Immutable
 data class AppUpdateUiState(
     val installedSummary: String = "",
     val isChecking: Boolean = false,
@@ -106,6 +112,7 @@ enum class NotesFilter {
     DONE
 }
 
+@Immutable
 data class DueGroup(
     val bucket: DueBucket,
     val items: List<AcademicItemEntity>
@@ -160,6 +167,7 @@ private data class UiControlState(
     val workspaceSyncOverride: WorkspaceSyncStatus? = null
 )
 
+@Immutable
 data class MainUiState(
     val signedInEmail: String = "",
     val signedInDisplayName: String = "",
@@ -388,7 +396,7 @@ class MainViewModel(
             showAddEditNoteSheet = ctrl.showAddEditNoteSheet,
             editingNote = ctrl.editingNote
         )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = MainUiState(

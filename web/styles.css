@@ -46,6 +46,10 @@
   --env-safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --rail-width: 248px;
+
+  --ease-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -214,7 +218,12 @@ a:hover {
   font-weight: 600;
   font-size: 14px;
   cursor: pointer;
-  transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  transition:
+    transform 0.16s var(--ease-spring),
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    filter 0.16s ease,
+    opacity 0.16s ease;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -224,7 +233,11 @@ a:hover {
 }
 
 .btn:active {
-  transform: scale(0.98);
+  transform: scale(0.965);
+}
+
+.btn.is-syncing svg {
+  animation: spinRotate 0.9s linear infinite;
 }
 
 .btn:disabled {
@@ -309,11 +322,15 @@ a:hover {
   background: transparent;
   color: var(--ink);
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  transition: transform 0.16s var(--ease-spring), background-color 0.16s ease, color 0.16s ease;
 }
 
 .icon-btn:hover {
   background-color: var(--surface-variant);
+}
+
+.icon-btn:active {
+  transform: scale(0.9);
 }
 
 /* --- Badges & Typography Utilities --- */
@@ -605,6 +622,12 @@ a:hover {
   flex-direction: column;
   gap: 14px;
   box-shadow: var(--shadow-sm);
+  transition: transform 0.2s var(--ease-expo), box-shadow 0.2s var(--ease-expo), border-color 0.2s ease;
+}
+
+.platform-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
 }
 
 .platform-card.recommended {
@@ -745,11 +768,12 @@ a:hover {
   font-weight: 700;
   box-shadow: var(--shadow-lg);
   cursor: pointer;
-  transition: transform 0.12s ease, filter 0.15s ease;
+  transition: transform 0.18s var(--ease-spring), filter 0.15s ease, box-shadow 0.2s ease;
+  animation: fabPopIn 0.26s var(--ease-spring) both;
 }
 
 .fab-extended:active {
-  transform: scale(0.96);
+  transform: scale(0.95);
 }
 
 /* Lock mobile shell to a true app frame sized to --app-height so every iPhone (Safari & Home Screen PWA) fits edge-to-edge without bottom gaps */
@@ -838,7 +862,11 @@ a:hover {
   width: 56px;
   height: 30px;
   border-radius: 999px;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.2s ease, transform 0.24s var(--ease-spring);
+}
+
+.nav-tab-btn:active .nav-pill {
+  transform: scale(0.92);
 }
 
 .nav-tab-btn.active {
@@ -848,6 +876,7 @@ a:hover {
 .nav-tab-btn.active .nav-pill {
   background: var(--primary-container);
   color: var(--on-primary-container);
+  transform: scale(1.04);
 }
 
 @media (min-width: 860px) {
@@ -904,12 +933,16 @@ a:hover {
     font-size: 14.5px;
     cursor: pointer;
     text-align: left;
-    transition: background-color 0.15s ease, color 0.15s ease;
+    transition: background-color 0.16s ease, color 0.16s ease, transform 0.14s var(--ease-spring);
   }
 
   .rail-btn:hover {
     background: var(--surface-variant);
     color: var(--ink);
+  }
+
+  .rail-btn:active {
+    transform: scale(0.98);
   }
 
   .rail-btn.active {
@@ -1016,7 +1049,8 @@ a:hover {
   height: 100%;
   border-radius: 999px;
   background: #7AD1B8;
-  transition: width 0.25s ease;
+  transition: width 0.55s var(--ease-expo);
+  will-change: width;
 }
 
 .section-header {
@@ -1091,7 +1125,11 @@ a:hover {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s var(--ease-spring);
+}
+
+.chip:active {
+  transform: scale(0.95);
 }
 
 .chip.selected {
@@ -1130,7 +1168,11 @@ a:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.14s var(--ease-spring);
+}
+
+.segment-btn:active {
+  transform: scale(0.97);
 }
 
 .segment-btn:last-child {
@@ -1153,11 +1195,15 @@ a:hover {
   background: var(--surface);
   border: 1px solid var(--outline);
   cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.1s ease;
+  transition: border-color 0.18s ease, transform 0.16s var(--ease-spring), opacity 0.22s ease, box-shadow 0.18s ease;
 }
 
 .item-card:hover {
   border-color: var(--primary);
+}
+
+.item-card:active {
+  transform: scale(0.985);
 }
 
 .item-card.done {
@@ -1185,13 +1231,21 @@ a:hover {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s var(--ease-spring);
+}
+
+.check-btn:active {
+  transform: scale(0.86);
 }
 
 .check-btn.checked {
   background: var(--tertiary);
   border-color: var(--tertiary);
   color: #FFFFFF;
+}
+
+.check-btn.checked svg {
+  animation: checkPop 0.28s var(--ease-spring) both;
 }
 
 .item-body {
@@ -1254,10 +1308,17 @@ a:hover {
   gap: 8px;
   cursor: pointer;
   text-align: left;
+  transition: border-color 0.18s ease, transform 0.16s var(--ease-spring), box-shadow 0.18s ease;
 }
 
 .grade-card:hover {
   border-color: var(--primary);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.grade-card:active {
+  transform: scale(0.97);
 }
 
 .day-strip {
@@ -1281,6 +1342,11 @@ a:hover {
   align-items: center;
   justify-content: center;
   gap: 2px;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.16s var(--ease-spring);
+}
+
+.day-pill:active {
+  transform: scale(0.94);
 }
 
 .day-pill.today:not(.selected) {
@@ -1299,10 +1365,12 @@ a:hover {
   height: 5px;
   border-radius: 50%;
   background: var(--secondary);
+  transition: background-color 0.18s ease, transform 0.2s var(--ease-spring);
 }
 
 .day-pill.selected .day-dot {
   background: var(--on-primary);
+  transform: scale(1.2);
 }
 
 /* --- Form Fields & Modals --- */
@@ -1381,6 +1449,12 @@ a:hover {
   align-items: flex-end;
   justify-content: center;
   padding: 0;
+  animation: backdropFadeIn 0.2s var(--ease-expo) both;
+}
+
+.modal-backdrop.closing {
+  animation: backdropFadeOut 0.19s var(--ease-standard) forwards;
+  pointer-events: none;
 }
 
 @media (min-width: 640px) {
@@ -1411,6 +1485,12 @@ a:hover {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  animation: sheetSlideUp 0.28s var(--ease-expo) both;
+  will-change: transform, opacity;
+}
+
+.modal-backdrop.closing .modal-sheet {
+  animation: sheetSlideDown 0.19s var(--ease-standard) forwards;
 }
 
 .modal-backdrop-center {
@@ -1422,12 +1502,22 @@ a:hover {
   max-width: 390px;
   border-radius: var(--radius-xl);
   padding: 22px;
+  animation: modalPopIn 0.24s var(--ease-spring) both;
+}
+
+.modal-backdrop.closing .modal-sheet.modal-confirm {
+  animation: modalPopOut 0.16s var(--ease-standard) forwards;
 }
 
 @media (min-width: 640px) {
   .modal-sheet {
     border-radius: var(--radius-xl);
     padding: 24px;
+    animation: modalPopIn 0.24s var(--ease-expo) both;
+  }
+
+  .modal-backdrop.closing .modal-sheet {
+    animation: modalPopOut 0.18s var(--ease-standard) forwards;
   }
 }
 
@@ -1447,7 +1537,7 @@ a:hover {
   background: var(--outline);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.2s ease;
 }
 
 .switch.on {
@@ -1463,7 +1553,8 @@ a:hover {
   height: 22px;
   border-radius: 50%;
   background: #FFFFFF;
-  transition: transform 0.15s ease;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 0.24s var(--ease-spring);
 }
 
 .switch.on::after {
@@ -1512,6 +1603,11 @@ a:hover {
   text-align: center;
   pointer-events: auto;
   border: 1px solid rgba(255, 255, 255, 0.12);
+  animation: toastIn 0.24s var(--ease-spring) both;
+}
+
+.toast.closing {
+  animation: toastOut 0.18s var(--ease-standard) forwards;
 }
 
 .toast-with-action {
@@ -1602,12 +1698,17 @@ a:hover {
   cursor: pointer;
   text-align: left;
   width: 100%;
-  transition: transform 0.14s ease, border-color 0.14s ease;
+  transition: transform 0.16s var(--ease-spring), border-color 0.16s ease, box-shadow 0.18s ease;
 }
 
 .ai-promo-card:hover {
   transform: translateY(-1px);
   border-color: var(--primary);
+  box-shadow: var(--shadow-md);
+}
+
+.ai-promo-card:active {
+  transform: scale(0.985);
 }
 
 .gemini-overlay {
@@ -1622,6 +1723,16 @@ a:hover {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  will-change: transform, opacity;
+}
+
+.gemini-overlay.is-entering {
+  animation: geminiSlideIn 0.26s var(--ease-expo) both;
+}
+
+.gemini-overlay.closing {
+  animation: geminiSlideOut 0.2s var(--ease-standard) forwards;
+  pointer-events: none;
 }
 
 .gemini-overlay-inner {
@@ -1978,5 +2089,148 @@ a:hover {
   gap: 8px;
   max-height: 300px;
   overflow-y: auto;
+}
+
+/* --- Cohesive Motion & Keyframes --- */
+
+.workspace-stack.anim-tab-next {
+  animation: tabSlideNext 0.24s var(--ease-expo) both;
+}
+
+.workspace-stack.anim-tab-prev {
+  animation: tabSlidePrev 0.24s var(--ease-expo) both;
+}
+
+.workspace-stack.anim-tab-fade {
+  animation: tabFadeSlideIn 0.24s var(--ease-expo) both;
+}
+
+.day-list-anim.slide-next {
+  animation: daySlideNext 0.24s var(--ease-expo) both;
+}
+
+.day-list-anim.slide-prev {
+  animation: daySlidePrev 0.24s var(--ease-expo) both;
+}
+
+.anim-stagger {
+  animation: staggerFadeUp 0.28s var(--ease-expo) backwards;
+  animation-delay: calc(var(--stagger-i, 0) * 24ms);
+}
+
+.landing-inner.anim-landing-enter > * {
+  animation: staggerFadeUp 0.34s var(--ease-expo) backwards;
+  animation-delay: calc(var(--stagger-i, 0) * 45ms);
+}
+
+.ai-msg-row.is-new {
+  animation: staggerFadeUp 0.24s var(--ease-expo) both;
+}
+
+@keyframes tabSlideNext {
+  from { opacity: 0; transform: translate3d(20px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes tabSlidePrev {
+  from { opacity: 0; transform: translate3d(-20px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes tabFadeSlideIn {
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes daySlideNext {
+  from { opacity: 0; transform: translate3d(24px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes daySlidePrev {
+  from { opacity: 0; transform: translate3d(-24px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes staggerFadeUp {
+  from { opacity: 0; transform: translate3d(0, 12px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes backdropFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes backdropFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes sheetSlideUp {
+  from { opacity: 0.4; transform: translate3d(0, 36px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes sheetSlideDown {
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(0, 32px, 0); }
+}
+
+@keyframes modalPopIn {
+  from { opacity: 0; transform: scale(0.94) translate3d(0, 10px, 0); }
+  to { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
+}
+
+@keyframes modalPopOut {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.95); }
+}
+
+@keyframes geminiSlideIn {
+  from { opacity: 0; transform: translate3d(0, 28px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes geminiSlideOut {
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(0, 24px, 0); }
+}
+
+@keyframes toastIn {
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.95); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes toastOut {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.96); }
+}
+
+@keyframes checkPop {
+  0% { transform: scale(0.5); opacity: 0; }
+  70% { transform: scale(1.18); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes fabPopIn {
+  from { opacity: 0; transform: scale(0.86) translate3d(0, 10px, 0); }
+  to { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
+}
+
+@keyframes spinRotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 

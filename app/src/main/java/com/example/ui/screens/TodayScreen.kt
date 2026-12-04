@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,6 +43,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,9 +66,12 @@ import com.example.ui.AppUpdateUiState
 import com.example.ui.MainUiState
 import com.example.ui.components.AssignmentCard
 import com.example.ui.components.GradeBadge
+import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoStatStyle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.pressScale
+import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.CourseGradeDisplay
 import com.example.ui.util.DueDateFormatter
 import com.example.ui.util.GradeFormatter
@@ -89,25 +99,47 @@ fun TodayScreen(
     onCourseClick: (String) -> Unit,
     onOpenAccountTab: () -> Unit,
     onOpenGemini: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState()
 ) {
-    val nowMillis = System.currentTimeMillis()
-    val todayIso = DueDateFormatter.currentIsoDayOfWeek(nowMillis)
+    val nowMillis = remember(
+        uiState.account.lastSyncEpochMillis,
+        uiState.allItems.size,
+        uiState.todayClasses.size
+    ) {
+        System.currentTimeMillis()
+    }
+    val todayIso = remember(nowMillis) { DueDateFormatter.currentIsoDayOfWeek(nowMillis) }
+    val headerDateLabel = remember(nowMillis) { DueDateFormatter.formatHeaderDate(nowMillis).uppercase() }
     val totalTodayTasks = uiState.dueTodayPendingItems.size + uiState.dueTodayCompletedItems.size
     val doneTodayTasks = uiState.dueTodayCompletedItems.size
     val progress = if (totalTodayTasks > 0) doneTodayTasks.toFloat() / totalTodayTasks.toFloat() else 1f
-    val gradedCourses = uiState.courses.mapNotNull { course ->
-        GradeFormatter.formatCourseGrade(course)?.let { course to it }
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = DueTodayMotion.spatialSpring(),
+        label = "today_pulse_progress"
+    )
+    val gradedCourses = remember(uiState.courses) {
+        uiState.courses.mapNotNull { course ->
+            GradeFormatter.formatCourseGrade(course)?.let { course to it }
+        }
+    }
+    val sessionGrades = remember(uiState.todayClasses, uiState.courses) {
+        uiState.todayClasses.associate { session ->
+            session.id to GradeFormatter.findMatchingCourseForSession(session, uiState.courses)
+                ?.let { GradeFormatter.formatCourseGrade(it) }
+        }
     }
     val effectiveName = uiState.account.studentName.ifBlank { uiState.signedInDisplayName }.trim()
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. Editorial Date Header + Sync Pill (matches iOS renderTodayTab)
-        item(key = "today_header") {
+        item(key = "today_header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -115,7 +147,7 @@ fun TodayScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = DueDateFormatter.formatHeaderDate(nowMillis).uppercase(),
+                        text = headerDateLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary
                     )
@@ -142,7 +174,7 @@ fun TodayScreen(
                         text = when {
                             uiState.account.isConnected -> stringResource(
                                 R.string.today_last_synced,
-                                DueDateFormatter.formatRelativeSyncTime(uiState.account.lastSyncEpochMillis)
+                                DueDateFormatter.formatRelativeSyncTime(uiState.account.lastSyncEpochMillis, nowMillis)
                             )
                             uiState.allItems.isNotEmpty() -> stringResource(R.string.account_google_sync_active)
                             else -> stringResource(R.string.today_not_synced)
@@ -161,29 +193,37 @@ fun TodayScreen(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.testTag("today_sync_button")
                     ) {
-                        if (uiState.isSyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.today_syncing),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = stringResource(R.string.cd_sync_button),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.today_sync_now),
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                        AnimatedContent(
+                            targetState = uiState.isSyncing,
+                            transitionSpec = { tickerContentTransform() },
+                            label = "today_sync_label"
+                        ) { syncing ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (syncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.today_syncing),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = stringResource(R.string.cd_sync_button),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.today_sync_now),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {
@@ -211,14 +251,16 @@ fun TodayScreen(
         // App Update Available Banner (Android APK release update prompt)
         val availableUpdate = appUpdateState.availableUpdate
         if (availableUpdate != null && !appUpdateState.isBannerDismissed) {
-            item(key = "today_app_update_banner") {
-                val versionBadge = buildString {
-                    append("v").append(availableUpdate.versionName)
-                    if (availableUpdate.shortSha.isNotBlank()) {
-                        append(" • ").append(availableUpdate.shortSha)
-                    }
-                    if (availableUpdate.formattedSize.isNotBlank()) {
-                        append(" • ").append(availableUpdate.formattedSize)
+            item(key = "today_app_update_banner", contentType = "banner") {
+                val versionBadge = remember(availableUpdate) {
+                    buildString {
+                        append("v").append(availableUpdate.versionName)
+                        if (availableUpdate.shortSha.isNotBlank()) {
+                            append(" • ").append(availableUpdate.shortSha)
+                        }
+                        if (availableUpdate.formattedSize.isNotBlank()) {
+                            append(" • ").append(availableUpdate.formattedSize)
+                        }
                     }
                 }
                 Surface(
@@ -227,6 +269,7 @@ fun TodayScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateItem()
                         .testTag("today_update_banner")
                 ) {
                     Column(
@@ -304,8 +347,8 @@ fun TodayScreen(
             }
         }
 
-        // 2. Atmospheric Pulse Card (gradient indigo + terracotta glow, 4 metrics + progress bar)
-        item(key = "today_pulse_card") {
+        // 2. Atmospheric Pulse Card (gradient indigo + terracotta glow, 4 metrics + animated progress bar)
+        item(key = "today_pulse_card", contentType = "pulse") {
             val primaryColor = MaterialTheme.colorScheme.primary
             val secondaryColor = MaterialTheme.colorScheme.secondary
             val onPrimary = MaterialTheme.colorScheme.onPrimary
@@ -394,13 +437,13 @@ fun TodayScreen(
                                 color = onPrimary.copy(alpha = 0.88f)
                             )
                             Text(
-                                text = "${(progress * 100).toInt()}%",
+                                text = "${(animatedProgress * 100).toInt()}%",
                                 style = MonoBadgeStyle,
                                 color = onPrimary
                             )
                         }
                         LinearProgressIndicator(
-                            progress = { progress },
+                            progress = { animatedProgress },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(7.dp)
@@ -415,15 +458,17 @@ fun TodayScreen(
         }
 
         // 3. Ask Gemini Promo Card (matches iOS .ai-promo-card with Open pill badge)
-        item(key = "today_gemini_sync_card") {
+        item(key = "today_gemini_sync_card", contentType = "promo") {
+            val promoInteraction = remember { MutableInteractionSource() }
             Surface(
+                onClick = onOpenGemini,
+                interactionSource = promoInteraction,
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.large)
-                    .clickable(onClick = onOpenGemini)
+                    .pressScale(promoInteraction)
                     .testTag("today_gemini_sync_card")
             ) {
                 Row(
@@ -485,7 +530,7 @@ fun TodayScreen(
         }
 
         // 4. Today's Classes (<Weekday>) + Manage (matches iOS section order)
-        item(key = "section_today_classes_header") {
+        item(key = "section_today_classes_header", contentType = "section_header") {
             IosSectionHeader(
                 title = stringResource(R.string.today_section_classes_day, DueDateFormatter.fullDayLabel(todayIso)),
                 actionLabel = stringResource(R.string.today_manage_classes),
@@ -495,11 +540,13 @@ fun TodayScreen(
         }
 
         if (uiState.todayClasses.isEmpty()) {
-            item(key = "today_no_classes_card") {
+            item(key = "today_no_classes_card", contentType = "empty_card") {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
                 ) {
                     Row(
                         modifier = Modifier
@@ -549,43 +596,53 @@ fun TodayScreen(
                 }
             }
         } else {
-            items(uiState.todayClasses, key = { "today_class_${it.id}" }) { session ->
-                val matchedGrade = GradeFormatter.findMatchingCourseForSession(session, uiState.courses)
-                    ?.let { GradeFormatter.formatCourseGrade(it) }
+            items(
+                items = uiState.todayClasses,
+                key = { "today_class_${it.id}" },
+                contentType = { "class_card" }
+            ) { session ->
                 IosStyleClassCard(
                     session = session,
-                    matchedGrade = matchedGrade,
+                    matchedGrade = sessionGrades[session.id],
                     showLiveStatus = true,
                     remindersGloballyOn = uiState.account.classRemindersEnabled,
                     onClick = { onEditClassClick(session) },
-                    modifier = Modifier.testTag("today_class_card_${session.id}")
+                    modifier = Modifier
+                        .animateItem()
+                        .testTag("today_class_card_${session.id}")
                 )
             }
         }
 
         // 5. Needs Attention (Overdue)
         if (uiState.overdueItems.isNotEmpty()) {
-            item(key = "section_overdue_header") {
+            item(key = "section_overdue_header", contentType = "section_header") {
                 IosSectionHeader(
                     title = stringResource(R.string.today_needs_attention_count, uiState.overdueItems.size),
                     actionLabel = stringResource(R.string.today_needs_attention_see_all),
                     onAction = onOpenScheduleTab,
-                    actionTestTag = "today_see_all_overdue_button"
+                    actionTestTag = "today_see_all_overdue_button",
+                    modifier = Modifier.animateItem()
                 )
             }
 
-            items(uiState.overdueItems.take(6), key = { "overdue_${it.id}" }) { item ->
+            items(
+                items = uiState.overdueItems.take(6),
+                key = { "overdue_${it.id}" },
+                contentType = { "assignment_card" }
+            ) { item ->
                 AssignmentCard(
                     item = item,
                     onClick = { onItemClick(item) },
                     onToggleComplete = { onToggleComplete(item) },
-                    showFullDate = true
+                    showFullDate = true,
+                    modifier = Modifier.animateItem()
                 )
             }
         }
 
         // 6. Due Today
-        item(key = "section_due_today_header") {
+        item(key = "section_due_today_header", contentType = "section_header") {
             IosSectionHeader(
                 title = stringResource(R.string.today_section_due_today),
                 actionLabel = stringResource(R.string.today_due_all_deadlines),
@@ -595,11 +652,13 @@ fun TodayScreen(
         }
 
         if (uiState.dueTodayPendingItems.isEmpty()) {
-            item(key = "all_caught_up_card") {
+            item(key = "all_caught_up_card", contentType = "empty_card") {
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
                 ) {
                     Column(
                         modifier = Modifier
@@ -626,53 +685,70 @@ fun TodayScreen(
                 }
             }
         } else {
-            items(uiState.dueTodayPendingItems, key = { "today_${it.id}" }) { item ->
+            items(
+                items = uiState.dueTodayPendingItems,
+                key = { "today_${it.id}" },
+                contentType = { "assignment_card" }
+            ) { item ->
                 AssignmentCard(
                     item = item,
                     onClick = { onItemClick(item) },
-                    onToggleComplete = { onToggleComplete(item) }
+                    onToggleComplete = { onToggleComplete(item) },
+                    modifier = Modifier.animateItem()
                 )
             }
         }
 
         // 7. Up Next (3 Days)
         if (uiState.comingUpItems.isNotEmpty()) {
-            item(key = "section_coming_up_header") {
+            item(key = "section_coming_up_header", contentType = "section_header") {
                 IosSectionHeader(
-                    title = stringResource(R.string.today_section_coming_up)
+                    title = stringResource(R.string.today_section_coming_up),
+                    modifier = Modifier.animateItem()
                 )
             }
 
-            items(uiState.comingUpItems.take(6), key = { "upcoming_${it.id}" }) { item ->
+            items(
+                items = uiState.comingUpItems.take(6),
+                key = { "upcoming_${it.id}" },
+                contentType = { "assignment_card" }
+            ) { item ->
                 AssignmentCard(
                     item = item,
                     onClick = { onItemClick(item) },
                     onToggleComplete = { onToggleComplete(item) },
-                    showFullDate = true
+                    showFullDate = true,
+                    modifier = Modifier.animateItem()
                 )
             }
         }
 
         // 8. Completed Today
         if (uiState.account.showCompletedInToday && uiState.dueTodayCompletedItems.isNotEmpty()) {
-            item(key = "section_completed_header") {
+            item(key = "section_completed_header", contentType = "section_header") {
                 IosSectionHeader(
-                    title = stringResource(R.string.today_completed_count, uiState.dueTodayCompletedItems.size)
+                    title = stringResource(R.string.today_completed_count, uiState.dueTodayCompletedItems.size),
+                    modifier = Modifier.animateItem()
                 )
             }
 
-            items(uiState.dueTodayCompletedItems, key = { "done_${it.id}" }) { item ->
+            items(
+                items = uiState.dueTodayCompletedItems,
+                key = { "done_${it.id}" },
+                contentType = { "assignment_card" }
+            ) { item ->
                 AssignmentCard(
                     item = item,
                     onClick = { onItemClick(item) },
-                    onToggleComplete = { onToggleComplete(item) }
+                    onToggleComplete = { onToggleComplete(item) },
+                    modifier = Modifier.animateItem()
                 )
             }
         }
 
         // 9. Class Grades 2-Column Grid (matches iOS .grade-strip grid)
         if (gradedCourses.isNotEmpty()) {
-            item(key = "section_today_grades_header") {
+            item(key = "section_today_grades_header", contentType = "section_header") {
                 IosSectionHeader(
                     title = stringResource(R.string.today_section_grades),
                     actionLabel = stringResource(R.string.today_view_all_grades),
@@ -681,9 +757,16 @@ fun TodayScreen(
                 )
             }
 
-            items(gradedCourses.chunked(2), key = { row -> "grade_row_${row.first().first.id}" }) { rowPair ->
+            val gradeRows = gradedCourses.chunked(2)
+            items(
+                items = gradeRows,
+                key = { row -> "grade_row_${row.first().first.id}" },
+                contentType = { "grade_row" }
+            ) { rowPair ->
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     rowPair.forEach { (course, gradeDisplay) ->
@@ -704,7 +787,7 @@ fun TodayScreen(
         }
 
         // 10. Notes & Reminders Preview
-        item(key = "section_today_notes_header") {
+        item(key = "section_today_notes_header", contentType = "section_header") {
             IosSectionHeader(
                 title = stringResource(R.string.today_notes_title_ios),
                 actionLabel = stringResource(R.string.today_notes_view_all),
@@ -714,14 +797,17 @@ fun TodayScreen(
         }
 
         if (uiState.todayPreviewNotes.isEmpty()) {
-            item(key = "today_no_notes_card") {
+            item(key = "today_no_notes_card", contentType = "empty_card") {
+                val emptyNoteInteraction = remember { MutableInteractionSource() }
                 Surface(
+                    onClick = onAddNoteClick,
+                    interactionSource = emptyNoteInteraction,
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.medium)
-                        .clickable(onClick = onAddNoteClick)
+                        .pressScale(emptyNoteInteraction)
+                        .animateItem()
                         .testTag("today_empty_notes_card")
                 ) {
                     Row(
@@ -759,18 +845,23 @@ fun TodayScreen(
                 }
             }
         } else {
-            items(uiState.todayPreviewNotes, key = { "today_note_${it.id}" }) { note ->
+            items(
+                items = uiState.todayPreviewNotes,
+                key = { "today_note_${it.id}" },
+                contentType = { "note_card" }
+            ) { note ->
                 PersonalNoteCard(
                     note = note,
                     nowMillis = nowMillis,
                     onClick = { onEditNoteClick(note) },
                     onToggleComplete = { onToggleNoteComplete(note) },
-                    onTogglePin = { onToggleNotePin(note) }
+                    onTogglePin = { onToggleNotePin(note) },
+                    modifier = Modifier.animateItem()
                 )
             }
         }
 
-        item(key = "today_bottom_spacer") {
+        item(key = "today_bottom_spacer", contentType = "spacer") {
             Spacer(modifier = Modifier.height(84.dp))
         }
     }
@@ -779,12 +870,13 @@ fun TodayScreen(
 @Composable
 private fun IosSectionHeader(
     title: String,
+    modifier: Modifier = Modifier,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     actionTestTag: String? = null
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(top = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -822,13 +914,14 @@ private fun IosGradeGridCard(
     modifier: Modifier = Modifier
 ) {
     val accent = courseAccentColor(course.colorIndex)
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-        modifier = modifier
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onClick)
+        modifier = modifier.pressScale(interactionSource)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -871,12 +964,23 @@ private fun PulseMetric(
     valueColor: Color,
     labelColor: Color
 ) {
+    val animatedColor by animateColorAsState(
+        targetValue = valueColor,
+        animationSpec = DueTodayMotion.fastFadeTween(),
+        label = "pulse_metric_color"
+    )
     Column(horizontalAlignment = Alignment.Start) {
-        Text(
-            text = count.toString(),
-            style = MonoStatStyle,
-            color = valueColor
-        )
+        AnimatedContent(
+            targetState = count,
+            transitionSpec = { tickerContentTransform() },
+            label = "pulse_metric_count"
+        ) { animatedCount ->
+            Text(
+                text = animatedCount.toString(),
+                style = MonoStatStyle,
+                color = animatedColor
+            )
+        }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
@@ -885,3 +989,4 @@ private fun PulseMetric(
         )
     }
 }
+

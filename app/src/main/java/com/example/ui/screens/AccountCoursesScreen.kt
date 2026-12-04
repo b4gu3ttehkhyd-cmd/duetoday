@@ -4,10 +4,17 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +28,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,8 +82,9 @@ import com.example.ui.AppUpdateUiState
 import com.example.ui.MainUiState
 import com.example.ui.WorkspaceSyncStatus
 import com.example.ui.components.GradeBadge
-import com.example.ui.theme.MonoBadgeStyle
+import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.pressScale
 import com.example.ui.util.DueDateFormatter
 import com.example.ui.util.GradeFormatter
 
@@ -94,13 +104,25 @@ fun AccountCoursesScreen(
     onCourseClick: (String) -> Unit,
     onToggleShowCompleted: (Boolean) -> Unit,
     onUpdateAssignmentReminders: (enabled: Boolean, leadHours: Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val context = LocalContext.current
     var showDisconnectDialog by remember { mutableStateOf(false) }
     var showSignOutDialog by remember { mutableStateOf(false) }
     var notifPermissionDenied by remember { mutableStateOf(false) }
-    val now = System.currentTimeMillis()
+    val now = remember(uiState.allItems.size, uiState.courses.size) { System.currentTimeMillis() }
+    val courseStats = remember(uiState.allItems, uiState.courses, now) {
+        val byCourse = uiState.allItems.groupBy { it.courseId }
+        uiState.courses.associate { course ->
+            val courseItems = byCourse[course.id].orEmpty()
+            val pending = courseItems.count { !it.isDone }
+            val overdue = courseItems.count {
+                !it.isDone && (it.canvasMissing || (it.dueAtMillis != null && it.dueAtMillis < now))
+            }
+            course.id to Triple(pending, overdue, GradeFormatter.formatCourseGrade(course))
+        }
+    }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -112,11 +134,12 @@ fun AccountCoursesScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item(key = "courses_header") {
+        item(key = "courses_header", contentType = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = stringResource(R.string.account_eyebrow),
@@ -132,7 +155,7 @@ fun AccountCoursesScreen(
         }
 
         // Google / Gmail Cross-Device Sync Card
-        item(key = "google_cloud_sync_card") {
+        item(key = "google_cloud_sync_card", contentType = "settings_card") {
             val cloudStatus = uiState.cloudSyncStatus
             val displayInitial = (uiState.signedInDisplayName.firstOrNull()
                 ?: uiState.signedInEmail.firstOrNull()
@@ -144,10 +167,13 @@ fun AccountCoursesScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateItem()
                     .testTag("google_account_sync_card")
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier
+                        .padding(18.dp)
+                        .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
@@ -290,25 +316,30 @@ fun AccountCoursesScreen(
         }
 
         // App Updates Card (Play-style Check & Update)
-        item(key = "app_updates_card") {
+        item(key = "app_updates_card", contentType = "settings_card") {
             val availableUpdate = appUpdateState.availableUpdate
+            val updateBorderColor by animateColorAsState(
+                targetValue = if (availableUpdate != null) {
+                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                },
+                animationSpec = DueTodayMotion.fastFadeTween(),
+                label = "update_card_border"
+            )
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    1.dp,
-                    if (availableUpdate != null) {
-                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
-                    } else {
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-                    }
-                ),
+                border = BorderStroke(1.dp, updateBorderColor),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateItem()
                     .testTag("account_app_updates_card")
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier
+                        .padding(18.dp)
+                        .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -467,30 +498,35 @@ fun AccountCoursesScreen(
         }
 
         // Google Calendar & Google Tasks Sync Card (for Gemini App Connectors)
-        item(key = "workspace_connector_sync_card") {
+        item(key = "workspace_connector_sync_card", contentType = "settings_card") {
             val wsStatus = uiState.workspaceSyncStatus
             val isWsSyncing = wsStatus is WorkspaceSyncStatus.Syncing
             val isWsConnected = uiState.account.workspaceSyncEnabled ||
                 wsStatus is WorkspaceSyncStatus.Synced ||
                 wsStatus is WorkspaceSyncStatus.NeedsReconnect
+            val wsBorderColor by animateColorAsState(
+                targetValue = if (isWsConnected) {
+                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                },
+                animationSpec = DueTodayMotion.fastFadeTween(),
+                label = "workspace_card_border"
+            )
 
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    1.dp,
-                    if (isWsConnected) {
-                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
-                    } else {
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-                    }
-                ),
+                border = BorderStroke(1.dp, wsBorderColor),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateItem()
                     .testTag("workspace_connector_sync_card")
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier
+                        .padding(18.dp)
+                        .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -675,15 +711,19 @@ fun AccountCoursesScreen(
         }
 
         // School Canvas Connection Card
-        item(key = "canvas_account_card") {
+        item(key = "canvas_account_card", contentType = "settings_card") {
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateItem()
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier
+                        .padding(18.dp)
+                        .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
@@ -883,7 +923,7 @@ fun AccountCoursesScreen(
         }
 
         // Assignment Due Reminders Card
-        item(key = "assignment_reminders_section") {
+        item(key = "assignment_reminders_section", contentType = "section_header") {
             Text(
                 text = stringResource(R.string.courses_section_reminders),
                 style = MaterialTheme.typography.titleMedium,
@@ -892,17 +932,20 @@ fun AccountCoursesScreen(
             )
         }
 
-        item(key = "assignment_reminders_card") {
+        item(key = "assignment_reminders_card", contentType = "settings_card") {
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateItem()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -951,7 +994,11 @@ fun AccountCoursesScreen(
                         )
                     }
 
-                    if (notifPermissionDenied) {
+                    AnimatedVisibility(
+                        visible = notifPermissionDenied,
+                        enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
+                        exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
+                    ) {
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.errorContainer,
@@ -966,7 +1013,11 @@ fun AccountCoursesScreen(
                         }
                     }
 
-                    if (uiState.account.assignmentRemindersEnabled) {
+                    AnimatedVisibility(
+                        visible = uiState.account.assignmentRemindersEnabled,
+                        enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
+                        exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
+                    ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
                                 text = stringResource(R.string.courses_pref_assignment_lead_label),
@@ -1052,11 +1103,13 @@ fun AccountCoursesScreen(
         }
 
         if (uiState.courses.isEmpty()) {
-            item(key = "courses_empty") {
+            item(key = "courses_empty", contentType = "empty_card") {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
                 ) {
                     Text(
                         text = stringResource(R.string.courses_empty_hint),
@@ -1067,20 +1120,23 @@ fun AccountCoursesScreen(
                 }
             }
         } else {
-            items(uiState.courses, key = { "course_${it.id}" }) { course ->
-                val courseItems = uiState.allItems.filter { it.courseId == course.id }
-                val pendingCount = courseItems.count { !it.isDone }
-                val overdueCount = courseItems.count {
-                    !it.isDone && (it.canvasMissing || (it.dueAtMillis != null && it.dueAtMillis < now))
-                }
+            items(
+                items = uiState.courses,
+                key = { "course_${it.id}" },
+                contentType = { "course_card" }
+            ) { course ->
+                val (pendingCount, overdueCount, gradeDisplay) = courseStats[course.id]
+                    ?: Triple(0, 0, null)
                 val accent = courseAccentColor(course.colorIndex)
-                val gradeDisplay = GradeFormatter.formatCourseGrade(course)
+                val courseInteraction = remember { MutableInteractionSource() }
 
                 Surface(
+                    onClick = { onCourseClick(course.id) },
+                    interactionSource = courseInteraction,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.medium)
-                        .clickable { onCourseClick(course.id) }
+                        .animateItem()
+                        .pressScale(courseInteraction)
                         .testTag("course_card_${course.id}"),
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surface,

@@ -1,8 +1,15 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +64,10 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
+import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.pressScale
+import com.example.ui.theme.staggeredEntrance
+import com.example.ui.theme.tickerContentTransform
 
 @Composable
 fun AuthScreen(
@@ -111,6 +122,7 @@ fun AuthScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(196.dp)
+                        .staggeredEntrance(index = 0)
                         .clip(MaterialTheme.shapes.extraLarge)
                 ) {
                     Image(
@@ -168,7 +180,10 @@ fun AuthScreen(
                 }
 
                 // Editorial Headline & Subtitle
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.staggeredEntrance(index = 1)
+                ) {
                     Text(
                         text = stringResource(R.string.auth_title),
                         style = MaterialTheme.typography.headlineMedium,
@@ -186,7 +201,9 @@ fun AuthScreen(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .staggeredEntrance(index = 2)
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
@@ -211,7 +228,11 @@ fun AuthScreen(
                 }
 
                 // Error Banner (if sign-in fails)
-                if (!errorMessage.isNullOrBlank()) {
+                AnimatedVisibility(
+                    visible = !errorMessage.isNullOrBlank(),
+                    enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
+                    exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
+                ) {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.errorContainer,
@@ -229,6 +250,7 @@ fun AuthScreen(
                 }
 
                 // Primary Google / Gmail Sign-In CTA
+                val signInInteraction = remember { MutableInteractionSource() }
                 Button(
                     onClick = {
                         errorMessage = null
@@ -251,6 +273,7 @@ fun AuthScreen(
                         )
                     },
                     enabled = !isSigningIn && !isCheckingAutoSignIn,
+                    interactionSource = signInInteraction,
                     shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -259,42 +282,56 @@ fun AuthScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
+                        .staggeredEntrance(index = 3)
+                        .pressScale(signInInteraction)
                         .testTag("auth_google_sign_in_button")
                 ) {
-                    if (isSigningIn || isCheckingAutoSignIn) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = if (isSigningIn) {
-                                stringResource(R.string.auth_signing_in)
-                            } else {
-                                stringResource(R.string.auth_checking_session)
-                            },
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    } else {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.size(26.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
+                    AnimatedContent(
+                        targetState = when {
+                            isSigningIn -> 1
+                            isCheckingAutoSignIn -> 2
+                            else -> 0
+                        },
+                        transitionSpec = { tickerContentTransform() },
+                        label = "auth_cta_content"
+                    ) { state ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (state != 0) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
                                 Text(
-                                    text = "G",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary
+                                    text = if (state == 1) {
+                                        stringResource(R.string.auth_signing_in)
+                                    } else {
+                                        stringResource(R.string.auth_checking_session)
+                                    },
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            } else {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "G",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = stringResource(R.string.auth_sign_in_google_cta),
+                                    style = MaterialTheme.typography.titleMedium
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = stringResource(R.string.auth_sign_in_google_cta),
-                            style = MaterialTheme.typography.titleMedium
-                        )
                     }
                 }
 
@@ -302,7 +339,8 @@ fun AuthScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = 4.dp)
+                        .staggeredEntrance(index = 4),
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

@@ -1,8 +1,10 @@
 package com.example.data.local
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
+@Immutable
 @Entity(tableName = "courses")
 data class CourseEntity(
     @PrimaryKey val id: String,
@@ -13,6 +15,7 @@ data class CourseEntity(
     val currentGrade: String? = null
 )
 
+@Immutable
 @Entity(tableName = "academic_items")
 data class AcademicItemEntity(
     @PrimaryKey val id: String,
@@ -40,6 +43,7 @@ data class AcademicItemEntity(
  * Represents a recurring weekly class meeting on a specific day of week.
  * [dayOfWeek] uses ISO numbering: 1 = Monday .. 7 = Sunday.
  */
+@Immutable
 @Entity(tableName = "class_sessions")
 data class ClassSessionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -58,6 +62,7 @@ data class ClassSessionEntity(
 /**
  * Represents a personal note or to-do task with an optional scheduled reminder timestamp.
  */
+@Immutable
 @Entity(tableName = "personal_notes")
 data class PersonalNoteEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
