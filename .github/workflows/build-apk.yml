@@ -45,19 +45,54 @@ jobs:
           FIRESTORE_DATABASE_ID: ${{ secrets.FIRESTORE_DATABASE_ID }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-          fi
-          if [ ! -f app/google-services.json ] || grep -q "remixed-project-id" app/google-services.json; then
-            echo "::error::app/google-services.json is missing or a placeholder. Add the GOOGLE_SERVICES_JSON secret in GitHub repo Settings -> Secrets and variables -> Actions, then re-run this workflow."
-            exit 1
-          fi
           python3 - <<'PY'
           import json, os, xml.etree.ElementTree as ET
-          gs = json.load(open('app/google-services.json', encoding='utf-8'))
-          project_id = gs.get('project_info', {}).get('project_id', '')
+
+          gs_path = 'app/google-services.json'
           xml_path = 'app/src/main/res/values/firebase_applet_config.xml'
+          secret_gs_raw = (os.environ.get('GOOGLE_SERVICES_JSON') or '').strip()
           override_db = (os.environ.get('FIRESTORE_DATABASE_ID') or '').strip()
+
+          def load_project_id(raw_text):
+              try:
+                  data = json.loads(raw_text)
+                  return (data.get('project_info') or {}).get('project_id', '').strip()
+              except Exception:
+                  return ''
+
+          repo_gs_raw = open(gs_path, encoding='utf-8').read() if os.path.exists(gs_path) else ''
+          repo_project_id = load_project_id(repo_gs_raw)
+          repo_is_valid = bool(repo_project_id) and repo_project_id != 'remixed-project-id'
+
+          secret_project_id = load_project_id(secret_gs_raw) if secret_gs_raw else ''
+          secret_is_valid = bool(secret_project_id) and secret_project_id != 'remixed-project-id'
+
+          used_repo_default = False
+          if secret_is_valid:
+              if repo_is_valid and secret_project_id != repo_project_id and not override_db:
+                  print(
+                      f'::notice::Ignoring stale GOOGLE_SERVICES_JSON secret (project "{secret_project_id}") because '
+                      f'this repo already includes provisioned project "{repo_project_id}" with its matching Firestore database '
+                      f'and FIRESTORE_DATABASE_ID secret is not set. To override with a custom Firebase project, set BOTH '
+                      f'GOOGLE_SERVICES_JSON and FIRESTORE_DATABASE_ID secrets.'
+                  )
+                  used_repo_default = True
+              else:
+                  with open(gs_path, 'w', encoding='utf-8') as f:
+                      f.write(secret_gs_raw)
+          elif repo_is_valid:
+              used_repo_default = True
+
+          if not os.path.exists(gs_path):
+              print('::error::app/google-services.json is missing. Add the GOOGLE_SERVICES_JSON secret in GitHub repo Settings -> Secrets and variables -> Actions.')
+              raise SystemExit(1)
+
+          gs = json.load(open(gs_path, encoding='utf-8'))
+          project_id = (gs.get('project_info') or {}).get('project_id', '').strip()
+          if not project_id or project_id == 'remixed-project-id':
+              print('::error::app/google-services.json is a placeholder. Add the GOOGLE_SERVICES_JSON secret in GitHub repo Settings -> Secrets and variables -> Actions.')
+              raise SystemExit(1)
+
           if os.path.exists(xml_path):
               tree = ET.parse(xml_path)
               root = tree.getroot()
@@ -71,15 +106,30 @@ jobs:
                   db_elem.text = override_db
                   tree.write(xml_path, encoding='utf-8', xml_declaration=True)
                   current_db = override_db
-              elif project_id and project_id != 'gen-lang-client-0770935430' and current_db.startswith('ai-studio-android-') and db_elem is not None:
-                  print(f'::notice::GOOGLE_SERVICES_JSON uses custom project "{project_id}". Switching firestore_database_id from "{current_db}" to "(default)" so Android and Web connect to your project\'s default Firestore database. Set FIRESTORE_DATABASE_ID secret if you created a named database.')
+              elif not used_repo_default and project_id != repo_project_id and current_db.startswith('ai-studio-android-') and db_elem is not None:
+                  print(f'::notice::Custom project "{project_id}" selected without FIRESTORE_DATABASE_ID. Switching firestore_database_id to "(default)".')
                   db_elem.text = '(default)'
                   tree.write(xml_path, encoding='utf-8', xml_declaration=True)
                   current_db = '(default)'
               print(f'Firebase config: project_id={project_id}, firestore_database_id={current_db}')
+
+          # Export expected certificate hashes from active google-services.json so keystore matches OAuth client
+          expected_hashes = []
+          for client in (gs.get('client') or []):
+              for oauth in (client.get('oauth_client') or []):
+                  h = ((oauth.get('android_info') or {}).get('certificate_hash') or '').strip().lower()
+                  if h:
+                      expected_hashes.append(h)
+          with open('/tmp/expected_sha1_hashes.txt', 'w', encoding='utf-8') as f:
+              f.write('\n'.join(expected_hashes))
           PY
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
+            SECRET_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//; s/://g' | tr 'A-F' 'a-f')
+            if [ -f debug.keystore.base64 ] && [ -s /tmp/expected_sha1_hashes.txt ] && [ -n "$SECRET_SHA1" ] && ! grep -qx "$SECRET_SHA1" /tmp/expected_sha1_hashes.txt; then
+              echo "::notice::DEBUG_KEYSTORE_BASE64 SHA-1 ($SECRET_SHA1) does not match active google-services.json; using repository debug.keystore.base64 instead."
+              tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+            fi
           elif [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
           elif [ ! -f debug.keystore ]; then

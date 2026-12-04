@@ -321,6 +321,12 @@ export async function signInWithGoogleAccount() {
       await authMod.signInWithRedirect(authInstance, provider);
       return;
     }
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      throw new Error(
+        `Add "${host}" to Authorized Domains in Firebase Console (${loadedProjectId || 'your project'}) → Authentication → Settings → Authorized domains.`
+      );
+    }
     throw err;
   }
 }
