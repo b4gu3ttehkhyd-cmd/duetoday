@@ -3,8 +3,11 @@
  * Produces course & academic item payloads matching Android's CloudModels.kt & firestore.rules.
  */
 
+import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=17';
+
 const LEGACY_STORAGE_KEY = 'duetoday_canvas_conn_v1';
 const STORAGE_KEY_PREFIX = 'duetoday_canvas_conn_v2_';
+const CANVAS_FETCH_TIMEOUT_MS = 20000;
 
 export function normalizeCanvasHost(rawInput) {
   let clean = String(rawInput || '').trim();
@@ -123,7 +126,13 @@ function stripHtmlToPlain(rawHtml) {
 
 function parseIsoMillis(rawIso) {
   if (!rawIso) return null;
-  const ms = Date.parse(String(rawIso));
+  const text = String(rawIso).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    const [y, m, d] = text.split('-').map(Number);
+    const localDt = new Date(y, m - 1, d, 23, 59, 0, 0);
+    return Number.isNaN(localDt.getTime()) ? null : localDt.getTime();
+  }
+  const ms = Date.parse(text);
   return Number.isNaN(ms) || ms < 0 ? null : Math.round(ms);
 }
 
@@ -136,13 +145,28 @@ function mapCanvasItemType(rawType) {
   return 'ASSIGNMENT';
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = CANVAS_FETCH_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Canvas took too long to respond. Check your connection and try again.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function canvasGetJson({ proxyUrl, schoolHost, accessToken, pathAndQuery }) {
   const base = normalizeProxyUrl(proxyUrl);
   if (!base) {
     throw new Error('Canvas sync proxy URL is not configured yet. Deploy the Cloudflare Worker and set CANVAS_PROXY_URL (or enter your Worker URL below).');
   }
   const url = `${base}${pathAndQuery.startsWith('/') ? pathAndQuery : `/${pathAndQuery}`}`;
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -238,6 +262,7 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl })
   const safeRawCourses = Array.isArray(rawCourses) ? rawCourses : [];
   safeRawCourses.forEach((c, idx) => {
     if (!c || c.id == null || !c.name) return;
+    if (c.access_restricted_by_date === true || c.workflow_state === 'completed') return;
     const cid = String(c.id);
     const enrList = Array.isArray(c.enrollments) ? c.enrollments : [];
     const stuEnr = enrList.find((e) => e?.type === 'student' || e?.type === 'StudentEnrollment') || enrList[0];
@@ -288,38 +313,66 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl })
   );
 
   const itemsById = new Map();
+  const startTodayMs = startOfDayMillis(nowMs);
 
   const upsertItem = (entry) => {
     if (!entry || !entry.itemId || !entry.title) return;
     const prev = itemsById.get(entry.itemId);
     if (!prev) {
-      itemsById.set(entry.itemId, entry);
+      itemsById.set(entry.itemId, {
+        ...entry,
+        canvasMissing: Boolean(entry.canvasMissing) && !Boolean(entry.canvasSubmitted || entry.canvasGraded)
+      });
     } else {
+      const submitted = Boolean(prev.canvasSubmitted || entry.canvasSubmitted);
+      const graded = Boolean(prev.canvasGraded || entry.canvasGraded);
       itemsById.set(entry.itemId, {
         ...prev,
         ...entry,
         descriptionPlain: entry.descriptionPlain || prev.descriptionPlain || '',
         pointsPossible: entry.pointsPossible ?? prev.pointsPossible ?? null,
         htmlUrl: entry.htmlUrl || prev.htmlUrl || null,
-        canvasSubmitted: Boolean(prev.canvasSubmitted || entry.canvasSubmitted),
-        canvasGraded: Boolean(prev.canvasGraded || entry.canvasGraded),
-        canvasMissing: Boolean(prev.canvasMissing || entry.canvasMissing)
+        canvasSubmitted: submitted,
+        canvasGraded: graded,
+        canvasMissing: !submitted && !graded && Boolean(prev.canvasMissing || entry.canvasMissing)
       });
     }
   };
 
-  // Process planner items
+  // Process planner items using canonical Android-compatible IDs (`asgn_` / `plan_`)
   for (const p of Array.isArray(plannerItems) ? plannerItems : []) {
     const plannable = p?.plannable || {};
-    const rawType = p?.plannable_type || 'assignment';
+    const rawType = String(p?.plannable_type || 'assignment').toLowerCase();
+    if (rawType.includes('announcement')) continue;
     const plannableId = p?.plannable_id ?? plannable?.id;
     if (plannableId == null) continue;
-    const cid = String(p?.course_id ?? plannable?.course_id ?? 'canvas_general');
+    const rawCid = p?.course_id ?? plannable?.course_id;
+    const cid = rawCid != null ? String(rawCid) : 'canvas_general';
+    if (rawCid != null && courseById.size > 0 && !courseById.has(cid)) continue;
     const course = courseById.get(cid);
     const title = String(plannable?.title || p?.title || '').trim();
     if (!title) continue;
-    const itemId = rawType === 'assignment' ? `assign_${plannableId}` : `${rawType}_${plannableId}`;
-    const sub = p?.submissions || {};
+
+    const itemType = mapCanvasItemType(rawType);
+    const dueAtMillis = parseIsoMillis(p?.plannable_date || plannable?.due_at || plannable?.todo_date);
+    const sub = typeof p?.submissions === 'object' && p?.submissions !== null ? p.submissions : {};
+    const overrideDone = Boolean(p?.planner_override?.marked_complete || p?.planner_override?.dismissed);
+    const canvasSubmitted = Boolean(sub.submitted || sub.excused || overrideDone);
+    const canvasGraded = Boolean(sub.graded);
+    const canvasMissing = !canvasSubmitted && !canvasGraded && Boolean(sub.missing);
+
+    // Skip past calendar events (e.g. finished lectures/meetings) from lookback window
+    if (itemType === 'EVENT' && !canvasMissing && dueAtMillis != null && dueAtMillis < startTodayMs) {
+      continue;
+    }
+
+    const stableNumId = (itemType === 'ASSIGNMENT' || itemType === 'QUIZ' || itemType === 'DISCUSSION')
+      ? (plannable?.assignment_id ?? plannableId)
+      : plannableId;
+    const itemId = (itemType === 'ASSIGNMENT' || itemType === 'QUIZ' || itemType === 'DISCUSSION')
+      ? `asgn_${stableNumId}`
+      : `plan_${stableNumId}`;
+
     const htmlUrl = p?.html_url
       ? (p.html_url.startsWith('http') ? p.html_url : `https://${host}${p.html_url}`)
       : null;
@@ -330,17 +383,17 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl })
       courseName: course?.name || String(p?.context_name || 'Canvas').trim().slice(0, 200),
       courseColorIndex: course?.colorIndex ?? stableColorIndex(cid),
       title: title.slice(0, 400),
-      itemType: mapCanvasItemType(rawType),
-      dueAtMillis: parseIsoMillis(p?.plannable_date || plannable?.due_at || plannable?.todo_date),
+      itemType,
+      dueAtMillis,
       allDay: Boolean(plannable?.all_day),
       pointsPossible: typeof plannable?.points_possible === 'number' && plannable.points_possible >= 0
         ? plannable.points_possible
         : null,
       descriptionPlain: stripHtmlToPlain(plannable?.description || plannable?.details || ''),
       htmlUrl: htmlUrl ? htmlUrl.slice(0, 1000) : null,
-      canvasSubmitted: Boolean(sub.submitted),
-      canvasGraded: Boolean(sub.graded),
-      canvasMissing: Boolean(sub.missing),
+      canvasSubmitted,
+      canvasGraded,
+      canvasMissing,
       syncedAtMillis: nowMs
     });
   }
@@ -348,23 +401,35 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl })
   // Process missing submissions
   for (const a of Array.isArray(missingSubs) ? missingSubs : []) {
     if (!a || a.id == null || !a.name) continue;
+    if (a.published === false) continue;
     const cid = String(a.course_id ?? 'canvas_general');
+    if (a.course_id != null && courseById.size > 0 && !courseById.has(cid)) continue;
+    const sub = a.submission || {};
+    const stateStr = String(sub.workflow_state || '').toLowerCase();
+    const isSubmittedOrExcused = Boolean(
+      a.excused ||
+      sub.excused ||
+      sub.submitted_at ||
+      stateStr === 'submitted' ||
+      stateStr === 'graded' ||
+      stateStr === 'pending_review'
+    );
     const course = courseById.get(cid);
     upsertItem({
-      itemId: `assign_${a.id}`,
+      itemId: `asgn_${a.id}`,
       courseId: cid,
       courseName: course?.name || String(a.course?.name || 'Canvas').trim().slice(0, 200),
       courseColorIndex: course?.colorIndex ?? stableColorIndex(cid),
       title: String(a.name).trim().slice(0, 400),
-      itemType: 'ASSIGNMENT',
+      itemType: a.is_quiz_assignment ? 'QUIZ' : 'ASSIGNMENT',
       dueAtMillis: parseIsoMillis(a.due_at),
       allDay: false,
       pointsPossible: typeof a.points_possible === 'number' && a.points_possible >= 0 ? a.points_possible : null,
       descriptionPlain: stripHtmlToPlain(a.description || ''),
       htmlUrl: a.html_url ? String(a.html_url).slice(0, 1000) : null,
-      canvasSubmitted: false,
-      canvasGraded: false,
-      canvasMissing: true,
+      canvasSubmitted: isSubmittedOrExcused,
+      canvasGraded: stateStr === 'graded' || Boolean(sub.graded_at),
+      canvasMissing: !isSubmittedOrExcused,
       syncedAtMillis: nowMs
     });
   }
@@ -375,10 +440,19 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl })
     if (!course || !Array.isArray(assignList)) return;
     for (const a of assignList) {
       if (!a || a.id == null || !a.name) continue;
+      if (a.published === false) continue;
       const sub = a.submission || {};
       const stateStr = String(sub.workflow_state || '').toLowerCase();
+      const submitted = Boolean(
+        stateStr === 'submitted' ||
+        stateStr === 'graded' ||
+        stateStr === 'pending_review' ||
+        sub.submitted_at ||
+        sub.excused
+      );
+      const graded = Boolean(stateStr === 'graded' || sub.graded_at);
       upsertItem({
-        itemId: `assign_${a.id}`,
+        itemId: `asgn_${a.id}`,
         courseId: course.courseId,
         courseName: course.name,
         courseColorIndex: course.colorIndex,
@@ -389,19 +463,21 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl })
         pointsPossible: typeof a.points_possible === 'number' && a.points_possible >= 0 ? a.points_possible : null,
         descriptionPlain: stripHtmlToPlain(a.description || ''),
         htmlUrl: a.html_url ? String(a.html_url).slice(0, 1000) : null,
-        canvasSubmitted: stateStr === 'submitted' || stateStr === 'graded' || stateStr === 'pending_review',
-        canvasGraded: stateStr === 'graded',
-        canvasMissing: Boolean(sub.missing),
+        canvasSubmitted: submitted,
+        canvasGraded: graded,
+        canvasMissing: !submitted && !graded && Boolean(sub.missing),
         syncedAtMillis: nowMs
       });
     }
   });
 
+  const dedupedItems = dedupeAcademicItems(Array.from(itemsById.values())).map(({ _duplicateDocIds, ...clean }) => clean);
+
   return {
     schoolHost: host,
     studentName: String(userDto?.name || userDto?.short_name || '').trim(),
     courses,
-    items: Array.from(itemsById.values()),
+    items: dedupedItems,
     syncedAtMillis: nowMs
   };
 }
@@ -418,7 +494,7 @@ export async function fetchCanvasIcsViaProxy({ icsFeedUrl, proxyUrl }) {
   if (!base) {
     throw new Error('Calendar feed auto-sync requires the Canvas proxy URL to be configured.');
   }
-  const res = await fetch(`${base}${parsedUrl.pathname}${parsedUrl.search}`, {
+  const res = await fetchWithTimeout(`${base}${parsedUrl.pathname}${parsedUrl.search}`, {
     method: 'GET',
     headers: {
       'X-Canvas-Host': parsedUrl.hostname,

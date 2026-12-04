@@ -1,5 +1,5 @@
-import { el } from './dom.js?v=16';
-import { createGenerativeModel } from './firebase.js?v=16';
+import { el } from './dom.js?v=17';
+import { createGenerativeModel } from './firebase.js?v=17';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -11,8 +11,9 @@ import {
   fullDayLabel,
   isDueTodayCalendarDay,
   isItemDone,
+  isItemOverdue,
   shortDayLabel
-} from './formatters.js?v=16';
+} from './formatters.js?v=17';
 
 const PRIMARY_CHAT_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_CHAT_MODEL = 'gemini-3.5-flash-lite';
@@ -104,11 +105,9 @@ function withTimeoutPromise(promiseFactory, timeoutMs, label) {
 
 export function buildStudyDigest(state, nowMs = Date.now()) {
   const todayIso = currentIsoDayOfWeek(nowMs);
-  const overdueItems = state.items.filter(
-    (it) => !isItemDone(it) && (it.canvasMissing || (it.dueAtMillis != null && it.dueAtMillis < nowMs))
-  );
+  const overdueItems = state.items.filter((it) => isItemOverdue(it, nowMs));
   const dueTodayPending = state.items.filter(
-    (it) => !isItemDone(it) && isDueTodayCalendarDay(it.dueAtMillis, nowMs) && (it.dueAtMillis == null || it.dueAtMillis >= nowMs)
+    (it) => !isItemDone(it) && !isItemOverdue(it, nowMs) && isDueTodayCalendarDay(it.dueAtMillis, nowMs)
   );
   const todayClasses = state.classes.filter((c) => Number(c.dayOfWeek) === todayIso);
   const activeNotes = state.notes.filter((n) => !n.completed);

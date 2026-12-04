@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=16';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=17';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -8,10 +8,11 @@ import {
   formatTimeRange,
   inputTimeToMinute,
   isItemDone,
+  isItemOverdue,
   minuteToInputTime,
   shortDayLabel
-} from './formatters.js?v=16';
-import { resizeImageFileToAttachment } from './ai.js?v=16';
+} from './formatters.js?v=17';
+import { resizeImageFileToAttachment } from './ai.js?v=17';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -142,7 +143,7 @@ export function renderAssignmentDetailModal({ item, course, onClose, onToggleCom
   const points = formatPoints(item.pointsPossible);
   const isAllDay = Boolean(item.allDay ?? item.isAllDay);
   const countdown = formatCountdownBadge(item.dueAtMillis, isAllDay, done);
-  const overdue = !done && item.dueAtMillis != null && item.dueAtMillis < Date.now();
+  const overdue = isItemOverdue(item);
   const externalUrl = item.htmlUrl || item.canvasUrl || '';
   const hasValidUrl = isSafeExternalUrl(externalUrl);
 

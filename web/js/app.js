@@ -1,10 +1,11 @@
-import { el, icon } from './dom.js?v=16';
+import { el, icon } from './dom.js?v=17';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
   classifyBucket,
   courseColor,
   currentIsoDayOfWeek,
+  dedupeAcademicItems,
   evaluateClassStatusToday,
   formatCountdownBadge,
   formatCourseGrade,
@@ -15,11 +16,12 @@ import {
   fullDayLabel,
   isDueTodayCalendarDay,
   isItemDone,
+  isItemOverdue,
   isWithinNextDays,
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=16';
+} from './formatters.js?v=17';
 import {
   deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
@@ -28,6 +30,7 @@ import {
   getCanvasProxyUrl,
   initFirebase,
   isAiAvailable,
+  isOfflineFirestoreError,
   onAuthChanged,
   saveCanvasIntegrationCloud,
   saveClassSessionsCloud,
@@ -40,8 +43,8 @@ import {
   toggleNoteFieldCloud,
   updateAcademicItemStatus,
   updateShowCompletedPref
-} from './firebase.js?v=16';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=16';
+} from './firebase.js?v=17';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=17';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
@@ -49,13 +52,13 @@ import {
   renderIosInstallModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=16';
+} from './modals.js?v=17';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=16';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=16';
+} from './ai.js?v=17';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=17';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -63,8 +66,8 @@ import {
   loadSavedCanvasConnection,
   normalizeCanvasConnectionRecord,
   saveCanvasConnection
-} from './canvas.js?v=16';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=16';
+} from './canvas.js?v=17';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=17';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -75,7 +78,7 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=16';
+} from './focus-tab.js?v=17';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -515,6 +518,10 @@ function startCanvasAutoSyncLoop({ triggerIfStale = false } = {}) {
 
 async function runCanvasSync({ silent = false } = {}) {
   if (!state.user || !isCanvasConnected() || state.canvasSyncing) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (!silent) showToast('You are offline — Canvas will sync when reconnected.');
+    return;
+  }
   const conn = state.canvasConn;
   const effectiveProxy = conn.proxyUrl || getCanvasProxyUrl();
   if (!effectiveProxy) {
@@ -643,6 +650,7 @@ function requestToggleItem(item) {
 
 async function executeToggleItem(item) {
   if (!state.user || !item?.docId) return;
+  const targetDocIds = item._duplicateDocIds?.length ? item._duplicateDocIds : [item.docId];
   const prevState = {
     localCompleted: Boolean(item.localCompleted),
     canvasSubmitted: Boolean(item.canvasSubmitted),
@@ -654,12 +662,12 @@ async function executeToggleItem(item) {
     : { localCompleted: true, canvasSubmitted: prevState.canvasSubmitted, canvasGraded: prevState.canvasGraded };
 
   try {
-    await updateAcademicItemStatus(state.user.uid, item.docId, nextState);
+    await updateAcademicItemStatus(state.user.uid, targetDocIds, nextState);
     showToast(markAsDue ? 'Marked as due' : 'Marked as done', {
       actionLabel: 'Undo',
       onAction: async () => {
         try {
-          await updateAcademicItemStatus(state.user.uid, item.docId, prevState);
+          await updateAcademicItemStatus(state.user.uid, targetDocIds, prevState);
           showToast('Undone');
         } catch (err) {
           showToast(err?.message || 'Could not undo');
@@ -1452,11 +1460,9 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   const connected = isCanvasConnected();
 
   const todayClasses = state.classes.filter((s) => Number(s.dayOfWeek) === todayIso);
-  const overdueItems = state.items.filter(
-    (it) => !isItemDone(it) && (it.canvasMissing || (it.dueAtMillis != null && it.dueAtMillis < nowMs))
-  );
+  const overdueItems = state.items.filter((it) => isItemOverdue(it, nowMs));
   const dueTodayOpen = state.items.filter(
-    (it) => !isItemDone(it) && isDueTodayCalendarDay(it.dueAtMillis, nowMs) && (it.dueAtMillis == null || it.dueAtMillis >= nowMs)
+    (it) => !isItemDone(it) && !isItemOverdue(it, nowMs) && isDueTodayCalendarDay(it.dueAtMillis, nowMs)
   );
   const completedToday = state.items.filter(
     (it) => isItemDone(it) && isDueTodayCalendarDay(it.dueAtMillis, nowMs)
@@ -2197,7 +2203,7 @@ function updateDueResultsOnly() {
   const nowMs = Date.now();
   const buckets = new Map();
   for (const it of filtered) {
-    const bucket = classifyBucket(it.dueAtMillis, isItemDone(it), Boolean(it.canvasMissing), nowMs);
+    const bucket = classifyBucket(it.dueAtMillis, isItemDone(it), Boolean(it.canvasMissing), nowMs, it);
     if (!buckets.has(bucket)) buckets.set(bucket, []);
     buckets.get(bucket).push(it);
   }
@@ -2226,7 +2232,7 @@ function renderAcademicItemCard(item, courseMap) {
   const course = courseMap.get(String(item.courseId ?? ''));
   const color = courseColor(course?.colorIndex ?? item.courseColorIndex ?? 0);
   const badgeText = formatCountdownBadge(item.dueAtMillis, Boolean(item.allDay ?? item.isAllDay), done);
-  const isLate = !done && (item.canvasMissing || (item.dueAtMillis != null && item.dueAtMillis < Date.now()));
+  const isLate = isItemOverdue(item);
   const points = formatPoints(item.pointsPossible);
   const courseLabel = course?.courseCode || course?.name || item.courseName || 'Course';
 
@@ -2904,6 +2910,23 @@ async function bootstrap() {
         }
       }
     });
+    window.addEventListener('online', () => {
+      if (state.syncError && /offline|cached/i.test(state.syncError)) {
+        state.syncError = null;
+        render();
+      }
+      if (state.user) {
+        if (!state.profile) {
+          ensureUserProfile(state.user).catch(() => {});
+        }
+        if (isCanvasConnected() && !state.canvasSyncing) {
+          const last = state.canvasConn?.lastSyncMillis || 0;
+          if (Date.now() - last > CANVAS_BOOT_STALE_MS) {
+            runCanvasSync({ silent: true });
+          }
+        }
+      }
+    });
     window.addEventListener('pageshow', (e) => {
       if (e.persisted) {
         reconcileFocusTimer();
@@ -2931,18 +2954,41 @@ async function bootstrap() {
       state.authError = null;
       state.canvasConn = loadSavedCanvasConnection(user.uid);
       reconcileFocusTimer();
-      try {
-        await ensureUserProfile(user);
-      } catch (err) {
-        state.syncError = err?.message || 'Could not initialize cloud profile.';
-      }
+
+      let profileEnsureAttempted = false;
+      const runEnsureProfile = () => {
+        if (profileEnsureAttempted) return;
+        profileEnsureAttempted = true;
+        ensureUserProfile(user).catch((err) => {
+          if (!isOfflineFirestoreError(err)) {
+            state.syncError = err?.message || 'Could not initialize cloud profile.';
+            render();
+          }
+        });
+      };
+
       unsubWorkspace = subscribeUserWorkspace(user.uid, {
-        onProfile: (profile) => {
+        onHealthy: () => {
+          if (state.syncError) {
+            state.syncError = null;
+          }
+        },
+        onProfile: (profile, meta) => {
           state.profile = profile;
+          if (!profile && meta && !meta.fromCache) {
+            profileEnsureAttempted = false;
+            runEnsureProfile();
+          }
           render();
         },
         onCourses: (courses) => {
-          state.courses = courses;
+          const byId = new Map();
+          for (const c of courses) {
+            const key = String(c.courseId || c.docId || '');
+            if (!key) continue;
+            if (!byId.has(key)) byId.set(key, c);
+          }
+          state.courses = Array.from(byId.values());
           render();
         },
         onClasses: (classes) => {
@@ -2954,7 +3000,7 @@ async function bootstrap() {
           render();
         },
         onItems: (items) => {
-          state.items = items;
+          state.items = dedupeAcademicItems(items);
           render();
         },
         onCanvasIntegration: (cloudDoc) => {
@@ -2992,6 +3038,8 @@ async function bootstrap() {
           render();
         }
       });
+
+      runEnsureProfile();
       startCanvasAutoSyncLoop({ triggerIfStale: true });
     } else {
       state.profile = null;

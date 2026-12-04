@@ -102,7 +102,144 @@ export function addDaysMillis(startMs, days) {
 }
 
 export function isItemDone(item) {
-  return Boolean(item.localCompleted || item.canvasSubmitted || item.canvasGraded);
+  return Boolean(item?.localCompleted || item?.canvasSubmitted || item?.canvasGraded);
+}
+
+export function isItemOverdue(item, nowMs = Date.now()) {
+  if (!item || isItemDone(item)) return false;
+  if (item.canvasMissing) return true;
+  if (item.itemType === 'EVENT') return false;
+  if (item.dueAtMillis == null) return false;
+  const isAllDay = Boolean(item.allDay ?? item.isAllDay);
+  if (isAllDay) {
+    return item.dueAtMillis < startOfDayMillis(nowMs);
+  }
+  return item.dueAtMillis < nowMs;
+}
+
+export function canonicalAcademicKeys(item) {
+  const rawId = String(item?.itemId || item?.docId || '').trim();
+  const keys = [];
+  const asgnMatch = rawId.match(/^(?:asgn|assign)_(.+)$/i);
+  if (asgnMatch) {
+    keys.push(`id:asgn:${asgnMatch[1]}`);
+  }
+  const planMatch = rawId.match(/^(?:plan|planner_note|calendar_event|evt)_(.+)$/i);
+  if (planMatch) {
+    keys.push(`id:plan:${planMatch[1]}`);
+  }
+  if (!asgnMatch && !planMatch && rawId) {
+    keys.push(`id:raw:${rawId}`);
+  }
+
+  const normTitle = String(item?.title || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const dueMin = item?.dueAtMillis != null && !Number.isNaN(Number(item.dueAtMillis))
+    ? Math.round(Number(item.dueAtMillis) / 60000)
+    : 'none';
+  if (normTitle) {
+    const cid = String(item?.courseId || '').trim();
+    if (cid && !cid.startsWith('ics_') && !cid.startsWith('ctx_')) {
+      keys.push(`sig:cid:${cid}::${normTitle}::${dueMin}`);
+    }
+    const cname = String(item?.courseName || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    if (cname && cname !== 'canvas' && cname !== 'course') {
+      keys.push(`sig:cname:${cname}::${normTitle}::${dueMin}`);
+    }
+  }
+  return keys;
+}
+
+function academicItemPriority(item) {
+  const rawId = String(item?.itemId || '').trim();
+  let score = 0;
+  if (rawId.startsWith('asgn_') || rawId.startsWith('plan_')) score += 100;
+  else if (rawId.startsWith('evt_')) score += 60;
+  else if (rawId.startsWith('assign_') || rawId.startsWith('planner_note_') || rawId.startsWith('calendar_event_')) score += 25;
+  else if (rawId.startsWith('ics_')) score += 10;
+  if (item?.descriptionPlain) score += 2;
+  if (item?.htmlUrl) score += 2;
+  return score;
+}
+
+export function dedupeAcademicItems(items = []) {
+  const result = [];
+  const keyToIndex = new Map();
+
+  // Process canonical IDs first so merged items keep the canonical docId/itemId cleanly
+  const ordered = [...(Array.isArray(items) ? items : [])].sort((a, b) => {
+    const pDiff = academicItemPriority(b) - academicItemPriority(a);
+    if (pDiff !== 0) return pDiff;
+    return (Number(b?.syncedAtMillis) || 0) - (Number(a?.syncedAtMillis) || 0);
+  });
+
+  for (const raw of ordered) {
+    if (!raw || !raw.title) continue;
+    const keys = canonicalAcademicKeys(raw);
+    let matchedIdx = -1;
+    for (const k of keys) {
+      if (keyToIndex.has(k)) {
+        matchedIdx = keyToIndex.get(k);
+        break;
+      }
+    }
+
+    if (matchedIdx === -1) {
+      const idx = result.length;
+      const entry = {
+        ...raw,
+        _duplicateDocIds: raw.docId ? [raw.docId] : []
+      };
+      result.push(entry);
+      for (const k of keys) {
+        keyToIndex.set(k, idx);
+      }
+    } else {
+      const existing = result[matchedIdx];
+      const submitted = Boolean(existing.canvasSubmitted || raw.canvasSubmitted);
+      const graded = Boolean(existing.canvasGraded || raw.canvasGraded);
+      const localDone = Boolean(existing.localCompleted || raw.localCompleted);
+      const missing = !submitted && !graded && Boolean(existing.canvasMissing || raw.canvasMissing);
+
+      const mergedDocIds = new Set(existing._duplicateDocIds || []);
+      if (raw.docId) mergedDocIds.add(raw.docId);
+
+      const existingDesc = String(existing.descriptionPlain || '');
+      const rawDesc = String(raw.descriptionPlain || '');
+      const pickRawType =
+        (raw.itemType === 'QUIZ' || raw.itemType === 'DISCUSSION') && existing.itemType === 'ASSIGNMENT'
+          ? raw.itemType
+          : existing.itemType;
+
+      result[matchedIdx] = {
+        ...existing,
+        itemType: pickRawType || existing.itemType,
+        dueAtMillis: existing.dueAtMillis ?? raw.dueAtMillis ?? null,
+        pointsPossible: existing.pointsPossible ?? raw.pointsPossible ?? null,
+        descriptionPlain: rawDesc.length > existingDesc.length ? rawDesc : existingDesc,
+        htmlUrl: existing.htmlUrl || raw.htmlUrl || null,
+        courseName: existing.courseName && existing.courseName !== 'Canvas' ? existing.courseName : (raw.courseName || existing.courseName),
+        canvasSubmitted: submitted,
+        canvasGraded: graded,
+        canvasMissing: missing,
+        localCompleted: localDone,
+        syncedAtMillis: Math.max(Number(existing.syncedAtMillis) || 0, Number(raw.syncedAtMillis) || 0),
+        _duplicateDocIds: Array.from(mergedDocIds)
+      };
+
+      for (const k of keys) {
+        if (!keyToIndex.has(k)) {
+          keyToIndex.set(k, matchedIdx);
+        }
+      }
+    }
+  }
+
+  return result.sort((a, b) => {
+    const aDue = a.dueAtMillis ?? Number.MAX_SAFE_INTEGER;
+    const bDue = b.dueAtMillis ?? Number.MAX_SAFE_INTEGER;
+    if (aDue !== bDue) return aDue - bDue;
+    return String(a.title || '').localeCompare(String(b.title || ''));
+  });
 }
 
 export function isDueTodayCalendarDay(dueAtMillis, nowMs = Date.now()) {
@@ -125,18 +262,26 @@ export function isWithinThisWeek(dueAtMillis, nowMs = Date.now()) {
   return dueAtMillis >= nowMs && dueAtMillis < endOfWeek;
 }
 
-export function classifyBucket(dueAtMillis, done, canvasMissing, nowMs = Date.now()) {
-  if (dueAtMillis == null) return 'UNDATED';
+export function classifyBucket(dueAtMillis, done, canvasMissing, nowMs = Date.now(), itemOrType = null) {
+  if (dueAtMillis == null) return canvasMissing && !done ? 'OVERDUE' : 'UNDATED';
   const startToday = startOfDayMillis(nowMs);
   const startTomorrow = addDaysMillis(startToday, 1);
   const startDayAfter = addDaysMillis(startToday, 2);
   const endThisWeek = addDaysMillis(startToday, 7);
   const endNextWeek = addDaysMillis(startToday, 14);
 
-  if (!done && (canvasMissing || dueAtMillis < nowMs)) {
-    return dueAtMillis < startToday || dueAtMillis < nowMs ? 'OVERDUE' : 'TODAY';
+  const itemType = typeof itemOrType === 'string' ? itemOrType : itemOrType?.itemType;
+  const isAllDay = typeof itemOrType === 'object' && itemOrType !== null
+    ? Boolean(itemOrType.allDay ?? itemOrType.isAllDay)
+    : false;
+
+  if (!done && canvasMissing) return 'OVERDUE';
+  if (!done && itemType !== 'EVENT') {
+    if (isAllDay ? dueAtMillis < startToday : dueAtMillis < nowMs) {
+      return 'OVERDUE';
+    }
   }
-  if (dueAtMillis < startToday) return 'OVERDUE';
+  if (dueAtMillis < startToday) return itemType === 'EVENT' && !canvasMissing ? 'TODAY' : 'OVERDUE';
   if (dueAtMillis < startTomorrow) return 'TODAY';
   if (dueAtMillis < startDayAfter) return 'TOMORROW';
   if (dueAtMillis < endThisWeek) return 'THIS_WEEK';

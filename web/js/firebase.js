@@ -1,3 +1,5 @@
+import { canonicalAcademicKeys } from './formatters.js?v=17';
+
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
 
@@ -8,6 +10,18 @@ let dbInstance = null;
 let aiInstance = null;
 let appCheckInstance = null;
 let loadedCanvasProxyUrl = DEFAULT_CANVAS_PROXY_URL;
+
+export function isOfflineFirestoreError(err) {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'failed-precondition' ||
+    msg.includes('client is offline') ||
+    msg.includes('failed to get document') ||
+    msg.includes('network')
+  );
+}
 
 async function loadFirebaseSdk() {
   if (firebaseModules) return firebaseModules;
@@ -69,9 +83,29 @@ export async function initFirebase() {
     }
   }
   authInstance = authMod.getAuth(appInstance);
-  dbInstance = config.databaseId
-    ? fsMod.getFirestore(appInstance, config.databaseId)
-    : fsMod.getFirestore(appInstance);
+  const databaseId = config.databaseId || undefined;
+  try {
+    if (typeof fsMod.initializeFirestore === 'function' && typeof fsMod.persistentLocalCache === 'function') {
+      const tabManager = typeof fsMod.persistentMultipleTabManager === 'function'
+        ? fsMod.persistentMultipleTabManager()
+        : undefined;
+      dbInstance = fsMod.initializeFirestore(
+        appInstance,
+        {
+          localCache: fsMod.persistentLocalCache(tabManager ? { tabManager } : undefined)
+        },
+        databaseId
+      );
+    } else {
+      dbInstance = databaseId
+        ? fsMod.getFirestore(appInstance, databaseId)
+        : fsMod.getFirestore(appInstance);
+    }
+  } catch {
+    dbInstance = databaseId
+      ? fsMod.getFirestore(appInstance, databaseId)
+      : fsMod.getFirestore(appInstance);
+  }
   aiInstance = null;
   loadedCanvasProxyUrl = String(config.canvasProxyUrl || DEFAULT_CANVAS_PROXY_URL).trim().replace(/\/+$/, '');
 
@@ -150,6 +184,10 @@ export function subscribeUserWorkspace(uid, handlers) {
 
   const unsubs = [];
   const handleError = (err) => {
+    if (isOfflineFirestoreError(err) && navigator.onLine === false) {
+      handlers.onError?.('You appear to be offline — showing cached data.');
+      return;
+    }
     handlers.onError?.(err?.message || 'Cloud sync interrupted');
   };
 
@@ -157,7 +195,10 @@ export function subscribeUserWorkspace(uid, handlers) {
     fsMod.onSnapshot(
       userRef,
       (snap) => {
-        handlers.onProfile?.(snap.exists() ? { id: snap.id, ...snap.data() } : null);
+        handlers.onHealthy?.();
+        handlers.onProfile?.(snap.exists() ? { id: snap.id, ...snap.data() } : null, {
+          fromCache: Boolean(snap.metadata?.fromCache)
+        });
       },
       handleError
     )
@@ -167,6 +208,7 @@ export function subscribeUserWorkspace(uid, handlers) {
     fsMod.onSnapshot(
       fsMod.collection(userRef, 'courses'),
       (snap) => {
+        handlers.onHealthy?.();
         const list = snap.docs
           .map((d) => ({ docId: d.id, ...d.data() }))
           .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
@@ -180,6 +222,7 @@ export function subscribeUserWorkspace(uid, handlers) {
     fsMod.onSnapshot(
       fsMod.collection(userRef, 'class_sessions'),
       (snap) => {
+        handlers.onHealthy?.();
         const list = snap.docs
           .map((d) => ({ docId: d.id, ...d.data() }))
           .sort((a, b) => (a.dayOfWeek - b.dayOfWeek) || (a.startMinuteOfDay - b.startMinuteOfDay));
@@ -193,6 +236,7 @@ export function subscribeUserWorkspace(uid, handlers) {
     fsMod.onSnapshot(
       fsMod.collection(userRef, 'personal_notes'),
       (snap) => {
+        handlers.onHealthy?.();
         const list = snap.docs
           .map((d) => ({ docId: d.id, ...d.data() }))
           .sort((a, b) => {
@@ -213,6 +257,7 @@ export function subscribeUserWorkspace(uid, handlers) {
     fsMod.onSnapshot(
       fsMod.collection(userRef, 'academic_items'),
       (snap) => {
+        handlers.onHealthy?.();
         const list = snap.docs
           .map((d) => ({ docId: d.id, ...d.data() }))
           .sort((a, b) => {
@@ -259,22 +304,34 @@ export async function ensureUserProfile(user) {
   if (!dbInstance || !firebaseModules || !user?.uid) return;
   const { fsMod } = firebaseModules;
   const ref = fsMod.doc(dbInstance, 'users', user.uid);
-  const snap = await fsMod.getDoc(ref);
-  if (!snap.exists()) {
-    await fsMod.setDoc(ref, {
-      userId: user.uid,
-      displayName: (user.displayName || '').trim().slice(0, 120),
-      email: (user.email || '').trim().slice(0, 200),
-      showCompletedInToday: true,
-      classRemindersEnabled: false,
-      morningSummaryEnabled: true,
-      morningSummaryHour: 7,
-      morningSummaryMinute: 30,
-      assignmentRemindersEnabled: true,
-      assignmentReminderLeadHours: 2,
-      createdAt: fsMod.serverTimestamp(),
-      updatedAt: fsMod.serverTimestamp()
-    });
+  try {
+    if (typeof fsMod.getDocFromCache === 'function') {
+      const cached = await fsMod.getDocFromCache(ref).catch(() => null);
+      if (cached?.exists()) return;
+    }
+    const snap = await fsMod.getDoc(ref);
+    if (!snap.exists()) {
+      await fsMod.setDoc(ref, {
+        userId: user.uid,
+        displayName: (user.displayName || '').trim().slice(0, 120),
+        email: (user.email || '').trim().slice(0, 200),
+        showCompletedInToday: true,
+        classRemindersEnabled: false,
+        morningSummaryEnabled: true,
+        morningSummaryHour: 7,
+        morningSummaryMinute: 30,
+        assignmentRemindersEnabled: true,
+        assignmentReminderLeadHours: 2,
+        createdAt: fsMod.serverTimestamp(),
+        updatedAt: fsMod.serverTimestamp()
+      });
+    }
+  } catch (err) {
+    if (isOfflineFirestoreError(err)) {
+      console.warn('Profile initialization deferred until online:', err?.message || err);
+      return;
+    }
+    throw err;
   }
 }
 
@@ -298,16 +355,25 @@ export async function toggleAcademicItemCompleted(uid, docId, nextCompleted) {
   });
 }
 
-export async function updateAcademicItemStatus(uid, docId, { localCompleted, canvasSubmitted, canvasGraded }) {
-  if (!dbInstance || !firebaseModules || !uid || !docId) return;
+export async function updateAcademicItemStatus(uid, docIdsOrId, { localCompleted, canvasSubmitted, canvasGraded }) {
+  if (!dbInstance || !firebaseModules || !uid || !docIdsOrId) return;
   const { fsMod } = firebaseModules;
-  const ref = fsMod.doc(dbInstance, 'users', uid, 'academic_items', docId);
-  await fsMod.updateDoc(ref, {
-    localCompleted: Boolean(localCompleted),
-    canvasSubmitted: Boolean(canvasSubmitted),
-    canvasGraded: Boolean(canvasGraded),
-    updatedAt: fsMod.serverTimestamp()
-  });
+  const ids = Array.from(new Set((Array.isArray(docIdsOrId) ? docIdsOrId : [docIdsOrId]).filter(Boolean)));
+  if (!ids.length) return;
+  await Promise.all(
+    ids.map((docId) => {
+      const ref = fsMod.doc(dbInstance, 'users', uid, 'academic_items', docId);
+      return fsMod.updateDoc(ref, {
+        localCompleted: Boolean(localCompleted),
+        canvasSubmitted: Boolean(canvasSubmitted),
+        canvasGraded: Boolean(canvasGraded),
+        updatedAt: fsMod.serverTimestamp()
+      }).catch((err) => {
+        if (err?.code === 'not-found' && ids.length > 1) return;
+        throw err;
+      });
+    })
+  );
 }
 
 export async function saveClassSessionsCloud(uid, payload) {
@@ -569,13 +635,28 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
   const { fsMod } = firebaseModules;
   const userRef = fsMod.doc(dbInstance, 'users', uid);
 
-  const [existingCoursesSnap, existingItemsSnap] = await Promise.all([
+  const [userSnap, existingCoursesSnap, existingItemsSnap] = await Promise.all([
+    fsMod.getDoc(userRef).catch(() => null),
     fsMod.getDocs(fsMod.collection(userRef, 'courses')),
     fsMod.getDocs(fsMod.collection(userRef, 'academic_items'))
   ]);
 
   const existingCourseIds = new Set(existingCoursesSnap.docs.map((d) => d.id));
   const existingItemsById = new Map(existingItemsSnap.docs.map((d) => [d.id, d.data() || {}]));
+
+  // Preserve `localCompleted` across legacy IDs (e.g. `assign_123` -> `asgn_123`) & duplicate docs
+  const preservedDoneKeys = new Set();
+  for (const d of existingItemsSnap.docs) {
+    const data = d.data() || {};
+    if (data.localCompleted) {
+      for (const k of canonicalAcademicKeys({ docId: d.id, ...data })) {
+        preservedDoneKeys.add(k);
+      }
+    }
+  }
+
+  const targetCourseDocIds = new Set();
+  const targetItemDocIds = new Set();
 
   const ALLOWED_TYPES = new Set(['ASSIGNMENT', 'QUIZ', 'DISCUSSION', 'EVENT', 'TODO']);
   let batch = fsMod.writeBatch(dbInstance);
@@ -589,7 +670,7 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
     }
   };
 
-  if (schoolHost) {
+  if (schoolHost && userSnap?.exists()) {
     batch.update(userRef, {
       canvasSchoolHost: String(schoolHost).trim().slice(0, 200),
       updatedAt: fsMod.serverTimestamp()
@@ -597,11 +678,13 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
     ops += 1;
   }
 
-  for (const c of courses) {
+  const boundedCourses = courses.slice(0, 60);
+  for (const c of boundedCourses) {
     const rawCid = String(c.courseId || '').trim().slice(0, 128);
     const cleanName = String(c.name || '').trim().slice(0, 200);
     if (!rawCid || !cleanName) continue;
     const docId = `crs_${await sha256Hex32(rawCid)}`;
+    targetCourseDocIds.add(docId);
     const ref = fsMod.doc(dbInstance, 'users', uid, 'courses', docId);
     const validScore = typeof c.currentScore === 'number' && c.currentScore >= 0 && c.currentScore <= 200 && !Number.isNaN(c.currentScore)
       ? c.currentScore
@@ -640,12 +723,14 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
     await commitIfFull();
   }
 
-  for (const it of items) {
+  const boundedItems = items.slice(0, 200);
+  for (const it of boundedItems) {
     const rawItemId = String(it.itemId || '').trim().slice(0, 256);
     const rawCid = String(it.courseId || 'canvas_general').trim().slice(0, 128);
     const cleanTitle = String(it.title || '').trim().slice(0, 400);
     if (!rawItemId || !cleanTitle) continue;
     const docId = `item_${await sha256Hex32(rawItemId)}`;
+    targetItemDocIds.add(docId);
     const ref = fsMod.doc(dbInstance, 'users', uid, 'academic_items', docId);
     const safeType = ALLOWED_TYPES.has(it.itemType) ? it.itemType : 'ASSIGNMENT';
     const dueAt = typeof it.dueAtMillis === 'number' && it.dueAtMillis >= 0 ? Math.round(it.dueAtMillis) : null;
@@ -657,6 +742,10 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
     const colorIdx = Math.max(0, Math.min(7, Math.round(Number(it.courseColorIndex) || 0)));
     const syncedAt = Math.max(0, Math.round(Number(it.syncedAtMillis) || Date.now()));
     const prev = existingItemsById.get(docId);
+    const isLocalDone = Boolean(
+      prev?.localCompleted ||
+      canonicalAcademicKeys(it).some((k) => preservedDoneKeys.has(k))
+    );
 
     if (prev) {
       batch.update(ref, {
@@ -673,7 +762,7 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
         canvasSubmitted: Boolean(it.canvasSubmitted),
         canvasGraded: Boolean(it.canvasGraded),
         canvasMissing: Boolean(it.canvasMissing),
-        localCompleted: Boolean(prev.localCompleted),
+        localCompleted: isLocalDone,
         syncedAtMillis: syncedAt,
         updatedAt: fsMod.serverTimestamp()
       });
@@ -691,7 +780,7 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
         canvasSubmitted: Boolean(it.canvasSubmitted),
         canvasGraded: Boolean(it.canvasGraded),
         canvasMissing: Boolean(it.canvasMissing),
-        localCompleted: false,
+        localCompleted: isLocalDone,
         syncedAtMillis: syncedAt,
         createdAt: fsMod.serverTimestamp(),
         updatedAt: fsMod.serverTimestamp()
@@ -706,9 +795,25 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
     await commitIfFull();
   }
 
+  // Prune stale, removed, or legacy-duplicate Canvas courses & academic items
+  for (const d of existingCoursesSnap.docs) {
+    if (!targetCourseDocIds.has(d.id)) {
+      batch.delete(d.ref);
+      ops += 1;
+      await commitIfFull();
+    }
+  }
+  for (const d of existingItemsSnap.docs) {
+    if (!targetItemDocIds.has(d.id)) {
+      batch.delete(d.ref);
+      ops += 1;
+      await commitIfFull();
+    }
+  }
+
   if (ops > 0) {
     await batch.commit();
   }
 
-  return { coursesCount: courses.length, itemsCount: items.length };
+  return { coursesCount: boundedCourses.length, itemsCount: boundedItems.length };
 }
