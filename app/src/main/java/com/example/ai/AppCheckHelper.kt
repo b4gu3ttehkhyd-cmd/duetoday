@@ -16,16 +16,37 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
-fun configureAppCheck(context: Context, intent: Intent?) {
-    try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
+/**
+ * Ensures FirebaseApp and Firebase App Check are initialized safely.
+ * Returns true if the default FirebaseApp is ready for use, or false if the APK was built
+ * without a valid google-services.json configuration.
+ */
+fun configureAppCheck(context: Context, intent: Intent?): Boolean {
+    val app = try {
+        val existing = FirebaseApp.getApps(context)
+        if (existing.isNotEmpty()) {
+            FirebaseApp.getInstance()
+        } else {
             FirebaseApp.initializeApp(context)
         }
+    } catch (e: Throwable) {
+        Log.e(TAG, "Failed to initialize default FirebaseApp", e)
+        null
+    }
 
+    if (app == null) {
+        Log.e(
+            TAG,
+            "FirebaseApp is not initialized. Verify app/google-services.json was present at build time."
+        )
+        return false
+    }
+
+    try {
         if (BuildConfig.DEBUG) {
             val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
             if (!debugToken.isNullOrEmpty()) {
-                val persistenceKey = FirebaseApp.getInstance().persistenceKey
+                val persistenceKey = app.persistenceKey
                 val prefs = context.getSharedPreferences(
                     "$DEBUG_STORE_PREFIX$persistenceKey",
                     Context.MODE_PRIVATE
@@ -63,7 +84,9 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 Log.e(TAG, "recaptcha_site_key string resource not found in package.")
             }
         }
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
+
+    return true
 }

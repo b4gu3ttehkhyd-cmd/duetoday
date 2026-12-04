@@ -307,4 +307,10 @@
     <string name="workspace_sync_chip_connect">Sync to Gemini App</string>
     <string name="workspace_sync_chip_syncing">Syncing Calendar…</string>
     <string name="workspace_sync_chip_reconnect">Reconnect Calendar</string>
+
+    <!-- Build / Firebase Configuration Notice -->
+    <string name="firebase_missing_eyebrow">BUILD CONFIGURATION NEEDED</string>
+    <string name="firebase_missing_title">Firebase config missing in this APK</string>
+    <string name="firebase_missing_body">This APK was built without app/google-services.json, so Google Sign-In and cloud sync could not start.</string>
+    <string name="firebase_missing_steps">How to fix in GitHub:\n1. Open your repository Settings → Secrets and variables → Actions.\n2. Add a repository secret named GOOGLE_SERVICES_JSON with the contents of app/google-services.json.\n3. Re-run the Build DueToday APK &amp; Deploy Web App workflow and re-download the APK.</string>
 </resources>

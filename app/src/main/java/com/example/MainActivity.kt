@@ -18,12 +18,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -50,6 +54,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -104,6 +109,7 @@ import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.theme.DueTodayTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 
@@ -113,7 +119,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Configure Firebase App Check with launch intent before any UI or ViewModel creation.
-        configureAppCheck(this, intent)
+        val firebaseReady = configureAppCheck(this, intent)
         extractSharedImageUris(intent)?.let { uris ->
             pendingSharedImages = uris
         }
@@ -121,6 +127,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             DueTodayTheme {
                 DueTodayAuthGate(
+                    firebaseReady = firebaseReady,
                     sharedImageUris = pendingSharedImages,
                     onConsumeSharedImages = { pendingSharedImages = emptyList() }
                 )
@@ -204,9 +211,19 @@ private val appDestinations = listOf(
 
 @Composable
 fun DueTodayAuthGate(
+    firebaseReady: Boolean = true,
     sharedImageUris: List<Uri> = emptyList(),
     onConsumeSharedImages: () -> Unit = {}
 ) {
+    val appContext = LocalContext.current.applicationContext
+    val isFirebaseInitialized = remember(firebaseReady) {
+        firebaseReady && FirebaseApp.getApps(appContext).isNotEmpty()
+    }
+    if (!isFirebaseInitialized) {
+        FirebaseConfigMissingScreen()
+        return
+    }
+
     val authFlow = remember { Firebase.auth.authStateFlow() }
     val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
 
@@ -216,7 +233,6 @@ fun DueTodayAuthGate(
         return
     }
 
-    val appContext = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val credentialManager = remember(appContext) { CredentialManager.create(appContext) }
 
@@ -702,6 +718,66 @@ private fun MainTabContent(
                     viewModel.setAssignmentReminderSettings(enabled, leadHours)
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun FirebaseConfigMissingScreen() {
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .testTag("firebase_missing_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.firebase_missing_eyebrow),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    Text(
+                        text = stringResource(R.string.firebase_missing_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.firebase_missing_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(R.string.firebase_missing_steps),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }
