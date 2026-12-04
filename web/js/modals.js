@@ -136,11 +136,13 @@ function iosStepCard(stepNumber, heading, description, iconEl) {
 
 export function renderAssignmentDetailModal({ item, course, onClose, onToggleComplete }) {
   const done = isItemDone(item);
-  const color = courseColor(course?.colorIndex ?? 0);
+  const color = courseColor(course?.colorIndex ?? item.courseColorIndex ?? 0);
   const points = formatPoints(item.pointsPossible);
-  const countdown = formatCountdownBadge(item.dueAtMillis, Boolean(item.isAllDay), done);
+  const isAllDay = Boolean(item.allDay ?? item.isAllDay);
+  const countdown = formatCountdownBadge(item.dueAtMillis, isAllDay, done);
   const overdue = !done && item.dueAtMillis != null && item.dueAtMillis < Date.now();
-  const hasValidUrl = isSafeExternalUrl(item.canvasUrl);
+  const externalUrl = item.htmlUrl || item.canvasUrl || '';
+  const hasValidUrl = isSafeExternalUrl(externalUrl);
 
   const statusChips = [];
   if (item.canvasGraded) {
@@ -178,7 +180,7 @@ export function renderAssignmentDetailModal({ item, course, onClose, onToggleCom
       'div',
       { className: 'card-subtle stack-sm', style: { gap: '4px' } },
       el('span', { className: 'field-label' }, 'Due Date'),
-      el('strong', { style: { fontSize: '14.5px' } }, formatFullDueDateTime(item.dueAtMillis, Boolean(item.isAllDay)))
+      el('strong', { style: { fontSize: '14.5px' } }, formatFullDueDateTime(item.dueAtMillis, isAllDay))
     )
   ];
 
@@ -199,7 +201,7 @@ export function renderAssignmentDetailModal({ item, course, onClose, onToggleCom
       el(
         'a',
         {
-          href: item.canvasUrl.trim(),
+          href: externalUrl.trim(),
           target: '_blank',
           rel: 'noopener noreferrer',
           className: 'btn btn-outline btn-sm'

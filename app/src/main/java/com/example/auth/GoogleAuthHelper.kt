@@ -10,6 +10,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -89,6 +90,8 @@ fun attemptAutoSignIn(
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (_: NoCredentialException) {
+            onUnauthenticated()
         } catch (_: Exception) {
             onUnauthenticated()
         }
@@ -127,6 +130,7 @@ fun onGoogleSignInClicked(
         .build()
 
     scope.launch {
+        val startMs = System.currentTimeMillis()
         try {
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
@@ -136,9 +140,32 @@ fun onGoogleSignInClicked(
             } else {
                 onAuthError("Unexpected credential type returned by Google Sign-In.")
             }
+        } catch (e: NoCredentialException) {
+            Log.w(TAG, "No Google credential available: ${e.message}", e)
+            onAuthError(
+                "No Google account could be used for Sign-In. Add a Google account in Android Settings " +
+                    "and ensure the APK is signed with the matching DEBUG_KEYSTORE_BASE64 key."
+            )
         } catch (e: GetCredentialCancellationException) {
-            Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val elapsedMs = System.currentTimeMillis() - startMs
+            val msg = e.message.orEmpty()
+            Log.w(TAG, "Google Sign-In flow cancelled/rejected after ${elapsedMs}ms: $msg", e)
+            val looksLikeConfigError =
+                msg.contains("28444", ignoreCase = true) ||
+                    msg.contains("developer", ignoreCase = true) ||
+                    msg.contains("SHA", ignoreCase = true) ||
+                    msg.contains("reauth", ignoreCase = true) ||
+                    msg.contains("blocked", ignoreCase = true) ||
+                    elapsedMs < 600L
+            if (looksLikeConfigError) {
+                onAuthError(
+                    "Google Sign-In could not start (${msg.ifBlank { "signing certificate mismatch" }}). " +
+                        "Make sure this APK was signed with the project's debug.keystore (DEBUG_KEYSTORE_BASE64 secret in GitHub) " +
+                        "and that Google Play Services is up to date."
+                )
+            } else {
+                onAuthCancelled()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

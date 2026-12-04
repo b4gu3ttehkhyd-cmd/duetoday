@@ -1,4 +1,4 @@
-const CACHE_NAME = 'duetoday-shell-v1';
+const CACHE_NAME = 'duetoday-shell-v2';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',

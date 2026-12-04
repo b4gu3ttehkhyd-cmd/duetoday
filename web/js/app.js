@@ -222,10 +222,19 @@ async function handleToggleItem(item, nextCompleted) {
   }
 }
 
+function appendNodes(parent, ...nodes) {
+  for (const node of nodes) {
+    if (node instanceof Node) {
+      parent.appendChild(node);
+    }
+  }
+}
+
 function courseMapById() {
   const map = new Map();
   for (const c of state.courses) {
-    if (c.canvasCourseId != null) map.set(c.canvasCourseId, c);
+    const id = c.courseId ?? c.docId;
+    if (id != null && id !== '') map.set(String(id), c);
   }
   return map;
 }
@@ -448,7 +457,7 @@ function renderTodayTab(container) {
   const cMap = courseMapById();
   const showCompleted = state.profile?.showCompletedInToday !== false;
 
-  const todayClasses = state.classes.filter((s) => s.dayOfWeek === todayIso);
+  const todayClasses = state.classes.filter((s) => Number(s.dayOfWeek) === todayIso);
   const overdueItems = state.items.filter(
     (it) => !isItemDone(it) && (it.canvasMissing || (it.dueAtMillis != null && it.dueAtMillis < nowMs))
   );
@@ -468,7 +477,8 @@ function renderTodayTab(container) {
 
   const firstName = (state.profile?.displayName || state.user?.displayName || 'Student').split(' ')[0];
 
-  container.appendChild(
+  appendNodes(
+    container,
     el(
       'div',
       { className: 'row-between' },
@@ -615,7 +625,7 @@ function renderTodayTab(container) {
               type: 'button',
               className: 'grade-card',
               onClick: () => {
-                state.dueCourseId = c.canvasCourseId;
+                state.dueCourseId = c.courseId ?? c.docId;
                 state.activeTab = 'due';
                 render();
               }
@@ -690,11 +700,17 @@ function sectionHeader(title, actionLabel, onAction) {
 /* ---------- CLASSES TAB ---------- */
 
 function renderClassesTab(container) {
-  const daysWithClasses = new Set(state.classes.map((c) => c.dayOfWeek));
-  const selectedSessions = state.classes.filter((c) => c.dayOfWeek === state.selectedClassDay);
-  const isToday = state.selectedClassDay === currentIsoDayOfWeek();
+  const todayIso = currentIsoDayOfWeek();
+  const countByDay = new Map();
+  for (const c of state.classes) {
+    const d = Number(c.dayOfWeek);
+    countByDay.set(d, (countByDay.get(d) || 0) + 1);
+  }
+  const selectedSessions = state.classes.filter((c) => Number(c.dayOfWeek) === state.selectedClassDay);
+  const isToday = state.selectedClassDay === todayIso;
 
-  container.appendChild(
+  appendNodes(
+    container,
     el(
       'div',
       { className: 'row-between' },
@@ -717,27 +733,53 @@ function renderClassesTab(container) {
     ),
     el(
       'div',
-      { className: 'day-strip' },
-      ...[1, 2, 3, 4, 5, 6, 7].map((d) =>
-        el(
+      { className: 'day-strip', role: 'tablist', 'aria-label': 'Select day of the week' },
+      ...[1, 2, 3, 4, 5, 6, 7].map((d) => {
+        const count = countByDay.get(d) || 0;
+        const selected = state.selectedClassDay === d;
+        const pillToday = d === todayIso;
+        return el(
           'button',
           {
             type: 'button',
-            className: `day-pill${state.selectedClassDay === d ? ' selected' : ''}`,
+            role: 'tab',
+            'aria-selected': String(selected),
+            className: `day-pill${selected ? ' selected' : ''}${pillToday ? ' today' : ''}`,
             onClick: () => {
               state.selectedClassDay = d;
               render();
             }
           },
           el('span', {}, shortDayLabel(d)),
-          daysWithClasses.has(d) ? el('span', { className: 'day-dot' }) : null
-        )
-      )
+          count > 0
+            ? el('span', { className: 'day-dot', title: `${count} ${count === 1 ? 'class' : 'classes'}` })
+            : el('span', { style: { height: '5px' } })
+        );
+      })
     ),
     el(
       'div',
       { className: 'row-between' },
-      el('h2', { className: 'heading-md' }, fullDayLabel(state.selectedClassDay)),
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px' } },
+        el('h2', { className: 'heading-md' }, fullDayLabel(state.selectedClassDay)),
+        isToday
+          ? el('span', { className: 'badge badge-primary' }, 'Today')
+          : el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-ghost btn-sm',
+                style: { minHeight: '30px', padding: '0 8px' },
+                onClick: () => {
+                  state.selectedClassDay = todayIso;
+                  render();
+                }
+              },
+              'Back to Today'
+            )
+      ),
       el('span', { className: 'muted', style: { fontSize: '13px' } }, `${selectedSessions.length} ${selectedSessions.length === 1 ? 'class' : 'classes'}`)
     )
   );
@@ -859,27 +901,29 @@ function renderDueTab(container) {
           },
           'All Courses'
         ),
-        ...state.courses.map((c) =>
-          el(
+        ...state.courses.map((c) => {
+          const cid = c.courseId ?? c.docId;
+          return el(
             'button',
             {
               type: 'button',
-              className: `chip${state.dueCourseId === c.canvasCourseId ? ' selected' : ''}`,
+              className: `chip${state.dueCourseId === cid ? ' selected' : ''}`,
               onClick: () => {
-                state.dueCourseId = c.canvasCourseId;
+                state.dueCourseId = cid;
                 render();
               }
             },
             el('span', { className: 'course-dot', style: { backgroundColor: courseColor(c.colorIndex) } }),
             c.courseCode || c.name
-          )
-        )
+          );
+        })
       )
     : null;
 
   dueResultsHost = el('div', { className: 'stack-md' });
 
-  container.appendChild(
+  appendNodes(
+    container,
     el(
       'div',
       { className: 'stack-sm', style: { gap: '2px' } },
@@ -905,9 +949,9 @@ function updateDueResultsOnly() {
     const done = isItemDone(it);
     if (state.dueFilter === 'todo' && done) return false;
     if (state.dueFilter === 'done' && !done) return false;
-    if (state.dueCourseId !== null && it.courseId !== state.dueCourseId) return false;
+    if (state.dueCourseId !== null && String(it.courseId ?? '') !== String(state.dueCourseId)) return false;
     if (q) {
-      const courseName = (cMap.get(it.courseId)?.name || it.courseName || '').toLowerCase();
+      const courseName = (cMap.get(String(it.courseId ?? ''))?.name || it.courseName || '').toLowerCase();
       const title = (it.title || '').toLowerCase();
       if (!title.includes(q) && !courseName.includes(q)) return false;
     }
@@ -961,9 +1005,9 @@ function updateDueResultsOnly() {
 
 function renderAcademicItemCard(item, courseMap) {
   const done = isItemDone(item);
-  const course = courseMap.get(item.courseId);
-  const color = courseColor(course?.colorIndex ?? 0);
-  const badgeText = formatCountdownBadge(item.dueAtMillis, Boolean(item.isAllDay), done);
+  const course = courseMap.get(String(item.courseId ?? ''));
+  const color = courseColor(course?.colorIndex ?? item.courseColorIndex ?? 0);
+  const badgeText = formatCountdownBadge(item.dueAtMillis, Boolean(item.allDay ?? item.isAllDay), done);
   const isLate = !done && (item.canvasMissing || (item.dueAtMillis != null && item.dueAtMillis < Date.now()));
   const points = formatPoints(item.pointsPossible);
 
@@ -1022,7 +1066,8 @@ function renderNotesTab(container) {
     return Boolean(n.completed);
   });
 
-  container.appendChild(
+  appendNodes(
+    container,
     el(
       'div',
       { className: 'row-between' },
@@ -1152,7 +1197,8 @@ function renderAccountTab(container) {
   const initial = (displayName.trim()[0] || 'D').toUpperCase();
   const showCompleted = state.profile?.showCompletedInToday !== false;
 
-  container.appendChild(
+  appendNodes(
+    container,
     el(
       'div',
       { className: 'stack-sm', style: { gap: '2px' } },
@@ -1256,7 +1302,7 @@ function renderAccountTab(container) {
                   className: 'item-card',
                   style: { width: '100%', textAlign: 'left', alignItems: 'center' },
                   onClick: () => {
-                    state.dueCourseId = c.canvasCourseId;
+                    state.dueCourseId = c.courseId ?? c.docId;
                     state.activeTab = 'due';
                     render();
                   }

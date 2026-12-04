@@ -1100,6 +1100,11 @@ a:hover {
   gap: 2px;
 }
 
+.day-pill.today:not(.selected) {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
 .day-pill.selected {
   background: var(--primary);
   border-color: var(--primary);
