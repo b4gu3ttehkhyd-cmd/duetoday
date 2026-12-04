@@ -14,14 +14,25 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
+import java.io.IOException
+
+data class CloudListSnapshot<T>(
+    val items: List<T>,
+    val isFromCache: Boolean
+)
 
 data class CloudInventorySummary(
     val hasProfile: Boolean,
@@ -48,6 +59,15 @@ class CloudSyncRepository(
             context.applicationContext.getString(R.string.firestore_database_id)
         )
     )
+
+    private companion object {
+        const val CLOUD_READ_TIMEOUT_MS = 12_000L
+        const val CLOUD_WRITE_TIMEOUT_MS = 12_000L
+        const val CLOUD_BATCH_TIMEOUT_MS = 15_000L
+    }
+
+    private fun cloudTimeoutException(cause: TimeoutCancellationException): IOException =
+        IOException("Cloud sync timed out — saved on this device.", cause)
 
     private fun requireUserId(expectedUserId: String? = null): String {
         val uid = auth.currentUser?.uid
@@ -96,16 +116,19 @@ class CloudSyncRepository(
         )
     }
 
-    fun observeClassSessions(userId: String): Flow<List<CloudClassSession>> = flow {
+    fun observeClassSessions(userId: String): Flow<CloudListSnapshot<CloudClassSession>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/class_sessions"
         emitAll(
             classesCollection(uid)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        CloudClassSession::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    CloudListSnapshot(
+                        items = snapshot.toObjects(
+                            CloudClassSession::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ),
+                        isFromCache = snapshot.metadata.isFromCache
                     )
                 }
                 .catch { error ->
@@ -120,16 +143,19 @@ class CloudSyncRepository(
         )
     }
 
-    fun observePersonalNotes(userId: String): Flow<List<CloudPersonalNote>> = flow {
+    fun observePersonalNotes(userId: String): Flow<CloudListSnapshot<CloudPersonalNote>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/personal_notes"
         emitAll(
             notesCollection(uid)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        CloudPersonalNote::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    CloudListSnapshot(
+                        items = snapshot.toObjects(
+                            CloudPersonalNote::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ),
+                        isFromCache = snapshot.metadata.isFromCache
                     )
                 }
                 .catch { error ->
@@ -144,16 +170,19 @@ class CloudSyncRepository(
         )
     }
 
-    fun observeAcademicItems(userId: String): Flow<List<CloudAcademicItem>> = flow {
+    fun observeAcademicItems(userId: String): Flow<CloudListSnapshot<CloudAcademicItem>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/academic_items"
         emitAll(
             academicItemsCollection(uid)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        CloudAcademicItem::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    CloudListSnapshot(
+                        items = snapshot.toObjects(
+                            CloudAcademicItem::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ),
+                        isFromCache = snapshot.metadata.isFromCache
                     )
                 }
                 .catch { error ->
@@ -168,16 +197,19 @@ class CloudSyncRepository(
         )
     }
 
-    fun observeCourses(userId: String): Flow<List<CloudCourse>> = flow {
+    fun observeCourses(userId: String): Flow<CloudListSnapshot<CloudCourse>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/courses"
         emitAll(
             coursesCollection(uid)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        CloudCourse::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    CloudListSnapshot(
+                        items = snapshot.toObjects(
+                            CloudCourse::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ),
+                        isFromCache = snapshot.metadata.isFromCache
                     )
                 }
                 .catch { error ->
@@ -226,20 +258,26 @@ class CloudSyncRepository(
         val path = "users/$userId"
         return try {
             val uid = requireUserId(userId)
-            val profileSnap = userDocRef(uid).get().await()
-            val coursesSnap = coursesCollection(uid).get().await()
-            val classesSnap = classesCollection(uid).get().await()
-            val notesSnap = notesCollection(uid).get().await()
-            val itemsSnap = academicItemsCollection(uid).get().await()
-            Result.success(
-                CloudInventorySummary(
-                    hasProfile = profileSnap.exists(),
-                    courseCount = coursesSnap.size(),
-                    classCount = classesSnap.size(),
-                    noteCount = notesSnap.size(),
-                    academicItemCount = itemsSnap.size()
-                )
-            )
+            val summary = withTimeout(CLOUD_READ_TIMEOUT_MS) {
+                coroutineScope {
+                    val profileDef = async { userDocRef(uid).get().await() }
+                    val coursesDef = async { coursesCollection(uid).get().await() }
+                    val classesDef = async { classesCollection(uid).get().await() }
+                    val notesDef = async { notesCollection(uid).get().await() }
+                    val itemsDef = async { academicItemsCollection(uid).get().await() }
+                    CloudInventorySummary(
+                        hasProfile = profileDef.await().exists(),
+                        courseCount = coursesDef.await().size(),
+                        classCount = classesDef.await().size(),
+                        noteCount = notesDef.await().size(),
+                        academicItemCount = itemsDef.await().size()
+                    )
+                }
+            }
+            Result.success(summary)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -260,7 +298,7 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val ref = userDocRef(uid)
-            val snap = ref.get().await()
+            val snap = withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get().await() }
             val cleanName = displayName.trim().take(120)
             val cleanEmail = email.trim().take(200)
             val cleanHost = metadata.schoolHost.trim().take(200).takeIf { it.isNotEmpty() }
@@ -282,7 +320,9 @@ class CloudSyncRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
                 @Suppress("UNCHECKED_CAST")
-                ref.set(createPayload as Map<String, Any>).await()
+                withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                    ref.set(createPayload as Map<String, Any>).await()
+                }
             } else {
                 val updatePayload = mapOf<String, Any>(
                     "displayName" to cleanName,
@@ -297,9 +337,14 @@ class CloudSyncRepository(
                     "canvasSchoolHost" to (cleanHost ?: FieldValue.delete()),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                ref.update(updatePayload).await()
+                withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                    ref.update(updatePayload).await()
+                }
             }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -316,13 +361,18 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val ref = classesCollection(uid).document(docId)
-            val exists = ref.get().await().exists()
-            if (exists) {
-                ref.update(CloudPayloadMappers.classSessionUpdateMap(entity)).await()
-            } else {
-                ref.set(CloudPayloadMappers.classSessionCreateMap(uid, entity)).await()
+            val exists = withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get().await().exists() }
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                if (exists) {
+                    ref.update(CloudPayloadMappers.classSessionUpdateMap(entity)).await()
+                } else {
+                    ref.set(CloudPayloadMappers.classSessionCreateMap(uid, entity)).await()
+                }
             }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -340,11 +390,10 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val collection = classesCollection(uid)
-            val existingDocs = collection.get().await().documents
+            val existingDocs = withTimeout(CLOUD_READ_TIMEOUT_MS) { collection.get().await().documents }
             val existingIds = existingDocs.map { it.id }.toSet()
             val incomingIds = sessions.map { CloudDocIds.classSessionDocId(it.id) }.toSet()
 
-            val operations = mutableListOf<() -> Unit>()
             val pendingBatches = mutableListOf<com.google.firebase.firestore.WriteBatch>()
             var currentBatch = db.batch()
             var opsInBatch = 0
@@ -382,9 +431,13 @@ class CloudSyncRepository(
             if (opsInBatch > 0) {
                 pendingBatches.add(currentBatch)
             }
-            pendingBatches.forEach { it.commit().await() }
-            operations.clear()
+            withTimeout(CLOUD_BATCH_TIMEOUT_MS) {
+                pendingBatches.forEach { it.commit().await() }
+            }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -398,8 +451,13 @@ class CloudSyncRepository(
         val path = "users/$userId/class_sessions/$docId"
         return try {
             val uid = requireUserId(userId)
-            classesCollection(uid).document(docId).delete().await()
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                classesCollection(uid).document(docId).delete().await()
+            }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -416,13 +474,18 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val ref = notesCollection(uid).document(docId)
-            val exists = ref.get().await().exists()
-            if (exists) {
-                ref.update(CloudPayloadMappers.personalNoteUpdateMap(entity)).await()
-            } else {
-                ref.set(CloudPayloadMappers.personalNoteCreateMap(uid, entity)).await()
+            val exists = withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get().await().exists() }
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                if (exists) {
+                    ref.update(CloudPayloadMappers.personalNoteUpdateMap(entity)).await()
+                } else {
+                    ref.set(CloudPayloadMappers.personalNoteCreateMap(uid, entity)).await()
+                }
             }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -436,8 +499,13 @@ class CloudSyncRepository(
         val path = "users/$userId/personal_notes/$docId"
         return try {
             val uid = requireUserId(userId)
-            notesCollection(uid).document(docId).delete().await()
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                notesCollection(uid).document(docId).delete().await()
+            }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -457,7 +525,7 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val collection = academicItemsCollection(uid)
-            val existingDocs = collection.get().await().documents
+            val existingDocs = withTimeout(CLOUD_READ_TIMEOUT_MS) { collection.get().await().documents }
             val existingIds = existingDocs.map { it.id }.toSet()
             // Cap synced items to 200 most relevant to stay fast and respectful of quotas
             val boundedItems = items.take(200)
@@ -500,8 +568,13 @@ class CloudSyncRepository(
             if (opsInBatch > 0) {
                 pendingBatches.add(currentBatch)
             }
-            pendingBatches.forEach { it.commit().await() }
+            withTimeout(CLOUD_BATCH_TIMEOUT_MS) {
+                pendingBatches.forEach { it.commit().await() }
+            }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -534,29 +607,34 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val ref = academicItemsCollection(uid).document(docId)
-            val exists = ref.get().await().exists()
-            if (exists) {
-                ref.update(
-                    mapOf(
-                        "localCompleted" to localCompleted,
-                        "canvasSubmitted" to canvasSubmitted,
-                        "canvasGraded" to canvasGraded,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } else {
-                ref.set(
-                    CloudPayloadMappers.academicItemCreateMap(
-                        uid,
-                        entity.copy(
-                            localCompleted = localCompleted,
-                            canvasSubmitted = canvasSubmitted,
-                            canvasGraded = canvasGraded
+            val exists = withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get().await().exists() }
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                if (exists) {
+                    ref.update(
+                        mapOf(
+                            "localCompleted" to localCompleted,
+                            "canvasSubmitted" to canvasSubmitted,
+                            "canvasGraded" to canvasGraded,
+                            "updatedAt" to FieldValue.serverTimestamp()
                         )
-                    )
-                ).await()
+                    ).await()
+                } else {
+                    ref.set(
+                        CloudPayloadMappers.academicItemCreateMap(
+                            uid,
+                            entity.copy(
+                                localCompleted = localCompleted,
+                                canvasSubmitted = canvasSubmitted,
+                                canvasGraded = canvasGraded
+                            )
+                        )
+                    ).await()
+                }
             }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -569,13 +647,18 @@ class CloudSyncRepository(
         val path = "users/$userId/academic_items"
         return try {
             val uid = requireUserId(userId)
-            val docs = academicItemsCollection(uid).get().await().documents
-            docs.chunked(400).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { batch.delete(it.reference) }
-                batch.commit().await()
+            val docs = withTimeout(CLOUD_READ_TIMEOUT_MS) { academicItemsCollection(uid).get().await().documents }
+            withTimeout(CLOUD_BATCH_TIMEOUT_MS) {
+                docs.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
             }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -595,7 +678,7 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val collection = coursesCollection(uid)
-            val existingDocs = collection.get().await().documents
+            val existingDocs = withTimeout(CLOUD_READ_TIMEOUT_MS) { collection.get().await().documents }
             val existingIds = existingDocs.map { it.id }.toSet()
             val bounded = courses.take(60)
             val incomingIds = bounded.map { CloudDocIds.courseDocId(it.id) }.toSet()
@@ -624,9 +707,14 @@ class CloudSyncRepository(
             }
 
             if (ops > 0) {
-                batch.commit().await()
+                withTimeout(CLOUD_BATCH_TIMEOUT_MS) {
+                    batch.commit().await()
+                }
             }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -639,13 +727,18 @@ class CloudSyncRepository(
         val path = "users/$userId/courses"
         return try {
             val uid = requireUserId(userId)
-            val docs = coursesCollection(uid).get().await().documents
-            docs.chunked(400).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { batch.delete(it.reference) }
-                batch.commit().await()
+            val docs = withTimeout(CLOUD_READ_TIMEOUT_MS) { coursesCollection(uid).get().await().documents }
+            withTimeout(CLOUD_BATCH_TIMEOUT_MS) {
+                docs.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
             }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -667,32 +760,37 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val ref = canvasIntegrationDocRef(uid)
-            val exists = ref.get().await().exists()
-            if (exists) {
-                ref.update(
-                    CloudPayloadMappers.canvasIntegrationUpdateMap(
-                        mode = mode,
-                        schoolHost = schoolHost,
-                        accessToken = accessToken,
-                        icsFeedUrl = icsFeedUrl,
-                        studentName = studentName,
-                        lastSyncMillis = lastSyncMillis
-                    )
-                ).await()
-            } else {
-                ref.set(
-                    CloudPayloadMappers.canvasIntegrationCreateMap(
-                        userId = uid,
-                        mode = mode,
-                        schoolHost = schoolHost,
-                        accessToken = accessToken,
-                        icsFeedUrl = icsFeedUrl,
-                        studentName = studentName,
-                        lastSyncMillis = lastSyncMillis
-                    )
-                ).await()
+            val exists = withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get().await().exists() }
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                if (exists) {
+                    ref.update(
+                        CloudPayloadMappers.canvasIntegrationUpdateMap(
+                            mode = mode,
+                            schoolHost = schoolHost,
+                            accessToken = accessToken,
+                            icsFeedUrl = icsFeedUrl,
+                            studentName = studentName,
+                            lastSyncMillis = lastSyncMillis
+                        )
+                    ).await()
+                } else {
+                    ref.set(
+                        CloudPayloadMappers.canvasIntegrationCreateMap(
+                            userId = uid,
+                            mode = mode,
+                            schoolHost = schoolHost,
+                            accessToken = accessToken,
+                            icsFeedUrl = icsFeedUrl,
+                            studentName = studentName,
+                            lastSyncMillis = lastSyncMillis
+                        )
+                    ).await()
+                }
             }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -705,8 +803,13 @@ class CloudSyncRepository(
         val path = "users/$userId/integrations/canvas"
         return try {
             val uid = requireUserId(userId)
-            canvasIntegrationDocRef(uid).delete().await()
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                canvasIntegrationDocRef(uid).delete().await()
+            }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(cloudTimeoutException(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

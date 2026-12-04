@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import java.util.UUID
 
 private const val TAG = "MainViewModel"
@@ -555,7 +556,15 @@ class MainViewModel(
 
     fun syncCloudNow() {
         viewModelScope.launch {
-            val result = repository.pushAllLocalToCloud()
+            val result = try {
+                withTimeout(30_000L) {
+                    repository.pushAllLocalToCloud()
+                }
+            } catch (e: TimeoutCancellationException) {
+                Result.failure(Exception("Cloud sync timed out. Showing your saved data.", e))
+            } catch (e: CancellationException) {
+                throw e
+            }
             result.fold(
                 onSuccess = {
                     controls.update { it.copy(snackbarMessage = "Synced to your Google account") }
@@ -575,30 +584,47 @@ class MainViewModel(
         workspaceAutoSyncJob?.cancel()
         viewModelScope.launch {
             controls.update { it.copy(workspaceSyncOverride = WorkspaceSyncStatus.Syncing) }
-            val result = workspaceSyncManager.syncAll(accessToken)
-            result.fold(
-                onSuccess = { summary ->
-                    controls.update {
-                        it.copy(
-                            workspaceSyncOverride = null,
-                            snackbarMessage = "Synced ${summary.eventsCount} events & ${summary.tasksCount} tasks to Google Calendar & Tasks"
-                        )
-                    }
-                },
-                onFailure = { error ->
-                    val status = if (error is WorkspaceAuthExpiredException) {
-                        WorkspaceSyncStatus.NeedsReconnect
-                    } else {
-                        WorkspaceSyncStatus.Error(error.localizedMessage ?: "Google Calendar & Tasks sync failed.")
-                    }
-                    controls.update {
-                        it.copy(
-                            workspaceSyncOverride = status,
-                            snackbarMessage = error.localizedMessage ?: "Google Calendar & Tasks sync failed."
-                        )
-                    }
+            try {
+                val result = withTimeout(30_000L) {
+                    workspaceSyncManager.syncAll(accessToken)
                 }
-            )
+                result.fold(
+                    onSuccess = { summary ->
+                        controls.update {
+                            it.copy(
+                                workspaceSyncOverride = null,
+                                snackbarMessage = "Synced ${summary.eventsCount} events & ${summary.tasksCount} tasks to Google Calendar & Tasks"
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        val status = if (error is WorkspaceAuthExpiredException) {
+                            WorkspaceSyncStatus.NeedsReconnect
+                        } else {
+                            WorkspaceSyncStatus.Error(error.localizedMessage ?: "Google Calendar & Tasks sync failed.")
+                        }
+                        controls.update {
+                            it.copy(
+                                workspaceSyncOverride = status,
+                                snackbarMessage = error.localizedMessage ?: "Google Calendar & Tasks sync failed."
+                            )
+                        }
+                    }
+                )
+            } catch (e: TimeoutCancellationException) {
+                val msg = "Google Calendar & Tasks sync timed out. Check your connection."
+                controls.update {
+                    it.copy(
+                        workspaceSyncOverride = WorkspaceSyncStatus.Error(msg),
+                        snackbarMessage = msg
+                    )
+                }
+            } catch (e: CancellationException) {
+                if (controls.value.workspaceSyncOverride == WorkspaceSyncStatus.Syncing) {
+                    controls.update { it.copy(workspaceSyncOverride = null) }
+                }
+                throw e
+            }
         }
     }
 
@@ -626,30 +652,45 @@ class MainViewModel(
         if (!credentialsStore.metadata.value.workspaceSyncEnabled) return
         workspaceAutoSyncJob?.cancel()
         workspaceAutoSyncJob = viewModelScope.launch {
-            delay(delayMillis)
-            if (!credentialsStore.metadata.value.workspaceSyncEnabled) return@launch
-            controls.update { it.copy(workspaceSyncOverride = WorkspaceSyncStatus.Syncing) }
-            val silentToken = GoogleWorkspaceAuthHelper.getAccessTokenSilently(appContext)
-            if (silentToken.isNullOrBlank()) {
-                controls.update { it.copy(workspaceSyncOverride = WorkspaceSyncStatus.NeedsReconnect) }
-                return@launch
-            }
-            val result = workspaceSyncManager.syncAll(silentToken)
-            result.fold(
-                onSuccess = {
-                    controls.update { it.copy(workspaceSyncOverride = null) }
-                },
-                onFailure = { error ->
-                    val nextStatus = if (error is WorkspaceAuthExpiredException) {
-                        WorkspaceSyncStatus.NeedsReconnect
-                    } else {
-                        WorkspaceSyncStatus.Error(
-                            error.localizedMessage ?: "Background Google Calendar & Tasks sync failed"
-                        )
-                    }
-                    controls.update { it.copy(workspaceSyncOverride = nextStatus) }
+            try {
+                delay(delayMillis)
+                if (!credentialsStore.metadata.value.workspaceSyncEnabled) return@launch
+                controls.update { it.copy(workspaceSyncOverride = WorkspaceSyncStatus.Syncing) }
+                val silentToken = withTimeout(12_000L) {
+                    GoogleWorkspaceAuthHelper.getAccessTokenSilently(appContext)
                 }
-            )
+                if (silentToken.isNullOrBlank()) {
+                    controls.update { it.copy(workspaceSyncOverride = WorkspaceSyncStatus.NeedsReconnect) }
+                    return@launch
+                }
+                val result = withTimeout(30_000L) {
+                    workspaceSyncManager.syncAll(silentToken)
+                }
+                result.fold(
+                    onSuccess = {
+                        controls.update { it.copy(workspaceSyncOverride = null) }
+                    },
+                    onFailure = { error ->
+                        val nextStatus = if (error is WorkspaceAuthExpiredException) {
+                            WorkspaceSyncStatus.NeedsReconnect
+                        } else {
+                            WorkspaceSyncStatus.Error(
+                                error.localizedMessage ?: "Background Google Calendar & Tasks sync failed"
+                            )
+                        }
+                        controls.update { it.copy(workspaceSyncOverride = nextStatus) }
+                    }
+                )
+            } catch (e: TimeoutCancellationException) {
+                controls.update {
+                    it.copy(workspaceSyncOverride = WorkspaceSyncStatus.Error("Google Calendar & Tasks sync timed out"))
+                }
+            } catch (e: CancellationException) {
+                if (controls.value.workspaceSyncOverride == WorkspaceSyncStatus.Syncing) {
+                    controls.update { it.copy(workspaceSyncOverride = null) }
+                }
+                throw e
+            }
         }
     }
 
@@ -697,29 +738,44 @@ class MainViewModel(
         if (controls.value.isSyncing) return
         viewModelScope.launch {
             controls.update { it.copy(isSyncing = true, connectError = null) }
-            val result = repository.connectWithAccessToken(rawDomain, rawToken)
-            result.fold(
-                onSuccess = { summary ->
-                    controls.update {
-                        it.copy(
-                            isSyncing = false,
-                            showConnectOverlay = false,
-                            connectError = null,
-                            selectedTab = AppTab.TODAY,
-                            snackbarMessage = "Synced ${summary.itemCount} items across ${summary.courseCount} courses"
-                        )
-                    }
-                    scheduleWorkspaceAutoSync()
-                },
-                onFailure = { error ->
-                    controls.update {
-                        it.copy(
-                            isSyncing = false,
-                            connectError = error.message ?: "Could not connect to Canvas."
-                        )
-                    }
+            try {
+                val result = withTimeout(45_000L) {
+                    repository.connectWithAccessToken(rawDomain, rawToken)
                 }
-            )
+                result.fold(
+                    onSuccess = { summary ->
+                        controls.update {
+                            it.copy(
+                                isSyncing = false,
+                                showConnectOverlay = false,
+                                connectError = null,
+                                selectedTab = AppTab.TODAY,
+                                snackbarMessage = "Synced ${summary.itemCount} items across ${summary.courseCount} courses"
+                            )
+                        }
+                        scheduleWorkspaceAutoSync()
+                    },
+                    onFailure = { error ->
+                        controls.update {
+                            it.copy(
+                                isSyncing = false,
+                                connectError = error.message ?: "Could not connect to Canvas."
+                            )
+                        }
+                    }
+                )
+            } catch (e: TimeoutCancellationException) {
+                controls.update {
+                    it.copy(
+                        isSyncing = false,
+                        connectError = "Canvas connection timed out. Check your internet and try again."
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                controls.update { it.copy(isSyncing = false) }
+            }
         }
     }
 
@@ -727,29 +783,44 @@ class MainViewModel(
         if (controls.value.isSyncing) return
         viewModelScope.launch {
             controls.update { it.copy(isSyncing = true, connectError = null) }
-            val result = repository.connectWithIcsFeed(rawIcsUrl)
-            result.fold(
-                onSuccess = { summary ->
-                    controls.update {
-                        it.copy(
-                            isSyncing = false,
-                            showConnectOverlay = false,
-                            connectError = null,
-                            selectedTab = AppTab.TODAY,
-                            snackbarMessage = "Synced ${summary.itemCount} calendar items"
-                        )
-                    }
-                    scheduleWorkspaceAutoSync()
-                },
-                onFailure = { error ->
-                    controls.update {
-                        it.copy(
-                            isSyncing = false,
-                            connectError = error.message ?: "Could not load Canvas calendar feed."
-                        )
-                    }
+            try {
+                val result = withTimeout(45_000L) {
+                    repository.connectWithIcsFeed(rawIcsUrl)
                 }
-            )
+                result.fold(
+                    onSuccess = { summary ->
+                        controls.update {
+                            it.copy(
+                                isSyncing = false,
+                                showConnectOverlay = false,
+                                connectError = null,
+                                selectedTab = AppTab.TODAY,
+                                snackbarMessage = "Synced ${summary.itemCount} calendar items"
+                            )
+                        }
+                        scheduleWorkspaceAutoSync()
+                    },
+                    onFailure = { error ->
+                        controls.update {
+                            it.copy(
+                                isSyncing = false,
+                                connectError = error.message ?: "Could not load Canvas calendar feed."
+                            )
+                        }
+                    }
+                )
+            } catch (e: TimeoutCancellationException) {
+                controls.update {
+                    it.copy(
+                        isSyncing = false,
+                        connectError = "Calendar feed sync timed out. Check your connection and try again."
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                controls.update { it.copy(isSyncing = false) }
+            }
         }
     }
 
@@ -757,30 +828,45 @@ class MainViewModel(
         if (controls.value.isSyncing || !repository.accountMetadata.value.isConnected) return
         viewModelScope.launch {
             controls.update { it.copy(isSyncing = true) }
-            val result = repository.syncNow()
-            result.fold(
-                onSuccess = { summary ->
-                    controls.update {
-                        it.copy(
-                            isSyncing = false,
-                            snackbarMessage = if (silentOnSuccess) {
-                                it.snackbarMessage
-                            } else {
-                                "Canvas up to date (${summary.itemCount} items)"
-                            }
-                        )
-                    }
-                    scheduleWorkspaceAutoSync()
-                },
-                onFailure = { error ->
-                    controls.update {
-                        it.copy(
-                            isSyncing = false,
-                            snackbarMessage = error.message ?: "Sync failed. Showing cached data."
-                        )
-                    }
+            try {
+                val result = withTimeout(45_000L) {
+                    repository.syncNow()
                 }
-            )
+                result.fold(
+                    onSuccess = { summary ->
+                        controls.update {
+                            it.copy(
+                                isSyncing = false,
+                                snackbarMessage = if (silentOnSuccess) {
+                                    it.snackbarMessage
+                                } else {
+                                    "Canvas up to date (${summary.itemCount} items)"
+                                }
+                            )
+                        }
+                        scheduleWorkspaceAutoSync()
+                    },
+                    onFailure = { error ->
+                        controls.update {
+                            it.copy(
+                                isSyncing = false,
+                                snackbarMessage = error.message ?: "Sync failed. Showing cached data."
+                            )
+                        }
+                    }
+                )
+            } catch (e: TimeoutCancellationException) {
+                controls.update {
+                    it.copy(
+                        isSyncing = false,
+                        snackbarMessage = "Sync timed out. Showing your saved data."
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                controls.update { it.copy(isSyncing = false) }
+            }
         }
     }
 

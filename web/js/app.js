@@ -1,7 +1,8 @@
-import { el, icon } from './dom.js?v=17';
+import { el, icon } from './dom.js?v=18';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
+  canonicalAcademicKeys,
   classifyBucket,
   courseColor,
   currentIsoDayOfWeek,
@@ -21,7 +22,7 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=17';
+} from './formatters.js?v=18';
 import {
   deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
@@ -42,9 +43,10 @@ import {
   syncCanvasWorkspaceToCloud,
   toggleNoteFieldCloud,
   updateAcademicItemStatus,
-  updateShowCompletedPref
-} from './firebase.js?v=17';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=17';
+  updateShowCompletedPref,
+  withFirestoreTimeout
+} from './firebase.js?v=18';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=18';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
@@ -52,22 +54,24 @@ import {
   renderIosInstallModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=17';
+} from './modals.js?v=18';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=17';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=17';
+} from './ai.js?v=18';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=18';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
   fetchCanvasSnapshot,
+  loadCachedCanvasData,
   loadSavedCanvasConnection,
   normalizeCanvasConnectionRecord,
+  saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=17';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=17';
+} from './canvas.js?v=18';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=18';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -78,7 +82,7 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=17';
+} from './focus-tab.js?v=18';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -516,12 +520,53 @@ function startCanvasAutoSyncLoop({ triggerIfStale = false } = {}) {
   }, CANVAS_AUTO_SYNC_INTERVAL_MS);
 }
 
+function applyCanvasSnapshotLocally(uid, snapshot) {
+  const existingDoneKeys = new Set();
+  const existingDocByKey = new Map();
+  for (const prev of state.items) {
+    const keys = canonicalAcademicKeys(prev);
+    for (const k of keys) {
+      if (prev.docId && !existingDocByKey.has(k)) {
+        existingDocByKey.set(k, prev.docId);
+      }
+      if (prev.localCompleted) {
+        existingDoneKeys.add(k);
+      }
+    }
+  }
+
+  const nextCourses = (snapshot.courses || []).map((c) => ({
+    ...c,
+    docId: c.docId || `local_crs_${c.courseId}`
+  }));
+
+  const rawItems = (snapshot.items || []).map((it) => {
+    const keys = canonicalAcademicKeys(it);
+    const matchedDocId = keys.map((k) => existingDocByKey.get(k)).find(Boolean);
+    const isDoneLocal = Boolean(it.localCompleted || keys.some((k) => existingDoneKeys.has(k)));
+    return {
+      ...it,
+      docId: it.docId || matchedDocId || `local_item_${it.itemId}`,
+      localCompleted: isDoneLocal
+    };
+  });
+
+  state.courses = nextCourses;
+  state.items = dedupeAcademicItems(rawItems);
+  saveCachedCanvasData(uid, {
+    courses: state.courses,
+    items: state.items,
+    syncedAtMillis: snapshot.syncedAtMillis || Date.now()
+  });
+}
+
 async function runCanvasSync({ silent = false } = {}) {
   if (!state.user || !isCanvasConnected() || state.canvasSyncing) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     if (!silent) showToast('You are offline — Canvas will sync when reconnected.');
     return;
   }
+  const uid = state.user.uid;
   const conn = state.canvasConn;
   const effectiveProxy = conn.proxyUrl || getCanvasProxyUrl();
   if (!effectiveProxy) {
@@ -536,19 +581,25 @@ async function runCanvasSync({ silent = false } = {}) {
   state.canvasSyncError = null;
   render();
 
-  try {
-    const snapshot = conn.accessToken
-      ? await fetchCanvasSnapshot({
-          schoolHost: conn.schoolHost,
-          accessToken: conn.accessToken,
-          proxyUrl: effectiveProxy
-        })
-      : await fetchCanvasIcsViaProxy({
-          icsFeedUrl: conn.icsFeedUrl,
-          proxyUrl: effectiveProxy
-        });
+  const syncTask = async () => {
+    const snapshot = await withFirestoreTimeout(
+      conn.accessToken
+        ? fetchCanvasSnapshot({
+            schoolHost: conn.schoolHost,
+            accessToken: conn.accessToken,
+            proxyUrl: effectiveProxy
+          })
+        : fetchCanvasIcsViaProxy({
+            icsFeedUrl: conn.icsFeedUrl,
+            proxyUrl: effectiveProxy
+          }),
+      35000,
+      'Canvas sync'
+    );
 
-    const summary = await syncCanvasWorkspaceToCloud(state.user.uid, snapshot);
+    if (!state.user || state.user.uid !== uid) return;
+
+    applyCanvasSnapshotLocally(uid, snapshot);
     const updatedConn = {
       ...conn,
       schoolHost: snapshot.schoolHost || conn.schoolHost,
@@ -557,12 +608,24 @@ async function runCanvasSync({ silent = false } = {}) {
       autoSyncEnabled: true
     };
     state.canvasConn = updatedConn;
-    saveCanvasConnection(updatedConn, state.user.uid);
-    saveCanvasIntegrationCloud(state.user.uid, updatedConn);
+    saveCanvasConnection(updatedConn, uid);
+    render();
+
+    const summary = await syncCanvasWorkspaceToCloud(uid, snapshot);
+    saveCanvasIntegrationCloud(uid, updatedConn);
     state.canvasSyncError = null;
-    if (!silent) {
+
+    if (summary?.cloudDeferred) {
+      if (!silent) {
+        showToast(`Synced ${snapshot.courses.length} courses & ${snapshot.items.length} deadlines (saving to cloud when reconnected)`);
+      }
+    } else if (!silent) {
       showToast(`Synced ${summary.coursesCount} courses & ${summary.itemsCount} deadlines`);
     }
+  };
+
+  try {
+    await withFirestoreTimeout(syncTask(), 48000, 'Canvas sync');
   } catch (err) {
     const msg = err?.message || 'Canvas sync failed. Check your connection and try again.';
     state.canvasSyncError = msg;
@@ -575,23 +638,28 @@ async function runCanvasSync({ silent = false } = {}) {
 
 async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFeedUrl, proxyUrl }) {
   if (!state.user) throw new Error('Sign in with Google first to sync Canvas.');
+  const uid = state.user.uid;
   const effectiveProxy = proxyUrl || getCanvasProxyUrl();
   if (!effectiveProxy) {
     throw new Error('Canvas proxy URL is required for automatic browser sync.');
   }
 
-  const snapshot = mode === 'token'
-    ? await fetchCanvasSnapshot({
-        schoolHost,
-        accessToken,
-        proxyUrl: effectiveProxy
-      })
-    : await fetchCanvasIcsViaProxy({
-        icsFeedUrl,
-        proxyUrl: effectiveProxy
-      });
+  const snapshot = await withFirestoreTimeout(
+    mode === 'token'
+      ? fetchCanvasSnapshot({
+          schoolHost,
+          accessToken,
+          proxyUrl: effectiveProxy
+        })
+      : fetchCanvasIcsViaProxy({
+          icsFeedUrl,
+          proxyUrl: effectiveProxy
+        }),
+    35000,
+    'Canvas connection'
+  );
 
-  const summary = await syncCanvasWorkspaceToCloud(state.user.uid, snapshot);
+  applyCanvasSnapshotLocally(uid, snapshot);
 
   const savedProxy = proxyUrl && proxyUrl !== getCanvasProxyUrl() ? proxyUrl : '';
   const nextConn = {
@@ -606,15 +674,24 @@ async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFe
   state.canvasConn = nextConn;
   state.cloudCanvasLoaded = true;
   state.canvasSyncError = null;
-  saveCanvasConnection(nextConn, state.user.uid);
-  await saveCanvasIntegrationCloud(state.user.uid, nextConn);
+  saveCanvasConnection(nextConn, uid);
+  render();
+
+  const summary = await syncCanvasWorkspaceToCloud(uid, snapshot);
+  await saveCanvasIntegrationCloud(uid, nextConn);
   startCanvasAutoSyncLoop({ triggerIfStale: false });
-  showToast(`Canvas connected! Synced ${summary.coursesCount} courses & ${summary.itemsCount} deadlines`);
+  if (summary?.cloudDeferred) {
+    showToast(`Canvas connected! Synced ${snapshot.courses.length} courses & ${snapshot.items.length} deadlines locally.`);
+  } else {
+    showToast(`Canvas connected! Synced ${summary.coursesCount} courses & ${summary.itemsCount} deadlines`);
+  }
   render();
 }
 
 async function handleImportIcsSnapshot(snapshot) {
   if (!state.user) throw new Error('Sign in with Google first to import deadlines.');
+  applyCanvasSnapshotLocally(state.user.uid, snapshot);
+  render();
   const summary = await syncCanvasWorkspaceToCloud(state.user.uid, snapshot);
   showToast(`Imported ${summary.itemsCount} deadlines from .ics file`);
   render();
@@ -650,7 +727,9 @@ function requestToggleItem(item) {
 
 async function executeToggleItem(item) {
   if (!state.user || !item?.docId) return;
+  const uid = state.user.uid;
   const targetDocIds = item._duplicateDocIds?.length ? item._duplicateDocIds : [item.docId];
+  const cloudDocIds = targetDocIds.filter((id) => id && !String(id).startsWith('local_'));
   const prevState = {
     localCompleted: Boolean(item.localCompleted),
     canvasSubmitted: Boolean(item.canvasSubmitted),
@@ -661,13 +740,26 @@ async function executeToggleItem(item) {
     ? { localCompleted: false, canvasSubmitted: false, canvasGraded: false }
     : { localCompleted: true, canvasSubmitted: prevState.canvasSubmitted, canvasGraded: prevState.canvasGraded };
 
+  const applyLocalStatus = (patch) => {
+    const idSet = new Set(targetDocIds);
+    state.items = state.items.map((it) => (idSet.has(it.docId) ? { ...it, ...patch } : it));
+    saveCachedCanvasData(uid, { courses: state.courses, items: state.items });
+    render();
+  };
+
   try {
-    await updateAcademicItemStatus(state.user.uid, targetDocIds, nextState);
+    applyLocalStatus(nextState);
+    if (cloudDocIds.length) {
+      await updateAcademicItemStatus(uid, cloudDocIds, nextState);
+    }
     showToast(markAsDue ? 'Marked as due' : 'Marked as done', {
       actionLabel: 'Undo',
       onAction: async () => {
         try {
-          await updateAcademicItemStatus(state.user.uid, targetDocIds, prevState);
+          applyLocalStatus(prevState);
+          if (cloudDocIds.length) {
+            await updateAcademicItemStatus(uid, cloudDocIds, prevState);
+          }
           showToast('Undone');
         } catch (err) {
           showToast(err?.message || 'Could not undo');
@@ -675,6 +767,7 @@ async function executeToggleItem(item) {
       }
     });
   } catch (err) {
+    applyLocalStatus(prevState);
     showToast(err?.message || 'Could not update assignment');
   }
 }
@@ -2953,6 +3046,11 @@ async function bootstrap() {
       state.showLanding = false;
       state.authError = null;
       state.canvasConn = loadSavedCanvasConnection(user.uid);
+      const cachedData = loadCachedCanvasData(user.uid);
+      if (cachedData) {
+        if (cachedData.courses.length) state.courses = cachedData.courses;
+        if (cachedData.items.length) state.items = dedupeAcademicItems(cachedData.items);
+      }
       reconcileFocusTimer();
 
       let profileEnsureAttempted = false;
@@ -2981,7 +3079,10 @@ async function bootstrap() {
           }
           render();
         },
-        onCourses: (courses) => {
+        onCourses: (courses, meta) => {
+          if (meta?.fromCache && courses.length === 0 && state.courses.length > 0) {
+            return;
+          }
           const byId = new Map();
           for (const c of courses) {
             const key = String(c.courseId || c.docId || '');
@@ -2989,18 +3090,33 @@ async function bootstrap() {
             if (!byId.has(key)) byId.set(key, c);
           }
           state.courses = Array.from(byId.values());
+          if (state.courses.length || !meta?.fromCache) {
+            saveCachedCanvasData(user.uid, { courses: state.courses, items: state.items });
+          }
           render();
         },
-        onClasses: (classes) => {
+        onClasses: (classes, meta) => {
+          if (meta?.fromCache && classes.length === 0 && state.classes.length > 0) {
+            return;
+          }
           state.classes = classes;
           render();
         },
-        onNotes: (notes) => {
+        onNotes: (notes, meta) => {
+          if (meta?.fromCache && notes.length === 0 && state.notes.length > 0) {
+            return;
+          }
           state.notes = notes;
           render();
         },
-        onItems: (items) => {
+        onItems: (items, meta) => {
+          if (meta?.fromCache && items.length === 0 && state.items.length > 0) {
+            return;
+          }
           state.items = dedupeAcademicItems(items);
+          if (state.items.length || !meta?.fromCache) {
+            saveCachedCanvasData(user.uid, { courses: state.courses, items: state.items });
+          }
           render();
         },
         onCanvasIntegration: (cloudDoc) => {

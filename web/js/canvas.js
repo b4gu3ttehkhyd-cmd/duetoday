@@ -3,11 +3,72 @@
  * Produces course & academic item payloads matching Android's CloudModels.kt & firestore.rules.
  */
 
-import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=17';
+import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=18';
 
 const LEGACY_STORAGE_KEY = 'duetoday_canvas_conn_v1';
 const STORAGE_KEY_PREFIX = 'duetoday_canvas_conn_v2_';
+const DATA_CACHE_KEY_PREFIX = 'duetoday_canvas_data_v1_';
 const CANVAS_FETCH_TIMEOUT_MS = 20000;
+
+function dataCacheKeyForUid(uid) {
+  const cleanUid = String(uid || '').trim();
+  return cleanUid ? `${DATA_CACHE_KEY_PREFIX}${cleanUid}` : `${DATA_CACHE_KEY_PREFIX}anon`;
+}
+
+export function loadCachedCanvasData(uid = null) {
+  try {
+    const raw = localStorage.getItem(dataCacheKeyForUid(uid));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      courses: Array.isArray(parsed.courses) ? parsed.courses : [],
+      items: Array.isArray(parsed.items) ? parsed.items : [],
+      syncedAtMillis: Number(parsed.syncedAtMillis) || 0
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedCanvasData(uid, { courses = [], items = [], syncedAtMillis = Date.now() }) {
+  if (!uid) return;
+  try {
+    localStorage.setItem(
+      dataCacheKeyForUid(uid),
+      JSON.stringify({
+        courses: courses.slice(0, 60),
+        items: items.slice(0, 200),
+        syncedAtMillis: Number(syncedAtMillis) || Date.now()
+      })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearCachedCanvasData(uid = null) {
+  try {
+    if (uid) {
+      localStorage.removeItem(dataCacheKeyForUid(uid));
+    }
+    localStorage.removeItem(`${DATA_CACHE_KEY_PREFIX}anon`);
+  } catch {
+    // Ignore
+  }
+}
+
+export function clearCanvasConnection(uid = null) {
+  try {
+    if (uid) {
+      localStorage.removeItem(storageKeyForUid(uid));
+    }
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+    clearCachedCanvasData(uid);
+  } catch {
+    // Ignore
+  }
+}
 
 export function normalizeCanvasHost(rawInput) {
   let clean = String(rawInput || '').trim();
@@ -93,16 +154,7 @@ export function saveCanvasConnection(conn, uid = null) {
   }
 }
 
-export function clearCanvasConnection(uid = null) {
-  try {
-    if (uid) {
-      localStorage.removeItem(storageKeyForUid(uid));
-    }
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
-  } catch {
-    // Ignore
-  }
-}
+
 
 function stableColorIndex(seedText, fallback = 0) {
   const s = String(seedText || '');
@@ -286,21 +338,44 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl })
   });
 
   // 2. Fetch planner items, missing submissions, and per-course upcoming assignments
+  let plannerOk = false;
+  let missingOk = false;
+  let plannerErr = null;
+  let missingErr = null;
+
   const [plannerItems, missingSubs] = await Promise.all([
     canvasGetJson({
       proxyUrl,
       schoolHost: host,
       accessToken: token,
       pathAndQuery: `/api/v1/planner/items?start_date=${encodeURIComponent(startIso)}&end_date=${encodeURIComponent(endIso)}&per_page=100`
-    }).catch(() => []),
+    })
+      .then((res) => {
+        plannerOk = Array.isArray(res);
+        return res;
+      })
+      .catch((err) => {
+        plannerErr = err;
+        return [];
+      }),
     canvasGetJson({
       proxyUrl,
       schoolHost: host,
       accessToken: token,
       pathAndQuery: '/api/v1/users/self/missing_submissions?per_page=50'
-    }).catch(() => [])
+    })
+      .then((res) => {
+        missingOk = Array.isArray(res);
+        return res;
+      })
+      .catch((err) => {
+        missingErr = err;
+        return [];
+      })
   ]);
 
+  let courseAssignOkCount = 0;
+  let firstCourseAssignErr = null;
   const courseAssignmentsLists = await Promise.all(
     courses.slice(0, 15).map((course) =>
       canvasGetJson({
@@ -308,9 +383,22 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl })
         schoolHost: host,
         accessToken: token,
         pathAndQuery: `/api/v1/courses/${encodeURIComponent(course.courseId)}/assignments?bucket=upcoming&order_by=due_at&include[]=submission&per_page=40`
-      }).catch(() => [])
+      })
+        .then((res) => {
+          if (Array.isArray(res)) courseAssignOkCount += 1;
+          return res;
+        })
+        .catch((err) => {
+          if (!firstCourseAssignErr) firstCourseAssignErr = err;
+          return [];
+        })
     )
   );
+
+  const anyItemEndpointSucceeded = plannerOk || missingOk || courseAssignOkCount > 0;
+  if (!anyItemEndpointSucceeded && courses.length > 0) {
+    throw plannerErr || missingErr || firstCourseAssignErr || new Error('Could not load assignments from Canvas. Try again in a moment.');
+  }
 
   const itemsById = new Map();
   const startTodayMs = startOfDayMillis(nowMs);
@@ -478,7 +566,11 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl })
     studentName: String(userDto?.name || userDto?.short_name || '').trim(),
     courses,
     items: dedupedItems,
-    syncedAtMillis: nowMs
+    syncedAtMillis: nowMs,
+    meta: {
+      canPruneCourses: Array.isArray(rawCourses) && courses.length > 0,
+      canPruneItems: anyItemEndpointSucceeded
+    }
   };
 }
 
@@ -600,7 +692,11 @@ export function parseCanvasIcsText(rawText, schoolHost = '') {
     studentName: '',
     courses: Array.from(courseByKey.values()),
     items,
-    syncedAtMillis: nowMs
+    syncedAtMillis: nowMs,
+    meta: {
+      canPruneCourses: courseByKey.size > 0,
+      canPruneItems: items.length > 0
+    }
   };
 }
 
