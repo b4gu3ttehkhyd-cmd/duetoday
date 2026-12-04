@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=12';
+import { el, icon } from './dom.js?v=13';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -19,7 +19,7 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=12';
+} from './formatters.js?v=13';
 import {
   deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
@@ -40,8 +40,8 @@ import {
   toggleNoteFieldCloud,
   updateAcademicItemStatus,
   updateShowCompletedPref
-} from './firebase.js?v=12';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=12';
+} from './firebase.js?v=13';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=13';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
@@ -49,13 +49,13 @@ import {
   renderIosInstallModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=12';
+} from './modals.js?v=13';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=12';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=12';
+} from './ai.js?v=13';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=13';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -63,8 +63,8 @@ import {
   loadSavedCanvasConnection,
   normalizeCanvasConnectionRecord,
   saveCanvasConnection
-} from './canvas.js?v=12';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=12';
+} from './canvas.js?v=13';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=13';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -2219,20 +2219,89 @@ function renderModal() {
 
 function bindViewportMetrics() {
   const vv = window.visualViewport;
-  if (!vv) return;
+  const isIosStandalone = (() => {
+    const standalone =
+      window.navigator.standalone === true ||
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    if (!standalone) return false;
+    const ua = navigator.userAgent || '';
+    return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  })();
+
   const sync = () => {
-    const keyboardOpen = window.innerHeight - vv.height > 100;
-    const rootStyle = document.documentElement.style;
+    const root = document.documentElement;
+    const rootStyle = root.style;
+    const innerW = window.innerWidth || root.clientWidth || 0;
+    const innerH = window.innerHeight || root.clientHeight || 0;
+    const vvH = vv ? vv.height : innerH;
+    const vvTop = vv ? vv.offsetTop : 0;
+    const keyboardOpen = innerH - vvH > 100;
+
     if (keyboardOpen) {
-      rootStyle.setProperty('--vvh', `${Math.round(vv.height)}px`);
-      rootStyle.setProperty('--vvt', `${Math.round(vv.offsetTop)}px`);
-    } else {
-      rootStyle.removeProperty('--vvh');
-      rootStyle.removeProperty('--vvt');
+      rootStyle.setProperty('--vvh', `${Math.round(vvH)}px`);
+      rootStyle.setProperty('--vvt', `${Math.round(vvTop)}px`);
+      rootStyle.setProperty('--app-height', `${Math.round(vvH)}px`);
+      rootStyle.setProperty('--icb-gap', '0px');
+      return;
     }
+
+    rootStyle.removeProperty('--vvh');
+    rootStyle.removeProperty('--vvt');
+
+    if (isIosStandalone) {
+      const isPortrait = innerH >= innerW;
+      const sw = window.screen?.width || 0;
+      const sh = window.screen?.height || 0;
+      const screenShort = Math.min(sw, sh);
+      const screenLong = Math.max(sw, sh);
+      const expectedW = isPortrait ? screenShort : screenLong;
+      const expectedH = isPortrait ? screenLong : screenShort;
+      const isFullScreen = expectedW > 0 && Math.abs(innerW - expectedW) <= 4;
+
+      if (isFullScreen && expectedH > 0) {
+        const fullH = Math.max(innerH, expectedH);
+        const icbGap = Math.max(0, Math.round(fullH - innerH));
+        rootStyle.setProperty('--app-height', `${Math.round(fullH)}px`);
+        rootStyle.setProperty('--icb-gap', `${icbGap}px`);
+
+        const rawSafeBottom = parseFloat(getComputedStyle(root).getPropertyValue('--env-safe-bottom')) || 0;
+        if (icbGap > 0 && rawSafeBottom < 1 && screenLong >= 812) {
+          rootStyle.setProperty('--safe-bottom', `${isPortrait ? 34 : 21}px`);
+        } else {
+          rootStyle.removeProperty('--safe-bottom');
+        }
+
+        if (window.scrollY !== 0) {
+          window.scrollTo(0, 0);
+        }
+        return;
+      }
+    }
+
+    rootStyle.removeProperty('--app-height');
+    rootStyle.removeProperty('--icb-gap');
+    rootStyle.removeProperty('--safe-bottom');
   };
-  vv.addEventListener('resize', sync);
-  vv.addEventListener('scroll', sync);
+
+  sync();
+  if (vv) {
+    vv.addEventListener('resize', sync);
+    vv.addEventListener('scroll', sync);
+  }
+  window.addEventListener('resize', sync);
+  window.addEventListener('orientationchange', () => {
+    sync();
+    setTimeout(sync, 120);
+  });
+  window.addEventListener('pageshow', sync);
+  window.addEventListener('focusout', () => {
+    setTimeout(sync, 120);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      sync();
+    }
+  });
 }
 
 async function bootstrap() {
