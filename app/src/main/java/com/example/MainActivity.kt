@@ -120,7 +120,6 @@ import com.example.ui.components.AddEditClassSheet
 import com.example.ui.components.AddEditNoteSheet
 import com.example.ui.components.AssignmentDetailSheet
 import com.example.ui.components.ScheduleImportSheet
-import com.example.ui.focus.FocusTimerUiState
 import com.example.ui.screens.AccountCoursesScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ClassScheduleScreen
@@ -139,6 +138,8 @@ import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
     private var pendingSharedImages by mutableStateOf<List<Uri>>(emptyList())
@@ -361,7 +362,9 @@ fun DueTodayApp(
     viewModel: MainViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val focusState by viewModel.focusState.collectAsStateWithLifecycle()
+    val isFocusRunning by remember(viewModel) {
+        viewModel.focusState.map { it.isRunning }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
     val importState by viewModel.screenshotImportState.collectAsStateWithLifecycle()
     val geminiState by viewModel.geminiState.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
@@ -541,7 +544,7 @@ fun DueTodayApp(
                                         icon = {
                                             BadgedBox(
                                                 badge = {
-                                                    if (dest.tab == AppTab.FOCUS && focusState.isRunning) {
+                                                    if (dest.tab == AppTab.FOCUS && isFocusRunning) {
                                                         Badge(containerColor = MaterialTheme.colorScheme.tertiary)
                                                     }
                                                 }
@@ -664,7 +667,7 @@ fun DueTodayApp(
                                         icon = {
                                             BadgedBox(
                                                 badge = {
-                                                    if (dest.tab == AppTab.FOCUS && focusState.isRunning) {
+                                                    if (dest.tab == AppTab.FOCUS && isFocusRunning) {
                                                         Badge(containerColor = MaterialTheme.colorScheme.tertiary)
                                                     }
                                                 }
@@ -700,7 +703,6 @@ fun DueTodayApp(
                         ) {
                             MainTabContent(
                                 uiState = uiState,
-                                focusState = focusState,
                                 appUpdateState = appUpdateState,
                                 viewModel = viewModel,
                                 onLaunchScheduleImport = launchSchedulePhotoPicker,
@@ -914,7 +916,6 @@ fun DueTodayApp(
 @Composable
 private fun MainTabContent(
     uiState: MainUiState,
-    focusState: FocusTimerUiState,
     appUpdateState: AppUpdateUiState,
     viewModel: MainViewModel,
     onLaunchScheduleImport: () -> Unit,
@@ -995,24 +996,27 @@ private fun MainTabContent(
                 listState = dueDatesListState
             )
 
-            AppTab.FOCUS -> FocusScreen(
-                uiState = uiState,
-                focusState = focusState,
-                onSelectMode = { viewModel.selectFocusMode(it) },
-                onStartOrResume = { viewModel.startOrResumeFocusTimer() },
-                onPause = { viewModel.pauseFocusTimer() },
-                onReset = { viewModel.resetFocusTimer() },
-                onSkipPhase = { viewModel.skipFocusPhase() },
-                onSelectPresetMinutes = { viewModel.setFocusPresetMinutes(it) },
-                onAdjustMinutes = { viewModel.adjustFocusMinutes(it) },
-                onLinkItem = { viewModel.linkFocusItem(it) },
-                onLinkNote = { viewModel.linkFocusNote(it) },
-                onSetCustomGoal = { viewModel.setCustomFocusGoal(it) },
-                onClearGoal = { viewModel.clearFocusGoal() },
-                onToggleSound = { viewModel.setFocusSoundEnabled(it) },
-                onToggleAutoBreak = { viewModel.setFocusAutoStartBreak(it) },
-                listState = focusListState
-            )
+            AppTab.FOCUS -> {
+                val focusState by viewModel.focusState.collectAsStateWithLifecycle()
+                FocusScreen(
+                    uiState = uiState,
+                    focusState = focusState,
+                    onSelectMode = { viewModel.selectFocusMode(it) },
+                    onStartOrResume = { viewModel.startOrResumeFocusTimer() },
+                    onPause = { viewModel.pauseFocusTimer() },
+                    onReset = { viewModel.resetFocusTimer() },
+                    onSkipPhase = { viewModel.skipFocusPhase() },
+                    onSelectPresetMinutes = { viewModel.setFocusPresetMinutes(it) },
+                    onAdjustMinutes = { viewModel.adjustFocusMinutes(it) },
+                    onLinkItem = { viewModel.linkFocusItem(it) },
+                    onLinkNote = { viewModel.linkFocusNote(it) },
+                    onSetCustomGoal = { viewModel.setCustomFocusGoal(it) },
+                    onClearGoal = { viewModel.clearFocusGoal() },
+                    onToggleSound = { viewModel.setFocusSoundEnabled(it) },
+                    onToggleAutoBreak = { viewModel.setFocusAutoStartBreak(it) },
+                    listState = focusListState
+                )
+            }
 
             AppTab.NOTES -> NotesScreen(
                 uiState = uiState,

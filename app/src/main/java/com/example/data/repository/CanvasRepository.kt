@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.ClassSessionEntity
@@ -67,6 +68,7 @@ data class SyncSummary(
     val itemCount: Int
 )
 
+@Immutable
 sealed interface CloudSyncStatus {
     data object Syncing : CloudSyncStatus
     data class Synced(val lastSyncedMillis: Long) : CloudSyncStatus
@@ -131,36 +133,8 @@ class CanvasRepository(
             }
             credentialsStore.setLastSignedInUid(uid)
 
-            // Bootstrap: if cloud has no data yet, migrate any existing on-device schedule/notes/Canvas cache up to cloud
-            val inventoryResult = syncRepo.getCloudInventorySummary(uid)
-            inventoryResult.fold(
-                onSuccess = { summary ->
-                    if (!summary.hasProfile) {
-                        syncRepo.upsertUserProfile(
-                            userId = uid,
-                            displayName = effectiveDisplayName(),
-                            email = signedInEmail,
-                            metadata = credentialsStore.metadata.value
-                        )
-                    }
-                    if (!summary.hasAnyCloudData) {
-                        try {
-                            withTimeout(20_000L) {
-                                seedCloudFromLocalDevice(syncRepo, uid)
-                            }
-                        } catch (e: TimeoutCancellationException) {
-                            Log.w(TAG, "Initial cloud seed timed out: ${e.message}")
-                        }
-                    }
-                    _cloudSyncStatus.value = CloudSyncStatus.Synced(System.currentTimeMillis())
-                },
-                onFailure = { err ->
-                    Log.w(TAG, "Initial cloud inventory check failed: ${err.message}")
-                    _cloudSyncStatus.value = CloudSyncStatus.Error("Offline — changes will sync when reconnected")
-                }
-            )
-
-            // Start real-time Firestore snapshot listeners for all user collections
+            // Start real-time Firestore snapshot listeners FIRST so Firestore warms up its gRPC stream
+            // and delivers cached/server updates immediately without waiting for inventory reads.
             launch {
                 try {
                     syncRepo.observeUserProfile(uid).collect { profile ->
@@ -182,11 +156,11 @@ class CanvasRepository(
                     val firestoreErr = unwrapFirestoreException(e)
                     if (firestoreErr == null) throw e
                     _cloudSyncStatus.value = CloudSyncStatus.Error(
-                        firestoreErr.localizedMessage ?: "Cloud profile sync paused"
+                        syncRepo.friendlyCloudError(firestoreErr).message ?: "Cloud profile sync paused"
                     )
                 } catch (e: Exception) {
                     _cloudSyncStatus.value = CloudSyncStatus.Error(
-                        e.localizedMessage ?: "Cloud profile sync paused"
+                        syncRepo.friendlyCloudError(e).message ?: "Cloud profile sync paused"
                     )
                 }
             }
@@ -211,11 +185,11 @@ class CanvasRepository(
                     val firestoreErr = unwrapFirestoreException(e)
                     if (firestoreErr == null) throw e
                     _cloudSyncStatus.value = CloudSyncStatus.Error(
-                        firestoreErr.localizedMessage ?: "Cloud courses sync paused"
+                        syncRepo.friendlyCloudError(firestoreErr).message ?: "Cloud courses sync paused"
                     )
                 } catch (e: Exception) {
                     _cloudSyncStatus.value = CloudSyncStatus.Error(
-                        e.localizedMessage ?: "Cloud courses sync paused"
+                        syncRepo.friendlyCloudError(e).message ?: "Cloud courses sync paused"
                     )
                 }
             }
@@ -241,11 +215,11 @@ class CanvasRepository(
                     val firestoreErr = unwrapFirestoreException(e)
                     if (firestoreErr == null) throw e
                     _cloudSyncStatus.value = CloudSyncStatus.Error(
-                        firestoreErr.localizedMessage ?: "Cloud schedule sync paused"
+                        syncRepo.friendlyCloudError(firestoreErr).message ?: "Cloud schedule sync paused"
                     )
                 } catch (e: Exception) {
                     _cloudSyncStatus.value = CloudSyncStatus.Error(
-                        e.localizedMessage ?: "Cloud schedule sync paused"
+                        syncRepo.friendlyCloudError(e).message ?: "Cloud schedule sync paused"
                     )
                 }
             }
@@ -271,11 +245,11 @@ class CanvasRepository(
                     val firestoreErr = unwrapFirestoreException(e)
                     if (firestoreErr == null) throw e
                     _cloudSyncStatus.value = CloudSyncStatus.Error(
-                        firestoreErr.localizedMessage ?: "Cloud notes sync paused"
+                        syncRepo.friendlyCloudError(firestoreErr).message ?: "Cloud notes sync paused"
                     )
                 } catch (e: Exception) {
                     _cloudSyncStatus.value = CloudSyncStatus.Error(
-                        e.localizedMessage ?: "Cloud notes sync paused"
+                        syncRepo.friendlyCloudError(e).message ?: "Cloud notes sync paused"
                     )
                 }
             }
@@ -301,13 +275,48 @@ class CanvasRepository(
                     val firestoreErr = unwrapFirestoreException(e)
                     if (firestoreErr == null) throw e
                     _cloudSyncStatus.value = CloudSyncStatus.Error(
-                        firestoreErr.localizedMessage ?: "Cloud deadlines sync paused"
+                        syncRepo.friendlyCloudError(firestoreErr).message ?: "Cloud deadlines sync paused"
                     )
                 } catch (e: Exception) {
                     _cloudSyncStatus.value = CloudSyncStatus.Error(
-                        e.localizedMessage ?: "Cloud deadlines sync paused"
+                        syncRepo.friendlyCloudError(e).message ?: "Cloud deadlines sync paused"
                     )
                 }
+            }
+
+            // Concurrent bootstrap: if cloud has no data yet, seed from on-device cache
+            launch {
+                val inventoryResult = syncRepo.getCloudInventorySummary(uid)
+                inventoryResult.fold(
+                    onSuccess = { summary ->
+                        if (!summary.hasProfile) {
+                            syncRepo.upsertUserProfile(
+                                userId = uid,
+                                displayName = effectiveDisplayName(),
+                                email = signedInEmail,
+                                metadata = credentialsStore.metadata.value
+                            )
+                        }
+                        if (!summary.hasAnyCloudData) {
+                            try {
+                                withTimeout(20_000L) {
+                                    seedCloudFromLocalDevice(syncRepo, uid)
+                                }
+                            } catch (e: TimeoutCancellationException) {
+                                Log.w(TAG, "Initial cloud seed timed out: ${e.message}")
+                            }
+                        }
+                        _cloudSyncStatus.value = CloudSyncStatus.Synced(System.currentTimeMillis())
+                    },
+                    onFailure = { err ->
+                        Log.w(TAG, "Initial cloud inventory check failed: ${err.message}")
+                        if (_cloudSyncStatus.value !is CloudSyncStatus.Synced) {
+                            _cloudSyncStatus.value = CloudSyncStatus.Error(
+                                err.message ?: "Cloud unreachable right now — saved on device. Tap Sync Cloud to retry."
+                            )
+                        }
+                    }
+                )
             }
 
             launch {

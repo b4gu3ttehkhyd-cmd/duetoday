@@ -71,9 +71,12 @@ jobs:
                   db_elem.text = override_db
                   tree.write(xml_path, encoding='utf-8', xml_declaration=True)
                   current_db = override_db
+              elif project_id and project_id != 'gen-lang-client-0770935430' and current_db.startswith('ai-studio-android-') and db_elem is not None:
+                  print(f'::notice::GOOGLE_SERVICES_JSON uses custom project "{project_id}". Switching firestore_database_id from "{current_db}" to "(default)" so Android and Web connect to your project\'s default Firestore database. Set FIRESTORE_DATABASE_ID secret if you created a named database.')
+                  db_elem.text = '(default)'
+                  tree.write(xml_path, encoding='utf-8', xml_declaration=True)
+                  current_db = '(default)'
               print(f'Firebase config: project_id={project_id}, firestore_database_id={current_db}')
-              if project_id and project_id != 'gen-lang-client-0770935430' and current_db.startswith('ai-studio-android-') and not override_db:
-                  print(f'::warning::GOOGLE_SERVICES_JSON uses project "{project_id}" while firestore_database_id is "{current_db}". If Firestore shows "client is offline", set FIRESTORE_DATABASE_ID secret (e.g. (default)) or use the matching project.')
           PY
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore

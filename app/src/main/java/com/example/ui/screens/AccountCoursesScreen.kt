@@ -5,8 +5,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,7 +12,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,7 +81,6 @@ import com.example.ui.WorkspaceSyncStatus
 import com.example.ui.components.GradeBadge
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.courseAccentColor
-import com.example.ui.theme.pressScale
 import com.example.ui.util.DueDateFormatter
 import com.example.ui.util.GradeFormatter
 
@@ -167,13 +163,10 @@ fun AccountCoursesScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .animateItem()
                     .testTag("google_account_sync_card")
             ) {
                 Column(
-                    modifier = Modifier
-                        .padding(18.dp)
-                        .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
+                    modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
@@ -244,7 +237,7 @@ fun AccountCoursesScreen(
                                         is CloudSyncStatus.Syncing -> MaterialTheme.colorScheme.secondary
                                         is CloudSyncStatus.Error -> MaterialTheme.colorScheme.error
                                     },
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -318,28 +311,21 @@ fun AccountCoursesScreen(
         // App Updates Card (Play-style Check & Update)
         item(key = "app_updates_card", contentType = "settings_card") {
             val availableUpdate = appUpdateState.availableUpdate
-            val updateBorderColor by animateColorAsState(
-                targetValue = if (availableUpdate != null) {
-                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
-                } else {
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-                },
-                animationSpec = DueTodayMotion.fastFadeTween(),
-                label = "update_card_border"
-            )
+            val updateBorderColor = if (availableUpdate != null) {
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+            }
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, updateBorderColor),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .animateItem()
                     .testTag("account_app_updates_card")
             ) {
                 Column(
-                    modifier = Modifier
-                        .padding(18.dp)
-                        .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
+                    modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -504,15 +490,11 @@ fun AccountCoursesScreen(
             val isWsConnected = uiState.account.workspaceSyncEnabled ||
                 wsStatus is WorkspaceSyncStatus.Synced ||
                 wsStatus is WorkspaceSyncStatus.NeedsReconnect
-            val wsBorderColor by animateColorAsState(
-                targetValue = if (isWsConnected) {
-                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
-                } else {
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-                },
-                animationSpec = DueTodayMotion.fastFadeTween(),
-                label = "workspace_card_border"
-            )
+            val wsBorderColor = if (isWsConnected) {
+                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+            }
 
             Surface(
                 shape = MaterialTheme.shapes.large,
@@ -520,13 +502,10 @@ fun AccountCoursesScreen(
                 border = BorderStroke(1.dp, wsBorderColor),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .animateItem()
                     .testTag("workspace_connector_sync_card")
             ) {
                 Column(
-                    modifier = Modifier
-                        .padding(18.dp)
-                        .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
+                    modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -716,14 +695,10 @@ fun AccountCoursesScreen(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateItem()
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier
-                        .padding(18.dp)
-                        .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
+                    modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
@@ -937,15 +912,12 @@ fun AccountCoursesScreen(
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateItem()
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                        .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -1128,15 +1100,11 @@ fun AccountCoursesScreen(
                 val (pendingCount, overdueCount, gradeDisplay) = courseStats[course.id]
                     ?: Triple(0, 0, null)
                 val accent = courseAccentColor(course.colorIndex)
-                val courseInteraction = remember { MutableInteractionSource() }
 
                 Surface(
                     onClick = { onCourseClick(course.id) },
-                    interactionSource = courseInteraction,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateItem()
-                        .pressScale(courseInteraction)
                         .testTag("course_card_${course.id}"),
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surface,

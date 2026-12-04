@@ -46,6 +46,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +77,9 @@ fun ScheduleScreen(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
 ) {
+    val nowMillis = remember(uiState.account.lastSyncEpochMillis, uiState.allItems.size) {
+        System.currentTimeMillis()
+    }
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
@@ -169,9 +173,7 @@ fun ScheduleScreen(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
@@ -317,9 +319,7 @@ fun ScheduleScreen(
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
@@ -372,7 +372,6 @@ fun ScheduleScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .animateItem()
                             .padding(top = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -400,7 +399,7 @@ fun ScheduleScreen(
                         onClick = { onItemClick(item) },
                         onToggleComplete = { onToggleComplete(item) },
                         showFullDate = group.bucket != DueBucket.TODAY,
-                        modifier = Modifier.animateItem()
+                        nowMillis = nowMillis
                     )
                 }
             }

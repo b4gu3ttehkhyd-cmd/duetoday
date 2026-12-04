@@ -126,6 +126,7 @@ data class DueGroup(
     val items: List<AcademicItemEntity>
 )
 
+@Immutable
 sealed interface WorkspaceSyncStatus {
     data object Disabled : WorkspaceSyncStatus
     data object Syncing : WorkspaceSyncStatus
@@ -568,11 +569,23 @@ class MainViewModel(
             }
             result.fold(
                 onSuccess = {
-                    controls.update { it.copy(snackbarMessage = "Synced to your Google account") }
+                    controls.update {
+                        it.copy(
+                            snackbarMessage = "Synced to your Google account",
+                            snackbarActionLabel = null,
+                            snackbarEventId = it.snackbarEventId + 1L,
+                            pendingUndoAction = null
+                        )
+                    }
                 },
                 onFailure = { error ->
                     controls.update {
-                        it.copy(snackbarMessage = error.localizedMessage ?: "Cloud sync failed. Check your connection.")
+                        it.copy(
+                            snackbarMessage = error.localizedMessage ?: "Cloud sync failed. Check your connection.",
+                            snackbarActionLabel = null,
+                            snackbarEventId = it.snackbarEventId + 1L,
+                            pendingUndoAction = null
+                        )
                     }
                 }
             )

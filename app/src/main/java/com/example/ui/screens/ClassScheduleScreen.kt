@@ -8,16 +8,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,7 +64,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -84,7 +79,6 @@ import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.directionalSlideTransition
-import com.example.ui.theme.pressScale
 import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.ClassLiveStatus
 import com.example.ui.util.CourseGradeDisplay
@@ -107,6 +101,9 @@ fun ClassScheduleScreen(
 ) {
     val context = LocalContext.current
     val todayIso = remember(uiState.selectedClassDayIso) { DueDateFormatter.currentIsoDayOfWeek() }
+    val nowMinute = remember(uiState.selectedClassDayIso, uiState.selectedDayClasses.size) {
+        DueDateFormatter.currentMinuteOfDay()
+    }
     var permissionDeniedWarning by remember { mutableStateOf(false) }
     var showMorningTimePicker by remember { mutableStateOf(false) }
 
@@ -231,46 +228,26 @@ fun ClassScheduleScreen(
                     val isSelected = uiState.selectedClassDayIso == isoDay
                     val isToday = isoDay == todayIso
                     val count = countsByDay[isoDay] ?: 0
-                    val pillInteraction = remember { MutableInteractionSource() }
-                    val pillBg by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        animationSpec = DueTodayMotion.fastFadeTween(180),
-                        label = "day_pill_bg"
-                    )
-                    val pillBorder by animateColorAsState(
-                        targetValue = when {
-                            isSelected -> MaterialTheme.colorScheme.primary
-                            isToday -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-                        },
-                        animationSpec = DueTodayMotion.fastFadeTween(180),
-                        label = "day_pill_border"
-                    )
-                    val pillTextColor by animateColorAsState(
-                        targetValue = when {
-                            isSelected -> MaterialTheme.colorScheme.onPrimary
-                            isToday -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurface
-                        },
-                        animationSpec = DueTodayMotion.fastFadeTween(180),
-                        label = "day_pill_text"
-                    )
-                    val dotScale by animateFloatAsState(
-                        targetValue = if (count > 0) (if (isSelected) 1.2f else 1f) else 0f,
-                        animationSpec = DueTodayMotion.expressiveSpring(),
-                        label = "day_dot_scale"
-                    )
+                    val pillBg = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    }
+                    val pillBorder = when {
+                        isSelected -> MaterialTheme.colorScheme.primary
+                        isToday -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                    }
+                    val pillTextColor = when {
+                        isSelected -> MaterialTheme.colorScheme.onPrimary
+                        isToday -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
 
                     Surface(
                         onClick = { onSelectDay(isoDay) },
-                        interactionSource = pillInteraction,
                         modifier = Modifier
                             .weight(1f)
-                            .pressScale(pillInteraction, pressedScale = 0.94f)
                             .testTag("schedule_day_tab_$isoDay"),
                         shape = RoundedCornerShape(12.dp),
                         color = pillBg,
@@ -291,10 +268,6 @@ fun ClassScheduleScreen(
                             Box(
                                 modifier = Modifier
                                     .size(5.dp)
-                                    .graphicsLayer {
-                                        scaleX = dotScale
-                                        scaleY = dotScale
-                                    }
                                     .clip(CircleShape)
                                     .background(
                                         when {
@@ -382,9 +355,7 @@ fun ClassScheduleScreen(
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
@@ -461,9 +432,8 @@ fun ClassScheduleScreen(
                     showLiveStatus = selectedDayIsToday,
                     remindersGloballyOn = uiState.account.classRemindersEnabled,
                     onClick = { onEditClassClick(session) },
-                    modifier = Modifier
-                        .animateItem()
-                        .testTag("class_session_card_${session.id}")
+                    nowMinute = nowMinute,
+                    modifier = Modifier.testTag("class_session_card_${session.id}")
                 )
             }
         }
@@ -477,7 +447,6 @@ fun ClassScheduleScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp)
-                    .animateItem()
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -526,27 +495,19 @@ fun ClassScheduleScreen(
 
         // Class Reminder Controls Card (full Android functionality cleanly tucked below classes)
         item(key = "class_reminders_card", contentType = "class_reminders_card") {
-            val reminderBorderColor by animateColorAsState(
-                targetValue = if (uiState.account.classRemindersEnabled) {
-                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
-                } else {
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-                },
-                animationSpec = DueTodayMotion.fastFadeTween(),
-                label = "class_reminders_border"
-            )
+            val reminderBorderColor = if (uiState.account.classRemindersEnabled) {
+                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+            }
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(width = 1.dp, color = reminderBorderColor),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateItem()
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
+                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -741,12 +702,14 @@ fun IosStyleClassCard(
     showLiveStatus: Boolean,
     remindersGloballyOn: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    nowMinute: Int = -1
 ) {
     val accent = courseAccentColor(session.colorIndex)
-    val liveStatus = remember(showLiveStatus, session.startMinuteOfDay, session.endMinuteOfDay) {
+    val liveStatus = remember(showLiveStatus, session.startMinuteOfDay, session.endMinuteOfDay, nowMinute) {
         if (showLiveStatus) {
-            DueDateFormatter.evaluateClassStatusToday(session.startMinuteOfDay, session.endMinuteOfDay)
+            val minute = if (nowMinute >= 0) nowMinute else DueDateFormatter.currentMinuteOfDay()
+            DueDateFormatter.evaluateClassStatusToday(session.startMinuteOfDay, session.endMinuteOfDay, minute)
         } else {
             null
         }
@@ -760,23 +723,15 @@ fun IosStyleClassCard(
         }.joinToString(" • ")
     }
 
-    val interactionSource = remember { MutableInteractionSource() }
-    val borderColor by animateColorAsState(
-        targetValue = if (liveStatus?.first == ClassLiveStatus.HAPPENING_NOW) {
-            MaterialTheme.colorScheme.tertiary
-        } else {
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-        },
-        animationSpec = DueTodayMotion.fastFadeTween(),
-        label = "class_card_border"
-    )
+    val borderColor = if (liveStatus?.first == ClassLiveStatus.HAPPENING_NOW) {
+        MaterialTheme.colorScheme.tertiary
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+    }
 
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
-        modifier = modifier
-            .fillMaxWidth()
-            .pressScale(interactionSource),
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(width = 1.dp, color = borderColor),

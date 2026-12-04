@@ -1,11 +1,7 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,7 +29,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,11 +42,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.AcademicItemEntity
-import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
-import com.example.ui.theme.pressScale
-import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.DueDateFormatter
 
 @Composable
@@ -60,10 +52,11 @@ fun AssignmentCard(
     onClick: () -> Unit,
     onToggleComplete: () -> Unit,
     modifier: Modifier = Modifier,
-    showFullDate: Boolean = false
+    showFullDate: Boolean = false,
+    nowMillis: Long = 0L
 ) {
-    val now = remember(item.id, item.dueAtMillis, item.isDone, item.canvasMissing) {
-        System.currentTimeMillis()
+    val now = remember(item.id, item.dueAtMillis, item.isDone, item.canvasMissing, nowMillis) {
+        if (nowMillis > 0L) nowMillis else System.currentTimeMillis()
     }
     val accent = courseAccentColor(item.courseColorIndex)
     val isOverdue = !item.isDone && (item.canvasMissing || (item.dueAtMillis != null && item.dueAtMillis < now))
@@ -92,52 +85,29 @@ fun AssignmentCard(
         DueDateFormatter.formatPoints(item.pointsPossible)
     }
 
-    val targetBadgeContainer = when {
+    val badgeContainer = when {
         item.isDone -> MaterialTheme.colorScheme.tertiaryContainer
         isOverdue -> MaterialTheme.colorScheme.errorContainer
         isDueToday -> MaterialTheme.colorScheme.secondaryContainer
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
-    val targetBadgeContent = when {
+    val badgeContent = when {
         item.isDone -> MaterialTheme.colorScheme.onTertiaryContainer
         isOverdue -> MaterialTheme.colorScheme.onErrorContainer
         isDueToday -> MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-
-    val badgeContainer by animateColorAsState(
-        targetValue = targetBadgeContainer,
-        animationSpec = DueTodayMotion.fastFadeTween(),
-        label = "badge_container"
-    )
-    val badgeContent by animateColorAsState(
-        targetValue = targetBadgeContent,
-        animationSpec = DueTodayMotion.fastFadeTween(),
-        label = "badge_content"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isOverdue) {
-            MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
-        } else {
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-        },
-        animationSpec = DueTodayMotion.fastFadeTween(),
-        label = "card_border"
-    )
-    val titleColor by animateColorAsState(
-        targetValue = if (item.isDone) {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        },
-        animationSpec = DueTodayMotion.fastFadeTween(),
-        label = "title_color"
-    )
-    val accentAlpha by animateFloatAsState(
-        targetValue = if (item.isDone) 0.35f else 1f,
-        animationSpec = DueTodayMotion.fastFadeTween(),
-        label = "accent_alpha"
-    )
+    val borderColor = if (isOverdue) {
+        MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+    }
+    val titleColor = if (item.isDone) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val accentStripeColor = if (item.isDone) accent.copy(alpha = 0.35f) else accent
 
     val typeIcon = when (item.itemType) {
         "QUIZ" -> Icons.Outlined.Quiz
@@ -146,14 +116,10 @@ fun AssignmentCard(
         else -> Icons.Outlined.Assignment
     }
 
-    val interactionSource = remember { MutableInteractionSource() }
-
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         modifier = modifier
             .fillMaxWidth()
-            .pressScale(interactionSource)
             .testTag("assignment_card_${item.id}"),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
@@ -165,7 +131,7 @@ fun AssignmentCard(
                 .fillMaxWidth()
                 .drawBehind {
                     drawRect(
-                        color = accent.copy(alpha = accentAlpha),
+                        color = accentStripeColor,
                         size = Size(width = 5.dp.toPx(), height = size.height)
                     )
                 }
@@ -180,26 +146,20 @@ fun AssignmentCard(
                     .minimumInteractiveComponentSize()
                     .testTag("toggle_done_${item.id}")
             ) {
-                AnimatedContent(
-                    targetState = item.isDone,
-                    transitionSpec = { tickerContentTransform() },
-                    label = "assignment_check"
-                ) { done ->
-                    if (done) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = stringResource(R.string.cd_mark_item_due),
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.RadioButtonUnchecked,
-                            contentDescription = stringResource(R.string.cd_mark_item_done),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
+                if (item.isDone) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = stringResource(R.string.cd_mark_item_due),
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.RadioButtonUnchecked,
+                        contentDescription = stringResource(R.string.cd_mark_item_done),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
             }
 
@@ -323,4 +283,3 @@ fun AssignmentCard(
         }
     }
 }
-

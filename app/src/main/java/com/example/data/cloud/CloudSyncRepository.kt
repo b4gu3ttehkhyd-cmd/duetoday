@@ -24,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -148,9 +149,42 @@ class CloudSyncRepository(
         return IOException(error.localizedMessage ?: "Cloud sync failed — saved on this device.", error)
     }
 
+    private suspend fun <T> withServerReadRetry(
+        timeoutMs: Long = CLOUD_READ_TIMEOUT_MS,
+        block: suspend () -> T
+    ): T {
+        var lastError: Throwable? = null
+        repeat(2) { attempt ->
+            try {
+                return withTimeout(timeoutMs) { block() }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) {
+                    lastError = e
+                    if (attempt == 0) {
+                        ensureNetworkEnabled()
+                        delay(500L)
+                    } else {
+                        throw e
+                    }
+                } else {
+                    throw e
+                }
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt == 0 && isOfflineLikeError(e)) {
+                    ensureNetworkEnabled()
+                    delay(650L)
+                } else {
+                    throw e
+                }
+            }
+        }
+        throw lastError ?: IOException("Cloud unreachable right now.")
+    }
+
     /**
      * Checks local Firestore cache first (0ms, never fails offline) before hitting the server.
-     * Avoids crashing with "Failed to get document because the client is offline" on already-cached docs.
+     * Retries once after nudging network if Firestore is still completing cold-start gRPC handshake.
      */
     private suspend fun docExistsResilient(ref: DocumentReference): Boolean {
         val cachedExists = try {
@@ -161,20 +195,21 @@ class CloudSyncRepository(
             false
         }
         if (cachedExists) return true
-        return withTimeout(CLOUD_READ_TIMEOUT_MS) {
+        return withServerReadRetry {
             ref.get(Source.SERVER).await().exists()
         }
     }
 
     /**
-     * Fetches existing docs in a collection from the server, gracefully falling back to local cache
-     * when temporarily offline so already-synced docs can still queue updates locally without pruning.
+     * Fetches existing docs in a collection from the server (with cold-start handshake retry),
+     * gracefully falling back to local cache when temporarily offline so already-synced docs
+     * can still queue updates locally without pruning.
      */
     private suspend fun getExistingCollectionDocsResilient(
         collection: CollectionReference
     ): ExistingCollectionDocs {
         return try {
-            val serverSnap = withTimeout(CLOUD_READ_TIMEOUT_MS) {
+            val serverSnap = withServerReadRetry {
                 collection.get(Source.SERVER).await()
             }
             ExistingCollectionDocs(docs = serverSnap.documents, fromServer = true)
@@ -399,7 +434,7 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             ensureNetworkEnabled()
-            val summary = withTimeout(CLOUD_READ_TIMEOUT_MS) {
+            val summary = withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
                 coroutineScope {
                     val profileDef = async { userDocRef(uid).get(Source.SERVER).await() }
                     val coursesDef = async { coursesCollection(uid).get(Source.SERVER).await() }

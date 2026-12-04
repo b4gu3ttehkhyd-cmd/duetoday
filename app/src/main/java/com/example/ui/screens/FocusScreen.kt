@@ -8,7 +8,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,14 +80,10 @@ import com.example.ui.MainUiState
 import com.example.ui.focus.FocusMode
 import com.example.ui.focus.FocusSessionEntry
 import com.example.ui.focus.FocusTimerUiState
-import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoStatStyle
 import com.example.ui.theme.courseAccentColor
-import com.example.ui.theme.pressScale
-import com.example.ui.theme.staggeredEntrance
-import java.text.SimpleDateFormat
-import java.util.Date
+import com.example.ui.util.DueDateFormatter
 import java.util.Locale
 
 @Composable
@@ -141,9 +136,7 @@ fun FocusScreen(
         // Header
         item(key = "focus_header") {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .staggeredEntrance(0, key = "focus_header"),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -178,8 +171,7 @@ fun FocusScreen(
         item(key = "focus_modes") {
             FocusModeSwitcher(
                 selectedMode = focusState.mode,
-                onSelectMode = onSelectMode,
-                modifier = Modifier.staggeredEntrance(1, key = "focus_modes")
+                onSelectMode = onSelectMode
             )
         }
 
@@ -193,8 +185,7 @@ fun FocusScreen(
                 onReset = onReset,
                 onSkipPhase = onSkipPhase,
                 onSelectPresetMinutes = onSelectPresetMinutes,
-                onAdjustMinutes = onAdjustMinutes,
-                modifier = Modifier.staggeredEntrance(2, key = "focus_dial")
+                onAdjustMinutes = onAdjustMinutes
             )
         }
 
@@ -207,8 +198,7 @@ fun FocusScreen(
                 onLinkItem = onLinkItem,
                 onLinkNote = onLinkNote,
                 onSetCustomGoal = onSetCustomGoal,
-                onClearGoal = onClearGoal,
-                modifier = Modifier.staggeredEntrance(3, key = "focus_task_linker")
+                onClearGoal = onClearGoal
             )
         }
 
@@ -218,8 +208,7 @@ fun FocusScreen(
                 focusState = focusState,
                 accentColor = accentColor,
                 onToggleSound = onToggleSound,
-                onToggleAutoBreak = onToggleAutoBreak,
-                modifier = Modifier.staggeredEntrance(4, key = "focus_stats")
+                onToggleAutoBreak = onToggleAutoBreak
             )
         }
 
@@ -332,8 +321,9 @@ private fun FocusDialCard(
     val isMidSession = focusState.remainingMillis in 1_000L until focusState.totalDurationMillis
     val statusLabel = when {
         focusState.isRunning && focusState.endAtEpochMillis != null -> {
-            val endText = SimpleDateFormat("h:mm a", Locale.getDefault())
-                .format(Date(focusState.endAtEpochMillis))
+            val endText = remember(focusState.endAtEpochMillis) {
+                DueDateFormatter.formatTime(focusState.endAtEpochMillis, isAllDay = false)
+            }
             stringResource(R.string.focus_ends_at, endText)
         }
         isMidSession -> stringResource(R.string.focus_paused_label)
@@ -435,10 +425,8 @@ private fun FocusDialCard(
                     )
                 }
 
-                val toggleInteraction = remember { MutableInteractionSource() }
                 Button(
                     onClick = { if (focusState.isRunning) onPause() else onStartOrResume() },
-                    interactionSource = toggleInteraction,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = accentColor,
                         contentColor = MaterialTheme.colorScheme.onPrimary
@@ -447,7 +435,6 @@ private fun FocusDialCard(
                     modifier = Modifier
                         .height(52.dp)
                         .widthIn(min = 152.dp)
-                        .pressScale(toggleInteraction, pressedScale = 0.96f)
                         .testTag("focus_toggle_button")
                 ) {
                     Icon(
@@ -911,7 +898,7 @@ private fun FocusStatsCard(
 @Composable
 private fun FocusHistoryRow(entry: FocusSessionEntry) {
     val timeText = remember(entry.completedAtMillis) {
-        SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(entry.completedAtMillis))
+        DueDateFormatter.formatTime(entry.completedAtMillis, isAllDay = false)
     }
     Surface(
         shape = MaterialTheme.shapes.medium,

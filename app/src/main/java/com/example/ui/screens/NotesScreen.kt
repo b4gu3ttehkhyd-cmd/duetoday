@@ -1,11 +1,7 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,13 +37,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDecoration
@@ -57,11 +51,8 @@ import com.example.R
 import com.example.data.local.PersonalNoteEntity
 import com.example.ui.MainUiState
 import com.example.ui.NotesFilter
-import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
-import com.example.ui.theme.pressScale
-import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.DueDateFormatter
 
 @Composable
@@ -150,9 +141,7 @@ fun NotesScreen(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
@@ -244,61 +233,32 @@ fun PersonalNoteCard(
         remindAt?.let { DueDateFormatter.formatFullDueDateTime(it, isAllDay = false) }
     }
 
-    val containerColor by animateColorAsState(
-        targetValue = if (note.isCompleted) {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        animationSpec = DueTodayMotion.fastFadeTween(),
-        label = "note_container"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isReminderPast) {
-            MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
-        } else {
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-        },
-        animationSpec = DueTodayMotion.fastFadeTween(),
-        label = "note_border"
-    )
-    val titleColor by animateColorAsState(
-        targetValue = if (note.isCompleted) {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        },
-        animationSpec = DueTodayMotion.fastFadeTween(),
-        label = "note_title_color"
-    )
-    val accentAlpha by animateFloatAsState(
-        targetValue = if (note.isCompleted) 0.35f else 1f,
-        animationSpec = DueTodayMotion.fastFadeTween(),
-        label = "note_accent_alpha"
-    )
-    val pinRotation by animateFloatAsState(
-        targetValue = if (note.isPinned) 0f else 28f,
-        animationSpec = DueTodayMotion.expressiveSpring(),
-        label = "note_pin_rotation"
-    )
-    val pinTint by animateColorAsState(
-        targetValue = if (note.isPinned) {
-            MaterialTheme.colorScheme.secondary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-        },
-        animationSpec = DueTodayMotion.fastFadeTween(),
-        label = "note_pin_tint"
-    )
-
-    val interactionSource = remember { MutableInteractionSource() }
+    val containerColor = if (note.isCompleted) {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val borderColor = if (isReminderPast) {
+        MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+    }
+    val titleColor = if (note.isCompleted) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val accentStripeColor = if (note.isCompleted) accent.copy(alpha = 0.35f) else accent
+    val pinTint = if (note.isPinned) {
+        MaterialTheme.colorScheme.secondary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+    }
 
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         modifier = modifier
             .fillMaxWidth()
-            .pressScale(interactionSource)
             .testTag("personal_note_card_${note.id}"),
         shape = MaterialTheme.shapes.medium,
         color = containerColor,
@@ -310,7 +270,7 @@ fun PersonalNoteCard(
                 .fillMaxWidth()
                 .drawBehind {
                     drawRect(
-                        color = accent.copy(alpha = accentAlpha),
+                        color = accentStripeColor,
                         size = Size(width = 5.dp.toPx(), height = size.height)
                     )
                 }
@@ -323,25 +283,19 @@ fun PersonalNoteCard(
                     .padding(start = 2.dp)
                     .testTag("note_check_${note.id}")
             ) {
-                AnimatedContent(
-                    targetState = note.isCompleted,
-                    transitionSpec = { tickerContentTransform() },
-                    label = "note_check_icon"
-                ) { completed ->
-                    Icon(
-                        imageVector = if (completed) {
-                            Icons.Filled.CheckCircle
-                        } else {
-                            Icons.Outlined.RadioButtonUnchecked
-                        },
-                        contentDescription = stringResource(R.string.cd_mark_note_done),
-                        tint = if (completed) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
+                Icon(
+                    imageVector = if (note.isCompleted) {
+                        Icons.Filled.CheckCircle
+                    } else {
+                        Icons.Outlined.RadioButtonUnchecked
+                    },
+                    contentDescription = stringResource(R.string.cd_mark_note_done),
+                    tint = if (note.isCompleted) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
             }
 
             Column(
@@ -417,9 +371,7 @@ fun PersonalNoteCard(
                     imageVector = if (note.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                     contentDescription = stringResource(R.string.cd_pin_note),
                     tint = pinTint,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .graphicsLayer { rotationZ = pinRotation }
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }

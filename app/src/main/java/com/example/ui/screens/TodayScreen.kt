@@ -1,11 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,7 +68,6 @@ import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoStatStyle
 import com.example.ui.theme.courseAccentColor
-import com.example.ui.theme.pressScale
 import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.CourseGradeDisplay
 import com.example.ui.util.DueDateFormatter
@@ -110,6 +107,7 @@ fun TodayScreen(
         System.currentTimeMillis()
     }
     val todayIso = remember(nowMillis) { DueDateFormatter.currentIsoDayOfWeek(nowMillis) }
+    val nowMinute = remember(nowMillis) { DueDateFormatter.currentMinuteOfDay(nowMillis) }
     val headerDateLabel = remember(nowMillis) { DueDateFormatter.formatHeaderDate(nowMillis).uppercase() }
     val totalTodayTasks = uiState.dueTodayPendingItems.size + uiState.dueTodayCompletedItems.size
     val doneTodayTasks = uiState.dueTodayCompletedItems.size
@@ -269,7 +267,6 @@ fun TodayScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateItem()
                         .testTag("today_update_banner")
                 ) {
                     Column(
@@ -459,16 +456,13 @@ fun TodayScreen(
 
         // 3. Ask Gemini Promo Card (matches iOS .ai-promo-card with Open pill badge)
         item(key = "today_gemini_sync_card", contentType = "promo") {
-            val promoInteraction = remember { MutableInteractionSource() }
             Surface(
                 onClick = onOpenGemini,
-                interactionSource = promoInteraction,
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .pressScale(promoInteraction)
                     .testTag("today_gemini_sync_card")
             ) {
                 Row(
@@ -544,9 +538,7 @@ fun TodayScreen(
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
@@ -607,9 +599,8 @@ fun TodayScreen(
                     showLiveStatus = true,
                     remindersGloballyOn = uiState.account.classRemindersEnabled,
                     onClick = { onEditClassClick(session) },
-                    modifier = Modifier
-                        .animateItem()
-                        .testTag("today_class_card_${session.id}")
+                    nowMinute = nowMinute,
+                    modifier = Modifier.testTag("today_class_card_${session.id}")
                 )
             }
         }
@@ -621,8 +612,7 @@ fun TodayScreen(
                     title = stringResource(R.string.today_needs_attention_count, uiState.overdueItems.size),
                     actionLabel = stringResource(R.string.today_needs_attention_see_all),
                     onAction = onOpenScheduleTab,
-                    actionTestTag = "today_see_all_overdue_button",
-                    modifier = Modifier.animateItem()
+                    actionTestTag = "today_see_all_overdue_button"
                 )
             }
 
@@ -636,7 +626,7 @@ fun TodayScreen(
                     onClick = { onItemClick(item) },
                     onToggleComplete = { onToggleComplete(item) },
                     showFullDate = true,
-                    modifier = Modifier.animateItem()
+                    nowMillis = nowMillis
                 )
             }
         }
@@ -656,9 +646,7 @@ fun TodayScreen(
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
@@ -694,7 +682,7 @@ fun TodayScreen(
                     item = item,
                     onClick = { onItemClick(item) },
                     onToggleComplete = { onToggleComplete(item) },
-                    modifier = Modifier.animateItem()
+                    nowMillis = nowMillis
                 )
             }
         }
@@ -703,8 +691,7 @@ fun TodayScreen(
         if (uiState.comingUpItems.isNotEmpty()) {
             item(key = "section_coming_up_header", contentType = "section_header") {
                 IosSectionHeader(
-                    title = stringResource(R.string.today_section_coming_up),
-                    modifier = Modifier.animateItem()
+                    title = stringResource(R.string.today_section_coming_up)
                 )
             }
 
@@ -718,7 +705,7 @@ fun TodayScreen(
                     onClick = { onItemClick(item) },
                     onToggleComplete = { onToggleComplete(item) },
                     showFullDate = true,
-                    modifier = Modifier.animateItem()
+                    nowMillis = nowMillis
                 )
             }
         }
@@ -727,8 +714,7 @@ fun TodayScreen(
         if (uiState.account.showCompletedInToday && uiState.dueTodayCompletedItems.isNotEmpty()) {
             item(key = "section_completed_header", contentType = "section_header") {
                 IosSectionHeader(
-                    title = stringResource(R.string.today_completed_count, uiState.dueTodayCompletedItems.size),
-                    modifier = Modifier.animateItem()
+                    title = stringResource(R.string.today_completed_count, uiState.dueTodayCompletedItems.size)
                 )
             }
 
@@ -741,7 +727,7 @@ fun TodayScreen(
                     item = item,
                     onClick = { onItemClick(item) },
                     onToggleComplete = { onToggleComplete(item) },
-                    modifier = Modifier.animateItem()
+                    nowMillis = nowMillis
                 )
             }
         }
@@ -764,9 +750,7 @@ fun TodayScreen(
                 contentType = { "grade_row" }
             ) { rowPair ->
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem(),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     rowPair.forEach { (course, gradeDisplay) ->
@@ -798,16 +782,12 @@ fun TodayScreen(
 
         if (uiState.todayPreviewNotes.isEmpty()) {
             item(key = "today_no_notes_card", contentType = "empty_card") {
-                val emptyNoteInteraction = remember { MutableInteractionSource() }
                 Surface(
                     onClick = onAddNoteClick,
-                    interactionSource = emptyNoteInteraction,
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pressScale(emptyNoteInteraction)
-                        .animateItem()
                         .testTag("today_empty_notes_card")
                 ) {
                     Row(
@@ -855,8 +835,7 @@ fun TodayScreen(
                     nowMillis = nowMillis,
                     onClick = { onEditNoteClick(note) },
                     onToggleComplete = { onToggleNoteComplete(note) },
-                    onTogglePin = { onToggleNotePin(note) },
-                    modifier = Modifier.animateItem()
+                    onTogglePin = { onToggleNotePin(note) }
                 )
             }
         }
@@ -914,14 +893,12 @@ private fun IosGradeGridCard(
     modifier: Modifier = Modifier
 ) {
     val accent = courseAccentColor(course.colorIndex)
-    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
-        interactionSource = interactionSource,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-        modifier = modifier.pressScale(interactionSource)
+        modifier = modifier
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -964,23 +941,12 @@ private fun PulseMetric(
     valueColor: Color,
     labelColor: Color
 ) {
-    val animatedColor by animateColorAsState(
-        targetValue = valueColor,
-        animationSpec = DueTodayMotion.fastFadeTween(),
-        label = "pulse_metric_color"
-    )
     Column(horizontalAlignment = Alignment.Start) {
-        AnimatedContent(
-            targetState = count,
-            transitionSpec = { tickerContentTransform() },
-            label = "pulse_metric_count"
-        ) { animatedCount ->
-            Text(
-                text = animatedCount.toString(),
-                style = MonoStatStyle,
-                color = animatedColor
-            )
-        }
+        Text(
+            text = count.toString(),
+            style = MonoStatStyle,
+            color = valueColor
+        )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,

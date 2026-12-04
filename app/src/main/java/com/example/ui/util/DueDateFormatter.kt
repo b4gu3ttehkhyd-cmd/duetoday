@@ -28,13 +28,21 @@ enum class ClassLiveStatus {
  */
 object DueDateFormatter {
 
+    private val localCalendar = ThreadLocal.withInitial { Calendar.getInstance() }
+    private val headerDateFormat = ThreadLocal.withInitial { SimpleDateFormat("EEEE, MMM d", Locale.getDefault()) }
+    private val timeFormat = ThreadLocal.withInitial { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+    private val fullDateFormat = ThreadLocal.withInitial { SimpleDateFormat("EEE, MMM d", Locale.getDefault()) }
+    private val shortMonthDayFormat = ThreadLocal.withInitial { SimpleDateFormat("MMM d", Locale.getDefault()) }
+
     fun currentIsoDayOfWeek(nowMillis: Long = System.currentTimeMillis()): Int {
-        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val cal = localCalendar.get()!!
+        cal.timeInMillis = nowMillis
         return calendarDayToIso(cal.get(Calendar.DAY_OF_WEEK))
     }
 
     fun currentMinuteOfDay(nowMillis: Long = System.currentTimeMillis()): Int {
-        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val cal = localCalendar.get()!!
+        cal.timeInMillis = nowMillis
         return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
     }
 
@@ -133,20 +141,21 @@ object DueDateFormatter {
     }
 
     fun formatHeaderDate(nowMillis: Long = System.currentTimeMillis()): String {
-        return SimpleDateFormat("EEEE, MMM d", Locale.getDefault()).format(Date(nowMillis))
+        return headerDateFormat.get()!!.format(Date(nowMillis))
     }
 
     fun formatTime(epochMillis: Long, isAllDay: Boolean): String {
         if (isAllDay) return "All day"
-        return SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(epochMillis))
+        return timeFormat.get()!!.format(Date(epochMillis))
     }
 
     fun formatFullDueDateTime(epochMillis: Long, isAllDay: Boolean): String {
-        val datePart = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(epochMillis))
+        val date = Date(epochMillis)
+        val datePart = fullDateFormat.get()!!.format(date)
         return if (isAllDay) {
             "$datePart • All day"
         } else {
-            val timePart = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(epochMillis))
+            val timePart = timeFormat.get()!!.format(date)
             "$datePart • $timePart"
         }
     }
@@ -236,7 +245,7 @@ object DueDateFormatter {
             }
             absDays == 1L -> "Tomorrow"
             absDays < 7L -> "In ${absDays}d"
-            else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(dueAtMillis))
+            else -> shortMonthDayFormat.get()!!.format(Date(dueAtMillis))
         }
     }
 
@@ -247,7 +256,7 @@ object DueDateFormatter {
             diffMinutes < 1L -> "just now"
             diffMinutes < 60L -> "${diffMinutes}m ago"
             diffMinutes < 1440L -> "${diffMinutes / 60L}h ago"
-            else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(syncEpochMillis))
+            else -> shortMonthDayFormat.get()!!.format(Date(syncEpochMillis))
         }
     }
 
@@ -261,21 +270,19 @@ object DueDateFormatter {
     }
 
     fun startOfDayMillis(epochMillis: Long): Long {
-        val cal = Calendar.getInstance().apply {
-            timeInMillis = epochMillis
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
+        val cal = localCalendar.get()!!
+        cal.timeInMillis = epochMillis
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
         return cal.timeInMillis
     }
 
     fun addDaysMillis(startMillis: Long, days: Int): Long {
-        val cal = Calendar.getInstance().apply {
-            timeInMillis = startMillis
-            add(Calendar.DAY_OF_YEAR, days)
-        }
+        val cal = localCalendar.get()!!
+        cal.timeInMillis = startMillis
+        cal.add(Calendar.DAY_OF_YEAR, days)
         return cal.timeInMillis
     }
 }
