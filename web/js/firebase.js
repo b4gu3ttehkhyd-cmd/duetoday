@@ -6,18 +6,20 @@ let appInstance = null;
 let authInstance = null;
 let dbInstance = null;
 let aiInstance = null;
+let appCheckInstance = null;
 let loadedCanvasProxyUrl = DEFAULT_CANVAS_PROXY_URL;
 
 async function loadFirebaseSdk() {
   if (firebaseModules) return firebaseModules;
   const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}`;
-  const [appMod, authMod, fsMod, aiMod] = await Promise.all([
+  const [appMod, authMod, fsMod, aiMod, appCheckMod] = await Promise.all([
     import(`${base}/firebase-app.js`),
     import(`${base}/firebase-auth.js`),
     import(`${base}/firebase-firestore.js`),
-    import(`${base}/firebase-ai.js`).catch(() => null)
+    import(`${base}/firebase-ai.js`).catch(() => null),
+    import(`${base}/firebase-app-check.js`).catch(() => null)
   ]);
-  firebaseModules = { appMod, authMod, fsMod, aiMod };
+  firebaseModules = { appMod, authMod, fsMod, aiMod, appCheckMod };
   return firebaseModules;
 }
 
@@ -36,17 +38,28 @@ export async function initFirebase() {
     return { ready: false, reason: 'config_missing' };
   }
 
-  const { appMod, authMod, fsMod } = await loadFirebaseSdk();
+  const { appMod, authMod, fsMod, appCheckMod } = await loadFirebaseSdk();
   const firebaseConfig = {
     apiKey: config.apiKey,
     authDomain: config.authDomain || `${config.projectId}.firebaseapp.com`,
     projectId: config.projectId,
     storageBucket: config.storageBucket || `${config.projectId}.firebasestorage.app`,
     messagingSenderId: config.messagingSenderId || '',
-    appId: config.appId || ''
+    appId: config.webAppId || config.appId || ''
   };
 
   appInstance = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(firebaseConfig);
+  const recaptchaSiteKey = String(config.recaptchaSiteKey || '').trim();
+  if (recaptchaSiteKey && appCheckMod && !appCheckInstance) {
+    try {
+      appCheckInstance = appCheckMod.initializeAppCheck(appInstance, {
+        provider: new appCheckMod.ReCaptchaV3Provider(recaptchaSiteKey),
+        isTokenAutoRefreshEnabled: true
+      });
+    } catch (err) {
+      console.warn('Web App Check initialization warning:', err?.message || err);
+    }
+  }
   authInstance = authMod.getAuth(appInstance);
   dbInstance = config.databaseId
     ? fsMod.getFirestore(appInstance, config.databaseId)

@@ -670,7 +670,7 @@ a:hover {
   justify-content: space-between;
   gap: 10px;
   padding: calc(10px + var(--safe-top)) 16px 10px;
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
   backdrop-filter: blur(14px);
   border-bottom: 1px solid color-mix(in srgb, var(--outline) 65%, transparent);
 }
@@ -697,6 +697,43 @@ a:hover {
   background: var(--surface);
   border-top: 1px solid var(--outline);
   padding: 6px 4px calc(6px + var(--safe-bottom));
+}
+
+/* Lock mobile shell to a true app frame so iOS Safari / Standalone PWA never detaches bottom nav during scroll */
+@media (max-width: 859px) {
+  .workspace-shell {
+    position: fixed;
+    inset: 0;
+    height: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  .mobile-topbar {
+    position: relative;
+    flex-shrink: 0;
+    background: var(--bg);
+    backdrop-filter: none;
+  }
+
+  .workspace-main {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+    padding: 18px 18px 28px;
+  }
+
+  .mobile-bottom-nav {
+    position: relative;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    flex-shrink: 0;
+    z-index: 30;
+  }
 }
 
 .nav-tab-btn {
@@ -1365,7 +1402,8 @@ a:hover {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  min-height: calc(100dvh - 150px);
+  flex: 1;
+  min-height: 100%;
 }
 
 @media (min-width: 860px) {
@@ -1604,7 +1642,7 @@ a:hover {
 
 .ai-composer-card {
   position: sticky;
-  bottom: calc(68px + var(--safe-bottom));
+  bottom: 0;
   background: var(--surface);
   border: 1px solid var(--outline);
   border-radius: var(--radius-lg);

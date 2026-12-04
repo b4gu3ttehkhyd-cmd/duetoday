@@ -1,9 +1,9 @@
-import { el, icon } from './dom.js?v=5';
+import { el, icon } from './dom.js?v=6';
 import {
   normalizeCanvasHost,
   normalizeProxyUrl,
   parseCanvasIcsText
-} from './canvas.js?v=5';
+} from './canvas.js?v=6';
 
 export function renderCanvasConnectModal({
   connection,
@@ -301,10 +301,10 @@ export function renderCanvasConnectModal({
     },
     el(
       'div',
-      { className: 'modal-card' },
+      { className: 'modal-sheet' },
       el(
         'div',
-        { className: 'modal-header' },
+        { className: 'row-between' },
         el('h2', { className: 'heading-md' }, 'Canvas Auto-Sync'),
         el(
           'button',
@@ -314,7 +314,7 @@ export function renderCanvasConnectModal({
       ),
       el(
         'div',
-        { className: 'modal-body' },
+        { className: 'stack-md' },
         errorBox,
         el(
           'p',
@@ -327,7 +327,7 @@ export function renderCanvasConnectModal({
       ),
       el(
         'div',
-        { className: 'modal-footer' },
+        { className: 'row-wrap', style: { justifyContent: 'flex-end', marginTop: '4px' } },
         connection && (connection.accessToken || connection.icsFeedUrl)
           ? el(
               'button',

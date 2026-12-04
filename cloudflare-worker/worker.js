@@ -102,6 +102,7 @@ export default {
       forwardHeaders.set('Authorization', auth);
     }
     forwardHeaders.set('Accept', request.headers.get('Accept') || 'application/json');
+    forwardHeaders.set('User-Agent', 'DueToday-Planner/1.0 (+https://b4gu3ttehkhyd-cmd.github.io/duetoday/)');
 
     try {
       const upstream = await fetch(targetUrl, {

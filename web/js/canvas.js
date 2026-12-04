@@ -121,8 +121,27 @@ async function canvasGetJson({ proxyUrl, schoolHost, accessToken, pathAndQuery }
     cache: 'no-store'
   });
 
-  if (res.status === 401 || res.status === 403) {
-    throw new Error('Canvas rejected your Access Token. Create a fresh token in Canvas → Account → Settings → + New Access Token.');
+  if (res.status === 401) {
+    throw new Error('Canvas rejected your Access Token. Double-check your school URL and paste a fresh token from Canvas → Account → Settings → + New Access Token.');
+  }
+  if (res.status === 403) {
+    let rawText = '';
+    try {
+      rawText = await res.text();
+    } catch {
+      rawText = '';
+    }
+    if (/user agent/i.test(rawText)) {
+      throw new Error('Your Cloudflare Worker needs the updated worker.js code (with the User-Agent header). Paste the updated cloudflare-worker/worker.js into Cloudflare and click Deploy.');
+    }
+    let detail = '';
+    try {
+      const errBody = JSON.parse(rawText);
+      detail = errBody?.error || errBody?.errors?.[0]?.message || '';
+    } catch {
+      // Non-JSON 403 body
+    }
+    throw new Error(detail || 'Canvas returned HTTP 403 (Forbidden). Check your token permissions and Cloudflare Worker deployment.');
   }
   if (!res.ok) {
     let detail = '';
@@ -143,7 +162,7 @@ async function canvasGetJson({ proxyUrl, schoolHost, accessToken, pathAndQuery }
  */
 export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl }) {
   const host = normalizeCanvasHost(schoolHost);
-  const token = String(accessToken || '').trim();
+  const token = String(accessToken || '').replace(/^bearer\s+/i, '').replace(/\s+/g, '').trim();
   if (!host) throw new Error('Enter your school Canvas URL (for example: school.instructure.com).');
   if (!token) throw new Error('Enter your Canvas Access Token.');
 

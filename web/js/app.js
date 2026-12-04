@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=5';
+import { el, icon } from './dom.js?v=6';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -19,7 +19,7 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=5';
+} from './formatters.js?v=6';
 import {
   deleteClassSessionCloud,
   deletePersonalNoteCloud,
@@ -38,29 +38,29 @@ import {
   toggleAcademicItemCompleted,
   toggleNoteFieldCloud,
   updateShowCompletedPref
-} from './firebase.js?v=5';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=5';
+} from './firebase.js?v=6';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=6';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
   renderIosInstallModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=5';
+} from './modals.js?v=6';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=5';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=5';
+} from './ai.js?v=6';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=6';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
   fetchCanvasSnapshot,
   loadSavedCanvasConnection,
   saveCanvasConnection
-} from './canvas.js?v=5';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=5';
+} from './canvas.js?v=6';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=6';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },

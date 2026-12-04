@@ -75,6 +75,8 @@ jobs:
         env:
           COMMIT_SHA: ${{ github.sha }}
           CANVAS_PROXY_URL: ${{ secrets.CANVAS_PROXY_URL }}
+          FIREBASE_WEB_APP_ID: ${{ secrets.FIREBASE_WEB_APP_ID }}
+          RECAPTCHA_V3_SITE_KEY: ${{ secrets.RECAPTCHA_V3_SITE_KEY }}
         run: |
           rm -rf pages-dist
           mkdir -p pages-dist/downloads
@@ -128,6 +130,8 @@ jobs:
                   os.environ.get('CANVAS_PROXY_URL')
                   or 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev'
               ).strip().rstrip('/')
+              web_app_id = (os.environ.get('FIREBASE_WEB_APP_ID') or '').strip()
+              recaptcha_site_key = (os.environ.get('RECAPTCHA_V3_SITE_KEY') or '').strip()
               fb_config = {
                   'apiKey': api_keys[0].get('current_key', ''),
                   'authDomain': f'{project_id}.firebaseapp.com' if project_id else '',
@@ -135,6 +139,8 @@ jobs:
                   'storageBucket': pinfo.get('storage_bucket', ''),
                   'messagingSenderId': pinfo.get('project_number', ''),
                   'appId': client.get('client_info', {}).get('mobilesdk_app_id', ''),
+                  'webAppId': web_app_id,
+                  'recaptchaSiteKey': recaptcha_site_key,
                   'databaseId': database_id,
                   'canvasProxyUrl': canvas_proxy_url
               }
