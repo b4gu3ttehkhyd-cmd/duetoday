@@ -1,5 +1,5 @@
-import { el, icon } from './dom.js?v=7';
-import { formatFileSize } from './formatters.js?v=7';
+import { el, icon } from './dom.js?v=8';
+import { formatFileSize } from './formatters.js?v=8';
 
 function resolveApkDownload(buildInfo) {
   const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';

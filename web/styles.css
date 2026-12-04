@@ -664,12 +664,21 @@ a:hover {
 .workspace-main {
   flex: 1;
   width: 100%;
+  display: block;
+}
+
+.workspace-stack {
+  width: 100%;
   max-width: 880px;
   margin: 0 auto;
-  padding: calc(14px + var(--safe-top)) 16px calc(96px + var(--safe-bottom));
+  padding: calc(14px + var(--safe-top)) 16px calc(104px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.workspace-stack > * {
+  flex-shrink: 0;
 }
 
 .mobile-bottom-nav {
@@ -731,9 +740,13 @@ a:hover {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
-    padding: calc(14px + var(--safe-top)) 16px 96px;
+  }
+
+  .workspace-stack {
+    padding: calc(14px + var(--safe-top)) 16px 104px;
   }
 
   .mobile-bottom-nav {
@@ -860,6 +873,10 @@ a:hover {
   }
 
   .workspace-main {
+    padding: 0;
+  }
+
+  .workspace-stack {
     padding: 28px 32px 48px;
   }
 }
@@ -884,6 +901,7 @@ a:hover {
 .pulse-card {
   position: relative;
   overflow: hidden;
+  flex-shrink: 0;
   border-radius: var(--radius-lg);
   padding: 20px;
   background: linear-gradient(135deg, #1F3A5F 0%, #274873 100%);
@@ -991,9 +1009,13 @@ a:hover {
 .chip-scroll {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 8px;
+  min-height: 42px;
   overflow-x: auto;
-  padding-bottom: 4px;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 0;
   scrollbar-width: none;
 }
 
@@ -1004,6 +1026,7 @@ a:hover {
 .chip {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 6px;
   min-height: 38px;
   padding: 0 14px;
@@ -1027,6 +1050,8 @@ a:hover {
 .segmented-control {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
+  flex-shrink: 0;
+  min-height: 40px;
   width: 100%;
   border-radius: 999px;
   border: 1px solid var(--outline);
@@ -1088,6 +1113,7 @@ a:hover {
 
 .accent-bar {
   width: 4px;
+  min-height: 38px;
   align-self: stretch;
   border-radius: 999px;
   flex-shrink: 0;
@@ -1545,21 +1571,29 @@ a:hover {
   gap: 12px;
   flex: 1 1 auto;
   min-height: 0;
+  overflow: hidden;
+}
+
+.ai-tab-shell > .row-between {
+  flex-shrink: 0;
 }
 
 .ai-context-strip {
   display: flex;
   flex-wrap: wrap;
+  flex-shrink: 0;
   gap: 6px;
   align-items: center;
 }
 
 .ai-chat-feed {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: 4px 2px 8px;
 }
 
@@ -1776,8 +1810,7 @@ a:hover {
 }
 
 .ai-composer-card {
-  position: sticky;
-  bottom: 0;
+  flex-shrink: 0;
   background: var(--surface);
   border: 1px solid var(--outline);
   border-radius: var(--radius-lg);
@@ -1786,12 +1819,6 @@ a:hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-@media (min-width: 860px) {
-  .ai-composer-card {
-    bottom: 14px;
-  }
 }
 
 .ai-composer-row {

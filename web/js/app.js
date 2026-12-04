@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=7';
+import { el, icon } from './dom.js?v=8';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -19,7 +19,7 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=7';
+} from './formatters.js?v=8';
 import {
   deleteClassSessionCloud,
   deletePersonalNoteCloud,
@@ -38,8 +38,8 @@ import {
   toggleNoteFieldCloud,
   updateAcademicItemStatus,
   updateShowCompletedPref
-} from './firebase.js?v=7';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=7';
+} from './firebase.js?v=8';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=8';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
@@ -47,21 +47,21 @@ import {
   renderIosInstallModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=7';
+} from './modals.js?v=8';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=7';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=7';
+} from './ai.js?v=8';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=8';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
   fetchCanvasSnapshot,
   loadSavedCanvasConnection,
   saveCanvasConnection
-} from './canvas.js?v=7';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=7';
+} from './canvas.js?v=8';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=8';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -835,9 +835,10 @@ function renderWorkspaceShell() {
     )
   );
 
-  const main = el('main', { className: 'workspace-main' });
+  const mainStack = el('div', { className: 'workspace-stack' });
+  const main = el('main', { className: 'workspace-main' }, mainStack);
   if (state.syncError) {
-    main.appendChild(
+    mainStack.appendChild(
       el(
         'div',
         { className: 'info-callout warn' },
@@ -848,15 +849,15 @@ function renderWorkspaceShell() {
   }
 
   if (state.activeTab === 'today') {
-    renderTodayTab(main);
+    renderTodayTab(mainStack);
   } else if (state.activeTab === 'classes') {
-    renderClassesTab(main);
+    renderClassesTab(mainStack);
   } else if (state.activeTab === 'due') {
-    renderDueTab(main);
+    renderDueTab(mainStack);
   } else if (state.activeTab === 'notes') {
-    renderNotesTab(main);
+    renderNotesTab(mainStack);
   } else {
-    renderAccountTab(main);
+    renderAccountTab(mainStack);
   }
 
   const fab = renderMobileFab();
@@ -1739,7 +1740,7 @@ function renderNotesTab(container) {
     ),
     el(
       'div',
-      { className: 'segmented-control segmented-4', role: 'tablist', 'aria-label': 'Filter notes' },
+      { className: 'chip-scroll', role: 'tablist', 'aria-label': 'Filter notes' },
       ...[
         { id: 'todo', label: 'To Do' },
         { id: 'reminders', label: 'Reminders' },
@@ -1752,7 +1753,7 @@ function renderNotesTab(container) {
             type: 'button',
             role: 'tab',
             'aria-selected': String(state.noteFilter === f.id),
-            className: `segment-btn${state.noteFilter === f.id ? ' selected' : ''}`,
+            className: `chip${state.noteFilter === f.id ? ' selected' : ''}`,
             onClick: () => {
               state.noteFilter = f.id;
               render();
