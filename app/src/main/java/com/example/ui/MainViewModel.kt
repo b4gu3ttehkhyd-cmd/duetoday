@@ -111,6 +111,20 @@ sealed interface WorkspaceSyncStatus {
     data class Error(val message: String) : WorkspaceSyncStatus
 }
 
+private sealed interface PendingUndoAction {
+    data class RestoreAcademicItem(
+        val itemId: String,
+        val localCompleted: Boolean,
+        val canvasSubmitted: Boolean,
+        val canvasGraded: Boolean
+    ) : PendingUndoAction
+
+    data class RestorePersonalNote(
+        val noteId: Long,
+        val completed: Boolean
+    ) : PendingUndoAction
+}
+
 private data class UiControlState(
     val selectedTab: AppTab = AppTab.TODAY,
     val selectedClassDayIso: Int = DueDateFormatter.currentIsoDayOfWeek(),
@@ -118,6 +132,9 @@ private data class UiControlState(
     val isSyncing: Boolean = false,
     val connectError: String? = null,
     val snackbarMessage: String? = null,
+    val snackbarActionLabel: String? = null,
+    val snackbarEventId: Long = 0L,
+    val pendingUndoAction: PendingUndoAction? = null,
     val searchQuery: String = "",
     val selectedCourseId: String? = null,
     val statusFilter: ScheduleStatusFilter = ScheduleStatusFilter.PENDING,
@@ -160,6 +177,8 @@ data class MainUiState(
     val isSyncing: Boolean = false,
     val connectError: String? = null,
     val snackbarMessage: String? = null,
+    val snackbarActionLabel: String? = null,
+    val snackbarEventId: Long = 0L,
     val searchQuery: String = "",
     val selectedCourseId: String? = null,
     val statusFilter: ScheduleStatusFilter = ScheduleStatusFilter.PENDING,
@@ -339,6 +358,8 @@ class MainViewModel(
             isSyncing = ctrl.isSyncing,
             connectError = ctrl.connectError,
             snackbarMessage = ctrl.snackbarMessage,
+            snackbarActionLabel = ctrl.snackbarActionLabel,
+            snackbarEventId = ctrl.snackbarEventId,
             searchQuery = ctrl.searchQuery,
             selectedCourseId = ctrl.selectedCourseId,
             statusFilter = ctrl.statusFilter,
@@ -616,8 +637,36 @@ class MainViewModel(
 
     fun toggleItemCompleted(item: AcademicItemEntity) {
         viewModelScope.launch {
-            val nextCompleted = !item.localCompleted
-            repository.toggleLocalCompleted(item.id, nextCompleted)
+            val prevAction = PendingUndoAction.RestoreAcademicItem(
+                itemId = item.id,
+                localCompleted = item.localCompleted,
+                canvasSubmitted = item.canvasSubmitted,
+                canvasGraded = item.canvasGraded
+            )
+            val markAsDue = item.isDone
+            if (markAsDue) {
+                repository.setItemCompletionStatus(
+                    itemId = item.id,
+                    localCompleted = false,
+                    canvasSubmitted = false,
+                    canvasGraded = false
+                )
+            } else {
+                repository.setItemCompletionStatus(
+                    itemId = item.id,
+                    localCompleted = true,
+                    canvasSubmitted = item.canvasSubmitted,
+                    canvasGraded = item.canvasGraded
+                )
+            }
+            controls.update {
+                it.copy(
+                    snackbarMessage = if (markAsDue) "Marked as due" else "Marked as done",
+                    snackbarActionLabel = "Undo",
+                    snackbarEventId = it.snackbarEventId + 1L,
+                    pendingUndoAction = prevAction
+                )
+            }
             scheduleWorkspaceAutoSync()
         }
     }
@@ -1071,7 +1120,19 @@ class MainViewModel(
 
     fun toggleNoteCompleted(note: PersonalNoteEntity) {
         viewModelScope.launch {
-            repository.toggleNoteCompleted(note)
+            val wasCompleted = note.isCompleted
+            repository.setNoteCompleted(note.id, !wasCompleted)
+            controls.update {
+                it.copy(
+                    snackbarMessage = if (wasCompleted) "Marked as due" else "Marked as done",
+                    snackbarActionLabel = "Undo",
+                    snackbarEventId = it.snackbarEventId + 1L,
+                    pendingUndoAction = PendingUndoAction.RestorePersonalNote(
+                        noteId = note.id,
+                        completed = wasCompleted
+                    )
+                )
+            }
             scheduleWorkspaceAutoSync()
         }
     }
@@ -1090,7 +1151,45 @@ class MainViewModel(
                 it.copy(
                     showAddEditNoteSheet = false,
                     editingNote = null,
-                    snackbarMessage = "Deleted note"
+                    snackbarMessage = "Deleted note",
+                    snackbarActionLabel = null,
+                    snackbarEventId = it.snackbarEventId + 1L,
+                    pendingUndoAction = null
+                )
+            }
+            scheduleWorkspaceAutoSync()
+        }
+    }
+
+    fun performUndo() {
+        val action = controls.value.pendingUndoAction ?: return
+        controls.update {
+            it.copy(
+                snackbarMessage = null,
+                snackbarActionLabel = null,
+                pendingUndoAction = null
+            )
+        }
+        viewModelScope.launch {
+            when (action) {
+                is PendingUndoAction.RestoreAcademicItem -> {
+                    repository.setItemCompletionStatus(
+                        itemId = action.itemId,
+                        localCompleted = action.localCompleted,
+                        canvasSubmitted = action.canvasSubmitted,
+                        canvasGraded = action.canvasGraded
+                    )
+                }
+                is PendingUndoAction.RestorePersonalNote -> {
+                    repository.setNoteCompleted(action.noteId, action.completed)
+                }
+            }
+            controls.update {
+                it.copy(
+                    snackbarMessage = "Undone",
+                    snackbarActionLabel = null,
+                    snackbarEventId = it.snackbarEventId + 1L,
+                    pendingUndoAction = null
                 )
             }
             scheduleWorkspaceAutoSync()
@@ -1098,7 +1197,13 @@ class MainViewModel(
     }
 
     fun clearSnackbar() {
-        controls.update { it.copy(snackbarMessage = null) }
+        controls.update {
+            it.copy(
+                snackbarMessage = null,
+                snackbarActionLabel = null,
+                pendingUndoAction = null
+            )
+        }
     }
 
     // --- Gemini Study Helper (Live Synced with Courses, Grades, Deadlines, Classes & Notes) ---

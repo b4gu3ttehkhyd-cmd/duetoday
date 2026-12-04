@@ -51,6 +51,16 @@ interface CanvasDao {
     @Query("UPDATE academic_items SET localCompleted = :completed WHERE id = :itemId")
     suspend fun setLocalCompleted(itemId: String, completed: Boolean)
 
+    @Query(
+        "UPDATE academic_items SET localCompleted = :localCompleted, canvasSubmitted = :canvasSubmitted, canvasGraded = :canvasGraded WHERE id = :itemId"
+    )
+    suspend fun setCompletionStatus(
+        itemId: String,
+        localCompleted: Boolean,
+        canvasSubmitted: Boolean,
+        canvasGraded: Boolean
+    )
+
     @Transaction
     suspend fun replaceCourses(courses: List<CourseEntity>) {
         deleteAllCourses()

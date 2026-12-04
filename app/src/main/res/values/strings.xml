@@ -174,7 +174,9 @@
     <string name="detail_status_label">Status</string>
     <string name="detail_notes_label">Details</string>
     <string name="detail_mark_done">Mark Done</string>
-    <string name="detail_mark_undone">Mark To Do</string>
+    <string name="detail_mark_undone">Mark as Due</string>
+    <string name="confirm_mark_done_title">Mark as done?</string>
+    <string name="confirm_mark_done_body">Mark \"%1$s\" as done? You can undo right after or mark it as due again anytime.</string>
     <string name="detail_open_in_canvas">Open in Canvas</string>
     <string name="detail_status_submitted">Submitted</string>
     <string name="detail_status_graded">Graded</string>
@@ -252,7 +254,8 @@
     <!-- Content descriptions -->
     <string name="cd_sync_button">Sync with Canvas</string>
     <string name="cd_clear_search">Clear search query</string>
-    <string name="cd_mark_item_done">Toggle task completion</string>
+    <string name="cd_mark_item_done">Mark item as done</string>
+    <string name="cd_mark_item_due">Mark item as due</string>
     <string name="cd_open_course_schedule">View course deadlines</string>
     <string name="cd_edit_class">Edit class</string>
     <string name="cd_delete_class">Delete class</string>

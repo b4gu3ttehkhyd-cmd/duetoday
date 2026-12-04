@@ -137,7 +137,7 @@ fun AssignmentCard(
                 if (item.isDone) {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = stringResource(R.string.cd_mark_item_done),
+                        contentDescription = stringResource(R.string.cd_mark_item_due),
                         tint = MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier.size(24.dp)
                     )

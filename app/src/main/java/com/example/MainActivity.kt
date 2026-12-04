@@ -44,6 +44,8 @@ import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.Today
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,10 +54,13 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -87,7 +92,9 @@ import com.example.auth.GoogleWorkspaceAuthHelper
 import com.example.auth.authStateFlow
 import com.example.auth.signOutGoogle
 import com.example.data.cloud.CloudSyncRepository
+import com.example.data.local.AcademicItemEntity
 import com.example.data.local.DueTodayDatabase
+import com.example.data.local.PersonalNoteEntity
 import com.example.data.repository.CanvasRepository
 import com.example.data.security.SecureCredentialsStore
 import com.example.data.workspace.GoogleWorkspaceSyncManager
@@ -160,6 +167,18 @@ class MainActivity : ComponentActivity() {
             }
             else -> null
         }
+    }
+}
+
+private sealed interface PendingMarkDoneTarget {
+    val displayTitle: String
+
+    data class Item(val item: AcademicItemEntity) : PendingMarkDoneTarget {
+        override val displayTitle: String get() = item.title
+    }
+
+    data class Note(val note: PersonalNoteEntity) : PendingMarkDoneTarget {
+        override val displayTitle: String get() = note.title
     }
 }
 
@@ -372,11 +391,39 @@ fun DueTodayApp(
         )
     }
 
-    LaunchedEffect(uiState.snackbarMessage) {
+    var pendingMarkDoneConfirm by remember { mutableStateOf<PendingMarkDoneTarget?>(null) }
+
+    val onRequestToggleItem: (AcademicItemEntity) -> Unit = { item ->
+        if (item.isDone) {
+            viewModel.toggleItemCompleted(item)
+        } else {
+            pendingMarkDoneConfirm = PendingMarkDoneTarget.Item(item)
+        }
+    }
+
+    val onRequestToggleNote: (PersonalNoteEntity) -> Unit = { note ->
+        if (note.isCompleted) {
+            viewModel.toggleNoteCompleted(note)
+        } else {
+            pendingMarkDoneConfirm = PendingMarkDoneTarget.Note(note)
+        }
+    }
+
+    LaunchedEffect(uiState.snackbarMessage, uiState.snackbarEventId) {
         val msg = uiState.snackbarMessage
+        val actionLabel = uiState.snackbarActionLabel
         if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearSnackbar()
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = actionLabel,
+                duration = if (!actionLabel.isNullOrBlank()) SnackbarDuration.Long else SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed && !actionLabel.isNullOrBlank()) {
+                viewModel.performUndo()
+            } else {
+                viewModel.clearSnackbar()
+            }
         }
     }
 
@@ -520,6 +567,8 @@ fun DueTodayApp(
                         onLaunchScheduleImport = launchSchedulePhotoPicker,
                         onConnectOrSyncWorkspace = launchWorkspaceSyncOrConnect,
                         onSignOut = onSignOut,
+                        onRequestToggleItem = onRequestToggleItem,
+                        onRequestToggleNote = onRequestToggleNote,
                         modifier = Modifier
                             .fillMaxSize()
                             .widthIn(max = 840.dp)
@@ -534,8 +583,46 @@ fun DueTodayApp(
         AssignmentDetailSheet(
             item = item,
             onDismiss = { viewModel.closeItemDetail() },
-            onToggleComplete = { viewModel.toggleItemCompleted(item) },
+            onToggleComplete = { onRequestToggleItem(item) },
             onAskGemini = { viewModel.openGeminiForAssignment(item) }
+        )
+    }
+
+    // Mark Done Confirmation Dialog (prevents accidental misclicks)
+    pendingMarkDoneConfirm?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingMarkDoneConfirm = null },
+            title = { Text(stringResource(R.string.confirm_mark_done_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.confirm_mark_done_body,
+                        target.displayTitle.ifBlank { "this item" }
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when (target) {
+                            is PendingMarkDoneTarget.Item -> viewModel.toggleItemCompleted(target.item)
+                            is PendingMarkDoneTarget.Note -> viewModel.toggleNoteCompleted(target.note)
+                        }
+                        pendingMarkDoneConfirm = null
+                    },
+                    modifier = Modifier.testTag("confirm_mark_done_button")
+                ) {
+                    Text(stringResource(R.string.detail_mark_done))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingMarkDoneConfirm = null },
+                    modifier = Modifier.testTag("cancel_mark_done_button")
+                ) {
+                    Text(stringResource(R.string.courses_cancel))
+                }
+            }
         )
     }
 
@@ -639,6 +726,8 @@ private fun MainTabContent(
     onLaunchScheduleImport: () -> Unit,
     onConnectOrSyncWorkspace: () -> Unit,
     onSignOut: () -> Unit,
+    onRequestToggleItem: (AcademicItemEntity) -> Unit,
+    onRequestToggleNote: (PersonalNoteEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Crossfade(
@@ -652,7 +741,7 @@ private fun MainTabContent(
                 onSyncNow = { viewModel.syncCanvas() },
                 onOpenConnect = { viewModel.openConnectScreen() },
                 onItemClick = { viewModel.openItemDetail(it) },
-                onToggleComplete = { viewModel.toggleItemCompleted(it) },
+                onToggleComplete = onRequestToggleItem,
                 onOpenScheduleTab = { viewModel.selectTab(AppTab.DUE_DATES) },
                 onOpenClassesTab = { viewModel.selectTab(AppTab.CLASSES) },
                 onAddClassClick = {
@@ -664,7 +753,7 @@ private fun MainTabContent(
                 onOpenNotesTab = { viewModel.selectTab(AppTab.NOTES) },
                 onAddNoteClick = { viewModel.openAddNoteSheet() },
                 onEditNoteClick = { viewModel.openEditNoteSheet(it) },
-                onToggleNoteComplete = { viewModel.toggleNoteCompleted(it) },
+                onToggleNoteComplete = onRequestToggleNote,
                 onToggleNotePin = { viewModel.toggleNotePinned(it) },
                 onCourseClick = { viewModel.openCourseInDueDates(it) },
                 onOpenAccountTab = { viewModel.selectTab(AppTab.ACCOUNT) },
@@ -690,7 +779,7 @@ private fun MainTabContent(
                 onSelectCourse = { viewModel.selectCourseFilter(it) },
                 onSelectStatus = { viewModel.selectStatusFilter(it) },
                 onItemClick = { viewModel.openItemDetail(it) },
-                onToggleComplete = { viewModel.toggleItemCompleted(it) },
+                onToggleComplete = onRequestToggleItem,
                 onOpenConnect = { viewModel.openConnectScreen() }
             )
 
@@ -699,7 +788,7 @@ private fun MainTabContent(
                 onSelectFilter = { viewModel.selectNotesFilter(it) },
                 onAddNoteClick = { viewModel.openAddNoteSheet() },
                 onEditNoteClick = { viewModel.openEditNoteSheet(it) },
-                onToggleComplete = { viewModel.toggleNoteCompleted(it) },
+                onToggleComplete = onRequestToggleNote,
                 onTogglePin = { viewModel.toggleNotePinned(it) }
             )
 

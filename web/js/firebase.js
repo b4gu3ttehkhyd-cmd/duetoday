@@ -274,6 +274,18 @@ export async function toggleAcademicItemCompleted(uid, docId, nextCompleted) {
   });
 }
 
+export async function updateAcademicItemStatus(uid, docId, { localCompleted, canvasSubmitted, canvasGraded }) {
+  if (!dbInstance || !firebaseModules || !uid || !docId) return;
+  const { fsMod } = firebaseModules;
+  const ref = fsMod.doc(dbInstance, 'users', uid, 'academic_items', docId);
+  await fsMod.updateDoc(ref, {
+    localCompleted: Boolean(localCompleted),
+    canvasSubmitted: Boolean(canvasSubmitted),
+    canvasGraded: Boolean(canvasGraded),
+    updatedAt: fsMod.serverTimestamp()
+  });
+}
+
 export async function saveClassSessionsCloud(uid, payload) {
   if (!dbInstance || !firebaseModules || !uid) return;
   const { fsMod } = firebaseModules;

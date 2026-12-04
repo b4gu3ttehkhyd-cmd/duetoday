@@ -484,6 +484,20 @@ class CloudSyncRepository(
         userId: String,
         entity: AcademicItemEntity,
         localCompleted: Boolean
+    ): Result<Unit> = updateAcademicItemStatus(
+        userId = userId,
+        entity = entity,
+        localCompleted = localCompleted,
+        canvasSubmitted = entity.canvasSubmitted,
+        canvasGraded = entity.canvasGraded
+    )
+
+    suspend fun updateAcademicItemStatus(
+        userId: String,
+        entity: AcademicItemEntity,
+        localCompleted: Boolean,
+        canvasSubmitted: Boolean,
+        canvasGraded: Boolean
     ): Result<Unit> {
         val docId = CloudDocIds.academicItemDocId(entity.id)
         val path = "users/$userId/academic_items/$docId"
@@ -495,6 +509,8 @@ class CloudSyncRepository(
                 ref.update(
                     mapOf(
                         "localCompleted" to localCompleted,
+                        "canvasSubmitted" to canvasSubmitted,
+                        "canvasGraded" to canvasGraded,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -502,7 +518,11 @@ class CloudSyncRepository(
                 ref.set(
                     CloudPayloadMappers.academicItemCreateMap(
                         uid,
-                        entity.copy(localCompleted = localCompleted)
+                        entity.copy(
+                            localCompleted = localCompleted,
+                            canvasSubmitted = canvasSubmitted,
+                            canvasGraded = canvasGraded
+                        )
                     )
                 ).await()
             }

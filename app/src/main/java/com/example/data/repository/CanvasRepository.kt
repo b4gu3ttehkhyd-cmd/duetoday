@@ -426,6 +426,33 @@ class CanvasRepository(
         }
     }
 
+    suspend fun setItemCompletionStatus(
+        itemId: String,
+        localCompleted: Boolean,
+        canvasSubmitted: Boolean,
+        canvasGraded: Boolean
+    ) = withContext(Dispatchers.IO) {
+        canvasDao.setCompletionStatus(itemId, localCompleted, canvasSubmitted, canvasGraded)
+        rescheduleRemindersInternal()
+
+        val syncRepo = cloudSync
+        val uid = signedInUserId?.takeIf { it.isNotBlank() }
+        if (syncRepo != null && uid != null) {
+            val entity = canvasDao.getItemById(itemId)
+            if (entity != null) {
+                updateSyncStatusFromResult(
+                    syncRepo.updateAcademicItemStatus(
+                        userId = uid,
+                        entity = entity,
+                        localCompleted = localCompleted,
+                        canvasSubmitted = canvasSubmitted,
+                        canvasGraded = canvasGraded
+                    )
+                )
+            }
+        }
+    }
+
     suspend fun setShowCompletedInToday(show: Boolean) = withContext(Dispatchers.IO) {
         credentialsStore.setShowCompletedInToday(show)
         pushProfileToCloud()
@@ -637,20 +664,25 @@ class CanvasRepository(
         }
     }
 
-    suspend fun toggleNoteCompleted(note: PersonalNoteEntity) = withContext(Dispatchers.IO) {
-        val nextCompleted = !note.isCompleted
+    suspend fun toggleNoteCompleted(note: PersonalNoteEntity) {
+        setNoteCompleted(note.id, !note.isCompleted)
+    }
+
+    suspend fun setNoteCompleted(noteId: Long, completed: Boolean) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        personalNoteDao.setCompleted(note.id, nextCompleted, now)
-        if (nextCompleted) {
-            ClassReminderScheduler.cancelNoteReminder(appContext, note.id)
+        personalNoteDao.setCompleted(noteId, completed, now)
+        if (completed) {
+            ClassReminderScheduler.cancelNoteReminder(appContext, noteId)
         }
         rescheduleRemindersInternal()
 
         val syncRepo = cloudSync
         val uid = signedInUserId?.takeIf { it.isNotBlank() }
         if (syncRepo != null && uid != null) {
-            val updated = note.copy(isCompleted = nextCompleted, updatedAtMillis = now)
-            updateSyncStatusFromResult(syncRepo.upsertPersonalNote(uid, updated))
+            val updated = personalNoteDao.getNoteById(noteId)
+            if (updated != null) {
+                updateSyncStatusFromResult(syncRepo.upsertPersonalNote(uid, updated))
+            }
         }
     }
 

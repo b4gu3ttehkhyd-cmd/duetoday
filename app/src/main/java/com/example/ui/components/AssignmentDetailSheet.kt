@@ -276,12 +276,12 @@ fun AssignmentDetailSheet(
                         .height(50.dp)
                         .testTag("detail_toggle_done_button"),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (item.localCompleted) {
+                        containerColor = if (item.isDone) {
                             MaterialTheme.colorScheme.surfaceVariant
                         } else {
                             MaterialTheme.colorScheme.tertiary
                         },
-                        contentColor = if (item.localCompleted) {
+                        contentColor = if (item.isDone) {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
                             MaterialTheme.colorScheme.onTertiary
@@ -289,13 +289,13 @@ fun AssignmentDetailSheet(
                     )
                 ) {
                     Icon(
-                        imageVector = if (item.localCompleted) Icons.Outlined.Undo else Icons.Outlined.CheckCircle,
+                        imageVector = if (item.isDone) Icons.Outlined.Undo else Icons.Outlined.CheckCircle,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (item.localCompleted) {
+                        text = if (item.isDone) {
                             stringResource(R.string.detail_mark_undone)
                         } else {
                             stringResource(R.string.detail_mark_done)

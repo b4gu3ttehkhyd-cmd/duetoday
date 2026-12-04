@@ -1,10 +1,10 @@
-import { el, icon } from './dom.js?v=6';
+import { el, icon } from './dom.js?v=7';
 import {
   buildStudyDigest,
   buildSuggestedPrompts,
   renderFormattedAiText,
   resizeImageFileToAttachment
-} from './ai.js?v=6';
+} from './ai.js?v=7';
 
 /**
  * Updates an active streaming assistant message in-place so typing & scrolling stay smooth.
@@ -23,6 +23,7 @@ export function updateStreamingMessageDom(messageId, text) {
 export function renderGeminiTab(container, {
   state,
   aiAvailable,
+  onBack,
   onSendPrompt,
   onRetry,
   onClearChat,
@@ -43,9 +44,25 @@ export function renderGeminiTab(container, {
     { className: 'row-between' },
     el(
       'div',
-      { className: 'stack-sm', style: { gap: '2px' } },
-      el('span', { className: 'eyebrow' }, 'GEMINI STUDY HELPER'),
-      el('h1', { className: 'heading-lg' }, 'Study AI')
+      { className: 'row-gap', style: { gap: '8px', minWidth: '0' } },
+      onBack
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'icon-btn',
+              'aria-label': 'Close Gemini helper',
+              onClick: onBack
+            },
+            icon('back', 22)
+          )
+        : null,
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '2px', minWidth: '0' } },
+        el('span', { className: 'eyebrow' }, 'GEMINI STUDY HELPER'),
+        el('h1', { className: 'heading-lg', style: { fontSize: onBack ? '22px' : '26px' } }, 'Study AI')
+      )
     ),
     messages.length
       ? el(

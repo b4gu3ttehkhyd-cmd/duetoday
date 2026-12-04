@@ -661,29 +661,15 @@ a:hover {
   display: none;
 }
 
-.mobile-topbar {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: calc(10px + var(--safe-top)) 16px 10px;
-  background: color-mix(in srgb, var(--bg) 92%, transparent);
-  backdrop-filter: blur(14px);
-  border-bottom: 1px solid color-mix(in srgb, var(--outline) 65%, transparent);
-}
-
 .workspace-main {
   flex: 1;
   width: 100%;
   max-width: 880px;
   margin: 0 auto;
-  padding: 18px 18px calc(92px + var(--safe-bottom));
+  padding: calc(14px + var(--safe-top)) 16px calc(96px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .mobile-bottom-nav {
@@ -693,10 +679,41 @@ a:hover {
   bottom: 0;
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   background: var(--surface);
   border-top: 1px solid var(--outline);
-  padding: 6px 4px calc(6px + var(--safe-bottom));
+  padding: 6px 6px calc(6px + var(--safe-bottom));
+}
+
+.desktop-only {
+  display: none;
+}
+
+.fab-extended {
+  position: fixed;
+  right: 16px;
+  bottom: calc(80px + var(--safe-bottom));
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 18px;
+  border-radius: 16px;
+  border: none;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: var(--shadow-lg);
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+
+.fab-extended:active {
+  transform: scale(0.96);
 }
 
 /* Lock mobile shell to a true app frame so iOS Safari / Standalone PWA never detaches bottom nav during scroll */
@@ -710,20 +727,13 @@ a:hover {
     background: var(--bg);
   }
 
-  .mobile-topbar {
-    position: relative;
-    flex-shrink: 0;
-    background: var(--bg);
-    backdrop-filter: none;
-  }
-
   .workspace-main {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
-    padding: 18px 18px 28px;
+    padding: calc(14px + var(--safe-top)) 16px 96px;
   }
 
   .mobile-bottom-nav {
@@ -742,7 +752,7 @@ a:hover {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  min-height: 52px;
+  min-height: 54px;
   min-width: 0;
   padding: 0 2px;
   border: none;
@@ -750,7 +760,7 @@ a:hover {
   color: var(--muted);
   cursor: pointer;
   border-radius: var(--radius-sm);
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 600;
   transition: color 0.15s ease, background-color 0.15s ease;
 }
@@ -759,8 +769,8 @@ a:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 28px;
+  width: 56px;
+  height: 30px;
   border-radius: 999px;
   transition: background-color 0.15s ease;
 }
@@ -779,8 +789,15 @@ a:hover {
     flex-direction: row;
   }
 
-  .mobile-topbar,
   .mobile-bottom-nav {
+    display: none;
+  }
+
+  .desktop-only {
+    display: inline-flex;
+  }
+
+  .fab-extended {
     display: none;
   }
 
@@ -1007,6 +1024,46 @@ a:hover {
   color: var(--on-primary-container);
 }
 
+.segmented-control {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: 100%;
+  border-radius: 999px;
+  border: 1px solid var(--outline);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.segmented-control.segmented-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.segment-btn {
+  min-height: 40px;
+  padding: 0 8px;
+  border: none;
+  border-right: 1px solid var(--outline);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.segment-btn:last-child {
+  border-right: none;
+}
+
+.segment-btn.selected {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
 /* --- Item, Class, Grade & Note Cards --- */
 
 .item-card {
@@ -1092,6 +1149,14 @@ a:hover {
   height: 9px;
   border-radius: 50%;
   flex-shrink: 0;
+}
+
+.item-course-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .grade-strip {
@@ -1252,6 +1317,17 @@ a:hover {
   gap: 16px;
 }
 
+.modal-backdrop-center {
+  align-items: center;
+  padding: 20px;
+}
+
+.modal-sheet.modal-confirm {
+  max-width: 390px;
+  border-radius: var(--radius-xl);
+  padding: 22px;
+}
+
 @media (min-width: 640px) {
   .modal-sheet {
     border-radius: var(--radius-xl);
@@ -1312,7 +1388,7 @@ a:hover {
 .toast-root {
   position: fixed;
   left: 50%;
-  bottom: calc(82px + var(--safe-bottom));
+  bottom: calc(144px + var(--safe-bottom));
   transform: translateX(-50%);
   z-index: 60;
   pointer-events: none;
@@ -1338,6 +1414,40 @@ a:hover {
   font-weight: 500;
   box-shadow: var(--shadow-lg);
   text-align: center;
+  pointer-events: auto;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.toast-with-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  padding: 10px 12px 10px 16px;
+}
+
+.toast-message {
+  flex: 1;
+  min-width: 0;
+}
+
+.toast-action-btn {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: #9EC2F7;
+  color: #0C264A;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.toast-action-btn:active {
+  transform: scale(0.96);
 }
 
 .grid-2 {
@@ -1398,18 +1508,43 @@ a:hover {
   border-color: var(--primary);
 }
 
-.ai-tab-shell {
+.gemini-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--bg);
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  flex: 1;
-  min-height: 100%;
+  overflow: hidden;
+}
+
+.gemini-overlay-inner {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: calc(12px + var(--safe-top)) 16px calc(12px + var(--safe-bottom));
 }
 
 @media (min-width: 860px) {
-  .ai-tab-shell {
-    min-height: calc(100dvh - 84px);
+  .gemini-overlay {
+    left: var(--rail-width);
   }
+
+  .gemini-overlay-inner {
+    padding: 24px 32px 24px;
+  }
+}
+
+.ai-tab-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .ai-context-strip {

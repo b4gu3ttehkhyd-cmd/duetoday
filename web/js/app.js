@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=6';
+import { el, icon } from './dom.js?v=7';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -19,7 +19,7 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=6';
+} from './formatters.js?v=7';
 import {
   deleteClassSessionCloud,
   deletePersonalNoteCloud,
@@ -35,39 +35,39 @@ import {
   signOutAccount,
   subscribeUserWorkspace,
   syncCanvasWorkspaceToCloud,
-  toggleAcademicItemCompleted,
   toggleNoteFieldCloud,
+  updateAcademicItemStatus,
   updateShowCompletedPref
-} from './firebase.js?v=6';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=6';
+} from './firebase.js?v=7';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=7';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
+  renderConfirmDialogModal,
   renderIosInstallModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=6';
+} from './modals.js?v=7';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=6';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=6';
+} from './ai.js?v=7';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=7';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
   fetchCanvasSnapshot,
   loadSavedCanvasConnection,
   saveCanvasConnection
-} from './canvas.js?v=6';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=6';
+} from './canvas.js?v=7';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=7';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
   { id: 'classes', label: 'Classes', icon: 'classes' },
   { id: 'due', label: 'Due', icon: 'due' },
   { id: 'notes', label: 'Notes', icon: 'notes' },
-  { id: 'gemini', label: 'Gemini', icon: 'sparkle' },
   { id: 'account', label: 'Account', icon: 'account' }
 ];
 
@@ -104,6 +104,7 @@ const state = {
   noteFilter: 'todo', // 'todo' | 'reminders' | 'pinned' | 'done'
 
   // Gemini Study Helper state
+  geminiOpen: false,
   geminiMessages: [],
   geminiDraft: '',
   geminiAttachments: [],
@@ -152,13 +153,49 @@ function toggleTheme() {
   render();
 }
 
-function showToast(message) {
+let activeToastTimer = null;
+
+function showToast(message, { actionLabel = null, onAction = null, durationMs } = {}) {
   if (!toastRoot || !message) return;
-  const node = el('div', { className: 'toast' }, message);
+  if (activeToastTimer) {
+    clearTimeout(activeToastTimer);
+    activeToastTimer = null;
+  }
+  toastRoot.replaceChildren();
+
+  let actionHandled = false;
+  const node = el(
+    'div',
+    { className: `toast${actionLabel ? ' toast-with-action' : ''}` },
+    el('span', { className: 'toast-message' }, message),
+    actionLabel && typeof onAction === 'function'
+      ? el(
+          'button',
+          {
+            type: 'button',
+            className: 'toast-action-btn',
+            onClick: async () => {
+              if (actionHandled) return;
+              actionHandled = true;
+              if (activeToastTimer) {
+                clearTimeout(activeToastTimer);
+                activeToastTimer = null;
+              }
+              node.remove();
+              await onAction();
+            }
+          },
+          actionLabel
+        )
+      : null
+  );
+
   toastRoot.appendChild(node);
-  setTimeout(() => {
+  const timeout = durationMs ?? (actionLabel ? 6000 : 3200);
+  activeToastTimer = setTimeout(() => {
     node.remove();
-  }, 3200);
+    activeToastTimer = null;
+  }, timeout);
 }
 
 async function copyText(text, successMsg) {
@@ -214,8 +251,13 @@ function closeModal() {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && state.modal) {
-    closeModal();
+  if (e.key === 'Escape') {
+    if (state.modal) {
+      closeModal();
+    } else if (state.geminiOpen) {
+      state.geminiOpen = false;
+      render();
+    }
   }
 });
 
@@ -253,6 +295,7 @@ async function handleSignOut() {
     state.classes = [];
     state.notes = [];
     state.items = [];
+    state.geminiOpen = false;
     state.geminiMessages = [];
     state.geminiDraft = '';
     state.geminiAttachments = [];
@@ -418,13 +461,84 @@ function handleDisconnectCanvas() {
   render();
 }
 
-async function handleToggleItem(item, nextCompleted) {
-  if (!state.user) return;
+function requestToggleItem(item) {
+  if (!state.user || !item?.docId) return;
+  if (isItemDone(item)) {
+    executeToggleItem(item);
+    return;
+  }
+  openModal({
+    type: 'confirmDone',
+    title: 'Mark as done?',
+    message: `Mark "${item.title || 'this assignment'}" as done? You can undo right after or mark it as due again anytime.`,
+    confirmLabel: 'Mark Done',
+    onConfirm: () => executeToggleItem(item)
+  });
+}
+
+async function executeToggleItem(item) {
+  if (!state.user || !item?.docId) return;
+  const prevState = {
+    localCompleted: Boolean(item.localCompleted),
+    canvasSubmitted: Boolean(item.canvasSubmitted),
+    canvasGraded: Boolean(item.canvasGraded)
+  };
+  const markAsDue = isItemDone(item);
+  const nextState = markAsDue
+    ? { localCompleted: false, canvasSubmitted: false, canvasGraded: false }
+    : { localCompleted: true, canvasSubmitted: prevState.canvasSubmitted, canvasGraded: prevState.canvasGraded };
+
   try {
-    await toggleAcademicItemCompleted(state.user.uid, item.docId, nextCompleted);
-    showToast(nextCompleted ? 'Marked completed' : 'Moved back to To Do');
+    await updateAcademicItemStatus(state.user.uid, item.docId, nextState);
+    showToast(markAsDue ? 'Marked as due' : 'Marked as done', {
+      actionLabel: 'Undo',
+      onAction: async () => {
+        try {
+          await updateAcademicItemStatus(state.user.uid, item.docId, prevState);
+          showToast('Undone');
+        } catch (err) {
+          showToast(err?.message || 'Could not undo');
+        }
+      }
+    });
   } catch (err) {
     showToast(err?.message || 'Could not update assignment');
+  }
+}
+
+function requestToggleNote(note) {
+  if (!state.user || !note?.docId) return;
+  if (note.completed) {
+    executeToggleNote(note);
+    return;
+  }
+  openModal({
+    type: 'confirmDone',
+    title: 'Mark as done?',
+    message: `Mark "${note.title || 'this note'}" as done? You can undo right after or mark it as due again anytime.`,
+    confirmLabel: 'Mark Done',
+    onConfirm: () => executeToggleNote(note)
+  });
+}
+
+async function executeToggleNote(note) {
+  if (!state.user || !note?.docId) return;
+  const prevDone = Boolean(note.completed);
+  try {
+    await toggleNoteFieldCloud(state.user.uid, note, 'completed', !prevDone);
+    showToast(prevDone ? 'Marked as due' : 'Marked as done', {
+      actionLabel: 'Undo',
+      onAction: async () => {
+        try {
+          await toggleNoteFieldCloud(state.user.uid, note, 'completed', prevDone);
+          showToast('Undone');
+        } catch (err) {
+          showToast(err?.message || 'Could not undo');
+        }
+      }
+    });
+  } catch (err) {
+    showToast(err?.message || 'Could not update note');
   }
 }
 
@@ -552,7 +666,7 @@ async function handleSaveGeminiAsNote(msg) {
 
 function handleAskGeminiAboutItem(item, course) {
   const prompt = buildAssignmentHelpPrompt(item, course);
-  state.activeTab = 'gemini';
+  state.geminiOpen = true;
   render();
   handleSendGeminiPrompt(prompt);
 }
@@ -581,12 +695,13 @@ function render() {
     activeEl &&
     activeEl.tagName === 'INPUT' &&
     activeEl.type === 'search' &&
-    state.activeTab === 'due';
+    state.activeTab === 'due' &&
+    !state.geminiOpen;
   const restoreGeminiInput =
     activeEl &&
     activeEl.tagName === 'TEXTAREA' &&
     activeEl.classList.contains('ai-composer-input') &&
-    state.activeTab === 'gemini';
+    state.geminiOpen;
   const selStart = (restoreDueSearch || restoreGeminiInput) ? activeEl.selectionStart : null;
   const selEnd = (restoreDueSearch || restoreGeminiInput) ? activeEl.selectionEnd : null;
 
@@ -668,8 +783,9 @@ function renderWorkspaceShell() {
             'button',
             {
               type: 'button',
-              className: `rail-btn${state.activeTab === tab.id ? ' active' : ''}`,
+              className: `rail-btn${!state.geminiOpen && state.activeTab === tab.id ? ' active' : ''}`,
               onClick: () => {
+                state.geminiOpen = false;
                 state.activeTab = tab.id;
                 render();
               }
@@ -677,6 +793,19 @@ function renderWorkspaceShell() {
             icon(tab.icon, 20),
             tab.label
           )
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `rail-btn${state.geminiOpen ? ' active' : ''}`,
+            onClick: () => {
+              state.geminiOpen = true;
+              render();
+            }
+          },
+          icon('sparkle', 20),
+          'Ask Gemini'
         )
       )
     ),
@@ -689,6 +818,7 @@ function renderWorkspaceShell() {
           type: 'button',
           className: 'rail-btn',
           onClick: () => {
+            state.geminiOpen = false;
             state.showLanding = true;
             render();
           }
@@ -701,45 +831,6 @@ function renderWorkspaceShell() {
         { type: 'button', className: 'rail-btn', onClick: toggleTheme },
         icon(state.theme === 'dark' ? 'sun' : 'moon', 18),
         state.theme === 'dark' ? 'Light Mode' : 'Dark Mode'
-      )
-    )
-  );
-
-  const mobileTopbar = el(
-    'header',
-    { className: 'mobile-topbar' },
-    el(
-      'div',
-      { className: 'brand-lockup' },
-      el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'brand-icon', width: '32', height: '32', style: { width: '32px', height: '32px', borderRadius: '9px' } }),
-      el('span', { className: 'brand-name', style: { fontSize: '17px' } }, 'DueToday')
-    ),
-    el(
-      'div',
-      { className: 'row-gap', style: { gap: '4px' } },
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-tonal btn-sm',
-          style: { minHeight: '36px', padding: '0 10px' },
-          onClick: () => {
-            state.showLanding = true;
-            render();
-          }
-        },
-        icon('download', 15),
-        'Get App'
-      ),
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'icon-btn',
-          'aria-label': 'Toggle theme',
-          onClick: toggleTheme
-        },
-        icon(state.theme === 'dark' ? 'sun' : 'moon', 19)
       )
     )
   );
@@ -764,10 +855,43 @@ function renderWorkspaceShell() {
     renderDueTab(main);
   } else if (state.activeTab === 'notes') {
     renderNotesTab(main);
-  } else if (state.activeTab === 'gemini') {
-    renderGeminiTab(main, {
+  } else {
+    renderAccountTab(main);
+  }
+
+  const fab = renderMobileFab();
+
+  const mobileNav = el(
+    'nav',
+    { className: 'mobile-bottom-nav', 'aria-label': 'Main tabs' },
+    ...TABS.map((tab) =>
+      el(
+        'button',
+        {
+          type: 'button',
+          className: `nav-tab-btn${state.activeTab === tab.id ? ' active' : ''}`,
+          onClick: () => {
+            state.geminiOpen = false;
+            state.activeTab = tab.id;
+            render();
+          }
+        },
+        el('span', { className: 'nav-pill' }, icon(tab.icon, 21)),
+        tab.label
+      )
+    )
+  );
+
+  let geminiOverlay = null;
+  if (state.geminiOpen) {
+    const inner = el('div', { className: 'gemini-overlay-inner' });
+    renderGeminiTab(inner, {
       state,
       aiAvailable: isAiAvailable(),
+      onBack: () => {
+        state.geminiOpen = false;
+        render();
+      },
       onSendPrompt: handleSendGeminiPrompt,
       onRetry: handleRetryGemini,
       onClearChat: () => {
@@ -790,31 +914,54 @@ function renderWorkspaceShell() {
       },
       onToast: showToast
     });
-  } else {
-    renderAccountTab(main);
+    geminiOverlay = el('div', { className: 'gemini-overlay', role: 'dialog', 'aria-label': 'Gemini Study Helper' }, inner);
   }
 
-  const mobileNav = el(
-    'nav',
-    { className: 'mobile-bottom-nav', 'aria-label': 'Main tabs' },
-    ...TABS.map((tab) =>
-      el(
-        'button',
-        {
-          type: 'button',
-          className: `nav-tab-btn${state.activeTab === tab.id ? ' active' : ''}`,
-          onClick: () => {
-            state.activeTab = tab.id;
-            render();
-          }
-        },
-        el('span', { className: 'nav-pill' }, icon(tab.icon, 20)),
-        tab.label
-      )
-    )
-  );
+  return el('div', { className: 'workspace-shell' }, desktopRail, main, fab, mobileNav, geminiOverlay);
+}
 
-  return el('div', { className: 'workspace-shell' }, desktopRail, mobileTopbar, main, mobileNav);
+function renderMobileFab() {
+  if (state.geminiOpen) return null;
+  if (state.activeTab === 'today' || state.activeTab === 'due') {
+    return el(
+      'button',
+      {
+        type: 'button',
+        className: 'fab-extended',
+        onClick: () => {
+          state.geminiOpen = true;
+          render();
+        }
+      },
+      icon('sparkle', 20),
+      el('span', {}, 'Ask Gemini')
+    );
+  }
+  if (state.activeTab === 'classes') {
+    return el(
+      'button',
+      {
+        type: 'button',
+        className: 'fab-extended',
+        onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
+      },
+      icon('plus', 20),
+      el('span', {}, 'Add Class')
+    );
+  }
+  if (state.activeTab === 'notes') {
+    return el(
+      'button',
+      {
+        type: 'button',
+        className: 'fab-extended',
+        onClick: () => openModal({ type: 'note' })
+      },
+      icon('plus', 20),
+      el('span', {}, 'Add Note')
+    );
+  }
+  return null;
 }
 
 /* ---------- TODAY TAB ---------- */
@@ -824,6 +971,7 @@ function renderTodayTab(container) {
   const todayIso = currentIsoDayOfWeek(nowMs);
   const cMap = courseMapById();
   const showCompleted = state.profile?.showCompletedInToday !== false;
+  const connected = isCanvasConnected();
 
   const todayClasses = state.classes.filter((s) => Number(s.dayOfWeek) === todayIso);
   const overdueItems = state.items.filter(
@@ -844,24 +992,46 @@ function renderTodayTab(container) {
   const progressPct = todayTotal > 0 ? Math.round((completedToday.length / todayTotal) * 100) : 100;
 
   const firstName = (state.profile?.displayName || state.user?.displayName || 'Student').split(' ')[0];
+  const syncSubtitle = connected
+    ? `Synced ${formatLastSynced(state.canvasConn?.lastSyncMillis)}`
+    : state.items.length
+      ? 'Synced via cloud'
+      : 'Canvas not linked yet';
 
   appendNodes(
     container,
     el(
       'div',
-      { className: 'row-between' },
+      { className: 'row-between', style: { alignItems: 'center' } },
       el(
         'div',
-        { className: 'stack-sm', style: { gap: '2px' } },
+        { className: 'stack-sm', style: { gap: '2px', minWidth: '0' } },
         el('span', { className: 'eyebrow' }, formatHeaderDate(nowMs)),
-        el('h1', { className: 'heading-lg' }, `Good day, ${firstName}`)
+        el('h1', { className: 'heading-lg' }, `Hi, ${firstName}`),
+        el('span', { className: 'muted', style: { fontSize: '12.5px' } }, syncSubtitle)
       ),
-      el(
-        'span',
-        { className: 'badge badge-tertiary' },
-        icon('cloud', 14),
-        'Synced'
-      )
+      connected
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-tonal btn-sm',
+              disabled: state.canvasSyncing,
+              onClick: () => runCanvasSync({ silent: false })
+            },
+            icon('refresh', 16),
+            state.canvasSyncing ? 'Syncing…' : 'Sync Canvas'
+          )
+        : el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary btn-sm',
+              onClick: () => openModal({ type: 'canvasConnect' })
+            },
+            icon('cloud', 16),
+            'Link Canvas'
+          )
     ),
     el(
       'section',
@@ -880,7 +1050,7 @@ function renderTodayTab(container) {
         el(
           'div',
           { className: 'row-between', style: { fontSize: '12.5px', color: 'rgba(255,255,255,0.85)' } },
-          el('span', {}, todayTotal > 0 ? `${completedToday.length} of ${todayTotal} due today completed` : 'All clear for today'),
+          el('span', {}, todayTotal > 0 ? `${completedToday.length} of ${todayTotal} done today` : 'All clear for today'),
           el('span', { className: 'mono' }, `${progressPct}%`)
         ),
         el('div', { className: 'progress-track' }, el('div', { className: 'progress-fill', style: { width: `${progressPct}%` } }))
@@ -892,7 +1062,7 @@ function renderTodayTab(container) {
         type: 'button',
         className: 'ai-promo-card',
         onClick: () => {
-          state.activeTab = 'gemini';
+          state.geminiOpen = true;
           render();
         }
       },
@@ -903,7 +1073,7 @@ function renderTodayTab(container) {
         el(
           'div',
           { className: 'stack-sm', style: { gap: '2px' } },
-          el('strong', { className: 'heading-sm' }, 'Ask Gemini Study Helper'),
+          el('strong', { className: 'heading-sm' }, 'Ask Gemini about your coursework'),
           el('span', { className: 'muted', style: { fontSize: '13px' } }, 'Plan today around your classes, grades & Canvas deadlines.')
         )
       ),
@@ -1128,7 +1298,7 @@ function renderClassesTab(container) {
           'button',
           {
             type: 'button',
-            className: 'btn btn-primary btn-sm',
+            className: 'btn btn-primary btn-sm desktop-only',
             onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
           },
           icon('plus', 16),
@@ -1282,17 +1452,19 @@ function renderDueTab(container) {
 
   const filterChips = el(
     'div',
-    { className: 'row-wrap' },
+    { className: 'segmented-control', role: 'tablist', 'aria-label': 'Filter assignments by status' },
     ...[
       { id: 'todo', label: 'To Do' },
       { id: 'all', label: 'All' },
-      { id: 'done', label: 'Completed' }
+      { id: 'done', label: 'Done' }
     ].map((f) =>
       el(
         'button',
         {
           type: 'button',
-          className: `chip${state.dueFilter === f.id ? ' selected' : ''}`,
+          role: 'tab',
+          'aria-selected': String(state.dueFilter === f.id),
+          className: `segment-btn${state.dueFilter === f.id ? ' selected' : ''}`,
           onClick: () => {
             state.dueFilter = f.id;
             render();
@@ -1351,7 +1523,7 @@ function renderDueTab(container) {
         'div',
         { className: 'stack-sm', style: { gap: '2px' } },
         el('span', { className: 'eyebrow' }, 'CANVAS DEADLINES'),
-        el('h1', { className: 'heading-lg' }, 'Due Dates')
+        el('h1', { className: 'heading-lg' }, 'When Stuff Is Due')
       ),
       el(
         'div',
@@ -1366,19 +1538,18 @@ function renderDueTab(container) {
                 onClick: () => runCanvasSync({ silent: false })
               },
               icon('refresh', 15),
-              state.canvasSyncing ? 'Syncing…' : 'Sync Now'
+              state.canvasSyncing ? 'Syncing…' : 'Sync'
             )
-          : null,
-        el(
-          'button',
-          {
-            type: 'button',
-            className: connected ? 'btn btn-outline btn-sm' : 'btn btn-primary btn-sm',
-            onClick: () => openModal({ type: 'canvasConnect' })
-          },
-          icon('cloud', 15),
-          connected ? 'Canvas' : 'Connect Canvas'
-        )
+          : el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                onClick: () => openModal({ type: 'canvasConnect' })
+              },
+              icon('cloud', 15),
+              'Link Canvas'
+            )
       )
     ),
     searchInput,
@@ -1474,6 +1645,7 @@ function renderAcademicItemCard(item, courseMap) {
   const badgeText = formatCountdownBadge(item.dueAtMillis, Boolean(item.allDay ?? item.isAllDay), done);
   const isLate = !done && (item.canvasMissing || (item.dueAtMillis != null && item.dueAtMillis < Date.now()));
   const points = formatPoints(item.pointsPossible);
+  const courseLabel = course?.courseCode || course?.name || item.courseName || 'Course';
 
   const badgeClass = done
     ? 'badge-tertiary'
@@ -1481,21 +1653,34 @@ function renderAcademicItemCard(item, courseMap) {
       ? 'badge-error'
       : 'badge-primary';
 
+  const typeLabelMap = {
+    ASSIGNMENT: 'Assignment',
+    QUIZ: 'Quiz',
+    DISCUSSION: 'Discussion',
+    CALENDAR_EVENT: 'Event',
+    PLANNER_NOTE: 'Note',
+    ANNOUNCEMENT: 'Announcement'
+  };
+  const metaParts = [];
+  if (item.itemType) metaParts.push(typeLabelMap[item.itemType] || String(item.itemType).replace(/_/g, ' '));
+  if (points) metaParts.push(points);
+
   return el(
     'div',
     {
       className: `item-card${done ? ' done' : ''}`,
       onClick: () => openModal({ type: 'item', item, course })
     },
+    el('div', { className: 'accent-bar', style: { backgroundColor: color } }),
     el(
       'button',
       {
         type: 'button',
         className: `check-btn${done ? ' checked' : ''}`,
-        'aria-label': done ? `Mark ${item.title} not completed` : `Mark ${item.title} completed`,
+        'aria-label': done ? `Mark ${item.title} as due` : `Mark ${item.title} as done`,
         onClick: (e) => {
           e.stopPropagation();
-          handleToggleItem(item, !Boolean(item.localCompleted));
+          requestToggleItem(item);
         }
       },
       done ? icon('check', 16) : null
@@ -1505,17 +1690,17 @@ function renderAcademicItemCard(item, courseMap) {
       { className: 'item-body' },
       el(
         'div',
-        { className: 'row-between', style: { alignItems: 'flex-start' } },
-        el('h3', { className: 'item-title' }, item.title || 'Untitled item'),
+        { className: 'row-between', style: { alignItems: 'center', gap: '8px' } },
+        el(
+          'div',
+          { className: 'row-gap', style: { gap: '6px', minWidth: '0', flex: '1' } },
+          el('span', { className: 'course-dot', style: { backgroundColor: color } }),
+          el('span', { className: 'muted item-course-label' }, courseLabel)
+        ),
         el('span', { className: `badge ${badgeClass}` }, done && item.canvasSubmitted ? 'Submitted' : badgeText)
       ),
-      el(
-        'div',
-        { className: 'item-meta' },
-        el('span', { className: 'course-dot', style: { backgroundColor: color } }),
-        el('span', {}, course?.courseCode || course?.name || item.courseName || 'Course'),
-        points ? el('span', {}, `• ${points}`) : null
-      )
+      el('h3', { className: 'item-title' }, item.title || 'Untitled item'),
+      metaParts.length ? el('div', { className: 'item-meta' }, metaParts.join(' • ')) : null
     )
   );
 }
@@ -1539,13 +1724,13 @@ function renderNotesTab(container) {
         'div',
         { className: 'stack-sm', style: { gap: '2px' } },
         el('span', { className: 'eyebrow' }, 'PERSONAL PLANNER'),
-        el('h1', { className: 'heading-lg' }, 'Notes & To-Dos')
+        el('h1', { className: 'heading-lg' }, 'Notes & Reminders')
       ),
       el(
         'button',
         {
           type: 'button',
-          className: 'btn btn-primary btn-sm',
+          className: 'btn btn-primary btn-sm desktop-only',
           onClick: () => openModal({ type: 'note' })
         },
         icon('plus', 16),
@@ -1554,7 +1739,7 @@ function renderNotesTab(container) {
     ),
     el(
       'div',
-      { className: 'row-wrap' },
+      { className: 'segmented-control segmented-4', role: 'tablist', 'aria-label': 'Filter notes' },
       ...[
         { id: 'todo', label: 'To Do' },
         { id: 'reminders', label: 'Reminders' },
@@ -1565,7 +1750,9 @@ function renderNotesTab(container) {
           'button',
           {
             type: 'button',
-            className: `chip${state.noteFilter === f.id ? ' selected' : ''}`,
+            role: 'tab',
+            'aria-selected': String(state.noteFilter === f.id),
+            className: `segment-btn${state.noteFilter === f.id ? ' selected' : ''}`,
             onClick: () => {
               state.noteFilter = f.id;
               render();
@@ -1605,14 +1792,10 @@ function renderNoteCard(note) {
       {
         type: 'button',
         className: `check-btn${done ? ' checked' : ''}`,
-        'aria-label': done ? `Mark ${note.title} incomplete` : `Mark ${note.title} complete`,
-        onClick: async (e) => {
+        'aria-label': done ? `Mark ${note.title} as due` : `Mark ${note.title} as done`,
+        onClick: (e) => {
           e.stopPropagation();
-          try {
-            await toggleNoteFieldCloud(state.user.uid, note, 'completed', !done);
-          } catch (err) {
-            showToast(err?.message || 'Could not update note');
-          }
+          requestToggleNote(note);
         }
       },
       done ? icon('check', 16) : null
@@ -1894,8 +2077,18 @@ function renderModal() {
         item: state.modal.item,
         course: state.modal.course,
         onClose: closeModal,
-        onToggleComplete: handleToggleItem,
+        onToggleComplete: requestToggleItem,
         onAskGemini: handleAskGeminiAboutItem
+      })
+    );
+  } else if (state.modal.type === 'confirmDone') {
+    modalRoot.appendChild(
+      renderConfirmDialogModal({
+        title: state.modal.title,
+        message: state.modal.message,
+        confirmLabel: state.modal.confirmLabel || 'Mark Done',
+        onConfirm: state.modal.onConfirm,
+        onClose: closeModal
       })
     );
   } else if (state.modal.type === 'scanSchedule') {
