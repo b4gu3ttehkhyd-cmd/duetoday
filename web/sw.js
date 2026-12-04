@@ -67,16 +67,17 @@ self.addEventListener('fetch', (event) => {
 
   // Network-first for HTML navigations so deploys appear immediately
   if (request.mode === 'navigate') {
+    const isPrivacyPage = url.pathname.endsWith('privacy.html');
     event.respondWith(
       fetch(request, { cache: 'no-cache' })
         .then((response) => {
-          if (response.ok) {
+          if (response.ok && !isPrivacyPage) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
           }
           return response;
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(() => (isPrivacyPage ? caches.match(request) : caches.match('./index.html')))
     );
     return;
   }
