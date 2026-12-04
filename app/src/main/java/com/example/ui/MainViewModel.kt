@@ -556,8 +556,9 @@ class MainViewModel(
 
     fun syncCloudNow() {
         viewModelScope.launch {
+            repository.restartCloudSyncIfNeeded(viewModelScope)
             val result = try {
-                withTimeout(30_000L) {
+                withTimeout(25_000L) {
                     repository.pushAllLocalToCloud()
                 }
             } catch (e: TimeoutCancellationException) {

@@ -3,12 +3,12 @@
  * Produces course & academic item payloads matching Android's CloudModels.kt & firestore.rules.
  */
 
-import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=18';
+import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=19';
 
 const LEGACY_STORAGE_KEY = 'duetoday_canvas_conn_v1';
 const STORAGE_KEY_PREFIX = 'duetoday_canvas_conn_v2_';
 const DATA_CACHE_KEY_PREFIX = 'duetoday_canvas_data_v1_';
-const CANVAS_FETCH_TIMEOUT_MS = 20000;
+const CANVAS_FETCH_TIMEOUT_MS = 12000;
 
 function dataCacheKeyForUid(uid) {
   const cleanUid = String(uid || '').trim();
@@ -167,13 +167,30 @@ function stableColorIndex(seedText, fallback = 0) {
 
 function stripHtmlToPlain(rawHtml) {
   if (!rawHtml || typeof rawHtml !== 'string') return '';
-  try {
-    const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
-    const text = (doc.body?.textContent || '').replace(/\s+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-    return text.slice(0, 8000);
-  } catch {
-    return rawHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 8000);
+  if (!rawHtml.includes('<') && !rawHtml.includes('&')) {
+    return rawHtml.trim().slice(0, 8000);
   }
+  return rawHtml
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&#(\d+);/g, (_, num) => {
+      const code = Number(num);
+      return Number.isFinite(code) && code > 0 && code < 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim()
+    .slice(0, 8000);
 }
 
 function parseIsoMillis(rawIso) {
@@ -264,10 +281,10 @@ async function canvasGetJson({ proxyUrl, schoolHost, accessToken, pathAndQuery }
 }
 
 /**
- * Performs a full Canvas LMS sync (user profile, courses + live grades, planner items,
- * missing submissions, upcoming assignments) via the configured CORS proxy.
+ * Performs a fast single-wave Canvas LMS sync (courses + live grades, planner items,
+ * missing submissions, and conditional fallbacks only if needed) via the configured CORS proxy.
  */
-export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl }) {
+export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, skipUserProfile = false }) {
   const host = normalizeCanvasHost(schoolHost);
   const token = String(accessToken || '').replace(/^bearer\s+/i, '').replace(/\s+/g, '').trim();
   if (!host) throw new Error('Enter your school Canvas URL (for example: school.instructure.com).');
@@ -275,75 +292,24 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl })
 
   const nowMs = Date.now();
   const startIso = new Date(nowMs - 14 * 86400 * 1000).toISOString();
-  const endIso = new Date(nowMs + 60 * 86400 * 1000).toISOString();
+  const endIso = new Date(nowMs + 45 * 86400 * 1000).toISOString();
 
-  // 1. Validate token & fetch courses + enrollments in parallel
-  const [userDto, rawCourses, rawEnrollments] = await Promise.all([
-    canvasGetJson({ proxyUrl, schoolHost: host, accessToken: token, pathAndQuery: '/api/v1/users/self' }),
+  // Single parallel wave: courses + planner + missing (+ users/self only on first connect)
+  let plannerOk = false;
+  let missingOk = false;
+  let plannerErr = null;
+  let missingErr = null;
+
+  const [userDto, rawCourses, plannerItems, missingSubs] = await Promise.all([
+    skipUserProfile
+      ? Promise.resolve(null)
+      : canvasGetJson({ proxyUrl, schoolHost: host, accessToken: token, pathAndQuery: '/api/v1/users/self' }),
     canvasGetJson({
       proxyUrl,
       schoolHost: host,
       accessToken: token,
       pathAndQuery: '/api/v1/courses?enrollment_state=active&include[]=total_scores&include[]=current_grading_period_scores&per_page=50'
     }),
-    canvasGetJson({
-      proxyUrl,
-      schoolHost: host,
-      accessToken: token,
-      pathAndQuery: '/api/v1/users/self/enrollments?type[]=StudentEnrollment&state[]=active&per_page=50'
-    }).catch(() => [])
-  ]);
-
-  const gradeByCourseId = new Map();
-  for (const enr of Array.isArray(rawEnrollments) ? rawEnrollments : []) {
-    const cid = String(enr?.course_id ?? '');
-    const grades = enr?.grades || {};
-    const score = typeof grades.current_score === 'number'
-      ? grades.current_score
-      : typeof grades.final_score === 'number'
-        ? grades.final_score
-        : null;
-    const grade = grades.current_grade || grades.final_grade || null;
-    if (cid && (score !== null || grade)) {
-      gradeByCourseId.set(cid, { currentScore: score, currentGrade: grade });
-    }
-  }
-
-  const courses = [];
-  const courseById = new Map();
-  const safeRawCourses = Array.isArray(rawCourses) ? rawCourses : [];
-  safeRawCourses.forEach((c, idx) => {
-    if (!c || c.id == null || !c.name) return;
-    if (c.access_restricted_by_date === true || c.workflow_state === 'completed') return;
-    const cid = String(c.id);
-    const enrList = Array.isArray(c.enrollments) ? c.enrollments : [];
-    const stuEnr = enrList.find((e) => e?.type === 'student' || e?.type === 'StudentEnrollment') || enrList[0];
-    const fromCourseScore = typeof stuEnr?.computed_current_score === 'number' ? stuEnr.computed_current_score : null;
-    const fromCourseGrade = stuEnr?.computed_current_grade || null;
-    const fallbackEnr = gradeByCourseId.get(cid);
-
-    const score = fromCourseScore ?? fallbackEnr?.currentScore ?? null;
-    const grade = fromCourseGrade ?? fallbackEnr?.currentGrade ?? null;
-
-    const courseObj = {
-      courseId: cid,
-      name: String(c.name).trim().slice(0, 200),
-      courseCode: String(c.course_code || '').trim().slice(0, 120),
-      colorIndex: stableColorIndex(cid, idx),
-      currentScore: typeof score === 'number' && score >= 0 && score <= 200 ? score : null,
-      currentGrade: grade ? String(grade).trim().slice(0, 24) : null
-    };
-    courses.push(courseObj);
-    courseById.set(cid, courseObj);
-  });
-
-  // 2. Fetch planner items, missing submissions, and per-course upcoming assignments
-  let plannerOk = false;
-  let missingOk = false;
-  let plannerErr = null;
-  let missingErr = null;
-
-  const [plannerItems, missingSubs] = await Promise.all([
     canvasGetJson({
       proxyUrl,
       schoolHost: host,
@@ -374,26 +340,97 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl })
       })
   ]);
 
-  let courseAssignOkCount = 0;
-  let firstCourseAssignErr = null;
-  const courseAssignmentsLists = await Promise.all(
-    courses.slice(0, 15).map((course) =>
-      canvasGetJson({
+  const safeRawCourses = Array.isArray(rawCourses) ? rawCourses : [];
+  const eligibleRawCourses = safeRawCourses.filter(
+    (c) => c && c.id != null && c.name && c.access_restricted_by_date !== true && c.workflow_state !== 'completed'
+  );
+
+  // Conditional fallback #1: only call /enrollments if /courses returned zero inline scores
+  const hasAnyInlineGrade = eligibleRawCourses.some((c) => {
+    const enrList = Array.isArray(c.enrollments) ? c.enrollments : [];
+    const stuEnr = enrList.find((e) => e?.type === 'student' || e?.type === 'StudentEnrollment') || enrList[0];
+    return typeof stuEnr?.computed_current_score === 'number' || Boolean(stuEnr?.computed_current_grade);
+  });
+
+  const rawEnrollments = eligibleRawCourses.length > 0 && !hasAnyInlineGrade
+    ? await canvasGetJson({
         proxyUrl,
         schoolHost: host,
         accessToken: token,
-        pathAndQuery: `/api/v1/courses/${encodeURIComponent(course.courseId)}/assignments?bucket=upcoming&order_by=due_at&include[]=submission&per_page=40`
-      })
-        .then((res) => {
-          if (Array.isArray(res)) courseAssignOkCount += 1;
-          return res;
-        })
-        .catch((err) => {
-          if (!firstCourseAssignErr) firstCourseAssignErr = err;
-          return [];
-        })
-    )
+        pathAndQuery: '/api/v1/users/self/enrollments?type[]=StudentEnrollment&state[]=active&per_page=50'
+      }).catch(() => [])
+    : [];
+
+  const gradeByCourseId = new Map();
+  for (const enr of Array.isArray(rawEnrollments) ? rawEnrollments : []) {
+    const cid = String(enr?.course_id ?? '');
+    const grades = enr?.grades || {};
+    const score = typeof grades.current_score === 'number'
+      ? grades.current_score
+      : typeof grades.final_score === 'number'
+        ? grades.final_score
+        : null;
+    const grade = grades.current_grade || grades.final_grade || null;
+    if (cid && (score !== null || grade)) {
+      gradeByCourseId.set(cid, { currentScore: score, currentGrade: grade });
+    }
+  }
+
+  const courses = [];
+  const courseById = new Map();
+  eligibleRawCourses.forEach((c, idx) => {
+    const cid = String(c.id);
+    const enrList = Array.isArray(c.enrollments) ? c.enrollments : [];
+    const stuEnr = enrList.find((e) => e?.type === 'student' || e?.type === 'StudentEnrollment') || enrList[0];
+    const fromCourseScore = typeof stuEnr?.current_period_computed_current_score === 'number'
+      ? stuEnr.current_period_computed_current_score
+      : typeof stuEnr?.computed_current_score === 'number'
+        ? stuEnr.computed_current_score
+        : null;
+    const fromCourseGrade = stuEnr?.current_period_computed_current_grade || stuEnr?.computed_current_grade || null;
+    const fallbackEnr = gradeByCourseId.get(cid);
+
+    const score = fromCourseScore ?? fallbackEnr?.currentScore ?? null;
+    const grade = fromCourseGrade ?? fallbackEnr?.currentGrade ?? null;
+
+    const courseObj = {
+      courseId: cid,
+      name: String(c.name).trim().slice(0, 200),
+      courseCode: String(c.course_code || '').trim().slice(0, 120),
+      colorIndex: stableColorIndex(cid, idx),
+      currentScore: typeof score === 'number' && score >= 0 && score <= 200 ? score : null,
+      currentGrade: grade ? String(grade).trim().slice(0, 24) : null
+    };
+    courses.push(courseObj);
+    courseById.set(cid, courseObj);
+  });
+
+  // Conditional fallback #2: only hit per-course /assignments if /planner/items failed or returned empty
+  let courseAssignOkCount = 0;
+  let firstCourseAssignErr = null;
+  const needPerCourseFallback = courses.length > 0 && (
+    !plannerOk || (Array.isArray(plannerItems) && plannerItems.length === 0 && Array.isArray(missingSubs) && missingSubs.length === 0)
   );
+  const courseAssignmentsLists = needPerCourseFallback
+    ? await Promise.all(
+        courses.slice(0, 6).map((course) =>
+          canvasGetJson({
+            proxyUrl,
+            schoolHost: host,
+            accessToken: token,
+            pathAndQuery: `/api/v1/courses/${encodeURIComponent(course.courseId)}/assignments?bucket=upcoming&order_by=due_at&include[]=submission&per_page=40`
+          })
+            .then((res) => {
+              if (Array.isArray(res)) courseAssignOkCount += 1;
+              return res;
+            })
+            .catch((err) => {
+              if (!firstCourseAssignErr) firstCourseAssignErr = err;
+              return [];
+            })
+        )
+      )
+    : [];
 
   const anyItemEndpointSucceeded = plannerOk || missingOk || courseAssignOkCount > 0;
   if (!anyItemEndpointSucceeded && courses.length > 0) {

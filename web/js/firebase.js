@@ -1,4 +1,4 @@
-import { canonicalAcademicKeys } from './formatters.js?v=18';
+import { canonicalAcademicKeys } from './formatters.js?v=19';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
@@ -23,6 +23,21 @@ export function isOfflineFirestoreError(err) {
     msg.includes('timed out') ||
     msg.includes('network')
   );
+}
+
+export function friendlyCloudError(err) {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '');
+  if (isOfflineFirestoreError(err)) {
+    return 'Cloud unreachable right now — showing saved data. Tap Sync Cloud to retry.';
+  }
+  if (code === 'permission-denied') {
+    return 'Cloud access denied — try signing out and signing back in.';
+  }
+  if (code === 'not-found' && /database/i.test(msg)) {
+    return 'Cloud database not found for this Firebase project — check Firebase configuration.';
+  }
+  return msg || 'Cloud sync paused — showing saved data.';
 }
 
 class FirestoreTimeoutError extends Error {
@@ -124,7 +139,7 @@ export async function initFirebase() {
   try {
     if (typeof fsMod.initializeFirestore === 'function') {
       const settings = {
-        experimentalAutoDetectLongPolling: true
+        experimentalForceLongPolling: true
       };
       if (typeof fsMod.persistentLocalCache === 'function') {
         const tabManager = typeof fsMod.persistentMultipleTabManager === 'function'
@@ -143,7 +158,7 @@ export async function initFirebase() {
     try {
       if (typeof fsMod.initializeFirestore === 'function') {
         const fallbackSettings = {
-          experimentalAutoDetectLongPolling: true,
+          experimentalForceLongPolling: true,
           ...(typeof fsMod.memoryLocalCache === 'function' ? { localCache: fsMod.memoryLocalCache() } : {})
         };
         dbInstance = fsMod.initializeFirestore(appInstance, fallbackSettings, databaseId);
@@ -229,6 +244,17 @@ export async function signOutAccount() {
   await firebaseModules.authMod.signOut(authInstance);
 }
 
+export async function reconnectCloudSync() {
+  if (!dbInstance || !firebaseModules?.fsMod?.enableNetwork) return false;
+  try {
+    await withFirestoreTimeout(firebaseModules.fsMod.enableNetwork(dbInstance), 4000, 'Reconnect cloud');
+    return true;
+  } catch (err) {
+    console.warn('Cloud reconnect attempt warning:', err?.message || err);
+    return false;
+  }
+}
+
 export function subscribeUserWorkspace(uid, handlers) {
   if (!dbInstance || !firebaseModules || !uid) return () => {};
   const { fsMod } = firebaseModules;
@@ -236,11 +262,7 @@ export function subscribeUserWorkspace(uid, handlers) {
 
   const unsubs = [];
   const handleError = (err) => {
-    if (isOfflineFirestoreError(err)) {
-      handlers.onError?.('Cloud sync paused — showing saved data until reconnected.');
-      return;
-    }
-    handlers.onError?.(err?.message || 'Cloud sync interrupted');
+    handlers.onError?.(friendlyCloudError(err));
   };
 
   unsubs.push(
@@ -690,8 +712,16 @@ export async function saveCanvasIntegrationCloud(uid, conn) {
   };
 
   try {
-    const existingSnap = await withFirestoreTimeout(fsMod.getDoc(ref), 8000, 'Canvas config lookup');
-    if (existingSnap.exists()) {
+    let exists = false;
+    if (typeof fsMod.getDocFromCache === 'function') {
+      const cached = await fsMod.getDocFromCache(ref).catch(() => null);
+      if (cached?.exists()) exists = true;
+    }
+    if (!exists) {
+      const existingSnap = await withFirestoreTimeout(fsMod.getDoc(ref), 8000, 'Canvas config lookup');
+      exists = existingSnap.exists();
+    }
+    if (exists) {
       await commitWriteWithTimeout(fsMod.updateDoc(ref, fields), 8000, 'Canvas config update');
     } else {
       await commitWriteWithTimeout(
@@ -743,19 +773,23 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
   const { fsMod } = firebaseModules;
   const userRef = fsMod.doc(dbInstance, 'users', uid);
 
+  await reconnectCloudSync();
+
   let readFromServer = true;
   let userSnap = null;
   let existingCoursesSnap = null;
   let existingItemsSnap = null;
 
   try {
+    const getDocFn = typeof fsMod.getDocFromServer === 'function' ? fsMod.getDocFromServer : fsMod.getDoc;
+    const getDocsFn = typeof fsMod.getDocsFromServer === 'function' ? fsMod.getDocsFromServer : fsMod.getDocs;
     [userSnap, existingCoursesSnap, existingItemsSnap] = await withFirestoreTimeout(
       Promise.all([
-        fsMod.getDoc(userRef).catch(() => null),
-        fsMod.getDocs(fsMod.collection(userRef, 'courses')),
-        fsMod.getDocs(fsMod.collection(userRef, 'academic_items'))
+        getDocFn(userRef).catch(() => null),
+        getDocsFn(fsMod.collection(userRef, 'courses')),
+        getDocsFn(fsMod.collection(userRef, 'academic_items'))
       ]),
-      12000,
+      10000,
       'Cloud inventory lookup'
     );
   } catch (err) {
@@ -778,7 +812,7 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
         coursesCount: Math.min(courses.length, 60),
         itemsCount: Math.min(items.length, 200),
         cloudDeferred: true,
-        cloudError: 'Cloud database unreachable right now — showing fresh Canvas data on this device.'
+        cloudError: friendlyCloudError(err)
       };
     }
   }

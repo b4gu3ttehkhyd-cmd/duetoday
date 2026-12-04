@@ -1,9 +1,9 @@
-import { el, icon } from './dom.js?v=18';
+import { el, icon } from './dom.js?v=19';
 import {
   normalizeCanvasHost,
   normalizeProxyUrl,
   parseCanvasIcsText
-} from './canvas.js?v=18';
+} from './canvas.js?v=19';
 
 export function renderCanvasConnectModal({
   connection,

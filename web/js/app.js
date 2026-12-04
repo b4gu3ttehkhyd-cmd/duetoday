@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=18';
+import { el, icon } from './dom.js?v=19';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -22,17 +22,19 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=18';
+} from './formatters.js?v=19';
 import {
   deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
   deletePersonalNoteCloud,
   ensureUserProfile,
+  friendlyCloudError,
   getCanvasProxyUrl,
   initFirebase,
   isAiAvailable,
   isOfflineFirestoreError,
   onAuthChanged,
+  reconnectCloudSync,
   saveCanvasIntegrationCloud,
   saveClassSessionsCloud,
   saveExtractedClassesBatchCloud,
@@ -45,8 +47,8 @@ import {
   updateAcademicItemStatus,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=18';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=18';
+} from './firebase.js?v=19';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=19';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
@@ -54,13 +56,13 @@ import {
   renderIosInstallModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=18';
+} from './modals.js?v=19';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=18';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=18';
+} from './ai.js?v=19';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=19';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -70,8 +72,8 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=18';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=18';
+} from './canvas.js?v=19';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=19';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -82,7 +84,7 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=18';
+} from './focus-tab.js?v=19';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -117,6 +119,7 @@ const state = {
   notes: [],
   items: [],
   syncError: null,
+  cloudSyncing: false,
 
   // Tab UI filter state
   selectedClassDay: currentIsoDayOfWeek(),
@@ -560,6 +563,90 @@ function applyCanvasSnapshotLocally(uid, snapshot) {
   });
 }
 
+let pendingCloudCanvasMirror = null;
+let cloudMirrorInFlight = false;
+
+async function flushPendingCanvasCloudMirror({ showFeedback = false } = {}) {
+  if (cloudMirrorInFlight || !pendingCloudCanvasMirror) return;
+  const payload = pendingCloudCanvasMirror;
+  if (!state.user || state.user.uid !== payload.uid) {
+    pendingCloudCanvasMirror = null;
+    return;
+  }
+  cloudMirrorInFlight = true;
+  state.cloudSyncing = true;
+  try {
+    const summary = await syncCanvasWorkspaceToCloud(payload.uid, payload.snapshot);
+    if (payload.conn) {
+      await saveCanvasIntegrationCloud(payload.uid, payload.conn);
+    }
+    if (summary?.cloudDeferred) {
+      state.syncError = summary.cloudError || 'Cloud unreachable right now — showing saved data. Tap Sync Cloud to retry.';
+      if (showFeedback) {
+        showToast('Cloud unreachable — saved on this device');
+      }
+    } else {
+      pendingCloudCanvasMirror = null;
+      state.syncError = null;
+      if (showFeedback) {
+        showToast('Synced to your Google account');
+      }
+    }
+  } catch (err) {
+    state.syncError = friendlyCloudError(err);
+    if (showFeedback) {
+      showToast(state.syncError);
+    }
+  } finally {
+    cloudMirrorInFlight = false;
+    state.cloudSyncing = false;
+    render();
+  }
+}
+
+async function handleRetryCloudSync() {
+  if (!state.user || state.cloudSyncing) return;
+  state.cloudSyncing = true;
+  render();
+  try {
+    await reconnectCloudSync();
+    await ensureUserProfile(state.user);
+    if (pendingCloudCanvasMirror) {
+      cloudMirrorInFlight = false;
+      state.cloudSyncing = false;
+      await flushPendingCanvasCloudMirror({ showFeedback: true });
+      return;
+    }
+    if (state.courses.length || state.items.length) {
+      const summary = await syncCanvasWorkspaceToCloud(state.user.uid, {
+        schoolHost: state.canvasConn?.schoolHost || '',
+        courses: state.courses,
+        items: state.items,
+        meta: { canPruneCourses: false, canPruneItems: false }
+      });
+      if (state.canvasConn) {
+        await saveCanvasIntegrationCloud(state.user.uid, state.canvasConn);
+      }
+      if (summary?.cloudDeferred) {
+        state.syncError = summary.cloudError || 'Cloud unreachable right now — showing saved data. Tap Sync Cloud to retry.';
+        showToast('Cloud still unreachable — saved on this device');
+      } else {
+        state.syncError = null;
+        showToast('Synced to your Google account');
+      }
+    } else {
+      state.syncError = null;
+      showToast('Reconnected to cloud sync');
+    }
+  } catch (err) {
+    state.syncError = friendlyCloudError(err);
+    showToast(state.syncError);
+  } finally {
+    state.cloudSyncing = false;
+    render();
+  }
+}
+
 async function runCanvasSync({ silent = false } = {}) {
   if (!state.user || !isCanvasConnected() || state.canvasSyncing) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -581,51 +668,43 @@ async function runCanvasSync({ silent = false } = {}) {
   state.canvasSyncError = null;
   render();
 
-  const syncTask = async () => {
-    const snapshot = await withFirestoreTimeout(
+  let syncedSnapshot = null;
+  let updatedConn = null;
+
+  try {
+    syncedSnapshot = await withFirestoreTimeout(
       conn.accessToken
         ? fetchCanvasSnapshot({
             schoolHost: conn.schoolHost,
             accessToken: conn.accessToken,
-            proxyUrl: effectiveProxy
+            proxyUrl: effectiveProxy,
+            skipUserProfile: Boolean(conn.studentName)
           })
         : fetchCanvasIcsViaProxy({
             icsFeedUrl: conn.icsFeedUrl,
             proxyUrl: effectiveProxy
           }),
-      35000,
+      22000,
       'Canvas sync'
     );
 
     if (!state.user || state.user.uid !== uid) return;
 
-    applyCanvasSnapshotLocally(uid, snapshot);
-    const updatedConn = {
+    applyCanvasSnapshotLocally(uid, syncedSnapshot);
+    updatedConn = {
       ...conn,
-      schoolHost: snapshot.schoolHost || conn.schoolHost,
-      studentName: snapshot.studentName || conn.studentName || '',
+      schoolHost: syncedSnapshot.schoolHost || conn.schoolHost,
+      studentName: syncedSnapshot.studentName || conn.studentName || '',
       lastSyncMillis: Date.now(),
       autoSyncEnabled: true
     };
     state.canvasConn = updatedConn;
-    saveCanvasConnection(updatedConn, uid);
-    render();
-
-    const summary = await syncCanvasWorkspaceToCloud(uid, snapshot);
-    saveCanvasIntegrationCloud(uid, updatedConn);
     state.canvasSyncError = null;
+    saveCanvasConnection(updatedConn, uid);
 
-    if (summary?.cloudDeferred) {
-      if (!silent) {
-        showToast(`Synced ${snapshot.courses.length} courses & ${snapshot.items.length} deadlines (saving to cloud when reconnected)`);
-      }
-    } else if (!silent) {
-      showToast(`Synced ${summary.coursesCount} courses & ${summary.itemsCount} deadlines`);
+    if (!silent) {
+      showToast(`Synced ${syncedSnapshot.courses.length} courses & ${syncedSnapshot.items.length} deadlines`);
     }
-  };
-
-  try {
-    await withFirestoreTimeout(syncTask(), 48000, 'Canvas sync');
   } catch (err) {
     const msg = err?.message || 'Canvas sync failed. Check your connection and try again.';
     state.canvasSyncError = msg;
@@ -633,6 +712,12 @@ async function runCanvasSync({ silent = false } = {}) {
   } finally {
     state.canvasSyncing = false;
     render();
+  }
+
+  // Mirror to Firestore asynchronously in the background so Canvas sync finishes immediately
+  if (syncedSnapshot && updatedConn && state.user?.uid === uid) {
+    pendingCloudCanvasMirror = { uid, snapshot: syncedSnapshot, conn: updatedConn };
+    flushPendingCanvasCloudMirror({ showFeedback: false });
   }
 }
 
@@ -649,13 +734,14 @@ async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFe
       ? fetchCanvasSnapshot({
           schoolHost,
           accessToken,
-          proxyUrl: effectiveProxy
+          proxyUrl: effectiveProxy,
+          skipUserProfile: false
         })
       : fetchCanvasIcsViaProxy({
           icsFeedUrl,
           proxyUrl: effectiveProxy
         }),
-    35000,
+    22000,
     'Canvas connection'
   );
 
@@ -675,26 +761,22 @@ async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFe
   state.cloudCanvasLoaded = true;
   state.canvasSyncError = null;
   saveCanvasConnection(nextConn, uid);
+  startCanvasAutoSyncLoop({ triggerIfStale: false });
+  showToast(`Canvas connected! Synced ${snapshot.courses.length} courses & ${snapshot.items.length} deadlines`);
   render();
 
-  const summary = await syncCanvasWorkspaceToCloud(uid, snapshot);
-  await saveCanvasIntegrationCloud(uid, nextConn);
-  startCanvasAutoSyncLoop({ triggerIfStale: false });
-  if (summary?.cloudDeferred) {
-    showToast(`Canvas connected! Synced ${snapshot.courses.length} courses & ${snapshot.items.length} deadlines locally.`);
-  } else {
-    showToast(`Canvas connected! Synced ${summary.coursesCount} courses & ${summary.itemsCount} deadlines`);
-  }
-  render();
+  pendingCloudCanvasMirror = { uid, snapshot, conn: nextConn };
+  flushPendingCanvasCloudMirror({ showFeedback: false });
 }
 
 async function handleImportIcsSnapshot(snapshot) {
   if (!state.user) throw new Error('Sign in with Google first to import deadlines.');
-  applyCanvasSnapshotLocally(state.user.uid, snapshot);
+  const uid = state.user.uid;
+  applyCanvasSnapshotLocally(uid, snapshot);
+  showToast(`Imported ${snapshot.items.length} deadlines from .ics file`);
   render();
-  const summary = await syncCanvasWorkspaceToCloud(state.user.uid, snapshot);
-  showToast(`Imported ${summary.itemsCount} deadlines from .ics file`);
-  render();
+  pendingCloudCanvasMirror = { uid, snapshot, conn: state.canvasConn };
+  flushPendingCanvasCloudMirror({ showFeedback: false });
 }
 
 async function handleDisconnectCanvas() {
@@ -1396,9 +1478,23 @@ function renderWorkspaceShell(navAnim) {
     mainStack.appendChild(
       el(
         'div',
-        { className: 'info-callout warn' },
-        el('strong', {}, 'Sync notice'),
-        el('span', {}, state.syncError)
+        { className: 'info-callout warn row-between', style: { gap: '10px', alignItems: 'center' } },
+        el(
+          'div',
+          { className: 'stack-sm', style: { gap: '2px' } },
+          el('strong', {}, 'Sync notice'),
+          el('span', {}, state.syncError)
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-tonal btn-sm',
+            disabled: state.cloudSyncing,
+            onClick: handleRetryCloudSync
+          },
+          state.cloudSyncing ? 'Syncing...' : 'Sync Cloud'
+        )
       )
     );
   }
@@ -2576,7 +2672,11 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
               el('span', { className: 'muted', style: { fontSize: '13px' } }, email)
             )
           ),
-          el('span', { className: 'badge badge-tertiary' }, 'Cloud Active')
+          el(
+            'span',
+            { className: state.syncError ? 'badge badge-warn' : 'badge badge-tertiary' },
+            state.cloudSyncing ? 'Syncing...' : state.syncError ? 'Cloud Paused' : 'Cloud Active'
+          )
         ),
         el(
           'div',
@@ -2586,6 +2686,17 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
             {
               type: 'button',
               className: 'btn btn-tonal btn-sm',
+              disabled: state.cloudSyncing,
+              onClick: handleRetryCloudSync
+            },
+            icon('refresh', 16),
+            state.cloudSyncing ? 'Syncing Cloud...' : 'Sync Cloud'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm',
               onClick: () => checkForAppUpdate({ silent: false, forceReload: true })
             },
             icon('refresh', 16),
@@ -3004,10 +3115,15 @@ async function bootstrap() {
       }
     });
     window.addEventListener('online', () => {
-      if (state.syncError && /offline|cached/i.test(state.syncError)) {
+      if (state.syncError && /offline|cached|unreachable|paused/i.test(state.syncError)) {
         state.syncError = null;
         render();
       }
+      reconnectCloudSync().then(() => {
+        if (state.user && pendingCloudCanvasMirror) {
+          flushPendingCanvasCloudMirror({ showFeedback: false });
+        }
+      });
       if (state.user) {
         if (!state.profile) {
           ensureUserProfile(state.user).catch(() => {});
@@ -3059,7 +3175,7 @@ async function bootstrap() {
         profileEnsureAttempted = true;
         ensureUserProfile(user).catch((err) => {
           if (!isOfflineFirestoreError(err)) {
-            state.syncError = err?.message || 'Could not initialize cloud profile.';
+            state.syncError = friendlyCloudError(err);
             render();
           }
         });

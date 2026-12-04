@@ -1,6 +1,7 @@
 package com.example.data.cloud
 
 import android.content.Context
+import android.util.Log
 import com.example.R
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.ClassSessionEntity
@@ -10,11 +11,14 @@ import com.example.data.security.AccountMetadata
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.CollectionReference
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -28,6 +32,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
+
+private const val TAG = "CloudSyncRepository"
 
 data class CloudListSnapshot<T>(
     val items: List<T>,
@@ -61,13 +67,147 @@ class CloudSyncRepository(
     )
 
     private companion object {
-        const val CLOUD_READ_TIMEOUT_MS = 12_000L
-        const val CLOUD_WRITE_TIMEOUT_MS = 12_000L
-        const val CLOUD_BATCH_TIMEOUT_MS = 15_000L
+        const val NETWORK_ENABLE_TIMEOUT_MS = 4_000L
+        const val CLOUD_READ_TIMEOUT_MS = 10_000L
+        const val CLOUD_WRITE_TIMEOUT_MS = 10_000L
+        const val CLOUD_BATCH_TIMEOUT_MS = 14_000L
     }
 
-    private fun cloudTimeoutException(cause: TimeoutCancellationException): IOException =
-        IOException("Cloud sync timed out — saved on this device.", cause)
+    private data class ExistingCollectionDocs(
+        val docs: List<DocumentSnapshot>,
+        val fromServer: Boolean
+    )
+
+    /**
+     * Nudges the Firestore client to reconnect if it previously backed off into an offline state.
+     */
+    suspend fun ensureNetworkEnabled() {
+        try {
+            withTimeout(NETWORK_ENABLE_TIMEOUT_MS) {
+                db.enableNetwork().await()
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.d(TAG, "enableNetwork timed out; continuing with current Firestore state")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d(TAG, "enableNetwork ignored error: ${e.message}")
+        }
+    }
+
+    fun isOfflineLikeError(error: Throwable): Boolean {
+        val fsErr = unwrapFirestoreException(error)
+        if (fsErr != null) {
+            when (fsErr.code) {
+                FirebaseFirestoreException.Code.UNAVAILABLE,
+                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> return true
+                else -> Unit
+            }
+        }
+        val msg = (fsErr?.message ?: error.message).orEmpty().lowercase()
+        return msg.contains("client is offline") ||
+            msg.contains("failed to get document") ||
+            msg.contains("timed out") ||
+            msg.contains("unavailable") ||
+            msg.contains("unable to resolve host")
+    }
+
+    fun friendlyCloudError(error: Throwable): IOException {
+        if (error is TimeoutCancellationException) {
+            return IOException("Cloud sync timed out — saved on this device.", error)
+        }
+        val fsErr = unwrapFirestoreException(error)
+        if (fsErr != null) {
+            val raw = fsErr.message.orEmpty()
+            return when (fsErr.code) {
+                FirebaseFirestoreException.Code.UNAVAILABLE,
+                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+                    IOException("Cloud unreachable right now — saved on device. Tap Sync Cloud to retry.", fsErr)
+                FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    IOException("Cloud access denied — try signing out and signing back in.", fsErr)
+                FirebaseFirestoreException.Code.NOT_FOUND ->
+                    if (raw.contains("database", ignoreCase = true)) {
+                        IOException("Cloud database not found for this Firebase project — check Firebase setup.", fsErr)
+                    } else {
+                        IOException("Cloud record not found — retrying on next sync.", fsErr)
+                    }
+                else ->
+                    IOException(
+                        if (isOfflineLikeError(fsErr)) {
+                            "Cloud unreachable right now — saved on device. Tap Sync Cloud to retry."
+                        } else {
+                            raw.ifBlank { "Cloud sync failed — saved on this device." }
+                        },
+                        fsErr
+                    )
+            }
+        }
+        if (isOfflineLikeError(error)) {
+            return IOException("Cloud unreachable right now — saved on device. Tap Sync Cloud to retry.", error)
+        }
+        return IOException(error.localizedMessage ?: "Cloud sync failed — saved on this device.", error)
+    }
+
+    /**
+     * Checks local Firestore cache first (0ms, never fails offline) before hitting the server.
+     * Avoids crashing with "Failed to get document because the client is offline" on already-cached docs.
+     */
+    private suspend fun docExistsResilient(ref: DocumentReference): Boolean {
+        val cachedExists = try {
+            ref.get(Source.CACHE).await().exists()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (cachedExists) return true
+        return withTimeout(CLOUD_READ_TIMEOUT_MS) {
+            ref.get(Source.SERVER).await().exists()
+        }
+    }
+
+    /**
+     * Fetches existing docs in a collection from the server, gracefully falling back to local cache
+     * when temporarily offline so already-synced docs can still queue updates locally without pruning.
+     */
+    private suspend fun getExistingCollectionDocsResilient(
+        collection: CollectionReference
+    ): ExistingCollectionDocs {
+        return try {
+            val serverSnap = withTimeout(CLOUD_READ_TIMEOUT_MS) {
+                collection.get(Source.SERVER).await()
+            }
+            ExistingCollectionDocs(docs = serverSnap.documents, fromServer = true)
+        } catch (e: TimeoutCancellationException) {
+            val cached = runCatchingCacheGet(collection)
+            if (cached != null) {
+                ExistingCollectionDocs(docs = cached, fromServer = false)
+            } else {
+                throw e
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isOfflineLikeError(e)) throw e
+            val cached = runCatchingCacheGet(collection)
+            if (cached != null) {
+                ExistingCollectionDocs(docs = cached, fromServer = false)
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private suspend fun runCatchingCacheGet(collection: CollectionReference): List<DocumentSnapshot>? {
+        return try {
+            val snap = collection.get(Source.CACHE).await()
+            snap.documents.takeIf { it.isNotEmpty() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun requireUserId(expectedUserId: String? = null): String {
         val uid = auth.currentUser?.uid
@@ -258,13 +398,14 @@ class CloudSyncRepository(
         val path = "users/$userId"
         return try {
             val uid = requireUserId(userId)
+            ensureNetworkEnabled()
             val summary = withTimeout(CLOUD_READ_TIMEOUT_MS) {
                 coroutineScope {
-                    val profileDef = async { userDocRef(uid).get().await() }
-                    val coursesDef = async { coursesCollection(uid).get().await() }
-                    val classesDef = async { classesCollection(uid).get().await() }
-                    val notesDef = async { notesCollection(uid).get().await() }
-                    val itemsDef = async { academicItemsCollection(uid).get().await() }
+                    val profileDef = async { userDocRef(uid).get(Source.SERVER).await() }
+                    val coursesDef = async { coursesCollection(uid).get(Source.SERVER).await() }
+                    val classesDef = async { classesCollection(uid).get(Source.SERVER).await() }
+                    val notesDef = async { notesCollection(uid).get(Source.SERVER).await() }
+                    val itemsDef = async { academicItemsCollection(uid).get(Source.SERVER).await() }
                     CloudInventorySummary(
                         hasProfile = profileDef.await().exists(),
                         courseCount = coursesDef.await().size(),
@@ -277,12 +418,12 @@ class CloudSyncRepository(
             Result.success(summary)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.GET, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.GET, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -298,12 +439,12 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val ref = userDocRef(uid)
-            val snap = withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get().await() }
+            val exists = docExistsResilient(ref)
             val cleanName = displayName.trim().take(120)
             val cleanEmail = email.trim().take(200)
             val cleanHost = metadata.schoolHost.trim().take(200).takeIf { it.isNotEmpty() }
 
-            if (!snap.exists()) {
+            if (!exists) {
                 val createPayload = mutableMapOf<String, Any?>(
                     "userId" to uid,
                     "displayName" to cleanName,
@@ -344,12 +485,12 @@ class CloudSyncRepository(
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -361,7 +502,7 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val ref = classesCollection(uid).document(docId)
-            val exists = withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get().await().exists() }
+            val exists = docExistsResilient(ref)
             withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
                 if (exists) {
                     ref.update(CloudPayloadMappers.classSessionUpdateMap(entity)).await()
@@ -372,12 +513,12 @@ class CloudSyncRepository(
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -390,7 +531,8 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val collection = classesCollection(uid)
-            val existingDocs = withTimeout(CLOUD_READ_TIMEOUT_MS) { collection.get().await().documents }
+            val existing = getExistingCollectionDocsResilient(collection)
+            val existingDocs = existing.docs
             val existingIds = existingDocs.map { it.id }.toSet()
             val incomingIds = sessions.map { CloudDocIds.classSessionDocId(it.id) }.toSet()
 
@@ -406,7 +548,7 @@ class CloudSyncRepository(
                 }
             }
 
-            if (replaceExisting) {
+            if (replaceExisting && existing.fromServer) {
                 existingDocs.forEach { doc ->
                     if (doc.id !in incomingIds) {
                         ensureBatchCapacity()
@@ -419,30 +561,38 @@ class CloudSyncRepository(
             sessions.forEach { entity ->
                 val docId = CloudDocIds.classSessionDocId(entity.id)
                 val ref = collection.document(docId)
-                ensureBatchCapacity()
                 if (docId in existingIds) {
+                    ensureBatchCapacity()
                     currentBatch.update(ref, CloudPayloadMappers.classSessionUpdateMap(entity))
-                } else {
+                    opsInBatch++
+                } else if (existing.fromServer) {
+                    ensureBatchCapacity()
                     currentBatch.set(ref, CloudPayloadMappers.classSessionCreateMap(uid, entity))
+                    opsInBatch++
                 }
-                opsInBatch++
             }
 
             if (opsInBatch > 0) {
                 pendingBatches.add(currentBatch)
             }
-            withTimeout(CLOUD_BATCH_TIMEOUT_MS) {
-                pendingBatches.forEach { it.commit().await() }
+            if (pendingBatches.isNotEmpty()) {
+                withTimeout(CLOUD_BATCH_TIMEOUT_MS) {
+                    pendingBatches.forEach { it.commit().await() }
+                }
             }
-            Result.success(Unit)
+            if (!existing.fromServer) {
+                Result.failure(IOException("Cloud unreachable right now — saved on device. Tap Sync Cloud to retry."))
+            } else {
+                Result.success(Unit)
+            }
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -457,12 +607,12 @@ class CloudSyncRepository(
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -474,7 +624,7 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val ref = notesCollection(uid).document(docId)
-            val exists = withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get().await().exists() }
+            val exists = docExistsResilient(ref)
             withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
                 if (exists) {
                     ref.update(CloudPayloadMappers.personalNoteUpdateMap(entity)).await()
@@ -485,12 +635,86 @@ class CloudSyncRepository(
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    suspend fun syncPersonalNotesBatch(
+        userId: String,
+        notes: List<PersonalNoteEntity>,
+        replaceExisting: Boolean
+    ): Result<Unit> {
+        val path = "users/$userId/personal_notes"
+        return try {
+            val uid = requireUserId(userId)
+            val collection = notesCollection(uid)
+            val existing = getExistingCollectionDocsResilient(collection)
+            val existingDocs = existing.docs
+            val existingIds = existingDocs.map { it.id }.toSet()
+            val incomingIds = notes.map { CloudDocIds.personalNoteDocId(it.id) }.toSet()
+
+            val pendingBatches = mutableListOf<com.google.firebase.firestore.WriteBatch>()
+            var currentBatch = db.batch()
+            var opsInBatch = 0
+
+            fun ensureBatchCapacity() {
+                if (opsInBatch >= 400) {
+                    pendingBatches.add(currentBatch)
+                    currentBatch = db.batch()
+                    opsInBatch = 0
+                }
+            }
+
+            if (replaceExisting && existing.fromServer) {
+                existingDocs.forEach { doc ->
+                    if (doc.id !in incomingIds) {
+                        ensureBatchCapacity()
+                        currentBatch.delete(doc.reference)
+                        opsInBatch++
+                    }
+                }
+            }
+
+            notes.forEach { entity ->
+                val docId = CloudDocIds.personalNoteDocId(entity.id)
+                val ref = collection.document(docId)
+                if (docId in existingIds) {
+                    ensureBatchCapacity()
+                    currentBatch.update(ref, CloudPayloadMappers.personalNoteUpdateMap(entity))
+                    opsInBatch++
+                } else if (existing.fromServer) {
+                    ensureBatchCapacity()
+                    currentBatch.set(ref, CloudPayloadMappers.personalNoteCreateMap(uid, entity))
+                    opsInBatch++
+                }
+            }
+
+            if (opsInBatch > 0) {
+                pendingBatches.add(currentBatch)
+            }
+            if (pendingBatches.isNotEmpty()) {
+                withTimeout(CLOUD_BATCH_TIMEOUT_MS) {
+                    pendingBatches.forEach { it.commit().await() }
+                }
+            }
+            if (!existing.fromServer) {
+                Result.failure(IOException("Cloud unreachable right now — saved on device. Tap Sync Cloud to retry."))
+            } else {
+                Result.success(Unit)
+            }
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -505,12 +729,12 @@ class CloudSyncRepository(
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -525,7 +749,8 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val collection = academicItemsCollection(uid)
-            val existingDocs = withTimeout(CLOUD_READ_TIMEOUT_MS) { collection.get().await().documents }
+            val existing = getExistingCollectionDocsResilient(collection)
+            val existingDocs = existing.docs
             val existingIds = existingDocs.map { it.id }.toSet()
             // Cap synced items to 200 most relevant to stay fast and respectful of quotas
             val boundedItems = items.take(200)
@@ -543,7 +768,7 @@ class CloudSyncRepository(
                 }
             }
 
-            if (pruneRemoved) {
+            if (pruneRemoved && existing.fromServer) {
                 existingDocs.forEach { doc ->
                     if (doc.id !in incomingIds) {
                         ensureBatchCapacity()
@@ -556,30 +781,38 @@ class CloudSyncRepository(
             boundedItems.forEach { entity ->
                 val docId = CloudDocIds.academicItemDocId(entity.id)
                 val ref = collection.document(docId)
-                ensureBatchCapacity()
                 if (docId in existingIds) {
+                    ensureBatchCapacity()
                     currentBatch.update(ref, CloudPayloadMappers.academicItemUpdateMap(entity))
-                } else {
+                    opsInBatch++
+                } else if (existing.fromServer) {
+                    ensureBatchCapacity()
                     currentBatch.set(ref, CloudPayloadMappers.academicItemCreateMap(uid, entity))
+                    opsInBatch++
                 }
-                opsInBatch++
             }
 
             if (opsInBatch > 0) {
                 pendingBatches.add(currentBatch)
             }
-            withTimeout(CLOUD_BATCH_TIMEOUT_MS) {
-                pendingBatches.forEach { it.commit().await() }
+            if (pendingBatches.isNotEmpty()) {
+                withTimeout(CLOUD_BATCH_TIMEOUT_MS) {
+                    pendingBatches.forEach { it.commit().await() }
+                }
             }
-            Result.success(Unit)
+            if (!existing.fromServer) {
+                Result.failure(IOException("Cloud unreachable right now — saved on device. Tap Sync Cloud to retry."))
+            } else {
+                Result.success(Unit)
+            }
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -607,7 +840,7 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val ref = academicItemsCollection(uid).document(docId)
-            val exists = withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get().await().exists() }
+            val exists = docExistsResilient(ref)
             withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
                 if (exists) {
                     ref.update(
@@ -634,12 +867,12 @@ class CloudSyncRepository(
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -658,12 +891,12 @@ class CloudSyncRepository(
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -678,7 +911,8 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val collection = coursesCollection(uid)
-            val existingDocs = withTimeout(CLOUD_READ_TIMEOUT_MS) { collection.get().await().documents }
+            val existing = getExistingCollectionDocsResilient(collection)
+            val existingDocs = existing.docs
             val existingIds = existingDocs.map { it.id }.toSet()
             val bounded = courses.take(60)
             val incomingIds = bounded.map { CloudDocIds.courseDocId(it.id) }.toSet()
@@ -686,7 +920,7 @@ class CloudSyncRepository(
             val batch = db.batch()
             var ops = 0
 
-            if (pruneRemoved) {
+            if (pruneRemoved && existing.fromServer) {
                 existingDocs.forEach { doc ->
                     if (doc.id !in incomingIds) {
                         batch.delete(doc.reference)
@@ -700,10 +934,11 @@ class CloudSyncRepository(
                 val ref = collection.document(docId)
                 if (docId in existingIds) {
                     batch.update(ref, CloudPayloadMappers.courseUpdateMap(entity))
-                } else {
+                    ops++
+                } else if (existing.fromServer) {
                     batch.set(ref, CloudPayloadMappers.courseCreateMap(uid, entity))
+                    ops++
                 }
-                ops++
             }
 
             if (ops > 0) {
@@ -711,15 +946,19 @@ class CloudSyncRepository(
                     batch.commit().await()
                 }
             }
-            Result.success(Unit)
+            if (!existing.fromServer) {
+                Result.failure(IOException("Cloud unreachable right now — saved on device. Tap Sync Cloud to retry."))
+            } else {
+                Result.success(Unit)
+            }
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -738,12 +977,12 @@ class CloudSyncRepository(
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -760,7 +999,7 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId(userId)
             val ref = canvasIntegrationDocRef(uid)
-            val exists = withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get().await().exists() }
+            val exists = docExistsResilient(ref)
             withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
                 if (exists) {
                     ref.update(
@@ -790,12 +1029,12 @@ class CloudSyncRepository(
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -809,12 +1048,12 @@ class CloudSyncRepository(
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(cloudTimeoutException(e))
+            Result.failure(friendlyCloudError(e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(e)
+            Result.failure(friendlyCloudError(e))
         }
     }
 

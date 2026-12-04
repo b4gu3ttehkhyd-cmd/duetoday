@@ -42,6 +42,7 @@ jobs:
       - name: Prepare debug keystore & Firebase config
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          FIRESTORE_DATABASE_ID: ${{ secrets.FIRESTORE_DATABASE_ID }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
@@ -51,6 +52,29 @@ jobs:
             echo "::error::app/google-services.json is missing or a placeholder. Add the GOOGLE_SERVICES_JSON secret in GitHub repo Settings -> Secrets and variables -> Actions, then re-run this workflow."
             exit 1
           fi
+          python3 - <<'PY'
+          import json, os, xml.etree.ElementTree as ET
+          gs = json.load(open('app/google-services.json', encoding='utf-8'))
+          project_id = gs.get('project_info', {}).get('project_id', '')
+          xml_path = 'app/src/main/res/values/firebase_applet_config.xml'
+          override_db = (os.environ.get('FIRESTORE_DATABASE_ID') or '').strip()
+          if os.path.exists(xml_path):
+              tree = ET.parse(xml_path)
+              root = tree.getroot()
+              db_elem = None
+              for elem in root.findall('string'):
+                  if elem.attrib.get('name') == 'firestore_database_id':
+                      db_elem = elem
+                      break
+              current_db = (db_elem.text or '').strip() if db_elem is not None else ''
+              if override_db and db_elem is not None:
+                  db_elem.text = override_db
+                  tree.write(xml_path, encoding='utf-8', xml_declaration=True)
+                  current_db = override_db
+              print(f'Firebase config: project_id={project_id}, firestore_database_id={current_db}')
+              if project_id and project_id != 'gen-lang-client-0770935430' and current_db.startswith('ai-studio-android-') and not override_db:
+                  print(f'::warning::GOOGLE_SERVICES_JSON uses project "{project_id}" while firestore_database_id is "{current_db}". If Firestore shows "client is offline", set FIRESTORE_DATABASE_ID secret (e.g. (default)) or use the matching project.')
+          PY
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
           elif [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
@@ -79,6 +103,7 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
           CANVAS_PROXY_URL: ${{ secrets.CANVAS_PROXY_URL }}
           FIREBASE_WEB_APP_ID: ${{ secrets.FIREBASE_WEB_APP_ID }}
+          FIRESTORE_DATABASE_ID: ${{ secrets.FIRESTORE_DATABASE_ID }}
           RECAPTCHA_V3_SITE_KEY: ${{ secrets.RECAPTCHA_V3_SITE_KEY }}
         run: |
           rm -rf pages-dist
@@ -123,13 +148,15 @@ jobs:
           with open('pages-dist/downloads/build-info.json', 'w', encoding='utf-8') as f:
               json.dump(build_info, f, indent=2)
 
-          database_id = ''
+          database_id = (os.environ.get('FIRESTORE_DATABASE_ID') or '').strip()
           xml_path = 'app/src/main/res/values/firebase_applet_config.xml'
-          if os.path.exists(xml_path):
+          if not database_id and os.path.exists(xml_path):
               root = ET.parse(xml_path).getroot()
               for elem in root.findall('string'):
                   if elem.attrib.get('name') == 'firestore_database_id' and elem.text:
                       database_id = elem.text.strip()
+          if database_id == '(default)':
+              database_id = ''
 
           gs_path = 'app/google-services.json'
           if os.path.exists(gs_path):

@@ -171,12 +171,21 @@ class FlexiblePlannerSubmissionAdapter {
 }
 
 @JsonClass(generateAdapter = true)
+data class CanvasPlannerOverrideDto(
+    @Json(name = "marked_complete") val markedComplete: Boolean? = null,
+    val dismissed: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class CanvasPlannableDto(
     val id: Long? = null,
+    @Json(name = "assignment_id") val assignmentId: Long? = null,
+    @Json(name = "course_id") val courseId: Long? = null,
     val title: String? = null,
     @Json(name = "due_at") val dueAt: String? = null,
     @Json(name = "todo_date") val todoDate: String? = null,
     @Json(name = "points_possible") val pointsPossible: Double? = null,
+    val description: String? = null,
     val details: String? = null,
     @Json(name = "all_day") val allDay: Boolean? = null
 )
@@ -191,6 +200,7 @@ data class CanvasPlannerItemDto(
     @Json(name = "plannable_date") val plannableDate: String? = null,
     val plannable: CanvasPlannableDto? = null,
     val submissions: CanvasPlannerSubmissionDto? = null,
+    @Json(name = "planner_override") val plannerOverride: CanvasPlannerOverrideDto? = null,
     @Json(name = "html_url") val htmlUrl: String? = null
 )
 

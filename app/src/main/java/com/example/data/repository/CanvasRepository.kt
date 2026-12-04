@@ -1,6 +1,9 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.util.Log
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.local.AcademicItemEntity
@@ -14,9 +17,7 @@ import com.example.data.remote.CanvasCourseDto
 import com.example.data.remote.CanvasDateParser
 import com.example.data.remote.CanvasEnrollmentGradesDto
 import com.example.data.remote.CanvasPlannerItemDto
-import com.example.data.remote.CanvasTodoItemDto
-import com.example.data.remote.CanvasUpcomingEventDto
-import com.example.data.remote.CanvasUserEnrollmentDto
+import com.example.data.remote.CanvasUserDto
 import com.example.data.remote.FlexiblePlannerSubmissionAdapter
 import com.example.data.remote.IcsFeedParser
 import com.example.data.security.AccountMetadata
@@ -45,6 +46,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import retrofit2.HttpException
@@ -52,6 +55,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import java.io.IOException
 import java.net.UnknownHostException
+import java.util.Calendar
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.random.Random
@@ -93,6 +97,10 @@ class CanvasRepository(
     val cloudSyncStatus: StateFlow<CloudSyncStatus> = _cloudSyncStatus.asStateFlow()
 
     private var cloudSyncJob: Job? = null
+    private var cloudMirrorJob: Job? = null
+    private var cloudSyncScopeRef: CoroutineScope? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val cloudMirrorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val moshi: Moshi = Moshi.Builder()
         .add(FlexiblePlannerSubmissionAdapter())
@@ -104,6 +112,8 @@ class CanvasRepository(
     fun startCloudSync(scope: CoroutineScope) {
         val syncRepo = cloudSync ?: return
         val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return
+        cloudSyncScopeRef = scope
+        registerNetworkRecoveryCallback(scope)
         cloudSyncJob?.cancel()
 
         cloudSyncJob = scope.launch(SupervisorJob() + Dispatchers.IO) {
@@ -350,9 +360,68 @@ class CanvasRepository(
         }
     }
 
+    fun restartCloudSyncIfNeeded(scope: CoroutineScope) {
+        if (cloudSyncJob?.isActive != true || _cloudSyncStatus.value is CloudSyncStatus.Error) {
+            startCloudSync(scope)
+        }
+    }
+
     fun stopCloudSync() {
+        unregisterNetworkRecoveryCallback()
         cloudSyncJob?.cancel()
         cloudSyncJob = null
+        cloudMirrorJob?.cancel()
+        cloudMirrorJob = null
+        cloudSyncScopeRef = null
+    }
+
+    private fun registerNetworkRecoveryCallback(scope: CoroutineScope) {
+        if (networkCallback != null) return
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val syncRepo = cloudSync ?: return
+                if (_cloudSyncStatus.value is CloudSyncStatus.Error) {
+                    scope.launch(Dispatchers.IO) {
+                        syncRepo.ensureNetworkEnabled()
+                        if (cloudSyncJob?.isActive != true || _cloudSyncStatus.value is CloudSyncStatus.Error) {
+                            startCloudSync(scope)
+                        }
+                    }
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+                    _cloudSyncStatus.value is CloudSyncStatus.Error
+                ) {
+                    val syncRepo = cloudSync ?: return
+                    scope.launch(Dispatchers.IO) {
+                        syncRepo.ensureNetworkEnabled()
+                        if (_cloudSyncStatus.value is CloudSyncStatus.Error) {
+                            startCloudSync(scope)
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (e: Exception) {
+            Log.d(TAG, "Could not register network recovery callback: ${e.message}")
+        }
+    }
+
+    private fun unregisterNetworkRecoveryCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        try {
+            cm.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {
+            // Ignore already unregistered
+        }
     }
 
     suspend fun pushAllLocalToCloud(): Result<Unit> = withContext(Dispatchers.IO) {
@@ -360,30 +429,66 @@ class CanvasRepository(
         val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return@withContext Result.success(Unit)
         _cloudSyncStatus.value = CloudSyncStatus.Syncing
         val result: Result<Unit> = try {
-            withTimeout(25_000L) {
-                syncRepo.upsertUserProfile(
-                    userId = uid,
-                    displayName = effectiveDisplayName(),
-                    email = signedInEmail,
-                    metadata = credentialsStore.metadata.value
-                ).getOrThrow()
+            withTimeout(22_000L) {
+                syncRepo.ensureNetworkEnabled()
                 val localCourses = canvasDao.getAllCoursesOnce()
-                if (localCourses.isNotEmpty()) {
-                    syncRepo.syncCoursesBatch(uid, localCourses, pruneRemoved = false).getOrThrow()
-                }
                 val localItems = canvasDao.getAllItemsOnce()
-                if (localItems.isNotEmpty()) {
-                    syncRepo.syncAcademicItemsBatch(uid, localItems, pruneRemoved = false).getOrThrow()
-                }
                 val localSessions = classScheduleDao.getAllSessionsOnce()
-                if (localSessions.isNotEmpty()) {
-                    syncRepo.syncClassSessionsBatch(uid, localSessions, replaceExisting = false).getOrThrow()
-                }
                 val localNotes = personalNoteDao.getAllNotesOnce()
-                localNotes.forEach { note ->
-                    syncRepo.upsertPersonalNote(uid, note).getOrThrow()
+
+                val results = coroutineScope {
+                    val profileDef = async {
+                        syncRepo.upsertUserProfile(
+                            userId = uid,
+                            displayName = effectiveDisplayName(),
+                            email = signedInEmail,
+                            metadata = credentialsStore.metadata.value
+                        )
+                    }
+                    val coursesDef = async {
+                        if (localCourses.isNotEmpty()) {
+                            syncRepo.syncCoursesBatch(uid, localCourses, pruneRemoved = false)
+                        } else {
+                            Result.success(Unit)
+                        }
+                    }
+                    val itemsDef = async {
+                        if (localItems.isNotEmpty()) {
+                            syncRepo.syncAcademicItemsBatch(uid, localItems, pruneRemoved = false)
+                        } else {
+                            Result.success(Unit)
+                        }
+                    }
+                    val sessionsDef = async {
+                        if (localSessions.isNotEmpty()) {
+                            syncRepo.syncClassSessionsBatch(uid, localSessions, replaceExisting = false)
+                        } else {
+                            Result.success(Unit)
+                        }
+                    }
+                    val notesDef = async {
+                        if (localNotes.isNotEmpty()) {
+                            syncRepo.syncPersonalNotesBatch(uid, localNotes, replaceExisting = false)
+                        } else {
+                            Result.success(Unit)
+                        }
+                    }
+                    val integrationDef = async {
+                        pushLocalCanvasIntegrationToCloud(syncRepo, uid)
+                    }
+                    listOf(
+                        profileDef.await(),
+                        coursesDef.await(),
+                        itemsDef.await(),
+                        sessionsDef.await(),
+                        notesDef.await(),
+                        integrationDef.await()
+                    )
                 }
-                pushLocalCanvasIntegrationToCloud(syncRepo, uid)
+                val firstFailure = results.firstOrNull { it.isFailure }?.exceptionOrNull()
+                if (firstFailure != null) {
+                    throw firstFailure
+                }
             }
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
@@ -391,7 +496,7 @@ class CanvasRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(syncRepo.friendlyCloudError(e))
         }
         result.fold(
             onSuccess = { _cloudSyncStatus.value = CloudSyncStatus.Synced(System.currentTimeMillis()) },
@@ -408,26 +513,28 @@ class CanvasRepository(
         val localSessions = classScheduleDao.getAllSessionsOnce()
         val localNotes = personalNoteDao.getAllNotesOnce()
 
-        if (localCourses.isNotEmpty()) {
-            syncRepo.syncCoursesBatch(uid, localCourses, pruneRemoved = false)
+        coroutineScope {
+            if (localCourses.isNotEmpty()) {
+                launch { syncRepo.syncCoursesBatch(uid, localCourses, pruneRemoved = false) }
+            }
+            if (localItems.isNotEmpty()) {
+                launch { syncRepo.syncAcademicItemsBatch(uid, localItems, pruneRemoved = false) }
+            }
+            if (localSessions.isNotEmpty()) {
+                launch { syncRepo.syncClassSessionsBatch(uid, localSessions, replaceExisting = false) }
+            }
+            if (localNotes.isNotEmpty()) {
+                launch { syncRepo.syncPersonalNotesBatch(uid, localNotes, replaceExisting = false) }
+            }
+            launch { pushLocalCanvasIntegrationToCloud(syncRepo, uid) }
         }
-        if (localItems.isNotEmpty()) {
-            syncRepo.syncAcademicItemsBatch(uid, localItems, pruneRemoved = false)
-        }
-        if (localSessions.isNotEmpty()) {
-            syncRepo.syncClassSessionsBatch(uid, localSessions, replaceExisting = false)
-        }
-        localNotes.forEach { note ->
-            syncRepo.upsertPersonalNote(uid, note)
-        }
-        pushLocalCanvasIntegrationToCloud(syncRepo, uid)
     }
 
-    private suspend fun pushLocalCanvasIntegrationToCloud(syncRepo: CloudSyncRepository, uid: String) {
+    private suspend fun pushLocalCanvasIntegrationToCloud(syncRepo: CloudSyncRepository, uid: String): Result<Unit> {
         val meta = credentialsStore.metadata.value
         val secret = credentialsStore.readSecret().orEmpty().trim()
-        if (!meta.isConnected || secret.isEmpty()) return
-        when (meta.mode) {
+        if (!meta.isConnected || secret.isEmpty()) return Result.success(Unit)
+        return when (meta.mode) {
             ConnectionMode.CANVAS_API -> syncRepo.upsertCanvasIntegration(
                 userId = uid,
                 mode = "CANVAS_API",
@@ -446,7 +553,84 @@ class CanvasRepository(
                 studentName = meta.studentName,
                 lastSyncMillis = meta.lastSyncEpochMillis
             )
-            ConnectionMode.NONE -> Unit
+            ConnectionMode.NONE -> Result.success(Unit)
+        }
+    }
+
+    /**
+     * Mirrors newly synced Canvas courses, items, integration metadata, and profile to Firestore
+     * in the background so the Canvas sync UI finishes immediately after Room is updated.
+     */
+    private fun launchCloudMirrorAfterCanvasSync(
+        mode: String,
+        schoolHost: String,
+        accessToken: String,
+        icsFeedUrl: String,
+        studentName: String,
+        lastSyncMillis: Long,
+        courses: List<CourseEntity>,
+        items: List<AcademicItemEntity>,
+        pruneCourses: Boolean,
+        syncItems: Boolean,
+        pruneItems: Boolean
+    ) {
+        val syncRepo = cloudSync ?: return
+        val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return
+        cloudMirrorJob?.cancel()
+        cloudMirrorJob = cloudMirrorScope.launch {
+            try {
+                withTimeout(18_000L) {
+                    syncRepo.ensureNetworkEnabled()
+                    val (cRes, iRes, intRes, profRes) = coroutineScope {
+                        val cDef = async {
+                            syncRepo.syncCoursesBatch(uid, courses, pruneRemoved = pruneCourses)
+                        }
+                        val iDef = async {
+                            if (syncItems) {
+                                syncRepo.syncAcademicItemsBatch(uid, items, pruneRemoved = pruneItems)
+                            } else {
+                                Result.success(Unit)
+                            }
+                        }
+                        val intDef = async {
+                            syncRepo.upsertCanvasIntegration(
+                                userId = uid,
+                                mode = mode,
+                                schoolHost = schoolHost,
+                                accessToken = accessToken,
+                                icsFeedUrl = icsFeedUrl,
+                                studentName = studentName,
+                                lastSyncMillis = lastSyncMillis
+                            )
+                        }
+                        val profDef = async {
+                            syncRepo.upsertUserProfile(
+                                userId = uid,
+                                displayName = effectiveDisplayName(),
+                                email = signedInEmail,
+                                metadata = credentialsStore.metadata.value
+                            )
+                        }
+                        MirrorBatchResult(cDef.await(), iDef.await(), intDef.await(), profDef.await())
+                    }
+                    val firstFailure = listOf(cRes, iRes, intRes, profRes).firstOrNull { it.isFailure }
+                    if (firstFailure != null) {
+                        updateSyncStatusFromResult(firstFailure)
+                    } else {
+                        _cloudSyncStatus.value = CloudSyncStatus.Synced(System.currentTimeMillis())
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.w(TAG, "Background cloud mirror after Canvas sync timed out", e)
+                _cloudSyncStatus.value = CloudSyncStatus.Error("Saved on device — cloud sync paused")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Background cloud mirror after Canvas sync failed", e)
+                _cloudSyncStatus.value = CloudSyncStatus.Error(
+                    syncRepo.friendlyCloudError(e).localizedMessage ?: "Saved on device — cloud sync paused"
+                )
+            }
         }
     }
 
@@ -859,79 +1043,106 @@ class CanvasRepository(
         try {
             val api = createCanvasApiService(baseUrl, accessToken)
             val now = System.currentTimeMillis()
+            val startOfTodayMillis = startOfDayMillis(now)
             val preservedLocalDone = canvasDao.getLocallyCompletedIds().toSet()
+            val existingStudentName = credentialsStore.metadata.value.studentName.trim()
+            val needUserFetch = persistCredentials || existingStudentName.isBlank()
 
-            // Verify credentials via /api/v1/users/self first
-            val user = api.getCurrentUser()
-            val studentName = (user.shortName?.takeIf { it.isNotBlank() } ?: user.name.orEmpty()).trim()
-
-            // Fetch courses (with total_scores + current_grading_period_scores), enrollments fallback,
-            // planner items, todo queue, missing submissions, and upcoming events in parallel
-            val parallel = coroutineScope {
+            // Wave 1 (single parallel wave): courses + planner + missing (+ users/self only on first connect)
+            val wave1 = coroutineScope {
+                val userDef = if (needUserFetch) {
+                    async { runCatchingNonCancellation { api.getCurrentUser() } }
+                } else {
+                    null
+                }
                 val coursesDef = async { runCatchingNonCancellation { api.getActiveCourses() } }
-                val enrollmentsDef = async { runCatchingNonCancellation { api.getStudentEnrollments() } }
                 val plannerDef = async {
                     val startIso = CanvasDateParser.formatIsoDateOnlyOffsetDays(-14, now)
-                    val endIso = CanvasDateParser.formatIsoDateOnlyOffsetDays(60, now)
+                    val endIso = CanvasDateParser.formatIsoDateOnlyOffsetDays(45, now)
                     runCatchingNonCancellation { api.getPlannerItems(startIso, endIso) }
                 }
-                val todoDef = async { runCatchingNonCancellation { api.getTodoItems() } }
                 val missingDef = async { runCatchingNonCancellation { api.getMissingSubmissions() } }
-                val upcomingDef = async { runCatchingNonCancellation { api.getUpcomingEvents() } }
-                CanvasParallelFetch(
+                CanvasFastWave(
+                    user = userDef?.await(),
                     courses = coursesDef.await(),
-                    enrollments = enrollmentsDef.await(),
                     planner = plannerDef.await(),
-                    todo = todoDef.await(),
-                    missing = missingDef.await(),
-                    upcoming = upcomingDef.await()
+                    missing = missingDef.await()
                 )
             }
 
-            val rawCourses = parallel.courses.getOrDefault(emptyList())
-            val rawEnrollments = parallel.enrollments.getOrDefault(emptyList())
-            val rawPlanner = parallel.planner.getOrDefault(emptyList())
-            val rawTodo = parallel.todo.getOrDefault(emptyList())
-            val rawMissing = parallel.missing.getOrDefault(emptyList())
-            val rawUpcoming = parallel.upcoming.getOrDefault(emptyList())
+            // If initial connect failed auth on /users/self or /courses, surface that HTTP error right away
+            if (persistCredentials) {
+                wave1.user?.exceptionOrNull()?.let { throw it }
+            }
+            val authHttpErr = listOfNotNull(
+                wave1.user?.exceptionOrNull(),
+                wave1.courses.exceptionOrNull(),
+                wave1.planner.exceptionOrNull(),
+                wave1.missing.exceptionOrNull()
+            ).firstOrNull { it is HttpException && (it.code() == 401 || it.code() == 403) }
+            if (authHttpErr != null) throw authHttpErr
 
-            if (parallel.courses.isFailure && parallel.enrollments.isFailure && rawPlanner.isEmpty() && rawTodo.isEmpty() && rawMissing.isEmpty() && rawUpcoming.isEmpty()) {
-                val firstErr = parallel.courses.exceptionOrNull()
-                    ?: parallel.enrollments.exceptionOrNull()
+            val userDto = wave1.user?.getOrNull()
+            val studentName = (userDto?.shortName?.takeIf { it.isNotBlank() }
+                ?: userDto?.name?.takeIf { it.isNotBlank() }
+                ?: existingStudentName).trim()
+
+            val rawCourses = wave1.courses.getOrDefault(emptyList())
+            val rawPlanner = wave1.planner.getOrDefault(emptyList())
+            val rawMissing = wave1.missing.getOrDefault(emptyList())
+
+            if (wave1.courses.isFailure && wave1.planner.isFailure && wave1.missing.isFailure) {
+                val firstErr = wave1.courses.exceptionOrNull()
+                    ?: wave1.planner.exceptionOrNull()
+                    ?: wave1.missing.exceptionOrNull()
                     ?: IOException("Unable to reach Canvas right now.")
                 throw firstErr
             }
 
-            // Build fallback grade map from /api/v1/users/self/enrollments
+            val eligibleCourseDtos = rawCourses.filter {
+                it.accessRestrictedByDate != true &&
+                    !it.name.isNullOrBlank() &&
+                    !it.workflowState.equals("completed", ignoreCase = true)
+            }
+
+            // Conditional fallback #1: only call /enrollments if /courses didn't include any grade scores
+            val hasAnyInlineGrade = eligibleCourseDtos.any { dto ->
+                val (s, g) = extractCourseGrade(dto, null)
+                s != null || g != null
+            }
             val enrollmentGradesByCourseId = HashMap<Long, CanvasEnrollmentGradesDto>()
-            rawEnrollments
-                .filter { it.courseId != null && it.grades != null }
-                .forEach { enrollment ->
-                    val cid = enrollment.courseId ?: return@forEach
-                    val grades = enrollment.grades ?: return@forEach
-                    val isStudent = enrollment.type.equals("StudentEnrollment", ignoreCase = true) ||
-                        enrollment.type.equals("student", ignoreCase = true)
-                    if (isStudent || !enrollmentGradesByCourseId.containsKey(cid)) {
-                        enrollmentGradesByCourseId[cid] = grades
+            if (eligibleCourseDtos.isNotEmpty() && !hasAnyInlineGrade) {
+                val rawEnrollments = runCatchingNonCancellation {
+                    withTimeout(8_000L) { api.getStudentEnrollments() }
+                }.getOrDefault(emptyList())
+                rawEnrollments
+                    .filter { it.courseId != null && it.grades != null }
+                    .forEach { enrollment ->
+                        val cid = enrollment.courseId ?: return@forEach
+                        val grades = enrollment.grades ?: return@forEach
+                        val isStudent = enrollment.type.equals("StudentEnrollment", ignoreCase = true) ||
+                            enrollment.type.equals("student", ignoreCase = true)
+                        if (isStudent || !enrollmentGradesByCourseId.containsKey(cid)) {
+                            enrollmentGradesByCourseId[cid] = grades
+                        }
                     }
-                }
+            }
 
-            val activeCourses = rawCourses
-                .filter { it.accessRestrictedByDate != true && !it.name.isNullOrBlank() }
-                .mapIndexed { idx, dto ->
-                    val name = dto.name?.trim().orEmpty()
-                    val code = dto.courseCode?.trim()?.ifBlank { name } ?: name
-                    val (score, grade) = extractCourseGrade(dto, enrollmentGradesByCourseId[dto.id])
-                    CourseEntity(
-                        id = dto.id.toString(),
-                        name = name,
-                        courseCode = code,
-                        colorIndex = stableColorIndex(dto.id.toString(), idx),
-                        currentScore = score,
-                        currentGrade = grade
-                    )
-                }
+            val activeCourses = eligibleCourseDtos.mapIndexed { idx, dto ->
+                val name = dto.name?.trim().orEmpty()
+                val code = dto.courseCode?.trim()?.ifBlank { name } ?: name
+                val (score, grade) = extractCourseGrade(dto, enrollmentGradesByCourseId[dto.id])
+                CourseEntity(
+                    id = dto.id.toString(),
+                    name = name,
+                    courseCode = code,
+                    colorIndex = stableColorIndex(dto.id.toString(), idx),
+                    currentScore = score,
+                    currentGrade = grade
+                )
+            }
 
+            val activeCourseIds = activeCourses.map { it.id }.toSet()
             val courseMap = activeCourses.associateBy { it.id }.toMutableMap()
             val mergedItems = LinkedHashMap<String, AcademicItemEntity>()
 
@@ -969,13 +1180,18 @@ class CanvasRepository(
                 return full.takeIf { UrlSecurityValidator.isSafeExternalWebUrl(it) }
             }
 
-            // 1. Planner items (richest source of student due dates + submission states)
+            // 1. Planner items (richest unified source of student due dates + submission states)
             for (item in rawPlanner) {
                 val plannable = item.plannable ?: continue
                 val title = plannable.title?.trim().orEmpty()
                 if (title.isEmpty()) continue
                 val rawType = item.plannableType.orEmpty().lowercase()
-                if (rawType == "announcement") continue
+                if (rawType.contains("announcement")) continue
+
+                val resolvedCourseId = item.courseId ?: plannable.courseId
+                if (resolvedCourseId != null && activeCourseIds.isNotEmpty() && !activeCourseIds.contains(resolvedCourseId.toString())) {
+                    continue
+                }
 
                 val itemType = when {
                     rawType.contains("quiz") -> "QUIZ"
@@ -985,17 +1201,39 @@ class CanvasRepository(
                     else -> "ASSIGNMENT"
                 }
 
-                val stableKey = when (itemType) {
-                    "ASSIGNMENT", "QUIZ", "DISCUSSION" -> "asgn_${item.plannableId ?: plannable.id ?: title.hashCode()}"
-                    else -> "plan_${item.plannableId ?: plannable.id ?: title.hashCode()}"
-                }
-
-                val course = resolveCourse(item.courseId, item.contextName)
                 val dueMillis = CanvasDateParser.parseIsoToEpochMillis(
-                    plannable.dueAt ?: plannable.todoDate ?: item.plannableDate
+                    item.plannableDate ?: plannable.dueAt ?: plannable.todoDate
                 )
 
                 val sub = item.submissions
+                val overrideDone = item.plannerOverride?.markedComplete == true ||
+                    item.plannerOverride?.dismissed == true
+                val submitted = sub?.submitted == true || sub?.excused == true || overrideDone
+                val graded = sub?.graded == true
+                val missing = !submitted && !graded && sub?.missing == true
+
+                // Skip past calendar events (e.g. finished lectures) from the 14-day lookback window
+                if (itemType == "EVENT" && !missing && dueMillis != null && dueMillis < startOfTodayMillis) {
+                    continue
+                }
+
+                val stableNumId = if (itemType == "ASSIGNMENT" || itemType == "QUIZ" || itemType == "DISCUSSION") {
+                    plannable.assignmentId ?: item.plannableId ?: plannable.id
+                } else {
+                    item.plannableId ?: plannable.id
+                }
+                val stableKey = when (itemType) {
+                    "ASSIGNMENT", "QUIZ", "DISCUSSION" -> "asgn_${stableNumId ?: title.hashCode()}"
+                    else -> "plan_${stableNumId ?: title.hashCode()}"
+                }
+
+                val course = resolveCourse(resolvedCourseId, item.contextName)
+                val existing = mergedItems[stableKey]
+                val mergedSubmitted = submitted || (existing?.canvasSubmitted == true)
+                val mergedGraded = graded || (existing?.canvasGraded == true)
+                val mergedMissing = !mergedSubmitted && !mergedGraded && (missing || (existing?.canvasMissing == true))
+                val desc = UrlSecurityValidator.stripHtmlToPlainText(plannable.description ?: plannable.details)
+
                 mergedItems[stableKey] = AcademicItemEntity(
                     id = stableKey,
                     courseId = course.id,
@@ -1003,14 +1241,14 @@ class CanvasRepository(
                     courseColorIndex = course.colorIndex,
                     title = title,
                     itemType = itemType,
-                    dueAtMillis = dueMillis,
+                    dueAtMillis = dueMillis ?: existing?.dueAtMillis,
                     isAllDay = plannable.allDay == true,
-                    pointsPossible = plannable.pointsPossible,
-                    descriptionPlain = UrlSecurityValidator.stripHtmlToPlainText(plannable.details),
-                    htmlUrl = resolveAbsoluteUrl(item.htmlUrl),
-                    canvasSubmitted = sub?.submitted == true || sub?.excused == true,
-                    canvasGraded = sub?.graded == true,
-                    canvasMissing = sub?.missing == true,
+                    pointsPossible = plannable.pointsPossible ?: existing?.pointsPossible,
+                    descriptionPlain = desc.ifBlank { existing?.descriptionPlain.orEmpty() },
+                    htmlUrl = resolveAbsoluteUrl(item.htmlUrl) ?: existing?.htmlUrl,
+                    canvasSubmitted = mergedSubmitted,
+                    canvasGraded = mergedGraded,
+                    canvasMissing = mergedMissing,
                     localCompleted = preservedLocalDone.contains(stableKey),
                     syncedAtMillis = now
                 )
@@ -1018,128 +1256,23 @@ class CanvasRepository(
 
             // 2. Missing submissions
             for (asgn in rawMissing) {
+                if (asgn.published == false) continue
                 val title = asgn.name?.trim().orEmpty()
                 if (title.isEmpty()) continue
+                if (asgn.courseId != null && activeCourseIds.isNotEmpty() && !activeCourseIds.contains(asgn.courseId.toString())) {
+                    continue
+                }
                 val stableKey = "asgn_${asgn.id}"
                 val course = resolveCourse(asgn.courseId, null)
                 val dueMillis = CanvasDateParser.parseIsoToEpochMillis(asgn.dueAt)
                 val existing = mergedItems[stableKey]
                 val desc = UrlSecurityValidator.stripHtmlToPlainText(asgn.description)
-
-                mergedItems[stableKey] = AcademicItemEntity(
-                    id = stableKey,
-                    courseId = course.id,
-                    courseName = course.courseCode.ifBlank { course.name },
-                    courseColorIndex = course.colorIndex,
-                    title = title,
-                    itemType = if (asgn.isQuizAssignment == true) "QUIZ" else "ASSIGNMENT",
-                    dueAtMillis = dueMillis ?: existing?.dueAtMillis,
-                    isAllDay = false,
-                    pointsPossible = asgn.pointsPossible ?: existing?.pointsPossible,
-                    descriptionPlain = desc.ifBlank { existing?.descriptionPlain.orEmpty() },
-                    htmlUrl = resolveAbsoluteUrl(asgn.htmlUrl) ?: existing?.htmlUrl,
-                    canvasSubmitted = false,
-                    canvasGraded = false,
-                    canvasMissing = true,
-                    localCompleted = preservedLocalDone.contains(stableKey),
-                    syncedAtMillis = now
-                )
-            }
-
-            // 3. Canvas To-Do items
-            for (todo in rawTodo) {
-                val asgn = todo.assignment ?: continue
-                val title = asgn.name?.trim().orEmpty()
-                if (title.isEmpty()) continue
-                val stableKey = "asgn_${asgn.id}"
-                val course = resolveCourse(todo.courseId ?: asgn.courseId, todo.contextName)
-                val dueMillis = CanvasDateParser.parseIsoToEpochMillis(asgn.dueAt)
-                val existing = mergedItems[stableKey]
-                val desc = UrlSecurityValidator.stripHtmlToPlainText(asgn.description)
-
-                mergedItems[stableKey] = AcademicItemEntity(
-                    id = stableKey,
-                    courseId = course.id,
-                    courseName = course.courseCode.ifBlank { course.name },
-                    courseColorIndex = course.colorIndex,
-                    title = title,
-                    itemType = if (asgn.isQuizAssignment == true) "QUIZ" else "ASSIGNMENT",
-                    dueAtMillis = dueMillis ?: existing?.dueAtMillis,
-                    isAllDay = false,
-                    pointsPossible = asgn.pointsPossible ?: existing?.pointsPossible,
-                    descriptionPlain = desc.ifBlank { existing?.descriptionPlain.orEmpty() },
-                    htmlUrl = resolveAbsoluteUrl(asgn.htmlUrl ?: todo.htmlUrl) ?: existing?.htmlUrl,
-                    canvasSubmitted = existing?.canvasSubmitted ?: false,
-                    canvasGraded = existing?.canvasGraded ?: false,
-                    canvasMissing = existing?.canvasMissing ?: false,
-                    localCompleted = preservedLocalDone.contains(stableKey),
-                    syncedAtMillis = now
-                )
-            }
-
-            // 4. Upcoming events
-            for (event in rawUpcoming) {
-                val asgn = event.assignment
-                val title = (asgn?.name ?: event.title)?.trim().orEmpty()
-                if (title.isEmpty()) continue
-                val stableKey = if (asgn != null) "asgn_${asgn.id}" else "evt_${event.id ?: title.hashCode()}"
-                val course = resolveCourse(asgn?.courseId, event.contextName)
-                val dueMillis = CanvasDateParser.parseIsoToEpochMillis(asgn?.dueAt ?: event.startAt ?: event.endAt)
-                val existing = mergedItems[stableKey]
-                val desc = UrlSecurityValidator.stripHtmlToPlainText(asgn?.description ?: event.description)
-
-                mergedItems[stableKey] = AcademicItemEntity(
-                    id = stableKey,
-                    courseId = course.id,
-                    courseName = course.courseCode.ifBlank { course.name },
-                    courseColorIndex = course.colorIndex,
-                    title = title,
-                    itemType = when {
-                        asgn?.isQuizAssignment == true -> "QUIZ"
-                        asgn != null -> "ASSIGNMENT"
-                        else -> "EVENT"
-                    },
-                    dueAtMillis = dueMillis ?: existing?.dueAtMillis,
-                    isAllDay = event.allDay == true,
-                    pointsPossible = asgn?.pointsPossible ?: existing?.pointsPossible,
-                    descriptionPlain = desc.ifBlank { existing?.descriptionPlain.orEmpty() },
-                    htmlUrl = resolveAbsoluteUrl(asgn?.htmlUrl ?: event.htmlUrl) ?: existing?.htmlUrl,
-                    canvasSubmitted = existing?.canvasSubmitted ?: false,
-                    canvasGraded = existing?.canvasGraded ?: false,
-                    canvasMissing = existing?.canvasMissing ?: false,
-                    localCompleted = preservedLocalDone.contains(stableKey),
-                    syncedAtMillis = now
-                )
-            }
-
-            // 5. Enrich upcoming course assignments (up to 10 active courses concurrently)
-            val perCourseResults = coroutineScope {
-                activeCourses.take(10).map { course ->
-                    async {
-                        val courseIdLong = course.id.toLongOrNull()
-                            ?: return@async Result.success(emptyList<Pair<CourseEntity, CanvasAssignmentDto>>())
-                        runCatchingNonCancellation { api.getCourseAssignments(courseIdLong) }
-                            .map { list -> list.map { course to it } }
-                    }
-                }.awaitAll()
-            }
-            val perCourseSuccessCount = perCourseResults.count { it.isSuccess }
-            val perCourseAssignments = perCourseResults.flatMap { it.getOrDefault(emptyList()) }
-
-            for ((course, asgn) in perCourseAssignments) {
-                if (asgn.published == false) continue
-                val title = asgn.name?.trim().orEmpty()
-                if (title.isEmpty()) continue
-                val stableKey = "asgn_${asgn.id}"
-                val existing = mergedItems[stableKey]
-                val dueMillis = CanvasDateParser.parseIsoToEpochMillis(asgn.dueAt)
                 val sub = asgn.submission
-                val submitted = sub?.workflowState in setOf("submitted", "graded", "pending_review") ||
+                val submittedOrExcused = sub?.excused == true ||
                     sub?.submittedAt != null ||
-                    sub?.excused == true
-                val graded = sub?.workflowState == "graded" || sub?.gradedAt != null
-                val missing = sub?.missing == true
-                val desc = UrlSecurityValidator.stripHtmlToPlainText(asgn.description)
+                    sub?.workflowState in setOf("submitted", "graded", "pending_review") ||
+                    (existing?.canvasSubmitted == true)
+                val graded = sub?.workflowState == "graded" || sub?.gradedAt != null || (existing?.canvasGraded == true)
 
                 mergedItems[stableKey] = AcademicItemEntity(
                     id = stableKey,
@@ -1153,18 +1286,75 @@ class CanvasRepository(
                     pointsPossible = asgn.pointsPossible ?: existing?.pointsPossible,
                     descriptionPlain = desc.ifBlank { existing?.descriptionPlain.orEmpty() },
                     htmlUrl = resolveAbsoluteUrl(asgn.htmlUrl) ?: existing?.htmlUrl,
-                    canvasSubmitted = submitted || (existing?.canvasSubmitted == true),
-                    canvasGraded = graded || (existing?.canvasGraded == true),
-                    canvasMissing = missing || (existing?.canvasMissing == true),
+                    canvasSubmitted = submittedOrExcused,
+                    canvasGraded = graded,
+                    canvasMissing = !submittedOrExcused && !graded,
                     localCompleted = preservedLocalDone.contains(stableKey),
                     syncedAtMillis = now
                 )
             }
 
-            val anyItemEndpointSucceeded = parallel.planner.isSuccess ||
-                parallel.todo.isSuccess ||
-                parallel.missing.isSuccess ||
-                parallel.upcoming.isSuccess ||
+            // Conditional fallback #2: only hit per-course /assignments if /planner/items failed or returned empty
+            var perCourseSuccessCount = 0
+            if (activeCourses.isNotEmpty() && (wave1.planner.isFailure || (rawPlanner.isEmpty() && rawMissing.isEmpty()))) {
+                val perCourseResults = try {
+                    withTimeout(10_000L) {
+                        coroutineScope {
+                            activeCourses.take(6).map { course ->
+                                async {
+                                    val courseIdLong = course.id.toLongOrNull()
+                                        ?: return@async Result.success(emptyList<Pair<CourseEntity, CanvasAssignmentDto>>())
+                                    runCatchingNonCancellation { api.getCourseAssignments(courseIdLong) }
+                                        .map { list -> list.map { course to it } }
+                                }
+                            }.awaitAll()
+                        }
+                    }
+                } catch (e: TimeoutCancellationException) {
+                    emptyList()
+                }
+                perCourseSuccessCount = perCourseResults.count { it.isSuccess }
+                val perCourseAssignments = perCourseResults.flatMap { it.getOrDefault(emptyList()) }
+
+                for ((course, asgn) in perCourseAssignments) {
+                    if (asgn.published == false) continue
+                    val title = asgn.name?.trim().orEmpty()
+                    if (title.isEmpty()) continue
+                    val stableKey = "asgn_${asgn.id}"
+                    val existing = mergedItems[stableKey]
+                    val dueMillis = CanvasDateParser.parseIsoToEpochMillis(asgn.dueAt)
+                    val sub = asgn.submission
+                    val submitted = sub?.workflowState in setOf("submitted", "graded", "pending_review") ||
+                        sub?.submittedAt != null ||
+                        sub?.excused == true ||
+                        (existing?.canvasSubmitted == true)
+                    val graded = sub?.workflowState == "graded" || sub?.gradedAt != null || (existing?.canvasGraded == true)
+                    val missing = !submitted && !graded && (sub?.missing == true || (existing?.canvasMissing == true))
+                    val desc = UrlSecurityValidator.stripHtmlToPlainText(asgn.description)
+
+                    mergedItems[stableKey] = AcademicItemEntity(
+                        id = stableKey,
+                        courseId = course.id,
+                        courseName = course.courseCode.ifBlank { course.name },
+                        courseColorIndex = course.colorIndex,
+                        title = title,
+                        itemType = if (asgn.isQuizAssignment == true) "QUIZ" else "ASSIGNMENT",
+                        dueAtMillis = dueMillis ?: existing?.dueAtMillis,
+                        isAllDay = false,
+                        pointsPossible = asgn.pointsPossible ?: existing?.pointsPossible,
+                        descriptionPlain = desc.ifBlank { existing?.descriptionPlain.orEmpty() },
+                        htmlUrl = resolveAbsoluteUrl(asgn.htmlUrl) ?: existing?.htmlUrl,
+                        canvasSubmitted = submitted,
+                        canvasGraded = graded,
+                        canvasMissing = missing,
+                        localCompleted = preservedLocalDone.contains(stableKey),
+                        syncedAtMillis = now
+                    )
+                }
+            }
+
+            val anyItemEndpointSucceeded = wave1.planner.isSuccess ||
+                wave1.missing.isSuccess ||
                 perCourseSuccessCount > 0
 
             if (activeCourses.isNotEmpty() && !anyItemEndpointSucceeded) {
@@ -1175,7 +1365,7 @@ class CanvasRepository(
 
             val finalCourses = courseMap.values.sortedBy { it.name.lowercase() }
             val finalItems = mergedItems.values.toList()
-            val canReplaceCourses = parallel.courses.isSuccess && finalCourses.isNotEmpty()
+            val canReplaceCourses = wave1.courses.isSuccess && finalCourses.isNotEmpty()
 
             if (canReplaceCourses && anyItemEndpointSucceeded) {
                 canvasDao.replaceCache(finalCourses, finalItems)
@@ -1199,52 +1389,20 @@ class CanvasRepository(
                 credentialsStore.updateLastSync(now, studentName)
             }
 
-            // Mirror updated Canvas courses (with grades) and deadlines to Firestore with a bounded timeout
-            val syncRepo = cloudSync
-            val uid = signedInUserId?.takeIf { it.isNotBlank() }
-            if (syncRepo != null && uid != null) {
-                try {
-                    withTimeout(20_000L) {
-                        val cRes = syncRepo.syncCoursesBatch(
-                            uid,
-                            finalCourses,
-                            pruneRemoved = canReplaceCourses
-                        )
-                        val iRes = if (anyItemEndpointSucceeded) {
-                            syncRepo.syncAcademicItemsBatch(
-                                uid,
-                                finalItems,
-                                pruneRemoved = finalItems.isNotEmpty()
-                            )
-                        } else {
-                            Result.success(Unit)
-                        }
-                        syncRepo.upsertCanvasIntegration(
-                            userId = uid,
-                            mode = "CANVAS_API",
-                            schoolHost = schoolHost,
-                            accessToken = accessToken,
-                            icsFeedUrl = "",
-                            studentName = studentName,
-                            lastSyncMillis = now
-                        )
-                        pushProfileToCloud()
-                        if (cRes.isFailure) updateSyncStatusFromResult(cRes)
-                        else if (iRes.isFailure) updateSyncStatusFromResult(iRes)
-                        else _cloudSyncStatus.value = CloudSyncStatus.Synced(System.currentTimeMillis())
-                    }
-                } catch (e: TimeoutCancellationException) {
-                    Log.w(TAG, "Cloud mirror after Canvas sync timed out", e)
-                    _cloudSyncStatus.value = CloudSyncStatus.Error("Saved on device — cloud sync paused")
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Cloud mirror after Canvas sync failed", e)
-                    _cloudSyncStatus.value = CloudSyncStatus.Error(
-                        e.localizedMessage ?: "Saved on device — cloud sync paused"
-                    )
-                }
-            }
+            // Mirror updated Canvas courses & deadlines to Firestore asynchronously so sync finishes immediately
+            launchCloudMirrorAfterCanvasSync(
+                mode = "CANVAS_API",
+                schoolHost = schoolHost,
+                accessToken = accessToken,
+                icsFeedUrl = "",
+                studentName = studentName,
+                lastSyncMillis = now,
+                courses = finalCourses,
+                items = finalItems,
+                pruneCourses = canReplaceCourses,
+                syncItems = anyItemEndpointSucceeded,
+                pruneItems = finalItems.isNotEmpty()
+            )
 
             val storedCourseCount = if (canReplaceCourses) finalCourses.size else canvasDao.getAllCoursesOnce().size
             val storedItemCount = if (anyItemEndpointSucceeded) finalItems.size else canvasDao.getAllItemsOnce().size
@@ -1330,9 +1488,9 @@ class CanvasRepository(
         persistCredentials: Boolean
     ): Result<SyncSummary> = withContext(Dispatchers.IO) {
         try {
-            val client = OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
+            val client = sharedOkHttpClient.newBuilder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(false)
                 .build()
@@ -1418,40 +1576,20 @@ class CanvasRepository(
                 credentialsStore.updateLastSync(now)
             }
 
-            // Mirror ICS feed courses & items to Firestore with a bounded timeout
-            val syncRepo = cloudSync
-            val uid = signedInUserId?.takeIf { it.isNotBlank() }
-            if (syncRepo != null && uid != null) {
-                try {
-                    withTimeout(20_000L) {
-                        val cRes = syncRepo.syncCoursesBatch(uid, finalCourses, pruneRemoved = finalCourses.isNotEmpty())
-                        val iRes = syncRepo.syncAcademicItemsBatch(uid, items, pruneRemoved = items.isNotEmpty())
-                        syncRepo.upsertCanvasIntegration(
-                            userId = uid,
-                            mode = "ICS_FEED",
-                            schoolHost = schoolHost,
-                            accessToken = "",
-                            icsFeedUrl = icsUrl,
-                            studentName = "",
-                            lastSyncMillis = now
-                        )
-                        pushProfileToCloud()
-                        if (cRes.isFailure) updateSyncStatusFromResult(cRes)
-                        else if (iRes.isFailure) updateSyncStatusFromResult(iRes)
-                        else _cloudSyncStatus.value = CloudSyncStatus.Synced(System.currentTimeMillis())
-                    }
-                } catch (e: TimeoutCancellationException) {
-                    Log.w(TAG, "Cloud mirror after ICS sync timed out", e)
-                    _cloudSyncStatus.value = CloudSyncStatus.Error("Saved on device — cloud sync paused")
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Cloud mirror after ICS sync failed", e)
-                    _cloudSyncStatus.value = CloudSyncStatus.Error(
-                        e.localizedMessage ?: "Saved on device — cloud sync paused"
-                    )
-                }
-            }
+            // Mirror ICS feed courses & items to Firestore asynchronously so sync finishes immediately
+            launchCloudMirrorAfterCanvasSync(
+                mode = "ICS_FEED",
+                schoolHost = schoolHost,
+                accessToken = "",
+                icsFeedUrl = icsUrl,
+                studentName = "",
+                lastSyncMillis = now,
+                courses = finalCourses,
+                items = items,
+                pruneCourses = finalCourses.isNotEmpty(),
+                syncItems = true,
+                pruneItems = items.isNotEmpty()
+            )
 
             Result.success(SyncSummary(courseCount = finalCourses.size, itemCount = items.size))
         } catch (e: CancellationException) {
@@ -1473,9 +1611,7 @@ class CanvasRepository(
         }
 
     private fun createCanvasApiService(baseUrl: String, accessToken: String): CanvasApiService {
-        val okHttp = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+        val okHttp = sharedOkHttpClient.newBuilder()
             .addInterceptor { chain ->
                 val request = chain.request().newBuilder()
                     .header("Authorization", "Bearer $accessToken")
@@ -1493,16 +1629,48 @@ class CanvasRepository(
             .create(CanvasApiService::class.java)
     }
 
+    private fun startOfDayMillis(nowMillis: Long): Long {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return cal.timeInMillis
+    }
+
     private fun stableColorIndex(id: String, fallbackIndex: Int): Int {
         return abs(id.hashCode() + fallbackIndex) % 8
     }
 
-    private data class CanvasParallelFetch(
+    private data class CanvasFastWave(
+        val user: Result<CanvasUserDto>?,
         val courses: Result<List<CanvasCourseDto>>,
-        val enrollments: Result<List<CanvasUserEnrollmentDto>>,
         val planner: Result<List<CanvasPlannerItemDto>>,
-        val todo: Result<List<CanvasTodoItemDto>>,
-        val missing: Result<List<CanvasAssignmentDto>>,
-        val upcoming: Result<List<CanvasUpcomingEventDto>>
+        val missing: Result<List<CanvasAssignmentDto>>
     )
+
+    private data class MirrorBatchResult(
+        val courses: Result<Unit>,
+        val items: Result<Unit>,
+        val integration: Result<Unit>,
+        val profile: Result<Unit>
+    )
+
+    companion object {
+        private val sharedOkHttpClient: OkHttpClient = OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = 32
+                    maxRequestsPerHost = 12
+                }
+            )
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
+            .build()
+    }
 }
