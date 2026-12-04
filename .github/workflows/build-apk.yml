@@ -60,6 +60,13 @@ jobs:
               except Exception:
                   return ''
 
+          def count_oauth_clients(raw_text):
+              try:
+                  data = json.loads(raw_text)
+                  return sum(len(c.get('oauth_client') or []) for c in (data.get('client') or []))
+              except Exception:
+                  return 0
+
           repo_gs_raw = open(gs_path, encoding='utf-8').read() if os.path.exists(gs_path) else ''
           repo_project_id = load_project_id(repo_gs_raw)
           repo_is_valid = bool(repo_project_id) and repo_project_id != 'remixed-project-id'
@@ -75,6 +82,12 @@ jobs:
                       f'this repo already includes provisioned project "{repo_project_id}" with its matching Firestore database '
                       f'and FIRESTORE_DATABASE_ID secret is not set. To override with a custom Firebase project, set BOTH '
                       f'GOOGLE_SERVICES_JSON and FIRESTORE_DATABASE_ID secrets.'
+                  )
+                  used_repo_default = True
+              elif repo_is_valid and secret_project_id == repo_project_id and count_oauth_clients(repo_gs_raw) > count_oauth_clients(secret_gs_raw):
+                  print(
+                      f'::notice::Keeping repository app/google-services.json for "{repo_project_id}" because it contains '
+                      f'the provisioned Android & Web OAuth client entries missing from the GOOGLE_SERVICES_JSON secret.'
                   )
                   used_repo_default = True
               else:
@@ -123,12 +136,14 @@ jobs:
                       expected_hashes.append(h)
           with open('/tmp/expected_sha1_hashes.txt', 'w', encoding='utf-8') as f:
               f.write('\n'.join(expected_hashes))
+          print(f'Expected Android OAuth SHA-1 hashes in google-services.json: {expected_hashes}')
           PY
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
             SECRET_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//; s/://g' | tr 'A-F' 'a-f')
-            if [ -f debug.keystore.base64 ] && [ -s /tmp/expected_sha1_hashes.txt ] && [ -n "$SECRET_SHA1" ] && ! grep -qx "$SECRET_SHA1" /tmp/expected_sha1_hashes.txt; then
-              echo "::notice::DEBUG_KEYSTORE_BASE64 SHA-1 ($SECRET_SHA1) does not match active google-services.json; using repository debug.keystore.base64 instead."
+            echo "DEBUG_KEYSTORE_BASE64 SHA-1: ${SECRET_SHA1:-unreadable}"
+            if [ -f debug.keystore.base64 ] && [ -s /tmp/expected_sha1_hashes.txt ] && ( [ -z "$SECRET_SHA1" ] || ! grep -qx "$SECRET_SHA1" /tmp/expected_sha1_hashes.txt ); then
+              echo "::notice::DEBUG_KEYSTORE_BASE64 SHA-1 (${SECRET_SHA1:-unknown}) does not match active google-services.json; using repository debug.keystore.base64 instead."
               tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
             fi
           elif [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then

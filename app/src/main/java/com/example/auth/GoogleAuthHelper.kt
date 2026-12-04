@@ -4,7 +4,10 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -142,37 +145,69 @@ fun onGoogleSignInClicked(
             }
         } catch (e: NoCredentialException) {
             Log.w(TAG, "No Google credential available: ${e.message}", e)
-            onAuthError(
-                "No Google account could be used for Sign-In. Add a Google account in Android Settings " +
-                    "and ensure the APK is signed with the matching DEBUG_KEYSTORE_BASE64 key."
-            )
+            onAuthError(buildOAuthConfigDiagnostic(context, e.message, "No Google account available"))
         } catch (e: GetCredentialCancellationException) {
             val elapsedMs = System.currentTimeMillis() - startMs
             val msg = e.message.orEmpty()
             Log.w(TAG, "Google Sign-In flow cancelled/rejected after ${elapsedMs}ms: $msg", e)
-            val looksLikeConfigError =
-                msg.contains("28444", ignoreCase = true) ||
-                    msg.contains("developer", ignoreCase = true) ||
-                    msg.contains("SHA", ignoreCase = true) ||
-                    msg.contains("reauth", ignoreCase = true) ||
-                    msg.contains("blocked", ignoreCase = true) ||
-                    elapsedMs < 600L
-            if (looksLikeConfigError) {
-                onAuthError(
-                    "Google Sign-In could not start (${msg.ifBlank { "signing certificate mismatch" }}). " +
-                        "Make sure this APK was signed with the project's debug.keystore (DEBUG_KEYSTORE_BASE64 secret in GitHub) " +
-                        "and that Google Play Services is up to date."
-                )
+            if (isDeveloperConfigError(msg) || elapsedMs < 600L) {
+                onAuthError(buildOAuthConfigDiagnostic(context, msg, "signing certificate mismatch"))
             } else {
                 onAuthCancelled()
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in with Google failed. Please try again.")
+            val msg = e.localizedMessage ?: e.message.orEmpty()
+            Log.e(TAG, "Google Sign-In failed: $msg", e)
+            if (isDeveloperConfigError(msg)) {
+                onAuthError(buildOAuthConfigDiagnostic(context, msg, "OAuth SHA-1 mismatch"))
+            } else {
+                onAuthError(msg.ifBlank { "Sign in with Google failed. Please try again." })
+            }
         }
     }
+}
+
+private fun isDeveloperConfigError(message: String): Boolean =
+    message.contains("28444", ignoreCase = true) ||
+        message.contains("developer console", ignoreCase = true) ||
+        message.contains("SHA", ignoreCase = true) ||
+        message.contains("reauth", ignoreCase = true) ||
+        message.contains("blocked", ignoreCase = true)
+
+private fun buildOAuthConfigDiagnostic(
+    context: Context,
+    rawMessage: String?,
+    fallbackReason: String
+): String {
+    val sha1 = getApkSigningSha1(context) ?: "unknown"
+    val projectId = try {
+        FirebaseApp.getInstance().options.projectId.orEmpty().ifBlank { "unknown" }
+    } catch (_: Exception) {
+        "unknown"
+    }
+    val reason = rawMessage?.takeIf { it.isNotBlank() } ?: fallbackReason
+    return "$reason. Add this APK's SHA-1 ($sha1) to Firebase Console -> $projectId -> " +
+        "Project settings -> ${context.packageName} -> Add fingerprint."
+}
+
+@Suppress("DEPRECATION")
+private fun getApkSigningSha1(context: Context): String? = try {
+    val pm = context.packageManager
+    val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val pkg = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        val info = pkg.signingInfo
+        if (info?.hasMultipleSigners() == true) info.apkContentsSigners else info?.signingCertificateHistory
+    } else {
+        pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
+    }
+    val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return null
+    val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+    digest.joinToString(":") { "%02X".format(it) }
+} catch (e: Exception) {
+    Log.w(TAG, "Could not inspect APK signing certificate: ${e.message}")
+    null
 }
 
 /**

@@ -1,4 +1,4 @@
-import { canonicalAcademicKeys } from './formatters.js?v=19';
+import { canonicalAcademicKeys } from './formatters.js?v=22';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
@@ -27,9 +27,17 @@ export function isOfflineFirestoreError(err) {
   );
 }
 
+function isInternalAssertionError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return msg.includes('internal assertion failed') || msg.includes('unexpected state');
+}
+
 export function friendlyCloudError(err) {
   const code = String(err?.code || '').toLowerCase();
   const msg = String(err?.message || '');
+  if (isInternalAssertionError(err)) {
+    return 'Cloud cache reset needed — tap Update Web App or refresh this page to finish syncing.';
+  }
   if (isOfflineFirestoreError(err)) {
     return 'Cloud unreachable right now — showing saved data. Tap Sync Cloud to retry.';
   }
@@ -222,16 +230,46 @@ export async function initFirebase() {
   loadedProjectId = String(config.projectId || '').trim();
   const databaseId = config.databaseId || undefined;
   loadedDatabaseId = databaseId || '(default)';
+
+  // Purge any leftover Firestore IndexedDB persistence from earlier builds/projects
+  // so stale Watch target IDs never trigger "INTERNAL ASSERTION FAILED (ID: ca9 / b815)".
+  try {
+    if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
+      const dbs = await Promise.race([
+        indexedDB.databases(),
+        new Promise((resolve) => setTimeout(() => resolve([]), 1000))
+      ]);
+      await Promise.all(
+        (dbs || [])
+          .map((d) => d?.name)
+          .filter((name) => typeof name === 'string' && name.startsWith('firestore/'))
+          .map(
+            (name) =>
+              new Promise((resolve) => {
+                try {
+                  const req = indexedDB.deleteDatabase(name);
+                  req.onsuccess = () => resolve();
+                  req.onerror = () => resolve();
+                  req.onblocked = () => resolve();
+                  setTimeout(resolve, 600);
+                } catch {
+                  resolve();
+                }
+              })
+          )
+      );
+    }
+  } catch {
+    // Non-fatal cleanup
+  }
+
   try {
     if (typeof fsMod.initializeFirestore === 'function') {
       const settings = {
-        experimentalForceLongPolling: true
+        experimentalAutoDetectLongPolling: true
       };
-      if (typeof fsMod.persistentLocalCache === 'function') {
-        const tabManager = typeof fsMod.persistentMultipleTabManager === 'function'
-          ? fsMod.persistentMultipleTabManager()
-          : undefined;
-        settings.localCache = fsMod.persistentLocalCache(tabManager ? { tabManager } : undefined);
+      if (typeof fsMod.memoryLocalCache === 'function') {
+        settings.localCache = fsMod.memoryLocalCache();
       }
       dbInstance = fsMod.initializeFirestore(appInstance, settings, databaseId);
     } else {
@@ -240,24 +278,10 @@ export async function initFirebase() {
         : fsMod.getFirestore(appInstance);
     }
   } catch (initErr) {
-    console.warn('Persistent Firestore init fallback:', initErr?.message || initErr);
-    try {
-      if (typeof fsMod.initializeFirestore === 'function') {
-        const fallbackSettings = {
-          experimentalForceLongPolling: true,
-          ...(typeof fsMod.memoryLocalCache === 'function' ? { localCache: fsMod.memoryLocalCache() } : {})
-        };
-        dbInstance = fsMod.initializeFirestore(appInstance, fallbackSettings, databaseId);
-      } else {
-        dbInstance = databaseId
-          ? fsMod.getFirestore(appInstance, databaseId)
-          : fsMod.getFirestore(appInstance);
-      }
-    } catch {
-      dbInstance = databaseId
-        ? fsMod.getFirestore(appInstance, databaseId)
-        : fsMod.getFirestore(appInstance);
-    }
+    console.warn('Memory Firestore init fallback:', initErr?.message || initErr);
+    dbInstance = databaseId
+      ? fsMod.getFirestore(appInstance, databaseId)
+      : fsMod.getFirestore(appInstance);
   }
   aiInstance = null;
   loadedCanvasProxyUrl = String(config.canvasProxyUrl || DEFAULT_CANVAS_PROXY_URL).trim().replace(/\/+$/, '');
