@@ -1,5 +1,13 @@
-import { el, icon } from './dom.js';
-import { formatFileSize } from './formatters.js';
+import { el, icon } from './dom.js?v=3';
+import { formatFileSize } from './formatters.js?v=3';
+
+function resolveApkDownload(buildInfo) {
+  const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';
+  const baseUrl = buildInfo?.apkUrl || './downloads/DueToday.apk';
+  const apkUrl = shortSha ? `${baseUrl}?v=${encodeURIComponent(shortSha)}` : baseUrl;
+  const apkFilename = shortSha ? `DueToday-${shortSha}.apk` : 'DueToday.apk';
+  return { apkUrl, apkFilename, shortSha };
+}
 
 export function renderLandingHub({
   platform,
@@ -15,11 +23,18 @@ export function renderLandingHub({
   onOpenIosGuide,
   onCopySha
 }) {
-  const apkUrl = buildInfo?.apkUrl || './downloads/DueToday.apk';
-  const versionLabel = buildInfo?.versionName ? `v${buildInfo.versionName}` : 'Latest Build';
+  const { apkUrl, apkFilename, shortSha } = resolveApkDownload(buildInfo);
+  const versionLabel = buildInfo?.versionName
+    ? `v${buildInfo.versionName}${shortSha ? ` (${shortSha})` : ''}`
+    : 'Latest Build';
   const sizeLabel = buildInfo?.sizeBytes ? formatFileSize(buildInfo.sizeBytes) : null;
   const builtDate = buildInfo?.builtAtIso
-    ? new Date(buildInfo.builtAtIso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    ? new Date(buildInfo.builtAtIso).toLocaleString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit'
+      })
     : null;
 
   const isUnauthorizedDomain = authError?.code === 'auth/unauthorized-domain';
@@ -38,7 +53,7 @@ export function renderLandingHub({
     heroCtas.push(
       el(
         'a',
-        { href: apkUrl, download: 'DueToday.apk', className: 'btn hero-btn-accent' },
+        { href: apkUrl, download: apkFilename, className: 'btn hero-btn-accent' },
         icon('download', 18),
         'Download Android APK'
       ),
@@ -74,7 +89,7 @@ export function renderLandingHub({
       ),
       el(
         'a',
-        { href: apkUrl, download: 'DueToday.apk', className: 'btn hero-btn-ghost' },
+        { href: apkUrl, download: apkFilename, className: 'btn hero-btn-ghost' },
         icon('android', 18),
         'Download Android APK'
       ),
@@ -211,7 +226,7 @@ export function renderLandingHub({
         el(
           'div',
           { className: 'platform-grid' },
-          renderAndroidCard({ platform, apkUrl, versionLabel, sizeLabel, builtDate, buildInfo, onCopySha }),
+          renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo, onCopySha }),
           renderIosCard({ platform, onOpenIosGuide }),
           renderWebCard({ platform, user, firebaseReady, authBusy, onSignIn, onOpenWorkspace })
         )
@@ -240,7 +255,7 @@ function heroPreviewRow(title, subtitle) {
   );
 }
 
-function renderAndroidCard({ platform, apkUrl, versionLabel, sizeLabel, builtDate, buildInfo, onCopySha }) {
+function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo, onCopySha }) {
   const metaItems = [versionLabel];
   if (sizeLabel) metaItems.push(sizeLabel);
   if (builtDate) metaItems.push(`Built ${builtDate}`);
@@ -264,9 +279,9 @@ function renderAndroidCard({ platform, apkUrl, versionLabel, sizeLabel, builtDat
     el('div', { className: 'meta-strip' }, ...metaItems.map((m) => el('span', { className: 'badge badge-neutral' }, m))),
     el(
       'a',
-      { href: apkUrl, download: 'DueToday.apk', className: 'btn btn-primary btn-block' },
+      { href: apkUrl, download: apkFilename, className: 'btn btn-primary btn-block' },
       icon('download', 18),
-      'Download DueToday.apk'
+      `Download ${apkFilename}`
     ),
     buildInfo?.sha256
       ? el(
@@ -379,9 +394,9 @@ function renderWebCard({ platform, user, firebaseReady, authBusy, onSignIn, onOp
 }
 
 export function renderEmbeddedGetAppCard({ buildInfo, onOpenIosGuide }) {
-  const apkUrl = buildInfo?.apkUrl || './downloads/DueToday.apk';
+  const { apkUrl, apkFilename, shortSha } = resolveApkDownload(buildInfo);
   const versionText = buildInfo?.versionName
-    ? `v${buildInfo.versionName}${buildInfo.sizeBytes ? ` • ${formatFileSize(buildInfo.sizeBytes)}` : ''}`
+    ? `v${buildInfo.versionName}${shortSha ? ` (${shortSha})` : ''}${buildInfo.sizeBytes ? ` • ${formatFileSize(buildInfo.sizeBytes)}` : ''}`
     : 'Latest Android APK';
 
   return el(
@@ -399,9 +414,9 @@ export function renderEmbeddedGetAppCard({ buildInfo, onOpenIosGuide }) {
       { className: 'row-wrap' },
       el(
         'a',
-        { href: apkUrl, download: 'DueToday.apk', className: 'btn btn-primary btn-sm' },
+        { href: apkUrl, download: apkFilename, className: 'btn btn-primary btn-sm' },
         icon('download', 16),
-        'Download Android APK'
+        `Download ${apkFilename}`
       ),
       el(
         'button',

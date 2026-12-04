@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js';
+import { el, icon } from './dom.js?v=3';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -19,7 +19,7 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js';
+} from './formatters.js?v=3';
 import {
   deleteClassSessionCloud,
   deletePersonalNoteCloud,
@@ -34,14 +34,14 @@ import {
   toggleAcademicItemCompleted,
   toggleNoteFieldCloud,
   updateShowCompletedPref
-} from './firebase.js';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js';
+} from './firebase.js?v=3';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=3';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
   renderIosInstallModal,
   renderNoteModal
-} from './modals.js';
+} from './modals.js?v=3';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -135,17 +135,28 @@ async function copyText(text, successMsg) {
 
 function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloaded) {
+        reloaded = true;
+        window.location.reload();
+      }
+    });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {
-        // Non-fatal in preview contexts
-      });
+      navigator.serviceWorker
+        .register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {
+          // Non-fatal in preview contexts
+        });
     });
   }
 }
 
 async function fetchBuildInfo() {
   try {
-    const res = await fetch('./downloads/build-info.json', { cache: 'no-store' });
+    const res = await fetch(`./downloads/build-info.json?t=${Date.now()}`, { cache: 'no-store' });
     if (res.ok) {
       state.buildInfo = await res.json();
       render();

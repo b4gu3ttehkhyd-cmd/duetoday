@@ -1,14 +1,14 @@
-const CACHE_NAME = 'duetoday-shell-v2';
+const CACHE_NAME = 'duetoday-shell-v3';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './js/app.js',
-  './js/landing.js',
-  './js/modals.js',
-  './js/firebase.js',
-  './js/formatters.js',
-  './js/dom.js',
+  './styles.css?v=3',
+  './js/app.js?v=3',
+  './js/landing.js?v=3',
+  './js/modals.js?v=3',
+  './js/firebase.js?v=3',
+  './js/formatters.js?v=3',
+  './js/dom.js?v=3',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',
@@ -57,7 +57,7 @@ self.addEventListener('fetch', (event) => {
   // Network-first for HTML navigations so deploys appear immediately
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-cache' })
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();
@@ -70,19 +70,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for static app shell assets
+  // Network-first for app shell code & styles so updates never stay stuck on stale JS/CSS
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
+    fetch(request, { cache: 'no-cache' })
+      .then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(request))
   );
 });
