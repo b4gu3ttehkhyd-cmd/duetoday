@@ -1,4 +1,4 @@
-import { canonicalAcademicKeys } from './formatters.js?v=23';
+import { canonicalAcademicKeys } from './formatters.js?v=24';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
@@ -334,7 +334,7 @@ function sortAcademicItems(list) {
 }
 
 async function fetchWorkspaceViaRest(uid, handlers) {
-  if (!uid || !loadedProjectId) return false;
+  if (!uid || !loadedProjectId || activeWorkspaceUid !== uid) return false;
   const headers = await getAuthHeaders();
   const [profile, courses, classes, notes, items, canvasDoc] = await Promise.all([
     restGetDoc(`users/${uid}`, headers),
@@ -345,6 +345,7 @@ async function fetchWorkspaceViaRest(uid, handlers) {
     restGetDoc(`users/${uid}/integrations/canvas`, headers).catch(() => null)
   ]);
 
+  if (activeWorkspaceUid !== uid) return false;
   handlers?.onHealthy?.();
   handlers?.onProfile?.(profile, { fromCache: false });
   handlers?.onCourses?.(sortCourses(courses), { fromCache: false, empty: courses.length === 0 });
@@ -753,6 +754,14 @@ export async function reconnectCloudSync() {
 
 export function subscribeUserWorkspace(uid, handlers) {
   if (!firebaseModules || !uid) return () => {};
+  if (activeWorkspaceCleanup) {
+    try {
+      activeWorkspaceCleanup();
+    } catch {
+      // Ignore stale teardown errors
+    }
+    activeWorkspaceCleanup = null;
+  }
   activeWorkspaceUid = uid;
   activeWorkspaceHandlers = handlers;
 
@@ -775,6 +784,7 @@ export function subscribeUserWorkspace(uid, handlers) {
 
   const unsubs = [];
   const handleError = (err) => {
+    if (activeWorkspaceUid !== uid) return;
     if (isInternalAssertionError(err)) {
       activateRestWorkspaceFallback();
       return;
@@ -783,7 +793,7 @@ export function subscribeUserWorkspace(uid, handlers) {
     if (isOfflineFirestoreError(err)) {
       diagnoseFirestoreRestError(err, uid)
         .then((detailed) => {
-          if (detailed) handlers.onError?.(detailed);
+          if (detailed && activeWorkspaceUid === uid) handlers.onError?.(detailed);
         })
         .catch(() => {});
     }
@@ -793,6 +803,7 @@ export function subscribeUserWorkspace(uid, handlers) {
     fsMod.onSnapshot(
       userRef,
       (snap) => {
+        if (activeWorkspaceUid !== uid) return;
         if (!snap.metadata?.fromCache) handlers.onHealthy?.();
         handlers.onProfile?.(snap.exists() ? { id: snap.id, ...snap.data() } : null, {
           fromCache: Boolean(snap.metadata?.fromCache)
@@ -806,6 +817,7 @@ export function subscribeUserWorkspace(uid, handlers) {
     fsMod.onSnapshot(
       fsMod.collection(userRef, 'courses'),
       (snap) => {
+        if (activeWorkspaceUid !== uid) return;
         if (!snap.metadata?.fromCache) handlers.onHealthy?.();
         const list = sortCourses(snap.docs.map((d) => ({ docId: d.id, ...d.data() })));
         handlers.onCourses?.(list, {
@@ -821,6 +833,7 @@ export function subscribeUserWorkspace(uid, handlers) {
     fsMod.onSnapshot(
       fsMod.collection(userRef, 'class_sessions'),
       (snap) => {
+        if (activeWorkspaceUid !== uid) return;
         if (!snap.metadata?.fromCache) handlers.onHealthy?.();
         const list = sortClasses(snap.docs.map((d) => ({ docId: d.id, ...d.data() })));
         handlers.onClasses?.(list, {
@@ -836,6 +849,7 @@ export function subscribeUserWorkspace(uid, handlers) {
     fsMod.onSnapshot(
       fsMod.collection(userRef, 'personal_notes'),
       (snap) => {
+        if (activeWorkspaceUid !== uid) return;
         if (!snap.metadata?.fromCache) handlers.onHealthy?.();
         const list = sortNotes(snap.docs.map((d) => ({ docId: d.id, ...d.data() })));
         handlers.onNotes?.(list, {
@@ -851,6 +865,7 @@ export function subscribeUserWorkspace(uid, handlers) {
     fsMod.onSnapshot(
       fsMod.collection(userRef, 'academic_items'),
       (snap) => {
+        if (activeWorkspaceUid !== uid) return;
         if (!snap.metadata?.fromCache) handlers.onHealthy?.();
         const list = sortAcademicItems(snap.docs.map((d) => ({ docId: d.id, ...d.data() })));
         handlers.onItems?.(list, {
@@ -866,11 +881,13 @@ export function subscribeUserWorkspace(uid, handlers) {
     fsMod.onSnapshot(
       fsMod.doc(userRef, 'integrations', 'canvas'),
       (snap) => {
+        if (activeWorkspaceUid !== uid) return;
         handlers.onCanvasIntegration?.(snap.exists() ? { id: snap.id, ...snap.data() } : null, {
           fromCache: Boolean(snap.metadata?.fromCache)
         });
       },
       (err) => {
+        if (activeWorkspaceUid !== uid) return;
         if (isInternalAssertionError(err)) {
           activateRestWorkspaceFallback();
           return;
@@ -1787,8 +1804,8 @@ async function syncCanvasWorkspaceViaRest(uid, { schoolHost, courses = [], items
     }
   }
 
-  const canPruneCourses = meta.canPruneCourses !== false && boundedCourses.length > 0;
-  const canPruneItems = meta.canPruneItems !== false && boundedItems.length > 0;
+  const canPruneCourses = meta.forcePruneCourses === true || (meta.canPruneCourses !== false && boundedCourses.length > 0);
+  const canPruneItems = meta.forcePruneItems === true || (meta.canPruneItems !== false && boundedItems.length > 0);
   if (canPruneCourses) {
     for (const d of existingCourseDocs) {
       if (!targetCourseDocIds.has(d.docId)) {

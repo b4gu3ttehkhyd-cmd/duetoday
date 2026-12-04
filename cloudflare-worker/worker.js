@@ -50,7 +50,7 @@ function corsHeadersFor(origin) {
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, X-Canvas-Host, Accept',
     'Access-Control-Max-Age': '86400',
-    'Vary': 'Origin'
+    'Vary': 'Origin, Authorization, X-Canvas-Host'
   };
 }
 
@@ -66,7 +66,7 @@ export default {
     if (request.method !== 'GET') {
       return new Response(JSON.stringify({ error: 'Only GET requests are allowed.' }), {
         status: 405,
-        headers: { ...cors, 'Content-Type': 'application/json' }
+        headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
       });
     }
 
@@ -76,14 +76,14 @@ export default {
     if (incomingUrl.pathname === '/health') {
       return new Response(JSON.stringify({ ok: true, service: 'duetoday-canvas-proxy' }), {
         status: 200,
-        headers: { ...cors, 'Content-Type': 'application/json' }
+        headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
       });
     }
 
     if (!isValidPublicCanvasHost(canvasHost)) {
       return new Response(JSON.stringify({ error: 'Invalid or missing X-Canvas-Host header.' }), {
         status: 400,
-        headers: { ...cors, 'Content-Type': 'application/json' }
+        headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
       });
     }
 
@@ -91,7 +91,7 @@ export default {
     if (!pathAllowed) {
       return new Response(JSON.stringify({ error: 'Endpoint path is not allowlisted.' }), {
         status: 403,
-        headers: { ...cors, 'Content-Type': 'application/json' }
+        headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
       });
     }
 
@@ -102,18 +102,24 @@ export default {
       forwardHeaders.set('Authorization', auth);
     }
     forwardHeaders.set('Accept', request.headers.get('Accept') || 'application/json');
+    forwardHeaders.set('Cache-Control', 'no-cache, no-store');
     forwardHeaders.set('User-Agent', 'DueToday-Planner/1.0 (+https://b4gu3ttehkhyd-cmd.github.io/duetoday/)');
 
     try {
       const upstream = await fetch(targetUrl, {
         method: 'GET',
         headers: forwardHeaders,
-        redirect: 'follow'
+        redirect: 'follow',
+        cf: {
+          cacheTtl: -1,
+          cacheEverything: false
+        }
       });
 
       const responseHeaders = new Headers(cors);
       responseHeaders.set('Content-Type', upstream.headers.get('Content-Type') || 'application/json');
-      responseHeaders.set('Cache-Control', 'no-store');
+      responseHeaders.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      responseHeaders.set('Pragma', 'no-cache');
 
       return new Response(upstream.body, {
         status: upstream.status,

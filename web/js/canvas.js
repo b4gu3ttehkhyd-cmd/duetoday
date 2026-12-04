@@ -3,7 +3,7 @@
  * Produces course & academic item payloads matching Android's CloudModels.kt & firestore.rules.
  */
 
-import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=23';
+import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=24';
 
 const LEGACY_STORAGE_KEY = 'duetoday_canvas_conn_v1';
 const STORAGE_KEY_PREFIX = 'duetoday_canvas_conn_v2_';
@@ -97,7 +97,7 @@ export function normalizeProxyUrl(rawInput) {
 
 function storageKeyForUid(uid) {
   const cleanUid = String(uid || '').trim();
-  return cleanUid ? `${STORAGE_KEY_PREFIX}${cleanUid}` : LEGACY_STORAGE_KEY;
+  return cleanUid ? `${STORAGE_KEY_PREFIX}${cleanUid}` : '';
 }
 
 export function normalizeCanvasConnectionRecord(raw) {
@@ -118,20 +118,13 @@ export function normalizeCanvasConnectionRecord(raw) {
 
 export function loadSavedCanvasConnection(uid = null) {
   try {
+    // Always purge unscoped legacy tokens so another Google account on this browser never inherits them.
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
     const key = storageKeyForUid(uid);
-    let raw = localStorage.getItem(key);
-    let migratedFromLegacy = false;
-    if (!raw && uid) {
-      raw = localStorage.getItem(LEGACY_STORAGE_KEY);
-      migratedFromLegacy = Boolean(raw);
-    }
+    if (!key) return null;
+    const raw = localStorage.getItem(key);
     if (!raw) return null;
-    const normalized = normalizeCanvasConnectionRecord(JSON.parse(raw));
-    if (normalized && migratedFromLegacy && uid) {
-      localStorage.setItem(key, JSON.stringify(normalized));
-      localStorage.removeItem(LEGACY_STORAGE_KEY);
-    }
-    return normalized;
+    return normalizeCanvasConnectionRecord(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -139,16 +132,15 @@ export function loadSavedCanvasConnection(uid = null) {
 
 export function saveCanvasConnection(conn, uid = null) {
   try {
-    const normalized = normalizeCanvasConnectionRecord(conn);
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
     const key = storageKeyForUid(uid);
+    if (!key) return;
+    const normalized = normalizeCanvasConnectionRecord(conn);
     if (!normalized) {
       localStorage.removeItem(key);
       return;
     }
     localStorage.setItem(key, JSON.stringify(normalized));
-    if (uid) {
-      localStorage.removeItem(LEGACY_STORAGE_KEY);
-    }
   } catch {
     // Ignore storage quota errors
   }

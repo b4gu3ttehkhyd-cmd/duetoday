@@ -421,11 +421,15 @@ class MainViewModel(
 
     init {
         reconcileFocusTimer()
-        repository.startCloudSync(viewModelScope)
         checkForAppUpdates(manual = false)
         viewModelScope.launch {
+            val switched = repository.ensureLocalAccountIsolation()
+            if (switched) {
+                _focusState.value = focusTimerStore.loadState()
+            }
+            repository.startCloudSync(viewModelScope)
             repository.rescheduleRemindersInternal()
-            // Auto-sync Canvas immediately whenever the app opens
+            // Auto-sync Canvas only after account isolation confirms credentials belong to this Google user
             if (repository.accountMetadata.value.isConnected) {
                 lastAutoSyncAttemptMillis = System.currentTimeMillis()
                 syncCanvas(silentOnSuccess = true)
@@ -708,10 +712,11 @@ class MainViewModel(
         }
     }
 
-    fun prepareForSignOut() {
+    suspend fun prepareForSignOut() {
         workspaceAutoSyncJob?.cancel()
         focusTickerJob?.cancel()
-        repository.stopCloudSync()
+        geminiStreamJob?.cancel()
+        repository.prepareForSignOutCleanup()
     }
 
     override fun onCleared() {

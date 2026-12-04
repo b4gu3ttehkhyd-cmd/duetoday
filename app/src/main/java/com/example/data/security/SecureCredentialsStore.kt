@@ -145,7 +145,19 @@ class SecureCredentialsStore(context: Context) {
         } else {
             editor.putString(KEY_LAST_SIGNED_IN_UID, uid)
         }
-        editor.apply()
+        editor.commit()
+    }
+
+    fun getDataOwnerUid(): String? = prefs.getString(KEY_DATA_OWNER_UID, null)
+
+    fun setDataOwnerUid(uid: String?) {
+        val editor = prefs.edit()
+        if (uid.isNullOrBlank()) {
+            editor.remove(KEY_DATA_OWNER_UID)
+        } else {
+            editor.putString(KEY_DATA_OWNER_UID, uid)
+        }
+        editor.commit()
     }
 
     fun applyCloudPreferences(
@@ -220,7 +232,7 @@ class SecureCredentialsStore(context: Context) {
             .remove(KEY_WORKSPACE_TASKS_COUNT)
             .remove(KEY_WORKSPACE_CALENDAR_ID)
             .remove(KEY_WORKSPACE_TASKLIST_ID)
-            .apply()
+            .commit()
         _metadata.value = readMetadata()
     }
 
@@ -238,7 +250,44 @@ class SecureCredentialsStore(context: Context) {
             .remove(KEY_SECRET_PAYLOAD)
             .remove(KEY_LAST_SYNC)
             .putBoolean(KEY_ONBOARDING_SKIPPED, false)
-            .apply()
+            .commit()
+        _metadata.value = readMetadata()
+    }
+
+    /**
+     * Synchronously wipes all account-scoped credentials, preferences, and sync state when
+     * signing out or switching Google accounts so the next user starts with a clean slate.
+     */
+    fun resetForAccountSwitch(newOwnerUid: String?) {
+        val editor = prefs.edit()
+            .remove(KEY_MODE)
+            .remove(KEY_BASE_URL)
+            .remove(KEY_SCHOOL_HOST)
+            .remove(KEY_STUDENT_NAME)
+            .remove(KEY_SECRET_PAYLOAD)
+            .remove(KEY_LAST_SYNC)
+            .putBoolean(KEY_ONBOARDING_SKIPPED, false)
+            .putBoolean(KEY_SHOW_COMPLETED, true)
+            .putBoolean(KEY_CLASS_REMINDERS_ENABLED, false)
+            .putBoolean(KEY_MORNING_SUMMARY_ENABLED, true)
+            .putInt(KEY_MORNING_SUMMARY_HOUR, 7)
+            .putInt(KEY_MORNING_SUMMARY_MINUTE, 30)
+            .putBoolean(KEY_ASSIGNMENT_REMINDERS_ENABLED, true)
+            .putInt(KEY_ASSIGNMENT_REMINDER_LEAD_HOURS, 2)
+            .putBoolean(KEY_WORKSPACE_SYNC_ENABLED, false)
+            .remove(KEY_WORKSPACE_LAST_SYNC)
+            .remove(KEY_WORKSPACE_EVENTS_COUNT)
+            .remove(KEY_WORKSPACE_TASKS_COUNT)
+            .remove(KEY_WORKSPACE_CALENDAR_ID)
+            .remove(KEY_WORKSPACE_TASKLIST_ID)
+        if (newOwnerUid.isNullOrBlank()) {
+            editor.remove(KEY_LAST_SIGNED_IN_UID)
+            editor.remove(KEY_DATA_OWNER_UID)
+        } else {
+            editor.putString(KEY_LAST_SIGNED_IN_UID, newOwnerUid)
+            editor.putString(KEY_DATA_OWNER_UID, newOwnerUid)
+        }
+        editor.commit()
         _metadata.value = readMetadata()
     }
 
@@ -332,6 +381,7 @@ class SecureCredentialsStore(context: Context) {
         private const val KEY_ASSIGNMENT_REMINDERS_ENABLED = "assignment_reminders_enabled"
         private const val KEY_ASSIGNMENT_REMINDER_LEAD_HOURS = "assignment_reminder_lead_hours"
         private const val KEY_LAST_SIGNED_IN_UID = "last_signed_in_google_uid"
+        private const val KEY_DATA_OWNER_UID = "local_data_owner_uid"
         private const val KEY_WORKSPACE_SYNC_ENABLED = "workspace_sync_enabled"
         private const val KEY_WORKSPACE_LAST_SYNC = "workspace_last_sync"
         private const val KEY_WORKSPACE_EVENTS_COUNT = "workspace_events_count"

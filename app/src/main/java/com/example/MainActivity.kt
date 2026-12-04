@@ -138,8 +138,10 @@ import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
 
 class MainActivity : ComponentActivity() {
     private var pendingSharedImages by mutableStateOf<List<Uri>>(emptyList())
@@ -308,6 +310,9 @@ fun DueTodayAuthGate(
                         signedInDisplayName = user.displayName.orEmpty(),
                         signedInEmail = user.email.orEmpty()
                     )
+                    runBlocking(Dispatchers.IO) {
+                        repo.ensureLocalAccountIsolation()
+                    }
                     val workspaceSyncManager = GoogleWorkspaceSyncManager(
                         database = database,
                         credentialsStore = credentialsStore

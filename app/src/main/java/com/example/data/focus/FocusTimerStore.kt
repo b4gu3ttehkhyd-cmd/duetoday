@@ -22,6 +22,11 @@ class FocusTimerStore(context: Context) {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     @Synchronized
+    fun clearForAccountSwitch() {
+        prefs.edit().clear().commit()
+    }
+
+    @Synchronized
     fun loadState(nowMillis: Long = System.currentTimeMillis()): FocusTimerUiState {
         ensureTodayBucket(nowMillis)
         val mode = runCatching {

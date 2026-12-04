@@ -21,6 +21,7 @@ import com.example.data.remote.CanvasPlannerItemDto
 import com.example.data.remote.CanvasUserDto
 import com.example.data.remote.FlexiblePlannerSubmissionAdapter
 import com.example.data.remote.IcsFeedParser
+import com.example.data.focus.FocusTimerStore
 import com.example.data.security.AccountMetadata
 import com.example.data.security.ConnectionMode
 import com.example.data.security.SecureCredentialsStore
@@ -45,8 +46,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.CacheControl
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -103,11 +107,61 @@ class CanvasRepository(
     private var cloudSyncScopeRef: CoroutineScope? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val cloudMirrorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val isolationMutex = Mutex()
+    @Volatile
+    private var accountIsolationCompleted = false
 
     private val moshi: Moshi = Moshi.Builder()
         .add(FlexiblePlannerSubmissionAdapter())
         .addLast(KotlinJsonAdapterFactory())
         .build()
+
+    /**
+     * Guarantees that any on-device Room rows, encrypted Canvas credentials, workspace sync state,
+     * and focus timer state belong exclusively to [signedInUserId]. If the device holds data from
+     * a different or unowned session, wipes all local state before any sync or UI read proceeds.
+     */
+    suspend fun ensureLocalAccountIsolation(): Boolean = withContext(Dispatchers.IO) {
+        val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return@withContext false
+        isolationMutex.withLock {
+            val ownerUid = credentialsStore.getDataOwnerUid()
+            val lastUid = credentialsStore.getLastSignedInUid()
+            val isOwnedByCurrentUser = ownerUid == uid || (ownerUid.isNullOrBlank() && lastUid == uid)
+            if (!isOwnedByCurrentUser) {
+                cloudMirrorJob?.cancel()
+                cloudMirrorJob = null
+                canvasDao.clearAll()
+                classScheduleDao.deleteAllSessions()
+                personalNoteDao.deleteAllNotes()
+                credentialsStore.resetForAccountSwitch(newOwnerUid = uid)
+                FocusTimerStore(appContext).clearForAccountSwitch()
+                rescheduleRemindersInternal()
+                accountIsolationCompleted = true
+                return@withContext true
+            }
+            if (ownerUid != uid) {
+                credentialsStore.setDataOwnerUid(uid)
+            }
+            if (lastUid != uid) {
+                credentialsStore.setLastSignedInUid(uid)
+            }
+            accountIsolationCompleted = true
+            false
+        }
+    }
+
+    suspend fun prepareForSignOutCleanup() = withContext(Dispatchers.IO) {
+        stopCloudSync()
+        isolationMutex.withLock {
+            canvasDao.clearAll()
+            classScheduleDao.deleteAllSessions()
+            personalNoteDao.deleteAllNotes()
+            credentialsStore.resetForAccountSwitch(newOwnerUid = null)
+            FocusTimerStore(appContext).clearForAccountSwitch()
+            rescheduleRemindersInternal()
+            accountIsolationCompleted = false
+        }
+    }
 
     // --- Cross-Device Firestore Sync Lifecycle ---
 
@@ -121,17 +175,8 @@ class CanvasRepository(
         cloudSyncJob = scope.launch(SupervisorJob() + Dispatchers.IO) {
             _cloudSyncStatus.value = CloudSyncStatus.Syncing
 
-            // If a different Google account signed in on this device, clear previous user's local cache first
-            val previousUid = credentialsStore.getLastSignedInUid()
-            if (!previousUid.isNullOrBlank() && previousUid != uid) {
-                canvasDao.clearAll()
-                classScheduleDao.deleteAllSessions()
-                personalNoteDao.deleteAllNotes()
-                credentialsStore.clearConnection()
-                credentialsStore.clearWorkspaceSync()
-                rescheduleRemindersInternal()
-            }
-            credentialsStore.setLastSignedInUid(uid)
+            // Ensure any previous user's local Room/prefs are completely cleared before listeners or seeding run
+            ensureLocalAccountIsolation()
 
             // Start real-time Firestore snapshot listeners FIRST so Firestore warms up its gRPC stream
             // and delivers cached/server updates immediately without waiting for inventory reads.
@@ -517,6 +562,8 @@ class CanvasRepository(
     }
 
     private suspend fun seedCloudFromLocalDevice(syncRepo: CloudSyncRepository, uid: String) {
+        val ownerUid = credentialsStore.getDataOwnerUid() ?: credentialsStore.getLastSignedInUid()
+        if (ownerUid != uid) return
         val localCourses = canvasDao.getAllCoursesOnce()
         val localItems = canvasDao.getAllItemsOnce()
         val localSessions = classScheduleDao.getAllSessionsOnce()
@@ -540,6 +587,8 @@ class CanvasRepository(
     }
 
     private suspend fun pushLocalCanvasIntegrationToCloud(syncRepo: CloudSyncRepository, uid: String): Result<Unit> {
+        val ownerUid = credentialsStore.getDataOwnerUid() ?: credentialsStore.getLastSignedInUid()
+        if (ownerUid != uid) return Result.success(Unit)
         val meta = credentialsStore.metadata.value
         val secret = credentialsStore.readSecret().orEmpty().trim()
         if (!meta.isConnected || secret.isEmpty()) return Result.success(Unit)
@@ -1050,11 +1099,20 @@ class CanvasRepository(
         persistCredentials: Boolean
     ): Result<SyncSummary> = withContext(Dispatchers.IO) {
         try {
+            ensureLocalAccountIsolation()
             val api = createCanvasApiService(baseUrl, accessToken)
             val now = System.currentTimeMillis()
             val startOfTodayMillis = startOfDayMillis(now)
-            val preservedLocalDone = canvasDao.getLocallyCompletedIds().toSet()
-            val existingStudentName = credentialsStore.metadata.value.studentName.trim()
+            val preservedLocalDone = if (persistCredentials) {
+                emptySet()
+            } else {
+                canvasDao.getLocallyCompletedIds().toSet()
+            }
+            val existingStudentName = if (persistCredentials) {
+                ""
+            } else {
+                credentialsStore.metadata.value.studentName.trim()
+            }
             val needUserFetch = persistCredentials || existingStudentName.isBlank()
 
             // Wave 1 (single parallel wave): courses + planner + missing (+ users/self only on first connect)
@@ -1374,7 +1432,7 @@ class CanvasRepository(
 
             val finalCourses = courseMap.values.sortedBy { it.name.lowercase() }
             val finalItems = mergedItems.values.toList()
-            val canReplaceCourses = wave1.courses.isSuccess && finalCourses.isNotEmpty()
+            val canReplaceCourses = wave1.courses.isSuccess && (persistCredentials || finalCourses.isNotEmpty())
 
             if (canReplaceCourses && anyItemEndpointSucceeded) {
                 canvasDao.replaceCache(finalCourses, finalItems)
@@ -1410,7 +1468,7 @@ class CanvasRepository(
                 items = finalItems,
                 pruneCourses = canReplaceCourses,
                 syncItems = anyItemEndpointSucceeded,
-                pruneItems = finalItems.isNotEmpty()
+                pruneItems = anyItemEndpointSucceeded && (persistCredentials || finalItems.isNotEmpty())
             )
 
             val storedCourseCount = if (canReplaceCourses) finalCourses.size else canvasDao.getAllCoursesOnce().size
@@ -1497,6 +1555,7 @@ class CanvasRepository(
         persistCredentials: Boolean
     ): Result<SyncSummary> = withContext(Dispatchers.IO) {
         try {
+            ensureLocalAccountIsolation()
             val client = sharedOkHttpClient.newBuilder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
@@ -1506,6 +1565,8 @@ class CanvasRepository(
 
             val request = Request.Builder()
                 .url(icsUrl)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Cache-Control", "no-cache, no-store")
                 .header("Accept", "text/calendar, text/plain;q=0.9")
                 .build()
 
@@ -1533,7 +1594,11 @@ class CanvasRepository(
             }
 
             val now = System.currentTimeMillis()
-            val preservedLocalDone = canvasDao.getLocallyCompletedIds().toSet()
+            val preservedLocalDone = if (persistCredentials) {
+                emptySet()
+            } else {
+                canvasDao.getLocallyCompletedIds().toSet()
+            }
             val parsedEvents = IcsFeedParser.parse(bodyText)
 
             val cutoffMillis = now - TimeUnit.DAYS.toMillis(14)
@@ -1595,9 +1660,9 @@ class CanvasRepository(
                 lastSyncMillis = now,
                 courses = finalCourses,
                 items = items,
-                pruneCourses = finalCourses.isNotEmpty(),
+                pruneCourses = persistCredentials || finalCourses.isNotEmpty(),
                 syncItems = true,
-                pruneItems = items.isNotEmpty()
+                pruneItems = persistCredentials || items.isNotEmpty()
             )
 
             Result.success(SyncSummary(courseCount = finalCourses.size, itemCount = items.size))
@@ -1623,6 +1688,8 @@ class CanvasRepository(
         val okHttp = sharedOkHttpClient.newBuilder()
             .addInterceptor { chain ->
                 val request = chain.request().newBuilder()
+                    .cacheControl(CacheControl.FORCE_NETWORK)
+                    .header("Cache-Control", "no-cache, no-store")
                     .header("Authorization", "Bearer $accessToken")
                     .header("Accept", "application/json")
                     .build()
