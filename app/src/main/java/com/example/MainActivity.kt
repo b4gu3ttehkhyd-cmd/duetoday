@@ -296,7 +296,7 @@ fun DueTodayAuthGate(
                 initializer {
                     val databaseId = appContext.getString(R.string.firestore_database_id)
                     val firestore = FirebaseFirestore.getInstance(databaseId)
-                    val cloudSync = CloudSyncRepository(db = firestore)
+                    val cloudSync = CloudSyncRepository(db = firestore, databaseId = databaseId)
                     val database = DueTodayDatabase.getInstance(appContext)
                     val credentialsStore = SecureCredentialsStore(appContext)
                     val repo = CanvasRepository(

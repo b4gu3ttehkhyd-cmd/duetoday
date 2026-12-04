@@ -20,7 +20,9 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -31,8 +33,14 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
 import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
 private const val TAG = "CloudSyncRepository"
 
@@ -59,12 +67,14 @@ data class CloudInventorySummary(
  */
 class CloudSyncRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val databaseId: String = "(default)"
 ) {
     constructor(context: Context) : this(
         db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        databaseId = context.applicationContext.getString(R.string.firestore_database_id)
     )
 
     private companion object {
@@ -72,6 +82,13 @@ class CloudSyncRepository(
         const val CLOUD_READ_TIMEOUT_MS = 10_000L
         const val CLOUD_WRITE_TIMEOUT_MS = 10_000L
         const val CLOUD_BATCH_TIMEOUT_MS = 14_000L
+        val diagnosticHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .writeTimeout(5, TimeUnit.SECONDS)
+                .build()
+        }
     }
 
     private data class ExistingCollectionDocs(
@@ -147,6 +164,193 @@ class CloudSyncRepository(
             return IOException("Cloud unreachable right now — saved on device. Tap Sync Cloud to retry.", error)
         }
         return IOException(error.localizedMessage ?: "Cloud sync failed — saved on this device.", error)
+    }
+
+    private data class RestProbeResult(
+        val httpCode: Int,
+        val errorStatus: String,
+        val errorMessage: String
+    )
+
+    private suspend fun probeFirestoreRest(
+        projectId: String,
+        targetDbId: String,
+        userId: String,
+        idToken: String
+    ): RestProbeResult = withContext(Dispatchers.IO) {
+        val encDb = URLEncoder.encode(targetDbId, "UTF-8")
+        val encUid = URLEncoder.encode(userId, "UTF-8")
+        val url = "https://firestore.googleapis.com/v1/projects/$projectId/databases/$encDb/documents/users/$encUid"
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $idToken")
+            .get()
+            .build()
+        diagnosticHttpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            var status = ""
+            var msg = ""
+            if (body.isNotBlank()) {
+                try {
+                    val errObj = JSONObject(body).optJSONObject("error")
+                    if (errObj != null) {
+                        status = errObj.optString("status", "")
+                        msg = errObj.optString("message", "")
+                    }
+                } catch (_: Exception) {
+                    msg = body.take(140)
+                }
+            }
+            RestProbeResult(resp.code, status, msg)
+        }
+    }
+
+    /**
+     * When the Firestore gRPC SDK reports a generic "client is offline" / UNAVAILABLE error,
+     * probes the Google Cloud Firestore REST endpoint directly so the user sees the real cause
+     * (missing database, disabled API, App Check rejection, rules error, quota, or blocked gRPC).
+     */
+    suspend fun diagnoseOfflineFailure(userId: String, originalError: Throwable): IOException {
+        if (originalError !is TimeoutCancellationException && !isOfflineLikeError(originalError)) {
+            return friendlyCloudError(originalError)
+        }
+        val projectId = db.app.options.projectId.orEmpty().trim()
+        val dbId = databaseId.trim().ifBlank { "(default)" }
+        if (projectId.isBlank()) {
+            return IOException("Firebase project ID is missing in google-services.json.", originalError)
+        }
+
+        val idToken = try {
+            withTimeout(4_000L) {
+                auth.currentUser?.getIdToken(false)?.await()?.token
+            }
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) null else throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "ID token lookup during diagnosis failed: ${e.message}")
+            null
+        }
+        if (idToken.isNullOrBlank()) {
+            return IOException(
+                "Sign-in token unavailable for $projectId — tap Sign Out and sign in again.",
+                originalError
+            )
+        }
+
+        val fsErr = unwrapFirestoreException(originalError)
+        val rawFsSummary = if (fsErr != null) {
+            "${fsErr.code.name}: ${fsErr.message?.take(70).orEmpty()}"
+        } else {
+            originalError.javaClass.simpleName
+        }
+
+        return try {
+            val probe = withTimeout(7_000L) {
+                probeFirestoreRest(projectId, dbId, userId, idToken)
+            }
+            val msgLower = probe.errorMessage.lowercase()
+            val shortMsg = probe.errorMessage.take(120).ifBlank { "HTTP ${probe.httpCode}" }
+            when {
+                probe.httpCode == 404 && (msgLower.contains("database") && msgLower.contains("does not exist")) -> {
+                    val defaultExists = if (dbId != "(default)") {
+                        try {
+                            val defProbe = withTimeout(5_000L) {
+                                probeFirestoreRest(projectId, "(default)", userId, idToken)
+                            }
+                            defProbe.httpCode == 200 ||
+                                (defProbe.httpCode == 404 && !defProbe.errorMessage.lowercase().contains("database"))
+                        } catch (_: Exception) {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                    if (defaultExists) {
+                        IOException(
+                            "Firestore DB '$dbId' not found in '$projectId' ('(default)' exists). Check FIRESTORE_DATABASE_ID in build config.",
+                            originalError
+                        )
+                    } else {
+                        IOException(
+                            "Firestore DB '$dbId' does not exist in '$projectId'. Create Firestore Database in Firebase Console.",
+                            originalError
+                        )
+                    }
+                }
+
+                probe.httpCode == 403 && (msgLower.contains("api has not been used") || msgLower.contains("disabled")) ->
+                    IOException(
+                        "Cloud Firestore API is disabled in '$projectId'. Enable Firestore in Firebase Console.",
+                        originalError
+                    )
+
+                (probe.httpCode == 401 || probe.httpCode == 403) &&
+                    (msgLower.contains("app check") || msgLower.contains("attestation")) ->
+                    IOException(
+                        "Firebase App Check rejected this build on '$projectId' ($dbId).",
+                        originalError
+                    )
+
+                probe.httpCode == 403 ->
+                    IOException(
+                        "Firestore rules blocked access on '$projectId' ($dbId): $shortMsg",
+                        originalError
+                    )
+
+                probe.httpCode == 401 ->
+                    IOException(
+                        "Firebase auth rejected on '$projectId' ($dbId): $shortMsg. Try signing out and back in.",
+                        originalError
+                    )
+
+                probe.httpCode == 429 || probe.errorStatus.equals("RESOURCE_EXHAUSTED", ignoreCase = true) ->
+                    IOException(
+                        "Firestore daily quota exceeded on '$projectId'.",
+                        originalError
+                    )
+
+                probe.httpCode == 200 || probe.httpCode == 404 -> {
+                    val appCheckNote = try {
+                        withTimeout(2_500L) {
+                            FirebaseAppCheck.getInstance().getAppCheckToken(false).await()
+                        }
+                        ""
+                    } catch (e: CancellationException) {
+                        if (e is TimeoutCancellationException) " (AppCheck timed out)" else throw e
+                    } catch (e: Exception) {
+                        val reason = e.message?.take(60).orEmpty()
+                        if (reason.isNotBlank()) " (AppCheck: $reason)" else ""
+                    }
+                    IOException(
+                        "Firestore HTTPS works ($projectId / $dbId), but live sync failed ($rawFsSummary)$appCheckNote. Check VPN/Wi-Fi firewall.",
+                        originalError
+                    )
+                }
+
+                else ->
+                    IOException(
+                        "Firestore HTTP ${probe.httpCode} on '$projectId' ($dbId): $shortMsg",
+                        originalError
+                    )
+            }
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                IOException(
+                    "Timed out reaching firestore.googleapis.com ($projectId / $dbId). Check Wi-Fi, VPN, or Private DNS.",
+                    originalError
+                )
+            } else {
+                throw e
+            }
+        } catch (e: IOException) {
+            IOException(
+                "Cannot reach firestore.googleapis.com (${e.javaClass.simpleName}: ${e.message?.take(70).orEmpty()}). Check Wi-Fi, VPN, or Private DNS.",
+                originalError
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Diagnostic probe failed: ${e.message}")
+            friendlyCloudError(originalError)
+        }
     }
 
     private suspend fun <T> withServerReadRetry(
@@ -453,12 +657,12 @@ class CloudSyncRepository(
             Result.success(summary)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.GET, path)
-            Result.failure(friendlyCloudError(e))
+            Result.failure(diagnoseOfflineFailure(userId, e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.GET, path)
-            Result.failure(friendlyCloudError(e))
+            Result.failure(diagnoseOfflineFailure(userId, e))
         }
     }
 

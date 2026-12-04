@@ -229,7 +229,7 @@ fun AccountCoursesScreen(
                                     text = when (cloudStatus) {
                                         is CloudSyncStatus.Synced -> stringResource(R.string.account_google_sync_active)
                                         is CloudSyncStatus.Syncing -> stringResource(R.string.account_google_sync_syncing)
-                                        is CloudSyncStatus.Error -> cloudStatus.message
+                                        is CloudSyncStatus.Error -> "Cloud sync paused"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = when (cloudStatus) {
@@ -237,7 +237,7 @@ fun AccountCoursesScreen(
                                         is CloudSyncStatus.Syncing -> MaterialTheme.colorScheme.secondary
                                         is CloudSyncStatus.Error -> MaterialTheme.colorScheme.error
                                     },
-                                    maxLines = 2,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -257,6 +257,24 @@ fun AccountCoursesScreen(
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                 )
                             }
+                        }
+                    }
+
+                    if (cloudStatus is CloudSyncStatus.Error && cloudStatus.message.isNotBlank()) {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("account_cloud_error_detail")
+                        ) {
+                            Text(
+                                text = cloudStatus.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                            )
                         }
                     }
 

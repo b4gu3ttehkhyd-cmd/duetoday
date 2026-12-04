@@ -501,11 +501,11 @@ class CanvasRepository(
             }
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
-            Result.failure(IOException("Cloud sync timed out — changes saved on this device.", e))
+            Result.failure(syncRepo.diagnoseOfflineFailure(uid, e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(syncRepo.friendlyCloudError(e))
+            Result.failure(syncRepo.diagnoseOfflineFailure(uid, e))
         }
         result.fold(
             onSuccess = { _cloudSyncStatus.value = CloudSyncStatus.Synced(System.currentTimeMillis()) },

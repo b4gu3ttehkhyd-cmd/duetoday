@@ -47,7 +47,7 @@ import {
   updateAcademicItemStatus,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=19';
+} from './firebase.js?v=20';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=19';
 import {
   renderAssignmentDetailModal,

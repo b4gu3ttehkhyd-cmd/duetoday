@@ -10,6 +10,8 @@ let dbInstance = null;
 let aiInstance = null;
 let appCheckInstance = null;
 let loadedCanvasProxyUrl = DEFAULT_CANVAS_PROXY_URL;
+let loadedProjectId = '';
+let loadedDatabaseId = '(default)';
 
 export function isOfflineFirestoreError(err) {
   const code = String(err?.code || '').toLowerCase();
@@ -38,6 +40,88 @@ export function friendlyCloudError(err) {
     return 'Cloud database not found for this Firebase project — check Firebase configuration.';
   }
   return msg || 'Cloud sync paused — showing saved data.';
+}
+
+async function probeFirestoreRestWeb(projectId, targetDbId, uid, idToken) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6500);
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(targetDbId)}/documents/users/${encodeURIComponent(uid)}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${idToken}` },
+      signal: controller.signal
+    });
+    let errStatus = '';
+    let errMsg = '';
+    try {
+      const json = await res.json();
+      if (json?.error) {
+        errStatus = String(json.error.status || '');
+        errMsg = String(json.error.message || '');
+      }
+    } catch {
+      // Non-JSON body
+    }
+    return { status: res.status, errStatus, errMsg };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function diagnoseFirestoreRestError(err, uidOverride = '') {
+  if (!isOfflineFirestoreError(err)) {
+    return friendlyCloudError(err);
+  }
+  const projectId = loadedProjectId;
+  const dbId = loadedDatabaseId || '(default)';
+  const user = authInstance?.currentUser;
+  const uid = uidOverride || user?.uid || '';
+  if (!projectId || !uid || !user) {
+    return friendlyCloudError(err);
+  }
+  let idToken = '';
+  try {
+    idToken = await withFirestoreTimeout(user.getIdToken(false), 4000, 'Auth token');
+  } catch {
+    return `Sign-in token unavailable for ${projectId} — try signing out and back in.`;
+  }
+  try {
+    const probe = await probeFirestoreRestWeb(projectId, dbId, uid, idToken);
+    const msgLower = probe.errMsg.toLowerCase();
+    const shortMsg = probe.errMsg.slice(0, 120) || `HTTP ${probe.status}`;
+    if (probe.status === 404 && msgLower.includes('database') && msgLower.includes('does not exist')) {
+      if (dbId !== '(default)') {
+        const defProbe = await probeFirestoreRestWeb(projectId, '(default)', uid, idToken).catch(() => null);
+        const defaultExists = defProbe && (defProbe.status === 200 || (defProbe.status === 404 && !defProbe.errMsg.toLowerCase().includes('database')));
+        if (defaultExists) {
+          return `Firestore DB '${dbId}' not found in '${projectId}' ('(default)' exists). Check FIRESTORE_DATABASE_ID.`;
+        }
+      }
+      return `Firestore DB '${dbId}' does not exist in '${projectId}'. Create Firestore Database in Firebase Console.`;
+    }
+    if (probe.status === 403 && (msgLower.includes('api has not been used') || msgLower.includes('disabled'))) {
+      return `Cloud Firestore API is disabled in '${projectId}'. Enable Firestore in Firebase Console.`;
+    }
+    if ((probe.status === 401 || probe.status === 403) && (msgLower.includes('app check') || msgLower.includes('attestation'))) {
+      return `Firebase App Check rejected Web on '${projectId}' (${dbId}).`;
+    }
+    if (probe.status === 403) {
+      return `Firestore rules denied access on '${projectId}' (${dbId}): ${shortMsg}`;
+    }
+    if (probe.status === 401) {
+      return `Firebase auth rejected on '${projectId}' (${dbId}): ${shortMsg}`;
+    }
+    if (probe.status === 429 || probe.errStatus === 'RESOURCE_EXHAUSTED') {
+      return `Firestore daily quota exceeded on '${projectId}'.`;
+    }
+    if (probe.status === 200 || probe.status === 404) {
+      return `Firestore HTTPS works (${projectId} / ${dbId}), but live stream failed (${err?.code || 'offline'}). Try refreshing or disabling ad-blocker/VPN.`;
+    }
+    return `Firestore HTTP ${probe.status} on '${projectId}' (${dbId}): ${shortMsg}`;
+  } catch (netErr) {
+    return `Cannot reach firestore.googleapis.com (${netErr?.name || 'NetworkError'}). Check Wi-Fi, VPN, or Private DNS.`;
+  }
 }
 
 class FirestoreTimeoutError extends Error {
@@ -135,7 +219,9 @@ export async function initFirebase() {
     }
   }
   authInstance = authMod.getAuth(appInstance);
+  loadedProjectId = String(config.projectId || '').trim();
   const databaseId = config.databaseId || undefined;
+  loadedDatabaseId = databaseId || '(default)';
   try {
     if (typeof fsMod.initializeFirestore === 'function') {
       const settings = {
@@ -263,6 +349,13 @@ export function subscribeUserWorkspace(uid, handlers) {
   const unsubs = [];
   const handleError = (err) => {
     handlers.onError?.(friendlyCloudError(err));
+    if (isOfflineFirestoreError(err)) {
+      diagnoseFirestoreRestError(err, uid)
+        .then((detailed) => {
+          if (detailed) handlers.onError?.(detailed);
+        })
+        .catch(() => {});
+    }
   };
 
   unsubs.push(
@@ -808,11 +901,12 @@ export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = []
     const hasAnyCachedDocs =
       Boolean(existingCoursesSnap?.docs?.length) || Boolean(existingItemsSnap?.docs?.length);
     if (!hasAnyCachedDocs) {
+      const detailedError = await diagnoseFirestoreRestError(err, uid).catch(() => friendlyCloudError(err));
       return {
         coursesCount: Math.min(courses.length, 60),
         itemsCount: Math.min(items.length, 200),
         cloudDeferred: true,
-        cloudError: friendlyCloudError(err)
+        cloudError: detailedError
       };
     }
   }

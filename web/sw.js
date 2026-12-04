@@ -1,4 +1,4 @@
-const CACHE_NAME = 'duetoday-shell-v19';
+const CACHE_NAME = 'duetoday-shell-v20';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -11,7 +11,7 @@ const APP_SHELL_ASSETS = [
   './js/gemini-tab.js?v=19',
   './js/landing.js?v=19',
   './js/modals.js?v=19',
-  './js/firebase.js?v=19',
+  './js/firebase.js?v=20',
   './js/formatters.js?v=19',
   './js/dom.js?v=19',
   './manifest.webmanifest',
