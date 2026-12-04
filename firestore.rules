@@ -182,7 +182,7 @@ service cloud.firestore {
 
       // Synced Canvas Courses & Grades
       match /courses/{courseId} {
-        allow get: if isOwner(userId) && isValidId(courseId);
+        allow get: if isOwner(userId);
         allow list: if isOwner(userId);
 
         allow create: if isOwner(userId) &&
@@ -214,7 +214,7 @@ service cloud.firestore {
 
       // Weekly Class Schedule Sessions
       match /class_sessions/{sessionId} {
-        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow get: if isOwner(userId);
         allow list: if isOwner(userId);
 
         allow create: if isOwner(userId) &&
@@ -250,7 +250,7 @@ service cloud.firestore {
 
       // Personal Notes & Custom Reminders
       match /personal_notes/{noteId} {
-        allow get: if isOwner(userId) && isValidId(noteId);
+        allow get: if isOwner(userId);
         allow list: if isOwner(userId);
 
         allow create: if isOwner(userId) &&
@@ -285,7 +285,7 @@ service cloud.firestore {
 
       // Synced Canvas Academic Items & Completion States
       match /academic_items/{itemId} {
-        allow get: if isOwner(userId) && isValidId(itemId);
+        allow get: if isOwner(userId);
         allow list: if isOwner(userId);
 
         allow create: if isOwner(userId) &&

@@ -1,5 +1,5 @@
-import { el, icon } from './dom.js?v=26';
-import { courseColor, isItemDone } from './formatters.js?v=26';
+import { el, icon } from './dom.js?v=27';
+import { courseColor, isItemDone } from './formatters.js?v=27';
 
 export const FOCUS_MODES = {
   focus: {

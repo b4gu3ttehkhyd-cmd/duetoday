@@ -1153,7 +1153,7 @@ class MainViewModel(
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Screenshot schedule extraction timed out", e)
                 _screenshotImportState.value = ScreenshotImportUiState.Error(
-                    message = "Schedule scan timed out after 60 seconds. Try cropping closer to the timetable or scanning fewer screenshots at once.",
+                    message = "Schedule scan timed out. Try cropping closer to the timetable or tap Try Again.",
                     canRetry = true,
                     previewBitmaps = bitmaps
                 )

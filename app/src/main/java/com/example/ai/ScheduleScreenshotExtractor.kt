@@ -16,7 +16,10 @@ import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONException
@@ -28,8 +31,9 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val TAG = "ScheduleExtractor"
-private const val MAX_IMAGE_DIMENSION_PX = 2560
-private const val PER_ATTEMPT_TIMEOUT_MS = 55_000L
+private const val MAX_IMAGE_DIMENSION_PX = 1800
+private const val PRIMARY_ATTEMPT_TIMEOUT_MS = 30_000L
+private const val FALLBACK_ATTEMPT_TIMEOUT_MS = 35_000L
 private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
 
@@ -148,22 +152,21 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
         }
 
         // Try Gemini 4 Hydrogen first for highest vision fidelity on dense phone & iPad grids;
-        // automatically fall back to Gemini 3.5 Flash-Lite on transient traffic spikes, empty
-        // responses, or malformed JSON truncation.
+        // automatically fall back to Gemini 3.5 Flash-Lite on timeouts, transient traffic spikes,
+        // empty responses, or malformed JSON truncation.
         val attempts = listOf(
-            PRIMARY_MODEL_NAME to primaryModel,
-            FALLBACK_MODEL_NAME to fallbackModel,
-            FALLBACK_MODEL_NAME to fallbackModel
+            Triple(PRIMARY_MODEL_NAME, primaryModel, PRIMARY_ATTEMPT_TIMEOUT_MS),
+            Triple(FALLBACK_MODEL_NAME, fallbackModel, FALLBACK_ATTEMPT_TIMEOUT_MS)
         )
 
         var lastError: Exception? = null
-        for ((index, pair) in attempts.withIndex()) {
-            val (modelName, model) = pair
+        for ((index, triple) in attempts.withIndex()) {
+            val (modelName, model, attemptTimeoutMs) = triple
             try {
                 if (index > 0) {
-                    delay(if (index == 1) 800L else 1800L)
+                    delay(500L)
                 }
-                val response = withTimeout(PER_ATTEMPT_TIMEOUT_MS) {
+                val response = withTimeout(attemptTimeoutMs) {
                     model.generateContent(requestContent)
                 }
                 val jsonText = response.text
@@ -177,6 +180,13 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
                     continue
                 }
                 return parsed
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                Log.w(TAG, "Schedule scan attempt ${index + 1} ($modelName) timed out after ${attemptTimeoutMs}ms")
+                if (index == attempts.lastIndex) {
+                    throw e
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

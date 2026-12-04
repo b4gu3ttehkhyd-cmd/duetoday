@@ -1,4 +1,4 @@
-import { canonicalAcademicKeys } from './formatters.js?v=26';
+import { canonicalAcademicKeys } from './formatters.js?v=27';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
@@ -223,39 +223,51 @@ async function restGetDoc(relPath, headers) {
 }
 
 async function restListCollection(relPath, headers) {
-  const docs = [];
-  let pageToken = '';
-  for (let page = 0; page < 10; page++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
-    try {
-      const url = new URL(restDocumentUrl(relPath));
-      url.searchParams.set('pageSize', '250');
-      if (pageToken) url.searchParams.set('pageToken', pageToken);
-      const res = await fetch(url.toString(), {
-        method: 'GET',
-        headers,
-        signal: controller.signal
-      });
-      if (res.status === 404) return [];
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const msg = json?.error?.message || `Firestore HTTP ${res.status}`;
-        const err = new Error(msg);
-        if (res.status === 403) err.code = 'permission-denied';
-        throw err;
-      }
-      for (const d of json.documents || []) {
-        const parsed = decodeRestDoc(d);
-        if (parsed) docs.push(parsed);
-      }
-      pageToken = json.nextPageToken || '';
-      if (!pageToken) break;
-    } finally {
-      clearTimeout(timer);
+  const clean = String(relPath || '').replace(/^\/+|\/+$/g, '');
+  const parts = clean.split('/').filter(Boolean);
+  if (parts.length < 1) return [];
+  const collectionId = parts[parts.length - 1];
+  const parentRelPath = parts.slice(0, -1).join('/');
+  const runQueryUrl = parentRelPath
+    ? `${restDocumentUrl(parentRelPath)}:runQuery`
+    : `https://firestore.googleapis.com/v1/${restDatabaseRoot()}:runQuery`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const res = await fetch(runQueryUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId }],
+          limit: 500
+        }
+      }),
+      signal: controller.signal
+    });
+    if (res.status === 404) return [];
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      const errObj = Array.isArray(json) ? json[0]?.error : json?.error;
+      const msg = errObj?.message || `Firestore HTTP ${res.status}`;
+      const err = new Error(msg);
+      if (res.status === 403) err.code = 'permission-denied';
+      throw err;
     }
+    const docs = [];
+    if (Array.isArray(json)) {
+      for (const row of json) {
+        if (row?.document) {
+          const parsed = decodeRestDoc(row.document);
+          if (parsed) docs.push(parsed);
+        }
+      }
+    }
+    return docs;
+  } finally {
+    clearTimeout(timer);
   }
-  return docs;
 }
 
 async function restCommitWrites(writes, headersOverride = null) {
@@ -501,14 +513,14 @@ export async function probeWorkspaceRestHealth(uidOverride = '', { forceTokenRef
   try {
     const [userProbe, coursesProbe] = await Promise.all([
       probeFirestoreRestWeb(projectId, dbId, uid, idToken, extraHeaders),
-      probeFirestoreRestPathWeb(projectId, dbId, `users/${encodeURIComponent(uid)}/courses?pageSize=1`, idToken, extraHeaders).catch(() => null)
+      probeFirestoreRestRunQueryWeb(projectId, dbId, `users/${encodeURIComponent(uid)}`, 'courses', idToken, extraHeaders).catch(() => null)
     ]);
     const effective = userProbe.status === 403 || userProbe.status === 401
       ? userProbe
       : (coursesProbe && coursesProbe.status >= 400 ? coursesProbe : userProbe);
     const msgLower = (effective.errMsg || '').toLowerCase();
     const shortMsg = (effective.errMsg || '').slice(0, 140) || `HTTP ${effective.status}`;
-    const probeTag = `[u:${userProbe.status} c:${coursesProbe?.status ?? 'err'} ${jwtDiag.tag}]`;
+    const probeTag = `[u:${userProbe.status} q:${coursesProbe?.status ?? 'err'} ${jwtDiag.tag}]`;
     if (effective.status === 200 || effective.status === 404 && !(msgLower.includes('database') && msgLower.includes('does not exist'))) {
       return { ok: true, status: effective.status };
     }
@@ -546,23 +558,34 @@ export async function probeWorkspaceRestHealth(uidOverride = '', { forceTokenRef
   }
 }
 
-async function probeFirestoreRestPathWeb(projectId, targetDbId, docSubPath, idToken, extraHeaders = {}) {
+async function probeFirestoreRestRunQueryWeb(projectId, targetDbId, parentSubPath, collectionId, idToken, extraHeaders = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 6500);
   try {
-    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(targetDbId)}/documents/${docSubPath}`;
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(targetDbId)}/documents/${parentSubPath}:runQuery`;
     const res = await fetch(url, {
-      method: 'GET',
-      headers: { ...extraHeaders, Authorization: `Bearer ${idToken}` },
+      method: 'POST',
+      headers: {
+        ...extraHeaders,
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId }],
+          limit: 1
+        }
+      }),
       signal: controller.signal
     });
     let errStatus = '';
     let errMsg = '';
     try {
       const json = await res.json();
-      if (json?.error) {
-        errStatus = String(json.error.status || '');
-        errMsg = String(json.error.message || '');
+      const errObj = Array.isArray(json) ? json[0]?.error : json?.error;
+      if (errObj) {
+        errStatus = String(errObj.status || '');
+        errMsg = String(errObj.message || '');
       }
     } catch {
       // Non-JSON body
