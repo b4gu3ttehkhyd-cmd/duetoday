@@ -6,6 +6,31 @@
 const LEGACY_STORAGE_KEY = 'duetoday_canvas_conn_v1';
 const STORAGE_KEY_PREFIX = 'duetoday_canvas_conn_v2_';
 
+export function normalizeCanvasHost(rawInput) {
+  let clean = String(rawInput || '').trim();
+  if (!clean) return '';
+  clean = clean.replace(/^https?:\/\//i, '');
+  clean = clean.split('/')[0].split('?')[0].split('#')[0].trim().toLowerCase();
+  if (clean && !clean.includes('.')) {
+    clean = `${clean}.instructure.com`;
+  }
+  return clean;
+}
+
+export function normalizeProxyUrl(rawInput) {
+  const clean = String(rawInput || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  try {
+    const u = new URL(clean);
+    if (u.protocol !== 'https:' && u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') {
+      return '';
+    }
+    return `${u.origin}${u.pathname}`.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
 function storageKeyForUid(uid) {
   const cleanUid = String(uid || '').trim();
   return cleanUid ? `${STORAGE_KEY_PREFIX}${cleanUid}` : LEGACY_STORAGE_KEY;

@@ -38,7 +38,15 @@ export async function initFirebase() {
     return { ready: false, reason: 'config_missing' };
   }
 
-  const { appMod, authMod, fsMod, appCheckMod } = await loadFirebaseSdk();
+  let sdk;
+  try {
+    sdk = await loadFirebaseSdk();
+  } catch (err) {
+    console.warn('Firebase SDK load failed:', err?.message || err);
+    return { ready: false, reason: 'sdk_load_failed' };
+  }
+
+  const { appMod, authMod, fsMod, appCheckMod } = sdk;
   const firebaseConfig = {
     apiKey: config.apiKey,
     authDomain: config.authDomain || `${config.projectId}.firebaseapp.com`,
@@ -67,9 +75,12 @@ export async function initFirebase() {
   aiInstance = null;
   loadedCanvasProxyUrl = String(config.canvasProxyUrl || DEFAULT_CANVAS_PROXY_URL).trim().replace(/\/+$/, '');
 
-  // Resolve any pending Google Sign-In redirect (e.g., iOS Safari Home Screen PWA)
+  // Resolve any pending Google Sign-In redirect without blocking initial render indefinitely
   try {
-    await authMod.getRedirectResult(authInstance);
+    await Promise.race([
+      authMod.getRedirectResult(authInstance),
+      new Promise((resolve) => setTimeout(resolve, 3000))
+    ]);
   } catch (err) {
     console.warn('Redirect sign-in check:', err?.code || err?.message);
   }

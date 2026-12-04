@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=11';
+import { el, icon } from './dom.js?v=12';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -19,7 +19,7 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=11';
+} from './formatters.js?v=12';
 import {
   deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
@@ -40,8 +40,8 @@ import {
   toggleNoteFieldCloud,
   updateAcademicItemStatus,
   updateShowCompletedPref
-} from './firebase.js?v=11';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=11';
+} from './firebase.js?v=12';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=12';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
@@ -49,13 +49,13 @@ import {
   renderIosInstallModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=11';
+} from './modals.js?v=12';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=11';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=11';
+} from './ai.js?v=12';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=12';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -63,8 +63,8 @@ import {
   loadSavedCanvasConnection,
   normalizeCanvasConnectionRecord,
   saveCanvasConnection
-} from './canvas.js?v=11';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=11';
+} from './canvas.js?v=12';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=12';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -2241,10 +2241,16 @@ async function bootstrap() {
   registerServiceWorker();
   fetchBuildInfo();
 
-  const fbResult = await initFirebase();
-  state.firebaseReady = fbResult.ready;
+  let fbResult = { ready: false };
+  try {
+    fbResult = await initFirebase();
+  } catch (err) {
+    console.warn('Bootstrap Firebase init failed:', err?.message || err);
+    fbResult = { ready: false };
+  }
+  state.firebaseReady = Boolean(fbResult?.ready);
 
-  if (!fbResult.ready) {
+  if (!fbResult?.ready) {
     state.booting = false;
     render();
     return;
