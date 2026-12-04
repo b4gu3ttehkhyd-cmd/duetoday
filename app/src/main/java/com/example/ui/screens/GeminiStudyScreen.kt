@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
@@ -28,15 +27,23 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -149,9 +156,15 @@ fun GeminiStudyScreen(
     val clipboard = LocalClipboardManager.current
     var copiedMessageId by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(geminiState.messages.size, geminiState.messages.lastOrNull()?.text?.length) {
+    LaunchedEffect(geminiState.messages.size) {
         if (geminiState.messages.isNotEmpty()) {
             listState.animateScrollToItem(geminiState.messages.lastIndex)
+        }
+    }
+
+    LaunchedEffect(geminiState.isStreaming, geminiState.messages.lastOrNull()?.text?.length) {
+        if (geminiState.isStreaming && geminiState.messages.isNotEmpty()) {
+            listState.scrollToItem(geminiState.messages.lastIndex)
         }
     }
 
@@ -166,13 +179,22 @@ fun GeminiStudyScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.statusBars
+                                .union(WindowInsets.displayCutout)
+                                .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                        )
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -276,13 +298,16 @@ fun GeminiStudyScreen(
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 3.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .imePadding()
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.navigationBars
+                                .union(WindowInsets.ime)
+                                .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                        )
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -379,7 +404,9 @@ fun GeminiStudyScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
             contentAlignment = Alignment.TopCenter
         ) {
             if (geminiState.messages.isEmpty()) {
@@ -466,8 +493,7 @@ fun GeminiStudyScreen(
                     ) { msg ->
                         when (msg.role) {
                             ChatRole.USER -> UserChatBubble(
-                                message = msg,
-                                modifier = Modifier.animateItem()
+                                message = msg
                             )
                             ChatRole.ASSISTANT -> AssistantChatBubble(
                                 message = msg,
@@ -477,8 +503,7 @@ fun GeminiStudyScreen(
                                     copiedMessageId = msg.id
                                 },
                                 onSaveAsNote = { onSaveReplyAsNote(msg) },
-                                onRetry = onRetryLast,
-                                modifier = Modifier.animateItem()
+                                onRetry = onRetryLast
                             )
                         }
                     }
@@ -800,9 +825,7 @@ private fun AssistantChatBubble(
             modifier = Modifier.fillMaxWidth(0.95f)
         ) {
             Column(
-                modifier = Modifier
-                    .padding(14.dp)
-                    .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
+                modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (message.isStreaming && message.text.isBlank()) {
@@ -911,6 +934,13 @@ private fun TypingDotsIndicator() {
     }
 }
 
+private sealed interface ParsedGeminiLine {
+    data object Blank : ParsedGeminiLine
+    data class Heading(val text: AnnotatedString) : ParsedGeminiLine
+    data class Bullet(val text: AnnotatedString) : ParsedGeminiLine
+    data class Body(val text: AnnotatedString, val isNote: Boolean) : ParsedGeminiLine
+}
+
 @Composable
 private fun FormattedGeminiText(text: String) {
     val bodyStyle = MaterialTheme.typography.bodyMedium
@@ -918,21 +948,38 @@ private fun FormattedGeminiText(text: String) {
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
     val primaryColor = MaterialTheme.colorScheme.primary
 
-    val lines = remember(text) { text.lines() }
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        lines.forEach { rawLine ->
+    val parsedLines = remember(text) {
+        text.lines().map { rawLine ->
             val trimmed = rawLine.trim()
             when {
-                trimmed.isEmpty() -> Spacer(modifier = Modifier.height(2.dp))
+                trimmed.isEmpty() -> ParsedGeminiLine.Blank
                 trimmed.startsWith("### ") || trimmed.startsWith("## ") || trimmed.startsWith("# ") -> {
-                    val heading = trimmed.trimStart('#').trim()
+                    ParsedGeminiLine.Heading(parseInlineFormatting(trimmed.trimStart('#').trim()))
+                }
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                    ParsedGeminiLine.Bullet(parseInlineFormatting(trimmed.drop(2).trim()))
+                }
+                else -> {
+                    ParsedGeminiLine.Body(
+                        text = parseInlineFormatting(trimmed),
+                        isNote = trimmed.startsWith("Note:", ignoreCase = true)
+                    )
+                }
+            }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        parsedLines.forEach { line ->
+            when (line) {
+                ParsedGeminiLine.Blank -> Spacer(modifier = Modifier.height(2.dp))
+                is ParsedGeminiLine.Heading -> {
                     Text(
-                        text = parseInlineFormatting(heading),
+                        text = line.text,
                         style = MaterialTheme.typography.titleSmall,
                         color = primaryColor
                     )
                 }
-                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                is ParsedGeminiLine.Bullet -> {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.Top
@@ -943,18 +990,18 @@ private fun FormattedGeminiText(text: String) {
                             color = primaryColor
                         )
                         Text(
-                            text = parseInlineFormatting(trimmed.drop(2).trim()),
+                            text = line.text,
                             style = bodyStyle,
                             color = boldColor,
                             modifier = Modifier.weight(1f)
                         )
                     }
                 }
-                else -> {
+                is ParsedGeminiLine.Body -> {
                     Text(
-                        text = parseInlineFormatting(trimmed),
+                        text = line.text,
                         style = bodyStyle,
-                        color = if (trimmed.startsWith("Note:", ignoreCase = true)) mutedColor else boldColor
+                        color = if (line.isNote) mutedColor else boldColor
                     )
                 }
             }

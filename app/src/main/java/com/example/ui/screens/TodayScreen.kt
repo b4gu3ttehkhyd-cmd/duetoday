@@ -122,6 +122,7 @@ fun TodayScreen(
             GradeFormatter.formatCourseGrade(course)?.let { course to it }
         }
     }
+    val gradeRows = remember(gradedCourses) { gradedCourses.chunked(2) }
     val sessionGrades = remember(uiState.todayClasses, uiState.courses) {
         uiState.todayClasses.associate { session ->
             session.id to GradeFormatter.findMatchingCourseForSession(session, uiState.courses)
@@ -349,6 +350,14 @@ fun TodayScreen(
             val primaryColor = MaterialTheme.colorScheme.primary
             val secondaryColor = MaterialTheme.colorScheme.secondary
             val onPrimary = MaterialTheme.colorScheme.onPrimary
+            val pulseGradient = remember(primaryColor) {
+                Brush.linearGradient(
+                    colors = listOf(
+                        primaryColor,
+                        primaryColor.copy(alpha = 0.86f)
+                    )
+                )
+            }
 
             Surface(
                 shape = MaterialTheme.shapes.large,
@@ -356,14 +365,7 @@ fun TodayScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.large)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                primaryColor,
-                                primaryColor.copy(alpha = 0.86f)
-                            )
-                        )
-                    )
+                    .background(pulseGradient)
                     .drawBehind {
                         drawCircle(
                             color = secondaryColor.copy(alpha = 0.24f),
@@ -743,7 +745,6 @@ fun TodayScreen(
                 )
             }
 
-            val gradeRows = gradedCourses.chunked(2)
             items(
                 items = gradeRows,
                 key = { row -> "grade_row_${row.first().first.id}" },

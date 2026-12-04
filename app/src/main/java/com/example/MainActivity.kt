@@ -29,13 +29,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -131,7 +137,6 @@ import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.DueTodayTheme
-import com.example.ui.theme.directionalSlideTransition
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.tickerContentTransform
 import com.google.firebase.Firebase
@@ -530,6 +535,15 @@ fun DueTodayApp(
                     modifier = Modifier.fillMaxSize(),
                     containerColor = MaterialTheme.colorScheme.background,
                     contentWindowInsets = WindowInsets.safeDrawing,
+                    topBar = {
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .windowInsetsTopHeight(
+                                    WindowInsets.statusBars.union(WindowInsets.displayCutout)
+                                )
+                        )
+                    },
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     bottomBar = {
                         if (!useNavigationRail) {
@@ -653,6 +667,7 @@ fun DueTodayApp(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
                     ) {
                         if (useNavigationRail) {
                             NavigationRail(
@@ -940,8 +955,10 @@ private fun MainTabContent(
 
     AnimatedContent(
         targetState = uiState.selectedTab,
-        transitionSpec = directionalSlideTransition { oldTab, newTab ->
-            newTab.ordinal > oldTab.ordinal
+        transitionSpec = {
+            fadeIn(animationSpec = tween(durationMillis = 110))
+                .togetherWith(fadeOut(animationSpec = tween(durationMillis = 75)))
+                .using(SizeTransform(clip = false))
         },
         label = "main_tab_transition",
         modifier = modifier

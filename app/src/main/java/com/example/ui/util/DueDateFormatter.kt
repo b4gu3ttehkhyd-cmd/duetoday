@@ -34,6 +34,41 @@ object DueDateFormatter {
     private val fullDateFormat = ThreadLocal.withInitial { SimpleDateFormat("EEE, MMM d", Locale.getDefault()) }
     private val shortMonthDayFormat = ThreadLocal.withInitial { SimpleDateFormat("MMM d", Locale.getDefault()) }
 
+    private data class DayBounds(
+        val timeZoneId: String,
+        val startOfToday: Long,
+        val startOfTomorrow: Long,
+        val startOfDayAfterTomorrow: Long,
+        val endOfThisWeek: Long,
+        val endOfNextWeek: Long
+    )
+
+    @Volatile
+    private var cachedDayBounds: DayBounds? = null
+
+    private fun getDayBounds(nowMillis: Long): DayBounds {
+        val tzId = java.util.TimeZone.getDefault().id
+        val existing = cachedDayBounds
+        if (existing != null &&
+            existing.timeZoneId == tzId &&
+            nowMillis >= existing.startOfToday &&
+            nowMillis < existing.startOfTomorrow
+        ) {
+            return existing
+        }
+        val startOfToday = startOfDayMillis(nowMillis)
+        val computed = DayBounds(
+            timeZoneId = tzId,
+            startOfToday = startOfToday,
+            startOfTomorrow = addDaysMillis(startOfToday, 1),
+            startOfDayAfterTomorrow = addDaysMillis(startOfToday, 2),
+            endOfThisWeek = addDaysMillis(startOfToday, 7),
+            endOfNextWeek = addDaysMillis(startOfToday, 14)
+        )
+        cachedDayBounds = computed
+        return computed
+    }
+
     fun currentIsoDayOfWeek(nowMillis: Long = System.currentTimeMillis()): Int {
         val cal = localCalendar.get()!!
         cal.timeInMillis = nowMillis
@@ -168,14 +203,9 @@ object DueDateFormatter {
     ): DueBucket {
         if (dueAtMillis == null) return DueBucket.UNDATED
 
-        val startOfToday = startOfDayMillis(nowMillis)
-        val startOfTomorrow = addDaysMillis(startOfToday, 1)
-        val startOfDayAfterTomorrow = addDaysMillis(startOfToday, 2)
-        val endOfThisWeek = addDaysMillis(startOfToday, 7)
-        val endOfNextWeek = addDaysMillis(startOfToday, 14)
-
+        val bounds = getDayBounds(nowMillis)
         if (!isDone && (canvasMissing || dueAtMillis < nowMillis)) {
-            return if (dueAtMillis < startOfToday || dueAtMillis < nowMillis) {
+            return if (dueAtMillis < bounds.startOfToday || dueAtMillis < nowMillis) {
                 DueBucket.OVERDUE
             } else {
                 DueBucket.TODAY
@@ -183,20 +213,19 @@ object DueDateFormatter {
         }
 
         return when {
-            dueAtMillis < startOfToday -> DueBucket.OVERDUE
-            dueAtMillis < startOfTomorrow -> DueBucket.TODAY
-            dueAtMillis < startOfDayAfterTomorrow -> DueBucket.TOMORROW
-            dueAtMillis < endOfThisWeek -> DueBucket.THIS_WEEK
-            dueAtMillis < endOfNextWeek -> DueBucket.NEXT_WEEK
+            dueAtMillis < bounds.startOfToday -> DueBucket.OVERDUE
+            dueAtMillis < bounds.startOfTomorrow -> DueBucket.TODAY
+            dueAtMillis < bounds.startOfDayAfterTomorrow -> DueBucket.TOMORROW
+            dueAtMillis < bounds.endOfThisWeek -> DueBucket.THIS_WEEK
+            dueAtMillis < bounds.endOfNextWeek -> DueBucket.NEXT_WEEK
             else -> DueBucket.LATER
         }
     }
 
     fun isDueTodayCalendarDay(dueAtMillis: Long?, nowMillis: Long = System.currentTimeMillis()): Boolean {
         if (dueAtMillis == null) return false
-        val startOfToday = startOfDayMillis(nowMillis)
-        val startOfTomorrow = addDaysMillis(startOfToday, 1)
-        return dueAtMillis in startOfToday until startOfTomorrow
+        val bounds = getDayBounds(nowMillis)
+        return dueAtMillis in bounds.startOfToday until bounds.startOfTomorrow
     }
 
     fun isWithinNextDays(
@@ -205,16 +234,15 @@ object DueDateFormatter {
         nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
         if (dueAtMillis == null) return false
-        val startOfTomorrow = addDaysMillis(startOfDayMillis(nowMillis), 1)
-        val limit = addDaysMillis(startOfTomorrow, daysAhead)
-        return dueAtMillis in startOfTomorrow until limit
+        val bounds = getDayBounds(nowMillis)
+        val limit = addDaysMillis(bounds.startOfTomorrow, daysAhead)
+        return dueAtMillis in bounds.startOfTomorrow until limit
     }
 
     fun isWithinThisWeek(dueAtMillis: Long?, nowMillis: Long = System.currentTimeMillis()): Boolean {
         if (dueAtMillis == null) return false
-        val startOfToday = startOfDayMillis(nowMillis)
-        val endOfWeek = addDaysMillis(startOfToday, 7)
-        return dueAtMillis in nowMillis until endOfWeek
+        val bounds = getDayBounds(nowMillis)
+        return dueAtMillis in nowMillis until bounds.endOfThisWeek
     }
 
     fun formatCountdownBadge(

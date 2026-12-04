@@ -146,17 +146,31 @@ jobs:
           fi
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
 
-      - name: Build Debug APK
+      - name: Build Optimized Release APK
         run: |
           APP_BUILD_TIME_MS=$(date +%s%3N)
           echo "APP_BUILD_TIME_MS=${APP_BUILD_TIME_MS}" >> "$GITHUB_ENV"
-          APP_BUILD_TIME_MS="$APP_BUILD_TIME_MS" gradle :app:assembleDebug --no-daemon
+          # Clone debug.keystore to a temp release keystore with alias "upload" so the release APK
+          # keeps the exact same SHA-1/SHA-256 certificate (Google Sign-In + seamless in-place updates)
+          # while running ART in full non-debuggable release mode for smooth 60/120Hz Compose scrolling.
+          cp debug.keystore /tmp/release-upload.jks
+          keytool -changealias \
+            -keystore /tmp/release-upload.jks \
+            -storepass android \
+            -alias androiddebugkey \
+            -destalias upload \
+            -keypass android
+          KEYSTORE_PATH="/tmp/release-upload.jks" \
+          STORE_PASSWORD="android" \
+          KEY_PASSWORD="android" \
+          APP_BUILD_TIME_MS="$APP_BUILD_TIME_MS" \
+          gradle :app:assembleRelease --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: DueToday-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk
           retention-days: 30
 
       - name: Stage GitHub Pages site with APK, metadata & Firebase web config
@@ -170,7 +184,7 @@ jobs:
           rm -rf pages-dist
           mkdir -p pages-dist/downloads
           cp -r web/. pages-dist/
-          cp app/build/outputs/apk/debug/app-debug.apk pages-dist/downloads/DueToday.apk
+          cp app/build/outputs/apk/release/app-release.apk pages-dist/downloads/DueToday.apk
           touch pages-dist/.nojekyll
 
           python3 - <<'PY'

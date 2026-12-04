@@ -205,8 +205,7 @@ fun NotesScreen(
                     nowMillis = now,
                     onClick = { onEditNoteClick(note) },
                     onToggleComplete = { onToggleComplete(note) },
-                    onTogglePin = { onTogglePin(note) },
-                    modifier = Modifier.animateItem()
+                    onTogglePin = { onTogglePin(note) }
                 )
             }
         }

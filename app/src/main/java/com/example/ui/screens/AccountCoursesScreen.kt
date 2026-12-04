@@ -1099,7 +1099,6 @@ fun AccountCoursesScreen(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateItem()
                 ) {
                     Text(
                         text = stringResource(R.string.courses_empty_hint),
