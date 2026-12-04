@@ -1,0 +1,1416 @@
+import { el, icon } from './dom.js';
+import {
+  BUCKET_LABELS,
+  BUCKET_ORDER,
+  classifyBucket,
+  courseColor,
+  currentIsoDayOfWeek,
+  evaluateClassStatusToday,
+  formatCountdownBadge,
+  formatCourseGrade,
+  formatFullDueDateTime,
+  formatHeaderDate,
+  formatPoints,
+  formatTimeRange,
+  fullDayLabel,
+  isDueTodayCalendarDay,
+  isItemDone,
+  isWithinNextDays,
+  isWithinThisWeek,
+  shortDayLabel,
+  detectPlatform
+} from './formatters.js';
+import {
+  deleteClassSessionCloud,
+  deletePersonalNoteCloud,
+  ensureUserProfile,
+  initFirebase,
+  onAuthChanged,
+  saveClassSessionsCloud,
+  savePersonalNoteCloud,
+  signInWithGoogleAccount,
+  signOutAccount,
+  subscribeUserWorkspace,
+  toggleAcademicItemCompleted,
+  toggleNoteFieldCloud,
+  updateShowCompletedPref
+} from './firebase.js';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js';
+import {
+  renderAssignmentDetailModal,
+  renderClassModal,
+  renderIosInstallModal,
+  renderNoteModal
+} from './modals.js';
+
+const TABS = [
+  { id: 'today', label: 'Today', icon: 'today' },
+  { id: 'classes', label: 'Classes', icon: 'classes' },
+  { id: 'due', label: 'Due', icon: 'due' },
+  { id: 'notes', label: 'Notes', icon: 'notes' },
+  { id: 'account', label: 'Account', icon: 'account' }
+];
+
+const appRoot = document.getElementById('app-root');
+const modalRoot = document.getElementById('modal-root');
+const toastRoot = document.getElementById('toast-root');
+
+const platform = detectPlatform();
+
+const state = {
+  booting: true,
+  firebaseReady: false,
+  user: null,
+  authBusy: false,
+  authError: null,
+  showLanding: true,
+  activeTab: 'today',
+  theme: loadSavedTheme(),
+  buildInfo: null,
+
+  // Synced Firestore workspace data
+  profile: null,
+  courses: [],
+  classes: [],
+  notes: [],
+  items: [],
+  syncError: null,
+
+  // Tab UI filter state
+  selectedClassDay: currentIsoDayOfWeek(),
+  dueSearch: '',
+  dueCourseId: null,
+  dueFilter: 'todo', // 'todo' | 'all' | 'done'
+  noteFilter: 'todo', // 'todo' | 'reminders' | 'pinned' | 'done'
+
+  // Active modal descriptor
+  modal: null
+};
+
+let unsubWorkspace = null;
+let dueResultsHost = null;
+
+function loadSavedTheme() {
+  try {
+    const saved = localStorage.getItem('duetoday_theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyTheme(theme) {
+  state.theme = theme;
+  document.documentElement.setAttribute('data-theme', theme);
+  try {
+    localStorage.setItem('duetoday_theme', theme);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function toggleTheme() {
+  applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+  render();
+}
+
+function showToast(message) {
+  if (!toastRoot || !message) return;
+  const node = el('div', { className: 'toast' }, message);
+  toastRoot.appendChild(node);
+  setTimeout(() => {
+    node.remove();
+  }, 3200);
+}
+
+async function copyText(text, successMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(successMsg);
+  } catch {
+    showToast('Could not copy automatically — please copy from the address bar.');
+  }
+}
+
+function registerServiceWorker() {
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {
+        // Non-fatal in preview contexts
+      });
+    });
+  }
+}
+
+async function fetchBuildInfo() {
+  try {
+    const res = await fetch('./downloads/build-info.json', { cache: 'no-store' });
+    if (res.ok) {
+      state.buildInfo = await res.json();
+      render();
+    }
+  } catch {
+    // Expected before first GitHub Actions build
+  }
+}
+
+function openModal(modalDescriptor) {
+  state.modal = modalDescriptor;
+  renderModal();
+}
+
+function closeModal() {
+  state.modal = null;
+  renderModal();
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.modal) {
+    closeModal();
+  }
+});
+
+async function handleSignIn() {
+  state.authBusy = true;
+  state.authError = null;
+  render();
+  try {
+    await signInWithGoogleAccount();
+  } catch (err) {
+    const code = err?.code || '';
+    if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+      state.authError = {
+        code,
+        message: err?.message || 'Sign-in failed. Please try again.'
+      };
+    }
+  } finally {
+    state.authBusy = false;
+    render();
+  }
+}
+
+async function handleSignOut() {
+  try {
+    if (unsubWorkspace) {
+      unsubWorkspace();
+      unsubWorkspace = null;
+    }
+    await signOutAccount();
+    state.user = null;
+    state.profile = null;
+    state.courses = [];
+    state.classes = [];
+    state.notes = [];
+    state.items = [];
+    state.showLanding = true;
+    showToast('Signed out');
+    render();
+  } catch (err) {
+    showToast(err?.message || 'Could not sign out');
+  }
+}
+
+async function handleToggleItem(item, nextCompleted) {
+  if (!state.user) return;
+  try {
+    await toggleAcademicItemCompleted(state.user.uid, item.docId, nextCompleted);
+    showToast(nextCompleted ? 'Marked completed' : 'Moved back to To Do');
+  } catch (err) {
+    showToast(err?.message || 'Could not update assignment');
+  }
+}
+
+function courseMapById() {
+  const map = new Map();
+  for (const c of state.courses) {
+    if (c.canvasCourseId != null) map.set(c.canvasCourseId, c);
+  }
+  return map;
+}
+
+function render() {
+  if (!appRoot) return;
+  const activeEl = document.activeElement;
+  const restoreDueSearch =
+    activeEl &&
+    activeEl.tagName === 'INPUT' &&
+    activeEl.type === 'search' &&
+    state.activeTab === 'due';
+  const selStart = restoreDueSearch ? activeEl.selectionStart : null;
+  const selEnd = restoreDueSearch ? activeEl.selectionEnd : null;
+
+  dueResultsHost = null;
+  appRoot.replaceChildren();
+
+  if (state.booting) {
+    appRoot.appendChild(
+      el(
+        'div',
+        { className: 'boot-screen' },
+        el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'boot-logo', width: '60', height: '60' }),
+        el('p', { className: 'boot-label' }, 'Loading DueToday…')
+      )
+    );
+    return;
+  }
+
+  if (state.showLanding || !state.user) {
+    appRoot.appendChild(
+      renderLandingHub({
+        platform,
+        user: state.user,
+        firebaseReady: state.firebaseReady,
+        authBusy: state.authBusy,
+        authError: state.authError,
+        buildInfo: state.buildInfo,
+        theme: state.theme,
+        onToggleTheme: toggleTheme,
+        onSignIn: handleSignIn,
+        onOpenWorkspace: () => {
+          state.showLanding = false;
+          render();
+        },
+        onOpenIosGuide: () => openModal({ type: 'ios' }),
+        onCopySha: (sha) => copyText(sha, 'Copied APK SHA-256 checksum')
+      })
+    );
+    return;
+  }
+
+  appRoot.appendChild(renderWorkspaceShell());
+
+  if (restoreDueSearch) {
+    const nextSearch = appRoot.querySelector('input[type="search"]');
+    if (nextSearch) {
+      nextSearch.focus();
+      if (selStart != null && selEnd != null) {
+        try {
+          nextSearch.setSelectionRange(selStart, selEnd);
+        } catch {
+          // Ignore unsupported selection APIs
+        }
+      }
+    }
+  }
+}
+
+function renderWorkspaceShell() {
+  const desktopRail = el(
+    'aside',
+    { className: 'desktop-rail', 'aria-label': 'Primary navigation' },
+    el(
+      'div',
+      {},
+      el(
+        'div',
+        { className: 'brand-lockup' },
+        el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'brand-icon', width: '38', height: '38' }),
+        el('span', { className: 'brand-name' }, 'DueToday')
+      ),
+      el(
+        'nav',
+        { className: 'rail-nav-list' },
+        ...TABS.map((tab) =>
+          el(
+            'button',
+            {
+              type: 'button',
+              className: `rail-btn${state.activeTab === tab.id ? ' active' : ''}`,
+              onClick: () => {
+                state.activeTab = tab.id;
+                render();
+              }
+            },
+            icon(tab.icon, 20),
+            tab.label
+          )
+        )
+      )
+    ),
+    el(
+      'div',
+      { className: 'rail-footer' },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'rail-btn',
+          onClick: () => {
+            state.showLanding = true;
+            render();
+          }
+        },
+        icon('download', 18),
+        'Get App / APK'
+      ),
+      el(
+        'button',
+        { type: 'button', className: 'rail-btn', onClick: toggleTheme },
+        icon(state.theme === 'dark' ? 'sun' : 'moon', 18),
+        state.theme === 'dark' ? 'Light Mode' : 'Dark Mode'
+      )
+    )
+  );
+
+  const mobileTopbar = el(
+    'header',
+    { className: 'mobile-topbar' },
+    el(
+      'div',
+      { className: 'brand-lockup' },
+      el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'brand-icon', width: '32', height: '32', style: { width: '32px', height: '32px', borderRadius: '9px' } }),
+      el('span', { className: 'brand-name', style: { fontSize: '17px' } }, 'DueToday')
+    ),
+    el(
+      'div',
+      { className: 'row-gap', style: { gap: '4px' } },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-tonal btn-sm',
+          style: { minHeight: '36px', padding: '0 10px' },
+          onClick: () => {
+            state.showLanding = true;
+            render();
+          }
+        },
+        icon('download', 15),
+        'Get App'
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'icon-btn',
+          'aria-label': 'Toggle theme',
+          onClick: toggleTheme
+        },
+        icon(state.theme === 'dark' ? 'sun' : 'moon', 19)
+      )
+    )
+  );
+
+  const main = el('main', { className: 'workspace-main' });
+  if (state.syncError) {
+    main.appendChild(
+      el(
+        'div',
+        { className: 'info-callout warn' },
+        el('strong', {}, 'Sync notice'),
+        el('span', {}, state.syncError)
+      )
+    );
+  }
+
+  if (state.activeTab === 'today') {
+    renderTodayTab(main);
+  } else if (state.activeTab === 'classes') {
+    renderClassesTab(main);
+  } else if (state.activeTab === 'due') {
+    renderDueTab(main);
+  } else if (state.activeTab === 'notes') {
+    renderNotesTab(main);
+  } else {
+    renderAccountTab(main);
+  }
+
+  const mobileNav = el(
+    'nav',
+    { className: 'mobile-bottom-nav', 'aria-label': 'Main tabs' },
+    ...TABS.map((tab) =>
+      el(
+        'button',
+        {
+          type: 'button',
+          className: `nav-tab-btn${state.activeTab === tab.id ? ' active' : ''}`,
+          onClick: () => {
+            state.activeTab = tab.id;
+            render();
+          }
+        },
+        el('span', { className: 'nav-pill' }, icon(tab.icon, 20)),
+        tab.label
+      )
+    )
+  );
+
+  return el('div', { className: 'workspace-shell' }, desktopRail, mobileTopbar, main, mobileNav);
+}
+
+/* ---------- TODAY TAB ---------- */
+
+function renderTodayTab(container) {
+  const nowMs = Date.now();
+  const todayIso = currentIsoDayOfWeek(nowMs);
+  const cMap = courseMapById();
+  const showCompleted = state.profile?.showCompletedInToday !== false;
+
+  const todayClasses = state.classes.filter((s) => s.dayOfWeek === todayIso);
+  const overdueItems = state.items.filter(
+    (it) => !isItemDone(it) && (it.canvasMissing || (it.dueAtMillis != null && it.dueAtMillis < nowMs))
+  );
+  const dueTodayOpen = state.items.filter(
+    (it) => !isItemDone(it) && isDueTodayCalendarDay(it.dueAtMillis, nowMs) && (it.dueAtMillis == null || it.dueAtMillis >= nowMs)
+  );
+  const completedToday = state.items.filter(
+    (it) => isItemDone(it) && isDueTodayCalendarDay(it.dueAtMillis, nowMs)
+  );
+  const upNextItems = state.items
+    .filter((it) => !isItemDone(it) && isWithinNextDays(it.dueAtMillis, 3, nowMs))
+    .slice(0, 6);
+  const thisWeekCount = state.items.filter((it) => !isItemDone(it) && isWithinThisWeek(it.dueAtMillis, nowMs)).length;
+
+  const todayTotal = dueTodayOpen.length + completedToday.length;
+  const progressPct = todayTotal > 0 ? Math.round((completedToday.length / todayTotal) * 100) : 100;
+
+  const firstName = (state.profile?.displayName || state.user?.displayName || 'Student').split(' ')[0];
+
+  container.appendChild(
+    el(
+      'div',
+      { className: 'row-between' },
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '2px' } },
+        el('span', { className: 'eyebrow' }, formatHeaderDate(nowMs)),
+        el('h1', { className: 'heading-lg' }, `Good day, ${firstName}`)
+      ),
+      el(
+        'span',
+        { className: 'badge badge-tertiary' },
+        icon('cloud', 14),
+        'Synced'
+      )
+    ),
+    el(
+      'section',
+      { className: 'pulse-card', 'aria-label': 'Today summary' },
+      el(
+        'div',
+        { className: 'pulse-metrics' },
+        pulseMetric(todayClasses.length, 'Classes'),
+        pulseMetric(dueTodayOpen.length, 'Due Today'),
+        pulseMetric(overdueItems.length, 'Overdue'),
+        pulseMetric(thisWeekCount, 'This Week')
+      ),
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '6px' } },
+        el(
+          'div',
+          { className: 'row-between', style: { fontSize: '12.5px', color: 'rgba(255,255,255,0.85)' } },
+          el('span', {}, todayTotal > 0 ? `${completedToday.length} of ${todayTotal} due today completed` : 'All clear for today'),
+          el('span', { className: 'mono' }, `${progressPct}%`)
+        ),
+        el('div', { className: 'progress-track' }, el('div', { className: 'progress-fill', style: { width: `${progressPct}%` } }))
+      )
+    )
+  );
+
+  // Today's Classes
+  container.appendChild(
+    sectionHeader(`Today's Classes (${fullDayLabel(todayIso)})`, 'Manage', () => {
+      state.activeTab = 'classes';
+      state.selectedClassDay = todayIso;
+      render();
+    })
+  );
+  if (todayClasses.length) {
+    container.appendChild(
+      el('div', { className: 'stack-sm' }, ...todayClasses.map((s) => renderClassCard(s, true)))
+    );
+  } else {
+    container.appendChild(
+      el(
+        'div',
+        { className: 'card-subtle row-between' },
+        el('span', { className: 'muted', style: { fontSize: '14px' } }, 'No classes scheduled today.'),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-tonal btn-sm',
+            onClick: () => openModal({ type: 'class', defaultDay: todayIso })
+          },
+          icon('plus', 16),
+          'Add Class'
+        )
+      )
+    );
+  }
+
+  // Overdue / Needs Attention
+  if (overdueItems.length) {
+    container.appendChild(
+      sectionHeader(`Needs Attention (${overdueItems.length})`, 'See All', () => {
+        state.activeTab = 'due';
+        state.dueFilter = 'todo';
+        render();
+      })
+    );
+    container.appendChild(
+      el('div', { className: 'stack-sm' }, ...overdueItems.slice(0, 6).map((it) => renderAcademicItemCard(it, cMap)))
+    );
+  }
+
+  // Due Today
+  container.appendChild(
+    sectionHeader('Due Today', 'All Deadlines', () => {
+      state.activeTab = 'due';
+      render();
+    })
+  );
+  if (dueTodayOpen.length) {
+    container.appendChild(
+      el('div', { className: 'stack-sm' }, ...dueTodayOpen.map((it) => renderAcademicItemCard(it, cMap)))
+    );
+  } else {
+    container.appendChild(
+      el(
+        'div',
+        { className: 'empty-state' },
+        el('strong', { className: 'heading-sm' }, 'Nothing else due today'),
+        el(
+          'span',
+          { className: 'muted', style: { fontSize: '13.5px' } },
+          state.items.length
+            ? 'Check Up Next below or open Due to plan ahead.'
+            : 'Sync Canvas once in the Android app to see your assignments here automatically.'
+        )
+      )
+    );
+  }
+
+  // Up Next
+  if (upNextItems.length) {
+    container.appendChild(sectionHeader('Up Next (3 Days)'));
+    container.appendChild(
+      el('div', { className: 'stack-sm' }, ...upNextItems.map((it) => renderAcademicItemCard(it, cMap)))
+    );
+  }
+
+  // Completed Today
+  if (showCompleted && completedToday.length) {
+    container.appendChild(sectionHeader(`Completed Today (${completedToday.length})`));
+    container.appendChild(
+      el('div', { className: 'stack-sm' }, ...completedToday.map((it) => renderAcademicItemCard(it, cMap)))
+    );
+  }
+
+  // Grades Strip
+  const gradedCourses = state.courses.filter((c) => formatCourseGrade(c) !== null);
+  if (gradedCourses.length) {
+    container.appendChild(sectionHeader('Class Grades'));
+    container.appendChild(
+      el(
+        'div',
+        { className: 'grade-strip' },
+        ...gradedCourses.map((c) =>
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'grade-card',
+              onClick: () => {
+                state.dueCourseId = c.canvasCourseId;
+                state.activeTab = 'due';
+                render();
+              }
+            },
+            el(
+              'div',
+              { className: 'row-gap' },
+              el('span', { className: 'course-dot', style: { backgroundColor: courseColor(c.colorIndex) } }),
+              el('span', { className: 'muted', style: { fontSize: '12px', fontWeight: '600' } }, c.courseCode || 'Course')
+            ),
+            el('strong', { className: 'heading-sm', style: { fontSize: '14px' } }, c.name),
+            el('span', { className: 'badge badge-primary', style: { alignSelf: 'flex-start' } }, formatCourseGrade(c))
+          )
+        )
+      )
+    );
+  }
+
+  // Notes preview
+  const activeNotes = state.notes.filter((n) => !n.completed).slice(0, 3);
+  container.appendChild(
+    sectionHeader('Notes & Reminders', 'View All', () => {
+      state.activeTab = 'notes';
+      render();
+    })
+  );
+  if (activeNotes.length) {
+    container.appendChild(
+      el('div', { className: 'stack-sm' }, ...activeNotes.map((n) => renderNoteCard(n)))
+    );
+  } else {
+    container.appendChild(
+      el(
+        'div',
+        { className: 'card-subtle row-between' },
+        el('span', { className: 'muted', style: { fontSize: '14px' } }, 'Capture quick study notes or reminders.'),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-tonal btn-sm',
+            onClick: () => openModal({ type: 'note' })
+          },
+          icon('plus', 16),
+          'Add Note'
+        )
+      )
+    );
+  }
+}
+
+function pulseMetric(value, label) {
+  return el(
+    'div',
+    { className: 'pulse-metric' },
+    el('span', { className: 'pulse-metric-value' }, String(value)),
+    el('span', { className: 'pulse-metric-label' }, label)
+  );
+}
+
+function sectionHeader(title, actionLabel, onAction) {
+  return el(
+    'div',
+    { className: 'section-header' },
+    el('h2', { className: 'heading-md' }, title),
+    actionLabel && onAction
+      ? el('button', { type: 'button', className: 'btn btn-ghost btn-sm', onClick: onAction }, actionLabel)
+      : null
+  );
+}
+
+/* ---------- CLASSES TAB ---------- */
+
+function renderClassesTab(container) {
+  const daysWithClasses = new Set(state.classes.map((c) => c.dayOfWeek));
+  const selectedSessions = state.classes.filter((c) => c.dayOfWeek === state.selectedClassDay);
+  const isToday = state.selectedClassDay === currentIsoDayOfWeek();
+
+  container.appendChild(
+    el(
+      'div',
+      { className: 'row-between' },
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '2px' } },
+        el('span', { className: 'eyebrow' }, 'WEEKLY TIMETABLE'),
+        el('h1', { className: 'heading-lg' }, 'Class Schedule')
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-primary btn-sm',
+          onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
+        },
+        icon('plus', 16),
+        'Add Class'
+      )
+    ),
+    el(
+      'div',
+      { className: 'day-strip' },
+      ...[1, 2, 3, 4, 5, 6, 7].map((d) =>
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `day-pill${state.selectedClassDay === d ? ' selected' : ''}`,
+            onClick: () => {
+              state.selectedClassDay = d;
+              render();
+            }
+          },
+          el('span', {}, shortDayLabel(d)),
+          daysWithClasses.has(d) ? el('span', { className: 'day-dot' }) : null
+        )
+      )
+    ),
+    el(
+      'div',
+      { className: 'row-between' },
+      el('h2', { className: 'heading-md' }, fullDayLabel(state.selectedClassDay)),
+      el('span', { className: 'muted', style: { fontSize: '13px' } }, `${selectedSessions.length} ${selectedSessions.length === 1 ? 'class' : 'classes'}`)
+    )
+  );
+
+  if (selectedSessions.length) {
+    container.appendChild(
+      el('div', { className: 'stack-sm' }, ...selectedSessions.map((s) => renderClassCard(s, isToday)))
+    );
+  } else {
+    container.appendChild(
+      el(
+        'div',
+        { className: 'empty-state' },
+        el('strong', { className: 'heading-sm' }, `No classes on ${fullDayLabel(state.selectedClassDay)}`),
+        el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'Add your lectures, labs, or study blocks and they will sync straight to Android & iOS.'),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-tonal btn-sm',
+            style: { marginTop: '6px' },
+            onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
+          },
+          icon('plus', 16),
+          'Add Class Session'
+        )
+      )
+    );
+  }
+}
+
+function renderClassCard(session, showLiveStatus) {
+  const statusInfo = showLiveStatus
+    ? evaluateClassStatusToday(session.startMinuteOfDay, session.endMinuteOfDay)
+    : null;
+  const badgeClass = statusInfo?.status === 'now'
+    ? 'badge-secondary'
+    : statusInfo?.status === 'soon'
+      ? 'badge-primary'
+      : 'badge-neutral';
+
+  const metaParts = [formatTimeRange(session.startMinuteOfDay, session.endMinuteOfDay)];
+  if (session.location) metaParts.push(session.location);
+  if (session.instructor) metaParts.push(session.instructor);
+
+  return el(
+    'div',
+    {
+      className: 'item-card',
+      onClick: () => openModal({ type: 'class', session })
+    },
+    el('div', { className: 'accent-bar', style: { backgroundColor: courseColor(session.colorIndex) } }),
+    el(
+      'div',
+      { className: 'item-body' },
+      el(
+        'div',
+        { className: 'row-between', style: { alignItems: 'flex-start' } },
+        el('h3', { className: 'item-title' }, session.className),
+        statusInfo ? el('span', { className: `badge ${badgeClass}` }, statusInfo.label) : null
+      ),
+      session.courseCode ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, session.courseCode) : null,
+      el('div', { className: 'item-meta' }, metaParts.join(' • '))
+    )
+  );
+}
+
+/* ---------- DUE DATES TAB ---------- */
+
+function renderDueTab(container) {
+  const searchInput = el('input', {
+    className: 'input',
+    type: 'search',
+    placeholder: 'Search assignments, quizzes, courses…',
+    'aria-label': 'Search assignments',
+    value: state.dueSearch,
+    onInput: (e) => {
+      state.dueSearch = e.target.value;
+      updateDueResultsOnly();
+    }
+  });
+
+  const filterChips = el(
+    'div',
+    { className: 'row-wrap' },
+    ...[
+      { id: 'todo', label: 'To Do' },
+      { id: 'all', label: 'All' },
+      { id: 'done', label: 'Completed' }
+    ].map((f) =>
+      el(
+        'button',
+        {
+          type: 'button',
+          className: `chip${state.dueFilter === f.id ? ' selected' : ''}`,
+          onClick: () => {
+            state.dueFilter = f.id;
+            render();
+          }
+        },
+        f.label
+      )
+    )
+  );
+
+  const courseChips = state.courses.length
+    ? el(
+        'div',
+        { className: 'chip-scroll', 'aria-label': 'Filter by course' },
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `chip${state.dueCourseId === null ? ' selected' : ''}`,
+            onClick: () => {
+              state.dueCourseId = null;
+              render();
+            }
+          },
+          'All Courses'
+        ),
+        ...state.courses.map((c) =>
+          el(
+            'button',
+            {
+              type: 'button',
+              className: `chip${state.dueCourseId === c.canvasCourseId ? ' selected' : ''}`,
+              onClick: () => {
+                state.dueCourseId = c.canvasCourseId;
+                render();
+              }
+            },
+            el('span', { className: 'course-dot', style: { backgroundColor: courseColor(c.colorIndex) } }),
+            c.courseCode || c.name
+          )
+        )
+      )
+    : null;
+
+  dueResultsHost = el('div', { className: 'stack-md' });
+
+  container.appendChild(
+    el(
+      'div',
+      { className: 'stack-sm', style: { gap: '2px' } },
+      el('span', { className: 'eyebrow' }, 'CANVAS DEADLINES'),
+      el('h1', { className: 'heading-lg' }, 'Due Dates')
+    ),
+    searchInput,
+    filterChips,
+    courseChips,
+    dueResultsHost
+  );
+
+  updateDueResultsOnly();
+}
+
+function updateDueResultsOnly() {
+  if (!dueResultsHost) return;
+  dueResultsHost.replaceChildren();
+
+  const cMap = courseMapById();
+  const q = state.dueSearch.trim().toLowerCase();
+  const filtered = state.items.filter((it) => {
+    const done = isItemDone(it);
+    if (state.dueFilter === 'todo' && done) return false;
+    if (state.dueFilter === 'done' && !done) return false;
+    if (state.dueCourseId !== null && it.courseId !== state.dueCourseId) return false;
+    if (q) {
+      const courseName = (cMap.get(it.courseId)?.name || it.courseName || '').toLowerCase();
+      const title = (it.title || '').toLowerCase();
+      if (!title.includes(q) && !courseName.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (!filtered.length) {
+    dueResultsHost.appendChild(
+      el(
+        'div',
+        { className: 'empty-state' },
+        el('strong', { className: 'heading-sm' }, 'No matching deadlines'),
+        el(
+          'span',
+          { className: 'muted', style: { fontSize: '13.5px' } },
+          state.items.length
+            ? 'Try clearing your search or switching filters.'
+            : 'Connect Canvas in the Android app to populate your assignments here.'
+        )
+      )
+    );
+    return;
+  }
+
+  const nowMs = Date.now();
+  const buckets = new Map();
+  for (const it of filtered) {
+    const bucket = classifyBucket(it.dueAtMillis, isItemDone(it), Boolean(it.canvasMissing), nowMs);
+    if (!buckets.has(bucket)) buckets.set(bucket, []);
+    buckets.get(bucket).push(it);
+  }
+
+  for (const key of BUCKET_ORDER) {
+    const list = buckets.get(key);
+    if (!list || !list.length) continue;
+    dueResultsHost.appendChild(
+      el(
+        'section',
+        { className: 'stack-sm' },
+        el(
+          'div',
+          { className: 'row-between' },
+          el('h2', { className: 'heading-sm', style: { color: key === 'OVERDUE' ? 'var(--error)' : 'var(--ink)' } }, BUCKET_LABELS[key]),
+          el('span', { className: 'muted mono', style: { fontSize: '12px' } }, String(list.length))
+        ),
+        ...list.map((it) => renderAcademicItemCard(it, cMap))
+      )
+    );
+  }
+}
+
+function renderAcademicItemCard(item, courseMap) {
+  const done = isItemDone(item);
+  const course = courseMap.get(item.courseId);
+  const color = courseColor(course?.colorIndex ?? 0);
+  const badgeText = formatCountdownBadge(item.dueAtMillis, Boolean(item.isAllDay), done);
+  const isLate = !done && (item.canvasMissing || (item.dueAtMillis != null && item.dueAtMillis < Date.now()));
+  const points = formatPoints(item.pointsPossible);
+
+  const badgeClass = done
+    ? 'badge-tertiary'
+    : isLate
+      ? 'badge-error'
+      : 'badge-primary';
+
+  return el(
+    'div',
+    {
+      className: `item-card${done ? ' done' : ''}`,
+      onClick: () => openModal({ type: 'item', item, course })
+    },
+    el(
+      'button',
+      {
+        type: 'button',
+        className: `check-btn${done ? ' checked' : ''}`,
+        'aria-label': done ? `Mark ${item.title} not completed` : `Mark ${item.title} completed`,
+        onClick: (e) => {
+          e.stopPropagation();
+          handleToggleItem(item, !Boolean(item.localCompleted));
+        }
+      },
+      done ? icon('check', 16) : null
+    ),
+    el(
+      'div',
+      { className: 'item-body' },
+      el(
+        'div',
+        { className: 'row-between', style: { alignItems: 'flex-start' } },
+        el('h3', { className: 'item-title' }, item.title || 'Untitled item'),
+        el('span', { className: `badge ${badgeClass}` }, done && item.canvasSubmitted ? 'Submitted' : badgeText)
+      ),
+      el(
+        'div',
+        { className: 'item-meta' },
+        el('span', { className: 'course-dot', style: { backgroundColor: color } }),
+        el('span', {}, course?.courseCode || course?.name || item.courseName || 'Course'),
+        points ? el('span', {}, `• ${points}`) : null
+      )
+    )
+  );
+}
+
+/* ---------- NOTES TAB ---------- */
+
+function renderNotesTab(container) {
+  const filtered = state.notes.filter((n) => {
+    if (state.noteFilter === 'todo') return !n.completed;
+    if (state.noteFilter === 'reminders') return !n.completed && n.remindAtMillis != null;
+    if (state.noteFilter === 'pinned') return !n.completed && Boolean(n.pinned);
+    return Boolean(n.completed);
+  });
+
+  container.appendChild(
+    el(
+      'div',
+      { className: 'row-between' },
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '2px' } },
+        el('span', { className: 'eyebrow' }, 'PERSONAL PLANNER'),
+        el('h1', { className: 'heading-lg' }, 'Notes & To-Dos')
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-primary btn-sm',
+          onClick: () => openModal({ type: 'note' })
+        },
+        icon('plus', 16),
+        'Add Note'
+      )
+    ),
+    el(
+      'div',
+      { className: 'row-wrap' },
+      ...[
+        { id: 'todo', label: 'To Do' },
+        { id: 'reminders', label: 'Reminders' },
+        { id: 'pinned', label: 'Pinned' },
+        { id: 'done', label: 'Done' }
+      ].map((f) =>
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `chip${state.noteFilter === f.id ? ' selected' : ''}`,
+            onClick: () => {
+              state.noteFilter = f.id;
+              render();
+            }
+          },
+          f.label
+        )
+      )
+    )
+  );
+
+  if (filtered.length) {
+    container.appendChild(el('div', { className: 'stack-sm' }, ...filtered.map((n) => renderNoteCard(n))));
+  } else {
+    container.appendChild(
+      el(
+        'div',
+        { className: 'empty-state' },
+        el('strong', { className: 'heading-sm' }, 'No notes in this view'),
+        el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'Add a note or reminder and it will sync across Android, iPhone, and Web.')
+      )
+    );
+  }
+}
+
+function renderNoteCard(note) {
+  const done = Boolean(note.completed);
+  return el(
+    'div',
+    {
+      className: `item-card${done ? ' done' : ''}`,
+      onClick: () => openModal({ type: 'note', note })
+    },
+    el('div', { className: 'accent-bar', style: { backgroundColor: courseColor(note.colorIndex) } }),
+    el(
+      'button',
+      {
+        type: 'button',
+        className: `check-btn${done ? ' checked' : ''}`,
+        'aria-label': done ? `Mark ${note.title} incomplete` : `Mark ${note.title} complete`,
+        onClick: async (e) => {
+          e.stopPropagation();
+          try {
+            await toggleNoteFieldCloud(state.user.uid, note, 'completed', !done);
+          } catch (err) {
+            showToast(err?.message || 'Could not update note');
+          }
+        }
+      },
+      done ? icon('check', 16) : null
+    ),
+    el(
+      'div',
+      { className: 'item-body' },
+      el(
+        'div',
+        { className: 'row-between', style: { alignItems: 'flex-start' } },
+        el('h3', { className: 'item-title' }, note.title),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'icon-btn',
+            style: { width: '34px', height: '34px', color: note.pinned ? 'var(--secondary)' : 'var(--muted)' },
+            'aria-label': note.pinned ? 'Unpin note' : 'Pin note',
+            onClick: async (e) => {
+              e.stopPropagation();
+              try {
+                await toggleNoteFieldCloud(state.user.uid, note, 'pinned', !note.pinned);
+              } catch (err) {
+                showToast(err?.message || 'Could not update pin');
+              }
+            }
+          },
+          icon('pin', 17)
+        )
+      ),
+      note.body
+        ? el('p', { className: 'muted', style: { margin: '0', fontSize: '13.5px', whiteSpace: 'pre-wrap' } }, note.body.slice(0, 180))
+        : null,
+      note.remindAtMillis != null
+        ? el('span', { className: 'badge badge-secondary', style: { alignSelf: 'flex-start', marginTop: '4px' } }, `Reminder • ${formatFullDueDateTime(note.remindAtMillis)}`)
+        : null
+    )
+  );
+}
+
+/* ---------- ACCOUNT TAB ---------- */
+
+function renderAccountTab(container) {
+  const displayName = state.profile?.displayName || state.user?.displayName || 'DueToday Student';
+  const email = state.profile?.email || state.user?.email || '';
+  const initial = (displayName.trim()[0] || 'D').toUpperCase();
+  const showCompleted = state.profile?.showCompletedInToday !== false;
+
+  container.appendChild(
+    el(
+      'div',
+      { className: 'stack-sm', style: { gap: '2px' } },
+      el('span', { className: 'eyebrow' }, 'SYNC & PREFERENCES'),
+      el('h1', { className: 'heading-lg' }, 'Account')
+    ),
+    el(
+      'div',
+      { className: 'card stack-md' },
+      el(
+        'div',
+        { className: 'row-between' },
+        el(
+          'div',
+          { className: 'row-gap' },
+          el('div', { className: 'avatar-circle' }, initial),
+          el(
+            'div',
+            { className: 'stack-sm', style: { gap: '2px' } },
+            el('strong', { className: 'heading-sm' }, displayName),
+            el('span', { className: 'muted', style: { fontSize: '13px' } }, email)
+          )
+        ),
+        el('span', { className: 'badge badge-tertiary' }, 'Cloud Active')
+      ),
+      el(
+        'div',
+        { className: 'row-wrap' },
+        el(
+          'button',
+          { type: 'button', className: 'btn btn-outline btn-sm', onClick: handleSignOut },
+          icon('logout', 16),
+          'Sign Out'
+        )
+      )
+    ),
+    el(
+      'div',
+      { className: 'card stack-md' },
+      el('h2', { className: 'heading-md' }, 'Display Preferences'),
+      el(
+        'div',
+        { className: 'switch-row' },
+        el(
+          'div',
+          { className: 'stack-sm', style: { gap: '2px' } },
+          el('strong', { style: { fontSize: '14.5px' } }, 'Show completed items in Today'),
+          el('span', { className: 'muted', style: { fontSize: '13px' } }, 'Syncs with your Android & iOS planner.')
+        ),
+        el('button', {
+          type: 'button',
+          role: 'switch',
+          'aria-checked': String(showCompleted),
+          'aria-label': 'Show completed items in Today',
+          className: `switch${showCompleted ? ' on' : ''}`,
+          onClick: async () => {
+            try {
+              await updateShowCompletedPref(state.user.uid, !showCompleted);
+            } catch (err) {
+              showToast(err?.message || 'Could not save preference');
+            }
+          }
+        })
+      ),
+      el(
+        'div',
+        { className: 'switch-row' },
+        el(
+          'div',
+          { className: 'stack-sm', style: { gap: '2px' } },
+          el('strong', { style: { fontSize: '14.5px' } }, 'Appearance'),
+          el('span', { className: 'muted', style: { fontSize: '13px' } }, `Currently using ${state.theme} mode`)
+        ),
+        el(
+          'button',
+          { type: 'button', className: 'btn btn-outline btn-sm', onClick: toggleTheme },
+          icon(state.theme === 'dark' ? 'sun' : 'moon', 16),
+          state.theme === 'dark' ? 'Light Mode' : 'Dark Mode'
+        )
+      )
+    ),
+    el(
+      'div',
+      { className: 'card stack-md' },
+      el(
+        'div',
+        { className: 'row-between' },
+        el('h2', { className: 'heading-md' }, `Synced Courses (${state.courses.length})`),
+        el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'From Android Canvas sync')
+      ),
+      state.courses.length
+        ? el(
+            'div',
+            { className: 'stack-sm' },
+            ...state.courses.map((c) => {
+              const grade = formatCourseGrade(c);
+              return el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'item-card',
+                  style: { width: '100%', textAlign: 'left', alignItems: 'center' },
+                  onClick: () => {
+                    state.dueCourseId = c.canvasCourseId;
+                    state.activeTab = 'due';
+                    render();
+                  }
+                },
+                el('span', { className: 'course-dot', style: { backgroundColor: courseColor(c.colorIndex), width: '12px', height: '12px' } }),
+                el(
+                  'div',
+                  { className: 'item-body' },
+                  el('strong', { className: 'item-title' }, c.name),
+                  c.courseCode ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, c.courseCode) : null
+                ),
+                grade ? el('span', { className: 'badge badge-primary' }, grade) : null
+              );
+            })
+          )
+        : el(
+            'p',
+            { className: 'muted', style: { margin: '0', fontSize: '14px' } },
+            'No Canvas courses synced yet. Sign in with this same Google account in the DueToday Android app and connect Canvas to see your courses and live grades here.'
+          )
+    ),
+    renderEmbeddedGetAppCard({
+      buildInfo: state.buildInfo,
+      onOpenIosGuide: () => openModal({ type: 'ios' })
+    })
+  );
+}
+
+/* ---------- MODALS ---------- */
+
+function renderModal() {
+  if (!modalRoot) return;
+  modalRoot.replaceChildren();
+  if (!state.modal) return;
+
+  if (state.modal.type === 'ios') {
+    modalRoot.appendChild(
+      renderIosInstallModal({
+        platform,
+        onClose: closeModal,
+        onCopyLink: () => copyText(window.location.href, 'Link copied — open Safari and paste it!')
+      })
+    );
+  } else if (state.modal.type === 'item') {
+    modalRoot.appendChild(
+      renderAssignmentDetailModal({
+        item: state.modal.item,
+        course: state.modal.course,
+        onClose: closeModal,
+        onToggleComplete: handleToggleItem
+      })
+    );
+  } else if (state.modal.type === 'class') {
+    modalRoot.appendChild(
+      renderClassModal({
+        session: state.modal.session || null,
+        defaultDay: state.modal.defaultDay || state.selectedClassDay,
+        onClose: closeModal,
+        onSave: async (payload) => {
+          await saveClassSessionsCloud(state.user.uid, payload);
+          showToast(payload.editingDocId ? 'Class updated' : 'Class added');
+        },
+        onDelete: async (docId) => {
+          await deleteClassSessionCloud(state.user.uid, docId);
+          showToast('Class deleted');
+        }
+      })
+    );
+  } else if (state.modal.type === 'note') {
+    modalRoot.appendChild(
+      renderNoteModal({
+        note: state.modal.note || null,
+        onClose: closeModal,
+        onSave: async (payload) => {
+          await savePersonalNoteCloud(state.user.uid, payload);
+          showToast(payload.editingDocId ? 'Note updated' : 'Note added');
+        },
+        onDelete: async (docId) => {
+          await deletePersonalNoteCloud(state.user.uid, docId);
+          showToast('Note deleted');
+        }
+      })
+    );
+  }
+}
+
+/* ---------- BOOTSTRAP ---------- */
+
+async function bootstrap() {
+  applyTheme(state.theme);
+  registerServiceWorker();
+  fetchBuildInfo();
+
+  const fbResult = await initFirebase();
+  state.firebaseReady = fbResult.ready;
+
+  if (!fbResult.ready) {
+    state.booting = false;
+    render();
+    return;
+  }
+
+  let initialAuthResolved = false;
+  onAuthChanged(async (user) => {
+    if (unsubWorkspace) {
+      unsubWorkspace();
+      unsubWorkspace = null;
+    }
+
+    state.user = user;
+    state.syncError = null;
+    state.booting = false;
+
+    if (user) {
+      state.showLanding = false;
+      state.authError = null;
+      try {
+        await ensureUserProfile(user);
+      } catch (err) {
+        state.syncError = err?.message || 'Could not initialize cloud profile.';
+      }
+      unsubWorkspace = subscribeUserWorkspace(user.uid, {
+        onProfile: (profile) => {
+          state.profile = profile;
+          render();
+        },
+        onCourses: (courses) => {
+          state.courses = courses;
+          render();
+        },
+        onClasses: (classes) => {
+          state.classes = classes;
+          render();
+        },
+        onNotes: (notes) => {
+          state.notes = notes;
+          render();
+        },
+        onItems: (items) => {
+          state.items = items;
+          render();
+        },
+        onError: (msg) => {
+          state.syncError = msg;
+          render();
+        }
+      });
+    } else if (!initialAuthResolved) {
+      state.showLanding = true;
+    }
+
+    initialAuthResolved = true;
+    render();
+  });
+}
+
+bootstrap();

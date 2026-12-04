@@ -1,11 +1,20 @@
-name: Build DueToday APK
+name: Build DueToday APK & Deploy Web App
 
 on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
 jobs:
-  build-apk:
+  build-apk-and-site:
     runs-on: ubuntu-latest
 
     steps:
@@ -58,3 +67,87 @@ jobs:
           name: DueToday-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      - name: Stage GitHub Pages site with APK, metadata & Firebase web config
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          rm -rf pages-dist
+          mkdir -p pages-dist/downloads
+          cp -r web/. pages-dist/
+          cp app/build/outputs/apk/debug/app-debug.apk pages-dist/downloads/DueToday.apk
+          touch pages-dist/.nojekyll
+
+          python3 - <<'PY'
+          import datetime, hashlib, json, os, re, xml.etree.ElementTree as ET
+
+          apk_path = 'pages-dist/downloads/DueToday.apk'
+          sha256 = hashlib.sha256()
+          with open(apk_path, 'rb') as f:
+              for chunk in iter(lambda: f.read(65536), b''):
+                  sha256.update(chunk)
+
+          version_name = '1.0'
+          if os.path.exists('app/build.gradle.kts'):
+              gradle_text = open('app/build.gradle.kts', encoding='utf-8').read()
+              m = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
+              if m:
+                  version_name = m.group(1)
+
+          build_info = {
+              'apkUrl': './downloads/DueToday.apk',
+              'versionName': version_name,
+              'sizeBytes': os.path.getsize(apk_path),
+              'sha256': sha256.hexdigest(),
+              'builtAtIso': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),
+              'commitSha': os.environ.get('COMMIT_SHA', '')
+          }
+          with open('pages-dist/downloads/build-info.json', 'w', encoding='utf-8') as f:
+              json.dump(build_info, f, indent=2)
+
+          database_id = ''
+          xml_path = 'app/src/main/res/values/firebase_applet_config.xml'
+          if os.path.exists(xml_path):
+              root = ET.parse(xml_path).getroot()
+              for elem in root.findall('string'):
+                  if elem.attrib.get('name') == 'firestore_database_id' and elem.text:
+                      database_id = elem.text.strip()
+
+          gs_path = 'app/google-services.json'
+          if os.path.exists(gs_path):
+              gs = json.load(open(gs_path, encoding='utf-8'))
+              pinfo = gs.get('project_info', {})
+              client = (gs.get('client') or [{}])[0]
+              api_keys = client.get('api_key') or [{}]
+              project_id = pinfo.get('project_id', '')
+              fb_config = {
+                  'apiKey': api_keys[0].get('current_key', ''),
+                  'authDomain': f'{project_id}.firebaseapp.com' if project_id else '',
+                  'projectId': project_id,
+                  'storageBucket': pinfo.get('storage_bucket', ''),
+                  'messagingSenderId': pinfo.get('project_number', ''),
+                  'appId': client.get('client_info', {}).get('mobilesdk_app_id', ''),
+                  'databaseId': database_id
+              }
+              with open('pages-dist/firebase-config.json', 'w', encoding='utf-8') as f:
+                  json.dump(fb_config, f, indent=2)
+          PY
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages-dist
+
+  deploy-pages:
+    needs: build-apk-and-site
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

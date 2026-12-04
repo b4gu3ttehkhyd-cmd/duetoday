@@ -1,0 +1,223 @@
+export const COURSE_PALETTE = [
+  '#2B59C3', // Cobalt
+  '#C85A32', // Terracotta
+  '#2E6F5E', // Forest Sage
+  '#7B4B94', // Academic Plum
+  '#C48A1E', // Ochre Gold
+  '#1D7A8A', // Deep Teal
+  '#B8446C', // Berry Rose
+  '#4F5D75'  // Oxford Slate
+];
+
+export function courseColor(colorIndex = 0) {
+  const idx = ((Number(colorIndex) || 0) % COURSE_PALETTE.length + COURSE_PALETTE.length) % COURSE_PALETTE.length;
+  return COURSE_PALETTE[idx];
+}
+
+export function currentIsoDayOfWeek(nowMs = Date.now()) {
+  const day = new Date(nowMs).getDay(); // 0 = Sun .. 6 = Sat
+  return day === 0 ? 7 : day;
+}
+
+export function currentMinuteOfDay(nowMs = Date.now()) {
+  const d = new Date(nowMs);
+  return d.getHours() * 60 + d.getMinutes();
+}
+
+export function shortDayLabel(isoDay) {
+  return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][(isoDay - 1) % 7] || 'Mon';
+}
+
+export function fullDayLabel(isoDay) {
+  return ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][(isoDay - 1) % 7] || 'Monday';
+}
+
+export function formatMinuteOfDay(minuteOfDay) {
+  const clamped = Math.max(0, Math.min(1439, Number(minuteOfDay) || 0));
+  const hour24 = Math.floor(clamped / 60);
+  const minute = clamped % 60;
+  const amPm = hour24 < 12 ? 'AM' : 'PM';
+  const hour12 = hour24 === 0 ? 12 : hour24 > 12 ? hour24 - 12 : hour24;
+  return `${hour12}:${String(minute).padStart(2, '0')} ${amPm}`;
+}
+
+export function formatTimeRange(startMin, endMin) {
+  return `${formatMinuteOfDay(startMin)} – ${formatMinuteOfDay(endMin)}`;
+}
+
+export function minuteToInputTime(minuteOfDay) {
+  const clamped = Math.max(0, Math.min(1439, Number(minuteOfDay) || 0));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function inputTimeToMinute(value, fallback = 540) {
+  if (typeof value !== 'string' || !value.includes(':')) return fallback;
+  const [hStr, mStr] = value.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return fallback;
+  return Math.max(0, Math.min(1439, h * 60 + m));
+}
+
+export function evaluateClassStatusToday(startMin, endMin, nowMin = currentMinuteOfDay()) {
+  if (nowMin >= startMin && nowMin < endMin) {
+    return { status: 'now', label: `Now • ${formatMinutesShort(endMin - nowMin)} left` };
+  }
+  if (nowMin < startMin) {
+    const mins = startMin - nowMin;
+    return { status: mins <= 45 ? 'soon' : 'upcoming', label: `In ${formatMinutesShort(mins)}` };
+  }
+  return { status: 'done', label: 'Done' };
+}
+
+function formatMinutesShort(totalMinutes) {
+  const safe = Math.max(1, Math.round(totalMinutes));
+  const hours = Math.floor(safe / 60);
+  const mins = safe % 60;
+  if (hours === 0) return `${mins}m`;
+  if (mins === 0) return `${hours}h`;
+  return `${hours}h ${mins}m`;
+}
+
+export function formatHeaderDate(nowMs = Date.now()) {
+  return new Date(nowMs).toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric'
+  });
+}
+
+export function startOfDayMillis(ms) {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+export function addDaysMillis(startMs, days) {
+  const d = new Date(startMs);
+  d.setDate(d.getDate() + days);
+  return d.getTime();
+}
+
+export function isItemDone(item) {
+  return Boolean(item.localCompleted || item.canvasSubmitted || item.canvasGraded);
+}
+
+export function isDueTodayCalendarDay(dueAtMillis, nowMs = Date.now()) {
+  if (dueAtMillis == null) return false;
+  const startToday = startOfDayMillis(nowMs);
+  const startTomorrow = addDaysMillis(startToday, 1);
+  return dueAtMillis >= startToday && dueAtMillis < startTomorrow;
+}
+
+export function isWithinNextDays(dueAtMillis, daysAhead, nowMs = Date.now()) {
+  if (dueAtMillis == null) return false;
+  const startTomorrow = addDaysMillis(startOfDayMillis(nowMs), 1);
+  const limit = addDaysMillis(startTomorrow, daysAhead);
+  return dueAtMillis >= startTomorrow && dueAtMillis < limit;
+}
+
+export function isWithinThisWeek(dueAtMillis, nowMs = Date.now()) {
+  if (dueAtMillis == null) return false;
+  const endOfWeek = addDaysMillis(startOfDayMillis(nowMs), 7);
+  return dueAtMillis >= nowMs && dueAtMillis < endOfWeek;
+}
+
+export function classifyBucket(dueAtMillis, done, canvasMissing, nowMs = Date.now()) {
+  if (dueAtMillis == null) return 'UNDATED';
+  const startToday = startOfDayMillis(nowMs);
+  const startTomorrow = addDaysMillis(startToday, 1);
+  const startDayAfter = addDaysMillis(startToday, 2);
+  const endThisWeek = addDaysMillis(startToday, 7);
+  const endNextWeek = addDaysMillis(startToday, 14);
+
+  if (!done && (canvasMissing || dueAtMillis < nowMs)) {
+    return dueAtMillis < startToday || dueAtMillis < nowMs ? 'OVERDUE' : 'TODAY';
+  }
+  if (dueAtMillis < startToday) return 'OVERDUE';
+  if (dueAtMillis < startTomorrow) return 'TODAY';
+  if (dueAtMillis < startDayAfter) return 'TOMORROW';
+  if (dueAtMillis < endThisWeek) return 'THIS_WEEK';
+  if (dueAtMillis < endNextWeek) return 'NEXT_WEEK';
+  return 'LATER';
+}
+
+export const BUCKET_LABELS = {
+  OVERDUE: 'Overdue',
+  TODAY: 'Today',
+  TOMORROW: 'Tomorrow',
+  THIS_WEEK: 'Later This Week',
+  NEXT_WEEK: 'Next Week',
+  LATER: 'Upcoming Later',
+  UNDATED: 'No Due Date'
+};
+
+export const BUCKET_ORDER = ['OVERDUE', 'TODAY', 'TOMORROW', 'THIS_WEEK', 'NEXT_WEEK', 'LATER', 'UNDATED'];
+
+export function formatFullDueDateTime(epochMillis, isAllDay = false) {
+  if (epochMillis == null) return 'No due date listed';
+  const d = new Date(epochMillis);
+  const datePart = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  if (isAllDay) return `${datePart} • All day`;
+  const timePart = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return `${datePart} • ${timePart}`;
+}
+
+export function formatCountdownBadge(dueAtMillis, isAllDay, done, nowMs = Date.now()) {
+  if (dueAtMillis == null) return 'No due date';
+  if (done) {
+    if (isAllDay) return 'All day';
+    return new Date(dueAtMillis).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  }
+  const diff = dueAtMillis - nowMs;
+  const absMins = Math.floor(Math.abs(diff) / 60000);
+  const absHours = Math.floor(absMins / 60);
+  const absDays = Math.floor(absHours / 24);
+  if (diff < 0) {
+    if (absMins < 60) return `Late ${Math.max(1, absMins)}m`;
+    if (absHours < 24) return `Late ${absHours}h`;
+    return `Late ${absDays}d`;
+  }
+  if (isAllDay && isDueTodayCalendarDay(dueAtMillis, nowMs)) return 'Due today';
+  if (absMins < 60) return `In ${Math.max(1, absMins)}m`;
+  if (absHours < 24) {
+    const rem = absMins % 60;
+    return rem === 0 ? `In ${absHours}h` : `In ${absHours}h ${rem}m`;
+  }
+  if (absDays === 1) return 'Tomorrow';
+  if (absDays < 7) return `In ${absDays}d`;
+  return new Date(dueAtMillis).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+export function formatPoints(pointsPossible) {
+  if (pointsPossible == null || Number(pointsPossible) <= 0) return null;
+  const num = Number(pointsPossible);
+  return num % 1 === 0 ? `${Math.round(num)} pts` : `${num.toFixed(1)} pts`;
+}
+
+export function formatCourseGrade(course) {
+  const hasScore = typeof course.currentScore === 'number' && !Number.isNaN(course.currentScore);
+  const grade = typeof course.currentGrade === 'string' ? course.currentGrade.trim() : '';
+  if (!hasScore && !grade) return null;
+  const scoreStr = hasScore ? `${course.currentScore % 1 === 0 ? course.currentScore.toFixed(0) : course.currentScore.toFixed(1)}%` : '';
+  if (grade && scoreStr) return `${grade} • ${scoreStr}`;
+  return grade || scoreStr;
+}
+
+export function formatFileSize(bytes) {
+  if (!bytes || bytes <= 0) return '';
+  const mb = bytes / (1024 * 1024);
+  return `${mb.toFixed(1)} MB`;
+}
+
+export function detectPlatform() {
+  const ua = navigator.userAgent || '';
+  const isIPadOS = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  const isIOS = /iPhone|iPad|iPod/i.test(ua) || isIPadOS;
+  const isAndroid = /Android/i.test(ua);
+  const isStandalone = Boolean(window.navigator.standalone) || window.matchMedia('(display-mode: standalone)').matches;
+  const isIOSSafari = isIOS && /Safari/i.test(ua) && !/CriOS|FxiOS|OPiOS|EdgiOS|DuckDuckGo/i.test(ua);
+  return { isIOS, isAndroid, isDesktop: !isIOS && !isAndroid, isStandalone, isIOSSafari };
+}

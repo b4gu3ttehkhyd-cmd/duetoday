@@ -1,0 +1,101 @@
+/**
+ * Safe DOM element builder — always sets text via textContent to prevent XSS.
+ */
+export function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  if (attrs) {
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === null || value === undefined || value === false) continue;
+      if (key === 'className') {
+        node.className = value;
+      } else if (key === 'style' && typeof value === 'object') {
+        Object.assign(node.style, value);
+      } else if (key.startsWith('on') && typeof value === 'function') {
+        node.addEventListener(key.slice(2).toLowerCase(), value);
+      } else if (key === 'dataset' && typeof value === 'object') {
+        for (const [dKey, dVal] of Object.entries(value)) {
+          node.dataset[dKey] = String(dVal);
+        }
+      } else if (key === 'value' && ('value' in node)) {
+        node.value = String(value);
+      } else if (key === 'checked' && ('checked' in node)) {
+        node.checked = Boolean(value);
+      } else if (value === true) {
+        node.setAttribute(key, '');
+      } else {
+        node.setAttribute(key, String(value));
+      }
+    }
+  }
+  appendChildren(node, children);
+  return node;
+}
+
+function appendChildren(parent, children) {
+  for (const child of children) {
+    if (child === null || child === undefined || child === false) continue;
+    if (Array.isArray(child)) {
+      appendChildren(parent, child);
+    } else if (child instanceof Node) {
+      parent.appendChild(child);
+    } else {
+      parent.appendChild(document.createTextNode(String(child)));
+    }
+  }
+}
+
+/**
+ * Validates that an external link uses https:// (or http:// only never javascript:/data:).
+ */
+export function isSafeExternalUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Creates a crisp inline SVG icon from static trusted path definitions only.
+ */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+const ICON_PATHS = {
+  today: ['M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2z', 'M9 14h2v2H9v-2zm4 0h2v2h-2v-2z'],
+  classes: ['M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h16v2H4v-2z'],
+  due: ['M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8z', 'M12.5 7H11v6l5.2 3.1.8-1.3-4.5-2.7V7z'],
+  notes: ['M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8l6-6V5a2 2 0 0 0-2-2zm-7 14H7v-2h5v2zm5-4H7v-2h10v2zm0-4H7V7h10v2z'],
+  account: ['M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2c-4 0-8 2-8 5v1h16v-1c0-3-4-5-8-5z'],
+  download: ['M12 3v10.17l3.59-3.58L17 11l-5 5-5-5 1.41-1.41L11 13.17V3h2z', 'M5 19h14v2H5v-2z'],
+  apple: ['M16.5 3.5c-1.1 0-2.3.7-2.9 1.6-.6.8-1 2-.8 3.1 1.2.1 2.4-.6 3-1.5.6-.8 1-2 .7-3.2z', 'M19.8 14.3c-.4 1-.9 2-1.6 2.9-.8 1.1-1.7 2.2-3 2.2-1.2 0-1.6-.7-3-.7s-1.9.7-3 .7c-1.3 0-2.2-1.2-3-2.3-1.6-2.3-2.5-6.1-1-8.7.7-1.3 2-2.1 3.4-2.1 1.1 0 2.1.7 2.8.7.6 0 1.8-.9 3.1-.8.5 0 2 .2 3 1.6-2.5 1.5-2.1 4.9.3 6.5z'],
+  android: ['M17.6 9.48l1.84-3.18a.5.5 0 1 0-.87-.5L16.7 9a9.1 9.1 0 0 0-9.4 0L5.43 5.8a.5.5 0 1 0-.87.5L6.4 9.48A8.48 8.48 0 0 0 2 17h20a8.48 8.48 0 0 0-4.4-7.52zM7 14.25a1.25 1.25 0 1 1 1.25-1.25A1.25 1.25 0 0 1 7 14.25zm10 0a1.25 1.25 0 1 1 1.25-1.25 1.25 1.25 0 0 1-1.25 1.25z'],
+  globe: ['M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm7.93 9h-3.1a15.3 15.3 0 0 0-1.38-5.01A8.03 8.03 0 0 1 19.93 11zM12 4.04A13.3 13.3 0 0 1 14.8 11H9.2A13.3 13.3 0 0 1 12 4.04zM4.07 13h3.1a15.3 15.3 0 0 0 1.38 5.01A8.03 8.03 0 0 1 4.07 13zm3.1-2h-3.1a8.03 8.03 0 0 1 4.48-5.01A15.3 15.3 0 0 0 7.17 11zM12 19.96A13.3 13.3 0 0 1 9.2 13h5.6A13.3 13.3 0 0 1 12 19.96zm3.45-1.95A15.3 15.3 0 0 0 16.83 13h3.1a8.03 8.03 0 0 1-4.48 5.01z'],
+  check: ['M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z'],
+  plus: ['M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z'],
+  pin: ['M16 3v2h-1v5l2 2v2h-4v7h-2v-7H7v-2l2-2V5H8V3h8z'],
+  sun: ['M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2h-1zm0 17h-1v3h2v-3h-1zM2 11v2h3v-2H2zm17 0v2h3v-2h-3zM5.64 4.22L4.22 5.64l2.12 2.12 1.41-1.41L5.64 4.22zm12.72 12.72l-1.41 1.41 2.12 2.12 1.41-1.41-2.12-2.12zM18.36 4.22l-2.12 2.12 1.41 1.41 2.12-2.12-1.41-1.41zM5.64 19.78l2.12-2.12-1.41-1.41-2.12 2.12 1.41 1.41z'],
+  moon: ['M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z'],
+  close: ['M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z'],
+  shareIos: ['M16 5l-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4zm4 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h3v2H6v11h12V10h-3V8h3a2 2 0 0 1 2 2z'],
+  external: ['M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z'],
+  cloud: ['M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14a6 6 0 0 0 6 6h13a5 5 0 0 0 .35-9.96z'],
+  logout: ['M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5-5-5zM4 5h8V3H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8v-2H4V5z']
+};
+
+export function icon(name, size = 20) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'currentColor');
+  svg.setAttribute('aria-hidden', 'true');
+  const paths = ICON_PATHS[name] || [];
+  for (const d of paths) {
+    const p = document.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', d);
+    svg.appendChild(p);
+  }
+  return svg;
+}

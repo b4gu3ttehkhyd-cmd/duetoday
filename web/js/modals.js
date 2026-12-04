@@ -1,0 +1,684 @@
+import { el, icon, isSafeExternalUrl } from './dom.js';
+import {
+  COURSE_PALETTE,
+  courseColor,
+  formatCountdownBadge,
+  formatFullDueDateTime,
+  formatPoints,
+  inputTimeToMinute,
+  isItemDone,
+  minuteToInputTime,
+  shortDayLabel
+} from './formatters.js';
+
+function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
+  const backdrop = el(
+    'div',
+    {
+      className: 'modal-backdrop',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': title,
+      onClick: (e) => {
+        if (e.target === backdrop) onClose();
+      }
+    },
+    el(
+      'div',
+      { className: 'modal-sheet' },
+      el(
+        'div',
+        { className: 'row-between' },
+        el('h2', { className: 'heading-md' }, title),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'icon-btn',
+            'aria-label': 'Close dialog',
+            onClick: onClose
+          },
+          icon('close', 20)
+        )
+      ),
+      ...bodyChildren,
+      footerChildren.length ? el('div', { className: 'row-wrap', style: { justifyContent: 'flex-end', marginTop: '4px' } }, ...footerChildren) : null
+    )
+  );
+  return backdrop;
+}
+
+export function renderIosInstallModal({ platform, onClose, onCopyLink }) {
+  const body = [];
+
+  if (platform.isStandalone) {
+    body.push(
+      el(
+        'div',
+        { className: 'info-callout' },
+        el('strong', {}, 'Already installed on your Home Screen'),
+        el('span', { className: 'muted' }, 'You are currently running DueToday in full-screen app mode.')
+      )
+    );
+  } else if (platform.isIOS && !platform.isIOSSafari) {
+    body.push(
+      el(
+        'div',
+        { className: 'info-callout warn' },
+        el('strong', {}, 'Open this page in Safari to install'),
+        el('span', {}, 'Apple requires Safari to add Home Screen apps on iPhone and iPad. Copy the link below and open it in Safari.'),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            style: { alignSelf: 'flex-start', marginTop: '4px' },
+            onClick: onCopyLink
+          },
+          'Copy Link for Safari'
+        )
+      )
+    );
+  }
+
+  body.push(
+    el(
+      'p',
+      { className: 'muted', style: { margin: '0' } },
+      'Install DueToday directly to your iPhone or iPad Home Screen for a full-screen app experience with real-time cloud sync — no App Store required.'
+    ),
+    el(
+      'div',
+      { className: 'stack-sm' },
+      iosStepCard(1, 'Open in Safari & tap Share', 'Tap the Share icon at the bottom of Safari (or top-right on iPad).', icon('shareIos', 18)),
+      iosStepCard(2, 'Tap "Add to Home Screen"', 'Scroll down the share sheet until you see "Add to Home Screen" and tap it.', icon('plus', 18)),
+      iosStepCard(3, 'Tap "Add" to finish', 'DueToday will appear on your Home Screen with its app icon and open full-screen.', icon('check', 18))
+    ),
+    el(
+      'div',
+      { className: 'info-callout' },
+      el('strong', {}, 'Why Safari Home Screen?'),
+      el('span', { className: 'muted' }, 'Apple restricts direct app file downloads outside the App Store. Installing DueToday via Safari gives iPhone & iPad users the full synced planner with offline shell support.')
+    )
+  );
+
+  return createModalShell(
+    'Install on iPhone & iPad',
+    onClose,
+    body,
+    [
+      el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onCopyLink }, 'Copy Page Link'),
+      el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onClose }, 'Got It')
+    ]
+  );
+}
+
+function iosStepCard(stepNumber, heading, description, iconEl) {
+  return el(
+    'div',
+    { className: 'card-subtle row-gap', style: { alignItems: 'flex-start' } },
+    el(
+      'div',
+      {
+        className: 'badge badge-primary',
+        style: { width: '32px', height: '32px', justifyContent: 'center', borderRadius: '10px', flexShrink: '0' }
+      },
+      String(stepNumber)
+    ),
+    el(
+      'div',
+      { className: 'stack-sm', style: { gap: '2px', flex: '1' } },
+      el('div', { className: 'row-gap', style: { gap: '6px' } }, el('strong', { className: 'heading-sm' }, heading), iconEl),
+      el('span', { className: 'muted', style: { fontSize: '13.5px' } }, description)
+    )
+  );
+}
+
+export function renderAssignmentDetailModal({ item, course, onClose, onToggleComplete }) {
+  const done = isItemDone(item);
+  const color = courseColor(course?.colorIndex ?? 0);
+  const points = formatPoints(item.pointsPossible);
+  const countdown = formatCountdownBadge(item.dueAtMillis, Boolean(item.isAllDay), done);
+  const overdue = !done && item.dueAtMillis != null && item.dueAtMillis < Date.now();
+  const hasValidUrl = isSafeExternalUrl(item.canvasUrl);
+
+  const statusChips = [];
+  if (item.canvasGraded) {
+    const scoreText = item.score != null && item.pointsPossible != null
+      ? `Graded • ${item.score}/${item.pointsPossible}`
+      : item.grade ? `Graded • ${item.grade}` : 'Graded';
+    statusChips.push(el('span', { className: 'badge badge-tertiary' }, scoreText));
+  } else if (item.canvasSubmitted) {
+    statusChips.push(el('span', { className: 'badge badge-tertiary' }, 'Submitted in Canvas'));
+  } else if (item.localCompleted) {
+    statusChips.push(el('span', { className: 'badge badge-tertiary' }, 'Marked Done'));
+  } else if (overdue || item.canvasMissing) {
+    statusChips.push(el('span', { className: 'badge badge-error' }, item.canvasMissing ? 'Missing' : 'Overdue'));
+  } else {
+    statusChips.push(el('span', { className: 'badge badge-primary' }, countdown));
+  }
+
+  if (points) {
+    statusChips.push(el('span', { className: 'badge badge-neutral' }, points));
+  }
+  if (item.itemType) {
+    statusChips.push(el('span', { className: 'badge badge-neutral' }, formatItemTypeLabel(item.itemType)));
+  }
+
+  const body = [
+    el(
+      'div',
+      { className: 'row-gap' },
+      el('span', { className: 'course-dot', style: { backgroundColor: color } }),
+      el('span', { className: 'muted', style: { fontWeight: '600', fontSize: '13.5px' } }, course?.name || item.courseName || 'Course')
+    ),
+    el('h3', { className: 'heading-md', style: { fontSize: '20px' } }, item.title || 'Untitled item'),
+    el('div', { className: 'row-wrap' }, ...statusChips),
+    el(
+      'div',
+      { className: 'card-subtle stack-sm', style: { gap: '4px' } },
+      el('span', { className: 'field-label' }, 'Due Date'),
+      el('strong', { style: { fontSize: '14.5px' } }, formatFullDueDateTime(item.dueAtMillis, Boolean(item.isAllDay)))
+    )
+  ];
+
+  if (item.descriptionPlain && item.descriptionPlain.trim()) {
+    body.push(
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '6px' } },
+        el('span', { className: 'field-label' }, 'Details'),
+        el('div', { className: 'detail-description' }, item.descriptionPlain.trim())
+      )
+    );
+  }
+
+  const footer = [];
+  if (hasValidUrl) {
+    footer.push(
+      el(
+        'a',
+        {
+          href: item.canvasUrl.trim(),
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          className: 'btn btn-outline btn-sm'
+        },
+        icon('external', 16),
+        'Open in Canvas'
+      )
+    );
+  }
+  footer.push(
+    el(
+      'button',
+      {
+        type: 'button',
+        className: done ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
+        onClick: async () => {
+          await onToggleComplete(item, !Boolean(item.localCompleted));
+          onClose();
+        }
+      },
+      icon('check', 16),
+      item.localCompleted ? 'Mark To Do' : 'Mark Completed'
+    )
+  );
+
+  return createModalShell('Assignment Details', onClose, body, footer);
+}
+
+function formatItemTypeLabel(raw) {
+  const map = {
+    ASSIGNMENT: 'Assignment',
+    QUIZ: 'Quiz',
+    DISCUSSION: 'Discussion',
+    CALENDAR_EVENT: 'Event',
+    PLANNER_NOTE: 'Planner Note',
+    ANNOUNCEMENT: 'Announcement'
+  };
+  return map[raw] || String(raw).replace(/_/g, ' ');
+}
+
+export function renderClassModal({ session, defaultDay, onClose, onSave, onDelete }) {
+  const isEdit = Boolean(session?.docId);
+  const draft = {
+    className: session?.className || '',
+    courseCode: session?.courseCode || '',
+    location: session?.location || '',
+    instructor: session?.instructor || '',
+    days: new Set(isEdit ? [session.dayOfWeek || 1] : [defaultDay || 1]),
+    startTime: minuteToInputTime(session?.startMinuteOfDay ?? 540),
+    endTime: minuteToInputTime(session?.endMinuteOfDay ?? 590),
+    colorIndex: session?.colorIndex ?? 0,
+    reminderEnabled: session ? Boolean(session.reminderEnabled) : true,
+    reminderMinutesBefore: session?.reminderMinutesBefore ?? 15
+  };
+
+  let busy = false;
+  const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
+
+  const nameInput = el('input', {
+    className: 'input',
+    type: 'text',
+    placeholder: 'e.g., Calculus II',
+    maxlength: '160',
+    value: draft.className,
+    onInput: (e) => { draft.className = e.target.value; }
+  });
+  const codeInput = el('input', {
+    className: 'input',
+    type: 'text',
+    placeholder: 'e.g., MATH 201',
+    maxlength: '80',
+    value: draft.courseCode,
+    onInput: (e) => { draft.courseCode = e.target.value; }
+  });
+  const roomInput = el('input', {
+    className: 'input',
+    type: 'text',
+    placeholder: 'e.g., Science Hall 304',
+    maxlength: '160',
+    value: draft.location,
+    onInput: (e) => { draft.location = e.target.value; }
+  });
+  const instructorInput = el('input', {
+    className: 'input',
+    type: 'text',
+    placeholder: 'e.g., Prof. Rivera',
+    maxlength: '120',
+    value: draft.instructor,
+    onInput: (e) => { draft.instructor = e.target.value; }
+  });
+  const startInput = el('input', {
+    className: 'input',
+    type: 'time',
+    value: draft.startTime,
+    onInput: (e) => { draft.startTime = e.target.value; }
+  });
+  const endInput = el('input', {
+    className: 'input',
+    type: 'time',
+    value: draft.endTime,
+    onInput: (e) => { draft.endTime = e.target.value; }
+  });
+
+  const dayButtons = [];
+  const dayRow = el('div', { className: 'day-strip' });
+  for (let d = 1; d <= 7; d++) {
+    const btn = el(
+      'button',
+      {
+        type: 'button',
+        className: `day-pill${draft.days.has(d) ? ' selected' : ''}`,
+        onClick: () => {
+          if (draft.days.has(d)) {
+            if (draft.days.size > 1) draft.days.delete(d);
+          } else {
+            draft.days.add(d);
+          }
+          dayButtons.forEach((b, idx) => {
+            b.classList.toggle('selected', draft.days.has(idx + 1));
+          });
+        }
+      },
+      shortDayLabel(d)
+    );
+    dayButtons.push(btn);
+    dayRow.appendChild(btn);
+  }
+
+  const swatchBtns = [];
+  const swatchRow = el('div', { className: 'swatch-row' });
+  COURSE_PALETTE.forEach((hex, idx) => {
+    const btn = el('button', {
+      type: 'button',
+      className: `swatch-btn${draft.colorIndex === idx ? ' selected' : ''}`,
+      style: { backgroundColor: hex },
+      'aria-label': `Color ${idx + 1}`,
+      onClick: () => {
+        draft.colorIndex = idx;
+        swatchBtns.forEach((b, i) => b.classList.toggle('selected', i === idx));
+      }
+    });
+    swatchBtns.push(btn);
+    swatchRow.appendChild(btn);
+  });
+
+  const leadSelect = el(
+    'select',
+    {
+      className: 'select',
+      onChange: (e) => { draft.reminderMinutesBefore = Number(e.target.value); }
+    },
+    ...[5, 10, 15, 30, 60].map((m) => {
+      const opt = el('option', { value: String(m) }, `${m} minutes before`);
+      if (m === draft.reminderMinutesBefore) opt.selected = true;
+      return opt;
+    })
+  );
+
+  const reminderSwitch = el('button', {
+    type: 'button',
+    role: 'switch',
+    'aria-checked': String(draft.reminderEnabled),
+    'aria-label': 'Enable class reminder',
+    className: `switch${draft.reminderEnabled ? ' on' : ''}`,
+    onClick: () => {
+      draft.reminderEnabled = !draft.reminderEnabled;
+      reminderSwitch.classList.toggle('on', draft.reminderEnabled);
+      reminderSwitch.setAttribute('aria-checked', String(draft.reminderEnabled));
+      leadWrap.style.display = draft.reminderEnabled ? 'flex' : 'none';
+    }
+  });
+
+  const leadWrap = el(
+    'div',
+    { className: 'field', style: { display: draft.reminderEnabled ? 'flex' : 'none' } },
+    el('label', { className: 'field-label' }, 'Reminder Lead Time (Android app)'),
+    leadSelect
+  );
+
+  const saveBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-primary btn-sm',
+      onClick: async () => {
+        if (busy) return;
+        const startMin = inputTimeToMinute(draft.startTime, 540);
+        const endMin = inputTimeToMinute(draft.endTime, 590);
+        if (!draft.className.trim()) {
+          showError('Please enter a class name.');
+          return;
+        }
+        if (endMin <= startMin) {
+          showError('End time must be after start time.');
+          return;
+        }
+        busy = true;
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving…';
+        try {
+          await onSave({
+            editingDocId: session?.docId || null,
+            editingLocalId: session?.localId || null,
+            className: draft.className,
+            courseCode: draft.courseCode,
+            location: draft.location,
+            instructor: draft.instructor,
+            daysOfWeek: Array.from(draft.days),
+            startMinuteOfDay: startMin,
+            endMinuteOfDay: endMin,
+            colorIndex: draft.colorIndex,
+            reminderEnabled: draft.reminderEnabled,
+            reminderMinutesBefore: draft.reminderMinutesBefore
+          });
+          onClose();
+        } catch (err) {
+          showError(err?.message || 'Could not save class.');
+          busy = false;
+          saveBtn.disabled = false;
+          saveBtn.textContent = isEdit ? 'Save Changes' : 'Add Class';
+        }
+      }
+    },
+    isEdit ? 'Save Changes' : 'Add Class'
+  );
+
+  function showError(msg) {
+    errorBox.textContent = msg;
+    errorBox.style.display = 'flex';
+  }
+
+  const body = [
+    errorBox,
+    el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Class Name *'), nameInput),
+    el(
+      'div',
+      { className: 'grid-2' },
+      el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Course Code'), codeInput),
+      el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Room / Location'), roomInput)
+    ),
+    el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Instructor'), instructorInput),
+    el('div', { className: 'field' }, el('label', { className: 'field-label' }, isEdit ? 'Meeting Day(s)' : 'Days of Week'), dayRow),
+    el(
+      'div',
+      { className: 'grid-2' },
+      el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Start Time'), startInput),
+      el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'End Time'), endInput)
+    ),
+    el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Accent Color'), swatchRow),
+    el(
+      'div',
+      { className: 'switch-row' },
+      el('span', { style: { fontWeight: '600', fontSize: '14px' } }, 'Class reminder'),
+      reminderSwitch
+    ),
+    leadWrap
+  ];
+
+  const footer = [];
+  if (isEdit) {
+    footer.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-danger-outline btn-sm',
+          style: { marginRight: 'auto' },
+          onClick: async () => {
+            if (busy) return;
+            busy = true;
+            try {
+              await onDelete(session.docId);
+              onClose();
+            } catch (err) {
+              showError(err?.message || 'Could not delete class.');
+              busy = false;
+            }
+          }
+        },
+        'Delete'
+      )
+    );
+  }
+  footer.push(
+    el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
+    saveBtn
+  );
+
+  return createModalShell(isEdit ? 'Edit Class' : 'Add Class', onClose, body, footer);
+}
+
+function toDateTimeLocalValue(epochMillis) {
+  if (epochMillis == null) return '';
+  const d = new Date(epochMillis);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function renderNoteModal({ note, onClose, onSave, onDelete }) {
+  const isEdit = Boolean(note?.docId);
+  const draft = {
+    title: note?.title || '',
+    body: note?.body || '',
+    remindValue: toDateTimeLocalValue(note?.remindAtMillis),
+    pinned: Boolean(note?.pinned),
+    completed: Boolean(note?.completed),
+    colorIndex: note?.colorIndex ?? 0
+  };
+
+  let busy = false;
+  const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
+
+  const titleInput = el('input', {
+    className: 'input',
+    type: 'text',
+    placeholder: 'e.g., Bring lab goggles to Chem 101',
+    maxlength: '300',
+    value: draft.title,
+    onInput: (e) => { draft.title = e.target.value; }
+  });
+
+  const bodyInput = el('textarea', {
+    className: 'textarea',
+    placeholder: 'Add notes, checklist steps, or links…',
+    maxlength: '5000',
+    value: draft.body,
+    onInput: (e) => { draft.body = e.target.value; }
+  });
+
+  const remindInput = el('input', {
+    className: 'input',
+    type: 'datetime-local',
+    value: draft.remindValue,
+    onInput: (e) => { draft.remindValue = e.target.value; }
+  });
+
+  const pinSwitch = el('button', {
+    type: 'button',
+    role: 'switch',
+    'aria-checked': String(draft.pinned),
+    'aria-label': 'Pin note to top',
+    className: `switch${draft.pinned ? ' on' : ''}`,
+    onClick: () => {
+      draft.pinned = !draft.pinned;
+      pinSwitch.classList.toggle('on', draft.pinned);
+      pinSwitch.setAttribute('aria-checked', String(draft.pinned));
+    }
+  });
+
+  const swatchBtns = [];
+  const swatchRow = el('div', { className: 'swatch-row' });
+  COURSE_PALETTE.forEach((hex, idx) => {
+    const btn = el('button', {
+      type: 'button',
+      className: `swatch-btn${draft.colorIndex === idx ? ' selected' : ''}`,
+      style: { backgroundColor: hex },
+      'aria-label': `Color ${idx + 1}`,
+      onClick: () => {
+        draft.colorIndex = idx;
+        swatchBtns.forEach((b, i) => b.classList.toggle('selected', i === idx));
+      }
+    });
+    swatchBtns.push(btn);
+    swatchRow.appendChild(btn);
+  });
+
+  function showError(msg) {
+    errorBox.textContent = msg;
+    errorBox.style.display = 'flex';
+  }
+
+  const saveBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-primary btn-sm',
+      onClick: async () => {
+        if (busy) return;
+        if (!draft.title.trim()) {
+          showError('Please enter a title for your note.');
+          return;
+        }
+        let remindAtMillis = null;
+        if (draft.remindValue) {
+          const parsed = new Date(draft.remindValue).getTime();
+          if (!Number.isNaN(parsed) && parsed > 0) {
+            remindAtMillis = parsed;
+          }
+        }
+        busy = true;
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving…';
+        try {
+          await onSave({
+            editingDocId: note?.docId || null,
+            title: draft.title,
+            body: draft.body,
+            remindAtMillis,
+            pinned: draft.pinned,
+            completed: draft.completed,
+            colorIndex: draft.colorIndex
+          });
+          onClose();
+        } catch (err) {
+          showError(err?.message || 'Could not save note.');
+          busy = false;
+          saveBtn.disabled = false;
+          saveBtn.textContent = isEdit ? 'Save Changes' : 'Add Note';
+        }
+      }
+    },
+    isEdit ? 'Save Changes' : 'Add Note'
+  );
+
+  const body = [
+    errorBox,
+    el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Title *'), titleInput),
+    el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Details'), bodyInput),
+    el(
+      'div',
+      { className: 'field' },
+      el(
+        'div',
+        { className: 'row-between' },
+        el('label', { className: 'field-label' }, 'Optional Reminder'),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-ghost btn-sm',
+            style: { minHeight: '28px', padding: '0 8px' },
+            onClick: () => {
+              draft.remindValue = '';
+              remindInput.value = '';
+            }
+          },
+          'Clear'
+        )
+      ),
+      remindInput
+    ),
+    el(
+      'div',
+      { className: 'switch-row' },
+      el('span', { style: { fontWeight: '600', fontSize: '14px' } }, 'Pin to top'),
+      pinSwitch
+    ),
+    el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Color Tag'), swatchRow)
+  ];
+
+  const footer = [];
+  if (isEdit) {
+    footer.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-danger-outline btn-sm',
+          style: { marginRight: 'auto' },
+          onClick: async () => {
+            if (busy) return;
+            busy = true;
+            try {
+              await onDelete(note.docId);
+              onClose();
+            } catch (err) {
+              showError(err?.message || 'Could not delete note.');
+              busy = false;
+            }
+          }
+        },
+        'Delete'
+      )
+    );
+  }
+  footer.push(
+    el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
+    saveBtn
+  );
+
+  return createModalShell(isEdit ? 'Edit Note' : 'New Note / Reminder', onClose, body, footer);
+}
