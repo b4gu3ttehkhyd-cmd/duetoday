@@ -1,10 +1,10 @@
-import { el, icon } from './dom.js?v=4';
+import { el, icon } from './dom.js?v=5';
 import {
   buildStudyDigest,
   buildSuggestedPrompts,
   renderFormattedAiText,
   resizeImageFileToAttachment
-} from './ai.js?v=4';
+} from './ai.js?v=5';
 
 /**
  * Updates an active streaming assistant message in-place so typing & scrolling stay smooth.

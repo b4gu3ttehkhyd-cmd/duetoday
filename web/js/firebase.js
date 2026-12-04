@@ -1,10 +1,12 @@
 const FIREBASE_SDK_VERSION = '13.4.0';
+const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
 
 let firebaseModules = null;
 let appInstance = null;
 let authInstance = null;
 let dbInstance = null;
 let aiInstance = null;
+let loadedCanvasProxyUrl = DEFAULT_CANVAS_PROXY_URL;
 
 async function loadFirebaseSdk() {
   if (firebaseModules) return firebaseModules;
@@ -50,6 +52,7 @@ export async function initFirebase() {
     ? fsMod.getFirestore(appInstance, config.databaseId)
     : fsMod.getFirestore(appInstance);
   aiInstance = null;
+  loadedCanvasProxyUrl = String(config.canvasProxyUrl || DEFAULT_CANVAS_PROXY_URL).trim().replace(/\/+$/, '');
 
   // Resolve any pending Google Sign-In redirect (e.g., iOS Safari Home Screen PWA)
   try {
@@ -59,6 +62,10 @@ export async function initFirebase() {
   }
 
   return { ready: true, config };
+}
+
+export function getCanvasProxyUrl() {
+  return loadedCanvasProxyUrl;
 }
 
 export function isAiAvailable() {
@@ -446,4 +453,166 @@ export async function deletePersonalNoteCloud(uid, docId) {
   if (!dbInstance || !firebaseModules || !uid || !docId) return;
   const { fsMod } = firebaseModules;
   await fsMod.deleteDoc(fsMod.doc(dbInstance, 'users', uid, 'personal_notes', docId));
+}
+
+async function sha256Hex32(rawText) {
+  const bytes = new TextEncoder().encode(String(rawText || ''));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 32);
+}
+
+/**
+ * Writes Canvas courses & assignments to Firestore using the exact same SHA-256 doc IDs
+ * and schema rules as Android (CloudModels.kt + firestore.rules), preserving localCompleted.
+ */
+export async function syncCanvasWorkspaceToCloud(uid, { schoolHost, courses = [], items = [] }) {
+  if (!dbInstance || !firebaseModules || !uid) return { coursesCount: 0, itemsCount: 0 };
+  const { fsMod } = firebaseModules;
+  const userRef = fsMod.doc(dbInstance, 'users', uid);
+
+  const [existingCoursesSnap, existingItemsSnap] = await Promise.all([
+    fsMod.getDocs(fsMod.collection(userRef, 'courses')),
+    fsMod.getDocs(fsMod.collection(userRef, 'academic_items'))
+  ]);
+
+  const existingCourseIds = new Set(existingCoursesSnap.docs.map((d) => d.id));
+  const existingItemsById = new Map(existingItemsSnap.docs.map((d) => [d.id, d.data() || {}]));
+
+  const ALLOWED_TYPES = new Set(['ASSIGNMENT', 'QUIZ', 'DISCUSSION', 'EVENT', 'TODO']);
+  let batch = fsMod.writeBatch(dbInstance);
+  let ops = 0;
+
+  const commitIfFull = async () => {
+    if (ops >= 400) {
+      await batch.commit();
+      batch = fsMod.writeBatch(dbInstance);
+      ops = 0;
+    }
+  };
+
+  if (schoolHost) {
+    batch.update(userRef, {
+      canvasSchoolHost: String(schoolHost).trim().slice(0, 200),
+      updatedAt: fsMod.serverTimestamp()
+    });
+    ops += 1;
+  }
+
+  for (const c of courses) {
+    const rawCid = String(c.courseId || '').trim().slice(0, 128);
+    const cleanName = String(c.name || '').trim().slice(0, 200);
+    if (!rawCid || !cleanName) continue;
+    const docId = `crs_${await sha256Hex32(rawCid)}`;
+    const ref = fsMod.doc(dbInstance, 'users', uid, 'courses', docId);
+    const validScore = typeof c.currentScore === 'number' && c.currentScore >= 0 && c.currentScore <= 200 && !Number.isNaN(c.currentScore)
+      ? c.currentScore
+      : null;
+    const validGrade = typeof c.currentGrade === 'string' && c.currentGrade.trim()
+      ? c.currentGrade.trim().slice(0, 24)
+      : null;
+    const colorIdx = Math.max(0, Math.min(7, Math.round(Number(c.colorIndex) || 0)));
+    const code = String(c.courseCode || '').trim().slice(0, 120);
+
+    if (existingCourseIds.has(docId)) {
+      batch.update(ref, {
+        name: cleanName,
+        courseCode: code,
+        colorIndex: colorIdx,
+        currentScore: validScore !== null ? validScore : fsMod.deleteField(),
+        currentGrade: validGrade !== null ? validGrade : fsMod.deleteField(),
+        updatedAt: fsMod.serverTimestamp()
+      });
+    } else {
+      const payload = {
+        userId: uid,
+        courseId: rawCid,
+        name: cleanName,
+        courseCode: code,
+        colorIndex: colorIdx,
+        createdAt: fsMod.serverTimestamp(),
+        updatedAt: fsMod.serverTimestamp()
+      };
+      if (validScore !== null) payload.currentScore = validScore;
+      if (validGrade !== null) payload.currentGrade = validGrade;
+      batch.set(ref, payload);
+      existingCourseIds.add(docId);
+    }
+    ops += 1;
+    await commitIfFull();
+  }
+
+  for (const it of items) {
+    const rawItemId = String(it.itemId || '').trim().slice(0, 256);
+    const rawCid = String(it.courseId || 'canvas_general').trim().slice(0, 128);
+    const cleanTitle = String(it.title || '').trim().slice(0, 400);
+    if (!rawItemId || !cleanTitle) continue;
+    const docId = `item_${await sha256Hex32(rawItemId)}`;
+    const ref = fsMod.doc(dbInstance, 'users', uid, 'academic_items', docId);
+    const safeType = ALLOWED_TYPES.has(it.itemType) ? it.itemType : 'ASSIGNMENT';
+    const dueAt = typeof it.dueAtMillis === 'number' && it.dueAtMillis >= 0 ? Math.round(it.dueAtMillis) : null;
+    const pts = typeof it.pointsPossible === 'number' && it.pointsPossible >= 0 && !Number.isNaN(it.pointsPossible)
+      ? it.pointsPossible
+      : null;
+    const htmlUrl = typeof it.htmlUrl === 'string' && it.htmlUrl.trim() ? it.htmlUrl.trim().slice(0, 1000) : null;
+    const desc = String(it.descriptionPlain || '').slice(0, 8000);
+    const colorIdx = Math.max(0, Math.min(7, Math.round(Number(it.courseColorIndex) || 0)));
+    const syncedAt = Math.max(0, Math.round(Number(it.syncedAtMillis) || Date.now()));
+    const prev = existingItemsById.get(docId);
+
+    if (prev) {
+      batch.update(ref, {
+        courseId: rawCid,
+        courseName: String(it.courseName || 'Canvas').trim().slice(0, 200),
+        courseColorIndex: colorIdx,
+        title: cleanTitle,
+        itemType: safeType,
+        dueAtMillis: dueAt !== null ? dueAt : fsMod.deleteField(),
+        allDay: Boolean(it.allDay),
+        pointsPossible: pts !== null ? pts : fsMod.deleteField(),
+        descriptionPlain: desc,
+        htmlUrl: htmlUrl !== null ? htmlUrl : fsMod.deleteField(),
+        canvasSubmitted: Boolean(it.canvasSubmitted),
+        canvasGraded: Boolean(it.canvasGraded),
+        canvasMissing: Boolean(it.canvasMissing),
+        localCompleted: Boolean(prev.localCompleted),
+        syncedAtMillis: syncedAt,
+        updatedAt: fsMod.serverTimestamp()
+      });
+    } else {
+      const payload = {
+        userId: uid,
+        itemId: rawItemId,
+        courseId: rawCid,
+        courseName: String(it.courseName || 'Canvas').trim().slice(0, 200),
+        courseColorIndex: colorIdx,
+        title: cleanTitle,
+        itemType: safeType,
+        allDay: Boolean(it.allDay),
+        descriptionPlain: desc,
+        canvasSubmitted: Boolean(it.canvasSubmitted),
+        canvasGraded: Boolean(it.canvasGraded),
+        canvasMissing: Boolean(it.canvasMissing),
+        localCompleted: false,
+        syncedAtMillis: syncedAt,
+        createdAt: fsMod.serverTimestamp(),
+        updatedAt: fsMod.serverTimestamp()
+      };
+      if (dueAt !== null) payload.dueAtMillis = dueAt;
+      if (pts !== null) payload.pointsPossible = pts;
+      if (htmlUrl !== null) payload.htmlUrl = htmlUrl;
+      batch.set(ref, payload);
+      existingItemsById.set(docId, payload);
+    }
+    ops += 1;
+    await commitIfFull();
+  }
+
+  if (ops > 0) {
+    await batch.commit();
+  }
+
+  return { coursesCount: courses.length, itemsCount: items.length };
 }

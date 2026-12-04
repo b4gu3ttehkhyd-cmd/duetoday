@@ -1,5 +1,5 @@
-import { el } from './dom.js?v=4';
-import { createGenerativeModel } from './firebase.js?v=4';
+import { el } from './dom.js?v=5';
+import { createGenerativeModel } from './firebase.js?v=5';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -12,7 +12,7 @@ import {
   isDueTodayCalendarDay,
   isItemDone,
   shortDayLabel
-} from './formatters.js?v=4';
+} from './formatters.js?v=5';
 
 const PRIMARY_CHAT_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_CHAT_MODEL = 'gemini-3.5-flash-lite';

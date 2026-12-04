@@ -74,6 +74,7 @@ jobs:
       - name: Stage GitHub Pages site with APK, metadata & Firebase web config
         env:
           COMMIT_SHA: ${{ github.sha }}
+          CANVAS_PROXY_URL: ${{ secrets.CANVAS_PROXY_URL }}
         run: |
           rm -rf pages-dist
           mkdir -p pages-dist/downloads
@@ -123,6 +124,10 @@ jobs:
               client = (gs.get('client') or [{}])[0]
               api_keys = client.get('api_key') or [{}]
               project_id = pinfo.get('project_id', '')
+              canvas_proxy_url = (
+                  os.environ.get('CANVAS_PROXY_URL')
+                  or 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev'
+              ).strip().rstrip('/')
               fb_config = {
                   'apiKey': api_keys[0].get('current_key', ''),
                   'authDomain': f'{project_id}.firebaseapp.com' if project_id else '',
@@ -130,7 +135,8 @@ jobs:
                   'storageBucket': pinfo.get('storage_bucket', ''),
                   'messagingSenderId': pinfo.get('project_number', ''),
                   'appId': client.get('client_info', {}).get('mobilesdk_app_id', ''),
-                  'databaseId': database_id
+                  'databaseId': database_id,
+                  'canvasProxyUrl': canvas_proxy_url
               }
               with open('pages-dist/firebase-config.json', 'w', encoding='utf-8') as f:
                   json.dump(fb_config, f, indent=2)

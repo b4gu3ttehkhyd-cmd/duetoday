@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=4';
+import { el, icon } from './dom.js?v=5';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -19,11 +19,12 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=4';
+} from './formatters.js?v=5';
 import {
   deleteClassSessionCloud,
   deletePersonalNoteCloud,
   ensureUserProfile,
+  getCanvasProxyUrl,
   initFirebase,
   isAiAvailable,
   onAuthChanged,
@@ -33,24 +34,33 @@ import {
   signInWithGoogleAccount,
   signOutAccount,
   subscribeUserWorkspace,
+  syncCanvasWorkspaceToCloud,
   toggleAcademicItemCompleted,
   toggleNoteFieldCloud,
   updateShowCompletedPref
-} from './firebase.js?v=4';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=4';
+} from './firebase.js?v=5';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=5';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
   renderIosInstallModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=4';
+} from './modals.js?v=5';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=4';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=4';
+} from './ai.js?v=5';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=5';
+import {
+  clearCanvasConnection,
+  fetchCanvasIcsViaProxy,
+  fetchCanvasSnapshot,
+  loadSavedCanvasConnection,
+  saveCanvasConnection
+} from './canvas.js?v=5';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=5';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -99,12 +109,23 @@ const state = {
   geminiAttachments: [],
   geminiStreaming: false,
 
+  // Automatic Canvas LMS sync state
+  canvasConn: loadSavedCanvasConnection(),
+  canvasSyncing: false,
+  canvasSyncError: null,
+
   // Active modal descriptor
   modal: null
 };
 
 let unsubWorkspace = null;
 let dueResultsHost = null;
+let canvasAutoSyncTimer = null;
+let visibilitySyncBound = false;
+
+const CANVAS_AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
+const CANVAS_BOOT_STALE_MS = 2 * 60 * 1000;
+const CANVAS_RESUME_STALE_MS = 5 * 60 * 1000;
 
 function loadSavedTheme() {
   try {
@@ -220,6 +241,7 @@ async function handleSignIn() {
 
 async function handleSignOut() {
   try {
+    stopCanvasAutoSyncLoop();
     if (unsubWorkspace) {
       unsubWorkspace();
       unsubWorkspace = null;
@@ -235,12 +257,165 @@ async function handleSignOut() {
     state.geminiDraft = '';
     state.geminiAttachments = [];
     state.geminiStreaming = false;
+    state.canvasSyncing = false;
+    state.canvasSyncError = null;
     state.showLanding = true;
     showToast('Signed out');
     render();
   } catch (err) {
     showToast(err?.message || 'Could not sign out');
   }
+}
+
+function isCanvasConnected() {
+  return Boolean(state.canvasConn && (state.canvasConn.accessToken || state.canvasConn.icsFeedUrl));
+}
+
+function formatLastSynced(ms) {
+  if (!ms || ms <= 0) return 'Not synced yet';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function stopCanvasAutoSyncLoop() {
+  if (canvasAutoSyncTimer) {
+    clearInterval(canvasAutoSyncTimer);
+    canvasAutoSyncTimer = null;
+  }
+}
+
+function startCanvasAutoSyncLoop({ triggerIfStale = false } = {}) {
+  stopCanvasAutoSyncLoop();
+  if (!state.user || !isCanvasConnected()) return;
+
+  if (triggerIfStale) {
+    const last = state.canvasConn?.lastSyncMillis || 0;
+    if (Date.now() - last > CANVAS_BOOT_STALE_MS) {
+      runCanvasSync({ silent: true });
+    }
+  }
+
+  canvasAutoSyncTimer = setInterval(() => {
+    if (
+      state.user &&
+      isCanvasConnected() &&
+      !state.canvasSyncing &&
+      document.visibilityState === 'visible'
+    ) {
+      runCanvasSync({ silent: true });
+    }
+  }, CANVAS_AUTO_SYNC_INTERVAL_MS);
+}
+
+async function runCanvasSync({ silent = false } = {}) {
+  if (!state.user || !isCanvasConnected() || state.canvasSyncing) return;
+  const conn = state.canvasConn;
+  const effectiveProxy = conn.proxyUrl || getCanvasProxyUrl();
+  if (!effectiveProxy) {
+    const msg = 'Canvas sync proxy URL is not configured yet.';
+    state.canvasSyncError = msg;
+    if (!silent) showToast(msg);
+    render();
+    return;
+  }
+
+  state.canvasSyncing = true;
+  state.canvasSyncError = null;
+  render();
+
+  try {
+    const snapshot = conn.accessToken
+      ? await fetchCanvasSnapshot({
+          schoolHost: conn.schoolHost,
+          accessToken: conn.accessToken,
+          proxyUrl: effectiveProxy
+        })
+      : await fetchCanvasIcsViaProxy({
+          icsFeedUrl: conn.icsFeedUrl,
+          proxyUrl: effectiveProxy
+        });
+
+    const summary = await syncCanvasWorkspaceToCloud(state.user.uid, snapshot);
+    const updatedConn = {
+      ...conn,
+      schoolHost: snapshot.schoolHost || conn.schoolHost,
+      studentName: snapshot.studentName || conn.studentName || '',
+      lastSyncMillis: Date.now(),
+      autoSyncEnabled: true
+    };
+    state.canvasConn = updatedConn;
+    saveCanvasConnection(updatedConn);
+    state.canvasSyncError = null;
+    if (!silent) {
+      showToast(`Synced ${summary.coursesCount} courses & ${summary.itemsCount} deadlines`);
+    }
+  } catch (err) {
+    const msg = err?.message || 'Canvas sync failed. Check your connection and try again.';
+    state.canvasSyncError = msg;
+    if (!silent) showToast(msg);
+  } finally {
+    state.canvasSyncing = false;
+    render();
+  }
+}
+
+async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFeedUrl, proxyUrl }) {
+  if (!state.user) throw new Error('Sign in with Google first to sync Canvas.');
+  const effectiveProxy = proxyUrl || getCanvasProxyUrl();
+  if (!effectiveProxy) {
+    throw new Error('Canvas proxy URL is required for automatic browser sync.');
+  }
+
+  const snapshot = mode === 'token'
+    ? await fetchCanvasSnapshot({
+        schoolHost,
+        accessToken,
+        proxyUrl: effectiveProxy
+      })
+    : await fetchCanvasIcsViaProxy({
+        icsFeedUrl,
+        proxyUrl: effectiveProxy
+      });
+
+  const summary = await syncCanvasWorkspaceToCloud(state.user.uid, snapshot);
+
+  const savedProxy = proxyUrl && proxyUrl !== getCanvasProxyUrl() ? proxyUrl : '';
+  const nextConn = {
+    schoolHost: snapshot.schoolHost || schoolHost || '',
+    accessToken: mode === 'token' ? accessToken : '',
+    icsFeedUrl: mode === 'ics' ? icsFeedUrl : '',
+    proxyUrl: savedProxy,
+    studentName: snapshot.studentName || '',
+    lastSyncMillis: Date.now(),
+    autoSyncEnabled: true
+  };
+  state.canvasConn = nextConn;
+  state.canvasSyncError = null;
+  saveCanvasConnection(nextConn);
+  startCanvasAutoSyncLoop({ triggerIfStale: false });
+  showToast(`Canvas connected! Synced ${summary.coursesCount} courses & ${summary.itemsCount} deadlines`);
+  render();
+}
+
+async function handleImportIcsSnapshot(snapshot) {
+  if (!state.user) throw new Error('Sign in with Google first to import deadlines.');
+  const summary = await syncCanvasWorkspaceToCloud(state.user.uid, snapshot);
+  showToast(`Imported ${summary.itemsCount} deadlines from .ics file`);
+  render();
+}
+
+function handleDisconnectCanvas() {
+  stopCanvasAutoSyncLoop();
+  clearCanvasConnection();
+  state.canvasConn = null;
+  state.canvasSyncError = null;
+  showToast('Canvas auto-sync disconnected on this device');
+  render();
 }
 
 async function handleToggleItem(item, nextCompleted) {
@@ -804,7 +979,7 @@ function renderTodayTab(container) {
           { className: 'muted', style: { fontSize: '13.5px' } },
           state.items.length
             ? 'Check Up Next below or open Due to plan ahead.'
-            : 'Sync Canvas once in the Android app to see your assignments here automatically.'
+            : 'Connect Canvas in Account or Due Dates to automatically sync your assignments here.'
         )
       )
     );
@@ -1026,15 +1201,28 @@ function renderClassesTab(container) {
         el('strong', { className: 'heading-sm' }, `No classes on ${fullDayLabel(state.selectedClassDay)}`),
         el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'Add your lectures, labs, or study blocks and they will sync straight to Android & iOS.'),
         el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-tonal btn-sm',
-            style: { marginTop: '6px' },
-            onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
-          },
-          icon('plus', 16),
-          'Add Class Session'
+          'div',
+          { className: 'row-wrap', style: { justifyContent: 'center', marginTop: '6px' } },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary btn-sm',
+              onClick: () => openModal({ type: 'scanSchedule' })
+            },
+            icon('scan', 16),
+            'Scan Screenshot'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-tonal btn-sm',
+              onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
+            },
+            icon('plus', 16),
+            'Add Class Session'
+          )
         )
       )
     );
@@ -1152,13 +1340,46 @@ function renderDueTab(container) {
 
   dueResultsHost = el('div', { className: 'stack-md' });
 
+  const connected = isCanvasConnected();
+
   appendNodes(
     container,
     el(
       'div',
-      { className: 'stack-sm', style: { gap: '2px' } },
-      el('span', { className: 'eyebrow' }, 'CANVAS DEADLINES'),
-      el('h1', { className: 'heading-lg' }, 'Due Dates')
+      { className: 'row-between', style: { flexWrap: 'wrap', gap: '10px' } },
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '2px' } },
+        el('span', { className: 'eyebrow' }, 'CANVAS DEADLINES'),
+        el('h1', { className: 'heading-lg' }, 'Due Dates')
+      ),
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px' } },
+        connected
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-tonal btn-sm',
+                disabled: state.canvasSyncing,
+                onClick: () => runCanvasSync({ silent: false })
+              },
+              icon('refresh', 15),
+              state.canvasSyncing ? 'Syncing…' : 'Sync Now'
+            )
+          : null,
+        el(
+          'button',
+          {
+            type: 'button',
+            className: connected ? 'btn btn-outline btn-sm' : 'btn btn-primary btn-sm',
+            onClick: () => openModal({ type: 'canvasConnect' })
+          },
+          icon('cloud', 15),
+          connected ? 'Canvas' : 'Connect Canvas'
+        )
+      )
     ),
     searchInput,
     filterChips,
@@ -1199,8 +1420,21 @@ function updateDueResultsOnly() {
           { className: 'muted', style: { fontSize: '13.5px' } },
           state.items.length
             ? 'Try clearing your search or switching filters.'
-            : 'Connect Canvas in the Android app to populate your assignments here.'
-        )
+            : 'Connect Canvas right here (or in the Android app) to automatically sync your assignments and grades.'
+        ),
+        !state.items.length
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                style: { marginTop: '6px' },
+                onClick: () => openModal({ type: 'canvasConnect' })
+              },
+              icon('cloud', 16),
+              'Connect Canvas Auto-Sync'
+            )
+          : null
       )
     );
     return;
@@ -1510,6 +1744,7 @@ function renderAccountTab(container) {
         )
       )
     ),
+    renderCanvasAccountCard(),
     el(
       'div',
       { className: 'card stack-md' },
@@ -1517,7 +1752,7 @@ function renderAccountTab(container) {
         'div',
         { className: 'row-between' },
         el('h2', { className: 'heading-md' }, `Synced Courses (${state.courses.length})`),
-        el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'From Android Canvas sync')
+        el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Synced with Canvas')
       ),
       state.courses.length
         ? el(
@@ -1551,13 +1786,90 @@ function renderAccountTab(container) {
         : el(
             'p',
             { className: 'muted', style: { margin: '0', fontSize: '14px' } },
-            'No Canvas courses synced yet. Sign in with this same Google account in the DueToday Android app and connect Canvas to see your courses and live grades here.'
+            'No Canvas courses synced yet. Tap "Connect Canvas" above to enable automatic sync on iPhone, Web, and Android.'
           )
     ),
     renderEmbeddedGetAppCard({
       buildInfo: state.buildInfo,
       onOpenIosGuide: () => openModal({ type: 'ios' })
     })
+  );
+}
+
+function renderCanvasAccountCard() {
+  const connected = isCanvasConnected();
+  const conn = state.canvasConn;
+  const modeLabel = conn?.accessToken ? 'Full Canvas API (Courses, Grades & Deadlines)' : 'Canvas Calendar Feed (.ics)';
+  const hostDisplay = conn?.schoolHost || state.profile?.canvasSchoolHost || '';
+
+  return el(
+    'div',
+    { className: 'card stack-md' },
+    el(
+      'div',
+      { className: 'row-between' },
+      el('h2', { className: 'heading-md' }, 'Canvas Auto-Sync'),
+      el(
+        'span',
+        { className: `badge ${connected ? 'badge-tertiary' : 'badge-neutral'}` },
+        connected ? 'Auto-Sync On' : 'Not Connected'
+      )
+    ),
+    connected
+      ? el(
+          'div',
+          { className: 'stack-sm', style: { gap: '4px' } },
+          el(
+            'span',
+            { style: { fontSize: '14px', fontWeight: '600' } },
+            hostDisplay ? `${hostDisplay}${conn.studentName ? ` • ${conn.studentName}` : ''}` : modeLabel
+          ),
+          el(
+            'span',
+            { className: 'muted', style: { fontSize: '13px' } },
+            `${modeLabel} • Last synced: ${formatLastSynced(conn.lastSyncMillis)} • Refreshes automatically every 15 min & on open.`
+          )
+        )
+      : el(
+          'p',
+          { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
+          'Connect your Canvas account directly on iPhone or Web to automatically sync courses, live grades, and deadlines in the background — or import a Canvas .ics calendar file instantly.'
+        ),
+    state.canvasSyncError
+      ? el(
+          'div',
+          { className: 'info-callout error' },
+          el('strong', {}, 'Last sync issue'),
+          el('span', {}, state.canvasSyncError)
+        )
+      : null,
+    el(
+      'div',
+      { className: 'row-wrap' },
+      connected
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary btn-sm',
+              disabled: state.canvasSyncing,
+              onClick: () => runCanvasSync({ silent: false })
+            },
+            icon('refresh', 16),
+            state.canvasSyncing ? 'Syncing Canvas…' : 'Sync Now'
+          )
+        : null,
+      el(
+        'button',
+        {
+          type: 'button',
+          className: connected ? 'btn btn-outline btn-sm' : 'btn btn-primary btn-sm',
+          onClick: () => openModal({ type: 'canvasConnect' })
+        },
+        icon('cloud', 16),
+        connected ? 'Manage Canvas' : 'Connect Canvas'
+      )
+    )
   );
 }
 
@@ -1628,6 +1940,17 @@ function renderModal() {
         }
       })
     );
+  } else if (state.modal.type === 'canvasConnect') {
+    modalRoot.appendChild(
+      renderCanvasConnectModal({
+        connection: state.canvasConn,
+        defaultProxyUrl: getCanvasProxyUrl(),
+        onClose: closeModal,
+        onConnectAndSync: handleConnectAndSyncCanvas,
+        onImportIcsSnapshot: handleImportIcsSnapshot,
+        onDisconnect: handleDisconnectCanvas
+      })
+    );
   }
 }
 
@@ -1647,8 +1970,26 @@ async function bootstrap() {
     return;
   }
 
+  if (!visibilitySyncBound) {
+    visibilitySyncBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (
+        document.visibilityState === 'visible' &&
+        state.user &&
+        isCanvasConnected() &&
+        !state.canvasSyncing
+      ) {
+        const last = state.canvasConn?.lastSyncMillis || 0;
+        if (Date.now() - last > CANVAS_RESUME_STALE_MS) {
+          runCanvasSync({ silent: true });
+        }
+      }
+    });
+  }
+
   let initialAuthResolved = false;
   onAuthChanged(async (user) => {
+    stopCanvasAutoSyncLoop();
     if (unsubWorkspace) {
       unsubWorkspace();
       unsubWorkspace = null;
@@ -1692,6 +2033,7 @@ async function bootstrap() {
           render();
         }
       });
+      startCanvasAutoSyncLoop({ triggerIfStale: true });
     } else if (!initialAuthResolved) {
       state.showLanding = true;
     }
