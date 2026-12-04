@@ -384,6 +384,73 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CloudCanvasIntegration": {
+      "title": "Owner-Private Canvas Connection",
+      "description": "Canvas LMS connection settings synced across the signed-in student's devices and iOS/Web sessions so Canvas never disconnects after updating or signing back in.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["CANVAS_API", "ICS_FEED"],
+          "description": "Active Canvas connection type."
+        },
+        "schoolHost": {
+          "type": "string",
+          "description": "Canvas school hostname (e.g. hkaa.instructure.com)."
+        },
+        "accessToken": {
+          "type": "string",
+          "description": "Canvas Personal Access Token (owner-private; empty for ICS_FEED)."
+        },
+        "icsFeedUrl": {
+          "type": "string",
+          "description": "Canvas Calendar .ics feed URL (owner-private; empty for CANVAS_API)."
+        },
+        "proxyUrl": {
+          "type": "string",
+          "description": "Optional custom Canvas proxy URL override."
+        },
+        "studentName": {
+          "type": "string",
+          "description": "Student display name returned by Canvas."
+        },
+        "lastSyncMillis": {
+          "type": "integer",
+          "description": "Epoch millis of latest successful Canvas sync."
+        },
+        "autoSyncEnabled": {
+          "type": "boolean",
+          "description": "Whether automatic Canvas background refresh is enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "mode",
+        "schoolHost",
+        "accessToken",
+        "icsFeedUrl",
+        "proxyUrl",
+        "studentName",
+        "lastSyncMillis",
+        "autoSyncEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -406,6 +473,10 @@
     "/users/{userId}/academic_items/{itemId}": {
       "schema": { "$ref": "#/entities/CloudAcademicItem" },
       "description": "Synced Canvas assignments, due dates, and completion states for the signed-in user."
+    },
+    "/users/{userId}/integrations/{integrationId}": {
+      "schema": { "$ref": "#/entities/CloudCanvasIntegration" },
+      "description": "Owner-private Canvas connection credentials for seamless persistence across logouts, iOS PWA updates, and devices."
     }
   }
 }

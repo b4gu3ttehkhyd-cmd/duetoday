@@ -41,7 +41,9 @@
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
   --rail-width: 248px;
 }
 
@@ -119,11 +121,18 @@
   box-sizing: border-box;
 }
 
+html {
+  height: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
 html,
 body {
   margin: 0;
   padding: 0;
   min-height: 100%;
+  overflow-x: clip;
+  overscroll-behavior-y: none;
   background-color: var(--bg);
   color: var(--ink);
   font-family: var(--font-body);
@@ -140,6 +149,12 @@ select {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
+}
+
+button,
+a,
+.item-card {
+  touch-action: manipulation;
 }
 
 a {
@@ -313,7 +328,7 @@ a:hover {
 .heading-lg {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 26px;
+  font-size: clamp(21px, 5.8vw, 26px);
   font-weight: 700;
   line-height: 1.22;
   letter-spacing: -0.015em;
@@ -384,7 +399,7 @@ a:hover {
 
 .landing-shell {
   min-height: 100dvh;
-  padding: calc(16px + var(--safe-top)) 20px calc(48px + var(--safe-bottom));
+  padding: calc(16px + var(--safe-top)) calc(18px + var(--safe-right)) calc(48px + var(--safe-bottom)) calc(18px + var(--safe-left));
 }
 
 .landing-inner {
@@ -671,7 +686,7 @@ a:hover {
   width: 100%;
   max-width: 880px;
   margin: 0 auto;
-  padding: calc(14px + var(--safe-top)) 16px calc(104px + var(--safe-bottom));
+  padding: calc(14px + var(--safe-top)) calc(16px + var(--safe-right)) calc(104px + var(--safe-bottom)) calc(16px + var(--safe-left));
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -691,7 +706,7 @@ a:hover {
   grid-template-columns: repeat(5, 1fr);
   background: var(--surface);
   border-top: 1px solid var(--outline);
-  padding: 6px 6px calc(6px + var(--safe-bottom));
+  padding: 6px calc(6px + var(--safe-right)) calc(8px + var(--safe-bottom)) calc(6px + var(--safe-left));
 }
 
 .desktop-only {
@@ -700,8 +715,8 @@ a:hover {
 
 .fab-extended {
   position: fixed;
-  right: 16px;
-  bottom: calc(80px + var(--safe-bottom));
+  right: calc(16px + var(--safe-right));
+  bottom: calc(82px + var(--safe-bottom));
   z-index: 35;
   display: inline-flex;
   align-items: center;
@@ -725,19 +740,23 @@ a:hover {
   transform: scale(0.96);
 }
 
-/* Lock mobile shell to a true app frame so iOS Safari / Standalone PWA never detaches bottom nav during scroll */
+/* Lock mobile shell to a true app frame so every iPhone (Safari & Home Screen PWA) fits edge-to-edge without bottom gaps */
 @media (max-width: 859px) {
   .workspace-shell {
     position: fixed;
-    inset: 0;
-    height: 100%;
-    height: 100dvh;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: auto;
+    min-height: 0;
     overflow: hidden;
     background: var(--bg);
   }
 
   .workspace-main {
-    flex: 1 1 auto;
+    flex: 1 1 0%;
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
@@ -746,7 +765,7 @@ a:hover {
   }
 
   .workspace-stack {
-    padding: calc(14px + var(--safe-top)) 16px 104px;
+    padding: calc(14px + var(--safe-top)) calc(16px + var(--safe-right)) 104px calc(16px + var(--safe-left));
   }
 
   .mobile-bottom-nav {
@@ -756,6 +775,24 @@ a:hover {
     bottom: auto;
     flex-shrink: 0;
     z-index: 30;
+  }
+}
+
+@media (max-width: 380px) {
+  .workspace-stack {
+    padding: calc(12px + var(--safe-top)) calc(12px + var(--safe-right)) 98px calc(12px + var(--safe-left));
+    gap: 14px;
+  }
+
+  .btn-sm {
+    padding: 0 11px;
+    font-size: 12.5px;
+  }
+
+  .fab-extended {
+    right: calc(12px + var(--safe-right));
+    height: 48px;
+    padding: 0 15px;
   }
 }
 
@@ -939,13 +976,13 @@ a:hover {
 
 .pulse-metric-value {
   font-family: var(--font-mono);
-  font-size: 24px;
+  font-size: clamp(19px, 5.5vw, 24px);
   font-weight: 600;
   line-height: 1.15;
 }
 
 .pulse-metric-label {
-  font-size: 12px;
+  font-size: clamp(10.5px, 2.9vw, 12px);
   color: rgba(255, 255, 255, 0.8);
 }
 
@@ -1258,6 +1295,7 @@ a:hover {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .field-label {
@@ -1270,12 +1308,15 @@ a:hover {
 .textarea,
 .select {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   min-height: 46px;
   padding: 10px 14px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--outline);
   background: var(--bg);
   color: var(--ink);
+  font-size: 16px;
   outline: none;
   transition: border-color 0.15s ease;
 }
@@ -1334,9 +1375,10 @@ a:hover {
   max-width: 560px;
   max-height: 90dvh;
   overflow-y: auto;
+  overflow-x: hidden;
   background: var(--surface);
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  padding: 22px 20px calc(22px + var(--safe-bottom));
+  padding: 22px calc(20px + var(--safe-right)) calc(22px + var(--safe-bottom)) calc(20px + var(--safe-left));
   box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
@@ -1482,6 +1524,12 @@ a:hover {
   gap: 12px;
 }
 
+@media (max-width: 380px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
 .avatar-circle {
   width: 44px;
   height: 44px;
@@ -1536,7 +1584,11 @@ a:hover {
 
 .gemini-overlay {
   position: fixed;
-  inset: 0;
+  top: var(--vvt, 0px);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: var(--vvh, auto);
   z-index: 40;
   background: var(--bg);
   display: flex;
@@ -1552,12 +1604,14 @@ a:hover {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: calc(12px + var(--safe-top)) 16px calc(12px + var(--safe-bottom));
+  padding: calc(12px + var(--safe-top)) calc(16px + var(--safe-right)) calc(12px + var(--safe-bottom)) calc(16px + var(--safe-left));
 }
 
 @media (min-width: 860px) {
   .gemini-overlay {
+    top: 0;
     left: var(--rail-width);
+    height: auto;
   }
 
   .gemini-overlay-inner {
@@ -1829,6 +1883,7 @@ a:hover {
 
 .ai-composer-input {
   flex: 1;
+  min-width: 0;
   min-height: 44px;
   max-height: 140px;
   resize: vertical;
@@ -1837,7 +1892,7 @@ a:hover {
   background: var(--bg);
   color: var(--ink);
   font-family: inherit;
-  font-size: 14.5px;
+  font-size: 16px;
   padding: 10px 12px;
 }
 

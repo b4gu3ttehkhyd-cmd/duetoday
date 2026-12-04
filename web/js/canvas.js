@@ -3,68 +3,74 @@
  * Produces course & academic item payloads matching Android's CloudModels.kt & firestore.rules.
  */
 
-const STORAGE_KEY = 'duetoday_canvas_conn_v1';
+const LEGACY_STORAGE_KEY = 'duetoday_canvas_conn_v1';
+const STORAGE_KEY_PREFIX = 'duetoday_canvas_conn_v2_';
 
-export function normalizeCanvasHost(rawInput) {
-  let clean = String(rawInput || '').trim();
-  if (!clean) return '';
-  clean = clean.replace(/^https?:\/\//i, '');
-  clean = clean.split('/')[0].split('?')[0].split('#')[0].trim().toLowerCase();
-  if (clean && !clean.includes('.')) {
-    clean = `${clean}.instructure.com`;
-  }
-  return clean;
+function storageKeyForUid(uid) {
+  const cleanUid = String(uid || '').trim();
+  return cleanUid ? `${STORAGE_KEY_PREFIX}${cleanUid}` : LEGACY_STORAGE_KEY;
 }
 
-export function normalizeProxyUrl(rawInput) {
-  const clean = String(rawInput || '').trim().replace(/\/+$/, '');
-  if (!clean) return '';
+export function normalizeCanvasConnectionRecord(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const accessToken = String(raw.accessToken || '').trim();
+  const icsFeedUrl = String(raw.icsFeedUrl || '').trim();
+  if (!accessToken && !icsFeedUrl) return null;
+  return {
+    schoolHost: normalizeCanvasHost(raw.schoolHost || ''),
+    accessToken,
+    proxyUrl: normalizeProxyUrl(raw.proxyUrl || ''),
+    icsFeedUrl,
+    studentName: String(raw.studentName || '').trim(),
+    lastSyncMillis: Number(raw.lastSyncMillis) || 0,
+    autoSyncEnabled: raw.autoSyncEnabled !== false
+  };
+}
+
+export function loadSavedCanvasConnection(uid = null) {
   try {
-    const u = new URL(clean);
-    if (u.protocol !== 'https:' && u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') {
-      return '';
+    const key = storageKeyForUid(uid);
+    let raw = localStorage.getItem(key);
+    let migratedFromLegacy = false;
+    if (!raw && uid) {
+      raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+      migratedFromLegacy = Boolean(raw);
     }
-    return `${u.origin}${u.pathname}`.replace(/\/+$/, '');
-  } catch {
-    return '';
-  }
-}
-
-export function loadSavedCanvasConnection() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    return {
-      schoolHost: normalizeCanvasHost(parsed.schoolHost || ''),
-      accessToken: String(parsed.accessToken || '').trim(),
-      proxyUrl: normalizeProxyUrl(parsed.proxyUrl || ''),
-      icsFeedUrl: String(parsed.icsFeedUrl || '').trim(),
-      studentName: String(parsed.studentName || '').trim(),
-      lastSyncMillis: Number(parsed.lastSyncMillis) || 0,
-      autoSyncEnabled: parsed.autoSyncEnabled !== false
-    };
+    const normalized = normalizeCanvasConnectionRecord(JSON.parse(raw));
+    if (normalized && migratedFromLegacy && uid) {
+      localStorage.setItem(key, JSON.stringify(normalized));
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
+    return normalized;
   } catch {
     return null;
   }
 }
 
-export function saveCanvasConnection(conn) {
+export function saveCanvasConnection(conn, uid = null) {
   try {
-    if (!conn) {
-      localStorage.removeItem(STORAGE_KEY);
+    const normalized = normalizeCanvasConnectionRecord(conn);
+    const key = storageKeyForUid(uid);
+    if (!normalized) {
+      localStorage.removeItem(key);
       return;
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(conn));
+    localStorage.setItem(key, JSON.stringify(normalized));
+    if (uid) {
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
   } catch {
     // Ignore storage quota errors
   }
 }
 
-export function clearCanvasConnection() {
+export function clearCanvasConnection(uid = null) {
   try {
-    localStorage.removeItem(STORAGE_KEY);
+    if (uid) {
+      localStorage.removeItem(storageKeyForUid(uid));
+    }
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
     // Ignore
   }

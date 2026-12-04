@@ -63,6 +63,8 @@ class CloudSyncRepository(
     private fun classesCollection(userId: String) = userDocRef(userId).collection("class_sessions")
     private fun notesCollection(userId: String) = userDocRef(userId).collection("personal_notes")
     private fun academicItemsCollection(userId: String) = userDocRef(userId).collection("academic_items")
+    private fun canvasIntegrationDocRef(userId: String) =
+        userDocRef(userId).collection("integrations").document("canvas")
 
     // --- Real-Time Snapshot Streams ---
 
@@ -186,6 +188,34 @@ class CloudSyncRepository(
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
                     throw error
+                }
+        )
+    }
+
+    fun observeCanvasIntegration(userId: String): Flow<CloudCanvasIntegration?> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/integrations/canvas"
+        emitAll(
+            canvasIntegrationDocRef(uid)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) {
+                        null
+                    } else {
+                        snapshot.toObject(
+                            CloudCanvasIntegration::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = unwrapFirestoreException(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    emit(null)
                 }
         )
     }
@@ -615,6 +645,67 @@ class CloudSyncRepository(
                 chunk.forEach { batch.delete(it.reference) }
                 batch.commit().await()
             }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertCanvasIntegration(
+        userId: String,
+        mode: String,
+        schoolHost: String,
+        accessToken: String,
+        icsFeedUrl: String,
+        studentName: String,
+        lastSyncMillis: Long
+    ): Result<Unit> {
+        val path = "users/$userId/integrations/canvas"
+        return try {
+            val uid = requireUserId(userId)
+            val ref = canvasIntegrationDocRef(uid)
+            val exists = ref.get().await().exists()
+            if (exists) {
+                ref.update(
+                    CloudPayloadMappers.canvasIntegrationUpdateMap(
+                        mode = mode,
+                        schoolHost = schoolHost,
+                        accessToken = accessToken,
+                        icsFeedUrl = icsFeedUrl,
+                        studentName = studentName,
+                        lastSyncMillis = lastSyncMillis
+                    )
+                ).await()
+            } else {
+                ref.set(
+                    CloudPayloadMappers.canvasIntegrationCreateMap(
+                        userId = uid,
+                        mode = mode,
+                        schoolHost = schoolHost,
+                        accessToken = accessToken,
+                        icsFeedUrl = icsFeedUrl,
+                        studentName = studentName,
+                        lastSyncMillis = lastSyncMillis
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCanvasIntegration(userId: String): Result<Unit> {
+        val path = "users/$userId/integrations/canvas"
+        return try {
+            val uid = requireUserId(userId)
+            canvasIntegrationDocRef(uid).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

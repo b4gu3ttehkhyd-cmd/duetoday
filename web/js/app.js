@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=8';
+import { el, icon } from './dom.js?v=11';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -19,8 +19,9 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=8';
+} from './formatters.js?v=11';
 import {
+  deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
   deletePersonalNoteCloud,
   ensureUserProfile,
@@ -28,6 +29,7 @@ import {
   initFirebase,
   isAiAvailable,
   onAuthChanged,
+  saveCanvasIntegrationCloud,
   saveClassSessionsCloud,
   saveExtractedClassesBatchCloud,
   savePersonalNoteCloud,
@@ -38,8 +40,8 @@ import {
   toggleNoteFieldCloud,
   updateAcademicItemStatus,
   updateShowCompletedPref
-} from './firebase.js?v=8';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=8';
+} from './firebase.js?v=11';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=11';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
@@ -47,21 +49,22 @@ import {
   renderIosInstallModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=8';
+} from './modals.js?v=11';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=8';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=8';
+} from './ai.js?v=11';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=11';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
   fetchCanvasSnapshot,
   loadSavedCanvasConnection,
+  normalizeCanvasConnectionRecord,
   saveCanvasConnection
-} from './canvas.js?v=8';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=8';
+} from './canvas.js?v=11';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=11';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -111,7 +114,8 @@ const state = {
   geminiStreaming: false,
 
   // Automatic Canvas LMS sync state
-  canvasConn: loadSavedCanvasConnection(),
+  canvasConn: null,
+  cloudCanvasLoaded: false,
   canvasSyncing: false,
   canvasSyncError: null,
 
@@ -123,10 +127,13 @@ let unsubWorkspace = null;
 let dueResultsHost = null;
 let canvasAutoSyncTimer = null;
 let visibilitySyncBound = false;
+let swRegistration = null;
+let lastSwUpdateCheckMs = 0;
 
 const CANVAS_AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 const CANVAS_BOOT_STALE_MS = 2 * 60 * 1000;
 const CANVAS_RESUME_STALE_MS = 5 * 60 * 1000;
+const SW_UPDATE_THROTTLE_MS = 20 * 1000;
 
 function loadSavedTheme() {
   try {
@@ -220,11 +227,52 @@ function registerServiceWorker() {
     window.addEventListener('load', () => {
       navigator.serviceWorker
         .register('./sw.js', { updateViaCache: 'none' })
-        .then((reg) => reg.update().catch(() => {}))
+        .then((reg) => {
+          swRegistration = reg;
+          lastSwUpdateCheckMs = Date.now();
+          return reg.update().catch(() => {});
+        })
         .catch(() => {
           // Non-fatal in preview contexts
         });
     });
+  }
+}
+
+async function checkForAppUpdate({ silent = false, forceReload = false } = {}) {
+  const now = Date.now();
+  if (silent && now - lastSwUpdateCheckMs < SW_UPDATE_THROTTLE_MS) return;
+  lastSwUpdateCheckMs = now;
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = swRegistration || (await navigator.serviceWorker.getRegistration());
+      if (reg) {
+        swRegistration = reg;
+        await reg.update().catch(() => {});
+        if (reg.waiting || reg.installing) {
+          if (!silent) showToast('Installing update…');
+          return;
+        }
+      }
+    }
+
+    if (forceReload) {
+      if ('caches' in window) {
+        const keys = await caches.keys().catch(() => []);
+        await Promise.all(
+          keys
+            .filter((k) => k.startsWith('duetoday-shell-'))
+            .map((k) => caches.delete(k))
+        );
+      }
+      showToast('Refreshing DueToday…');
+      setTimeout(() => window.location.reload(), 250);
+    }
+  } catch {
+    if (forceReload) {
+      window.location.reload();
+    }
   }
 }
 
@@ -300,6 +348,8 @@ async function handleSignOut() {
     state.geminiDraft = '';
     state.geminiAttachments = [];
     state.geminiStreaming = false;
+    state.canvasConn = null;
+    state.cloudCanvasLoaded = false;
     state.canvasSyncing = false;
     state.canvasSyncError = null;
     state.showLanding = true;
@@ -392,7 +442,8 @@ async function runCanvasSync({ silent = false } = {}) {
       autoSyncEnabled: true
     };
     state.canvasConn = updatedConn;
-    saveCanvasConnection(updatedConn);
+    saveCanvasConnection(updatedConn, state.user.uid);
+    saveCanvasIntegrationCloud(state.user.uid, updatedConn);
     state.canvasSyncError = null;
     if (!silent) {
       showToast(`Synced ${summary.coursesCount} courses & ${summary.itemsCount} deadlines`);
@@ -438,8 +489,10 @@ async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFe
     autoSyncEnabled: true
   };
   state.canvasConn = nextConn;
+  state.cloudCanvasLoaded = true;
   state.canvasSyncError = null;
-  saveCanvasConnection(nextConn);
+  saveCanvasConnection(nextConn, state.user.uid);
+  await saveCanvasIntegrationCloud(state.user.uid, nextConn);
   startCanvasAutoSyncLoop({ triggerIfStale: false });
   showToast(`Canvas connected! Synced ${summary.coursesCount} courses & ${summary.itemsCount} deadlines`);
   render();
@@ -452,12 +505,16 @@ async function handleImportIcsSnapshot(snapshot) {
   render();
 }
 
-function handleDisconnectCanvas() {
+async function handleDisconnectCanvas() {
+  const uid = state.user?.uid;
   stopCanvasAutoSyncLoop();
-  clearCanvasConnection();
+  clearCanvasConnection(uid);
   state.canvasConn = null;
   state.canvasSyncError = null;
-  showToast('Canvas auto-sync disconnected on this device');
+  if (uid) {
+    await deleteCanvasIntegrationCloud(uid);
+  }
+  showToast('Canvas auto-sync disconnected');
   render();
 }
 
@@ -1877,6 +1934,16 @@ function renderAccountTab(container) {
         { className: 'row-wrap' },
         el(
           'button',
+          {
+            type: 'button',
+            className: 'btn btn-tonal btn-sm',
+            onClick: () => checkForAppUpdate({ silent: false, forceReload: true })
+          },
+          icon('refresh', 16),
+          'Update Web App'
+        ),
+        el(
+          'button',
           { type: 'button', className: 'btn btn-outline btn-sm', onClick: handleSignOut },
           icon('logout', 16),
           'Sign Out'
@@ -2011,7 +2078,7 @@ function renderCanvasAccountCard() {
           el(
             'span',
             { className: 'muted', style: { fontSize: '13px' } },
-            `${modeLabel} • Last synced: ${formatLastSynced(conn.lastSyncMillis)} • Refreshes automatically every 15 min & on open.`
+            `${modeLabel} • Last synced: ${formatLastSynced(conn.lastSyncMillis)} • Saved to your Google account so it stays connected across updates & log-ins.`
           )
         )
       : el(
@@ -2150,8 +2217,27 @@ function renderModal() {
 
 /* ---------- BOOTSTRAP ---------- */
 
+function bindViewportMetrics() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const sync = () => {
+    const keyboardOpen = window.innerHeight - vv.height > 100;
+    const rootStyle = document.documentElement.style;
+    if (keyboardOpen) {
+      rootStyle.setProperty('--vvh', `${Math.round(vv.height)}px`);
+      rootStyle.setProperty('--vvt', `${Math.round(vv.offsetTop)}px`);
+    } else {
+      rootStyle.removeProperty('--vvh');
+      rootStyle.removeProperty('--vvt');
+    }
+  };
+  vv.addEventListener('resize', sync);
+  vv.addEventListener('scroll', sync);
+}
+
 async function bootstrap() {
   applyTheme(state.theme);
+  bindViewportMetrics();
   registerServiceWorker();
   fetchBuildInfo();
 
@@ -2167,16 +2253,19 @@ async function bootstrap() {
   if (!visibilitySyncBound) {
     visibilitySyncBound = true;
     document.addEventListener('visibilitychange', () => {
-      if (
-        document.visibilityState === 'visible' &&
-        state.user &&
-        isCanvasConnected() &&
-        !state.canvasSyncing
-      ) {
-        const last = state.canvasConn?.lastSyncMillis || 0;
-        if (Date.now() - last > CANVAS_RESUME_STALE_MS) {
-          runCanvasSync({ silent: true });
+      if (document.visibilityState === 'visible') {
+        checkForAppUpdate({ silent: true, forceReload: false });
+        if (state.user && isCanvasConnected() && !state.canvasSyncing) {
+          const last = state.canvasConn?.lastSyncMillis || 0;
+          if (Date.now() - last > CANVAS_RESUME_STALE_MS) {
+            runCanvasSync({ silent: true });
+          }
         }
+      }
+    });
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted) {
+        checkForAppUpdate({ silent: true, forceReload: false });
       }
     });
   }
@@ -2192,10 +2281,12 @@ async function bootstrap() {
     state.user = user;
     state.syncError = null;
     state.booting = false;
+    state.cloudCanvasLoaded = false;
 
     if (user) {
       state.showLanding = false;
       state.authError = null;
+      state.canvasConn = loadSavedCanvasConnection(user.uid);
       try {
         await ensureUserProfile(user);
       } catch (err) {
@@ -2222,14 +2313,54 @@ async function bootstrap() {
           state.items = items;
           render();
         },
+        onCanvasIntegration: (cloudDoc) => {
+          const wasLoaded = state.cloudCanvasLoaded;
+          const cloudConn = normalizeCanvasConnectionRecord(cloudDoc);
+          if (cloudConn) {
+            const localSyncMs = state.canvasConn?.lastSyncMillis || 0;
+            const merged = {
+              ...cloudConn,
+              proxyUrl: cloudConn.proxyUrl || state.canvasConn?.proxyUrl || '',
+              lastSyncMillis: Math.max(cloudConn.lastSyncMillis || 0, localSyncMs)
+            };
+            state.canvasConn = merged;
+            state.cloudCanvasLoaded = true;
+            saveCanvasConnection(merged, user.uid);
+            startCanvasAutoSyncLoop({ triggerIfStale: !state.canvasSyncing });
+            render();
+          } else {
+            if (!wasLoaded && isCanvasConnected()) {
+              state.cloudCanvasLoaded = true;
+              saveCanvasIntegrationCloud(user.uid, state.canvasConn);
+            } else if (wasLoaded && state.canvasConn) {
+              state.cloudCanvasLoaded = true;
+              clearCanvasConnection(user.uid);
+              state.canvasConn = null;
+              stopCanvasAutoSyncLoop();
+              render();
+            } else {
+              state.cloudCanvasLoaded = true;
+            }
+          }
+        },
         onError: (msg) => {
           state.syncError = msg;
           render();
         }
       });
       startCanvasAutoSyncLoop({ triggerIfStale: true });
-    } else if (!initialAuthResolved) {
-      state.showLanding = true;
+    } else {
+      state.profile = null;
+      state.courses = [];
+      state.classes = [];
+      state.notes = [];
+      state.items = [];
+      state.canvasConn = null;
+      state.canvasSyncing = false;
+      state.canvasSyncError = null;
+      if (!initialAuthResolved) {
+        state.showLanding = true;
+      }
     }
 
     initialAuthResolved = true;

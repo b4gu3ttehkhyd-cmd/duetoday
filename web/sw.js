@@ -1,18 +1,18 @@
-const CACHE_NAME = 'duetoday-shell-v8';
+const CACHE_NAME = 'duetoday-shell-v11';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=8',
-  './js/app.js?v=8',
-  './js/ai.js?v=8',
-  './js/canvas.js?v=8',
-  './js/canvas-modal.js?v=8',
-  './js/gemini-tab.js?v=8',
-  './js/landing.js?v=8',
-  './js/modals.js?v=8',
-  './js/firebase.js?v=8',
-  './js/formatters.js?v=8',
-  './js/dom.js?v=8',
+  './styles.css?v=11',
+  './js/app.js?v=11',
+  './js/ai.js?v=11',
+  './js/canvas.js?v=11',
+  './js/canvas-modal.js?v=11',
+  './js/gemini-tab.js?v=11',
+  './js/landing.js?v=11',
+  './js/modals.js?v=11',
+  './js/firebase.js?v=11',
+  './js/formatters.js?v=11',
+  './js/dom.js?v=11',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',
@@ -38,6 +38,12 @@ self.addEventListener('activate', (event) => {
       ))
       .then(() => self.clients.claim())
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('fetch', (event) => {

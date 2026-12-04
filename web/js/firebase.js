@@ -216,6 +216,19 @@ export function subscribeUserWorkspace(uid, handlers) {
     )
   );
 
+  unsubs.push(
+    fsMod.onSnapshot(
+      fsMod.doc(userRef, 'integrations', 'canvas'),
+      (snap) => {
+        handlers.onCanvasIntegration?.(snap.exists() ? { id: snap.id, ...snap.data() } : null);
+      },
+      (err) => {
+        console.warn('Canvas integration listener warning:', err?.code || err?.message || err);
+        handlers.onCanvasIntegrationError?.(err);
+      }
+    )
+  );
+
   return () => {
     unsubs.forEach((fn) => {
       try {
@@ -478,6 +491,53 @@ export async function deletePersonalNoteCloud(uid, docId) {
   if (!dbInstance || !firebaseModules || !uid || !docId) return;
   const { fsMod } = firebaseModules;
   await fsMod.deleteDoc(fsMod.doc(dbInstance, 'users', uid, 'personal_notes', docId));
+}
+
+export async function saveCanvasIntegrationCloud(uid, conn) {
+  if (!dbInstance || !firebaseModules || !uid || !conn) return;
+  const { fsMod } = firebaseModules;
+  const accessToken = String(conn.accessToken || '').trim();
+  const icsFeedUrl = String(conn.icsFeedUrl || '').trim();
+  if (!accessToken && !icsFeedUrl) return;
+
+  const mode = accessToken ? 'CANVAS_API' : 'ICS_FEED';
+  const ref = fsMod.doc(dbInstance, 'users', uid, 'integrations', 'canvas');
+  const fields = {
+    mode,
+    schoolHost: String(conn.schoolHost || '').trim().slice(0, 200),
+    accessToken: accessToken ? accessToken.slice(0, 2000) : '',
+    icsFeedUrl: !accessToken && icsFeedUrl ? icsFeedUrl.slice(0, 2000) : '',
+    proxyUrl: String(conn.proxyUrl || '').trim().slice(0, 500),
+    studentName: String(conn.studentName || '').trim().slice(0, 160),
+    lastSyncMillis: Math.max(0, Math.round(Number(conn.lastSyncMillis) || 0)),
+    autoSyncEnabled: conn.autoSyncEnabled !== false,
+    updatedAt: fsMod.serverTimestamp()
+  };
+
+  try {
+    const existingSnap = await fsMod.getDoc(ref);
+    if (existingSnap.exists()) {
+      await fsMod.updateDoc(ref, fields);
+    } else {
+      await fsMod.setDoc(ref, {
+        userId: uid,
+        ...fields,
+        createdAt: fsMod.serverTimestamp()
+      });
+    }
+  } catch (err) {
+    console.warn('Could not save Canvas connection to cloud:', err?.code || err?.message || err);
+  }
+}
+
+export async function deleteCanvasIntegrationCloud(uid) {
+  if (!dbInstance || !firebaseModules || !uid) return;
+  const { fsMod } = firebaseModules;
+  try {
+    await fsMod.deleteDoc(fsMod.doc(dbInstance, 'users', uid, 'integrations', 'canvas'));
+  } catch (err) {
+    console.warn('Could not delete Canvas connection from cloud:', err?.code || err?.message || err);
+  }
 }
 
 async function sha256Hex32(rawText) {

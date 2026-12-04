@@ -267,6 +267,54 @@ class CanvasRepository(
                     )
                 }
             }
+
+            launch {
+                try {
+                    var handledInitialIntegration = false
+                    syncRepo.observeCanvasIntegration(uid).collect { cloudCanvas ->
+                        if (cloudCanvas != null) {
+                            handledInitialIntegration = true
+                            val localMeta = credentialsStore.metadata.value
+                            if (!localMeta.isConnected) {
+                                if (cloudCanvas.mode == "CANVAS_API" &&
+                                    cloudCanvas.schoolHost.isNotBlank() &&
+                                    cloudCanvas.accessToken.isNotBlank()
+                                ) {
+                                    val baseUrl = UrlSecurityValidator.normalizeAndValidateCanvasBaseUrl(cloudCanvas.schoolHost)
+                                        .getOrNull()
+                                    if (baseUrl != null) {
+                                        credentialsStore.saveApiConnection(
+                                            baseUrl = baseUrl,
+                                            schoolHost = UrlSecurityValidator.extractHostDisplay(baseUrl),
+                                            accessToken = cloudCanvas.accessToken,
+                                            studentName = cloudCanvas.studentName,
+                                            syncTimeMillis = cloudCanvas.lastSyncMillis
+                                        )
+                                    }
+                                } else if (cloudCanvas.mode == "ICS_FEED" && cloudCanvas.icsFeedUrl.isNotBlank()) {
+                                    val validIcs = UrlSecurityValidator.normalizeAndValidateIcsUrl(cloudCanvas.icsFeedUrl)
+                                        .getOrNull()
+                                    if (validIcs != null) {
+                                        credentialsStore.saveIcsConnection(
+                                            icsUrl = validIcs,
+                                            schoolHost = UrlSecurityValidator.extractHostDisplay(validIcs),
+                                            syncTimeMillis = cloudCanvas.lastSyncMillis
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (!handledInitialIntegration) {
+                            handledInitialIntegration = true
+                            pushLocalCanvasIntegrationToCloud(syncRepo, uid)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    val firestoreErr = unwrapFirestoreException(e)
+                    if (firestoreErr == null) throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Canvas integration observer skipped: ${e.message}")
+                }
+            }
         }
     }
 
@@ -329,6 +377,34 @@ class CanvasRepository(
         }
         localNotes.forEach { note ->
             syncRepo.upsertPersonalNote(uid, note)
+        }
+        pushLocalCanvasIntegrationToCloud(syncRepo, uid)
+    }
+
+    private suspend fun pushLocalCanvasIntegrationToCloud(syncRepo: CloudSyncRepository, uid: String) {
+        val meta = credentialsStore.metadata.value
+        val secret = credentialsStore.readSecret().orEmpty().trim()
+        if (!meta.isConnected || secret.isEmpty()) return
+        when (meta.mode) {
+            ConnectionMode.CANVAS_API -> syncRepo.upsertCanvasIntegration(
+                userId = uid,
+                mode = "CANVAS_API",
+                schoolHost = meta.schoolHost,
+                accessToken = secret,
+                icsFeedUrl = "",
+                studentName = meta.studentName,
+                lastSyncMillis = meta.lastSyncEpochMillis
+            )
+            ConnectionMode.ICS_FEED -> syncRepo.upsertCanvasIntegration(
+                userId = uid,
+                mode = "ICS_FEED",
+                schoolHost = meta.schoolHost,
+                accessToken = "",
+                icsFeedUrl = secret,
+                studentName = meta.studentName,
+                lastSyncMillis = meta.lastSyncEpochMillis
+            )
+            ConnectionMode.NONE -> Unit
         }
     }
 
@@ -470,6 +546,7 @@ class CanvasRepository(
         if (syncRepo != null && uid != null) {
             syncRepo.clearCourses(uid)
             syncRepo.clearAcademicItems(uid)
+            syncRepo.deleteCanvasIntegration(uid)
             pushProfileToCloud()
         }
     }
@@ -1050,6 +1127,15 @@ class CanvasRepository(
             if (syncRepo != null && uid != null) {
                 val cRes = syncRepo.syncCoursesBatch(uid, finalCourses, pruneRemoved = true)
                 val iRes = syncRepo.syncAcademicItemsBatch(uid, finalItems, pruneRemoved = true)
+                syncRepo.upsertCanvasIntegration(
+                    userId = uid,
+                    mode = "CANVAS_API",
+                    schoolHost = schoolHost,
+                    accessToken = accessToken,
+                    icsFeedUrl = "",
+                    studentName = studentName,
+                    lastSyncMillis = now
+                )
                 pushProfileToCloud()
                 if (cRes.isFailure) updateSyncStatusFromResult(cRes)
                 else if (iRes.isFailure) updateSyncStatusFromResult(iRes)
@@ -1230,6 +1316,15 @@ class CanvasRepository(
             if (syncRepo != null && uid != null) {
                 syncRepo.syncCoursesBatch(uid, finalCourses, pruneRemoved = true)
                 syncRepo.syncAcademicItemsBatch(uid, items, pruneRemoved = true)
+                syncRepo.upsertCanvasIntegration(
+                    userId = uid,
+                    mode = "ICS_FEED",
+                    schoolHost = schoolHost,
+                    accessToken = "",
+                    icsFeedUrl = icsUrl,
+                    studentName = "",
+                    lastSyncMillis = now
+                )
                 pushProfileToCloud()
             }
 

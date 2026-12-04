@@ -123,6 +123,21 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidCanvasIntegration(data, userId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.mode in ['CANVAS_API', 'ICS_FEED'] &&
+        data.schoolHost is string && data.schoolHost.size() <= 200 &&
+        data.accessToken is string && data.accessToken.size() <= 2000 &&
+        data.icsFeedUrl is string && data.icsFeedUrl.size() <= 2000 &&
+        data.proxyUrl is string && data.proxyUrl.size() <= 500 &&
+        data.studentName is string && data.studentName.size() <= 160 &&
+        data.lastSyncMillis is int && data.lastSyncMillis >= 0 &&
+        data.autoSyncEnabled is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- Collection Rules ---
 
     // Owner-private User Profile & Preferences (isolates PII like email)
@@ -308,6 +323,39 @@ service cloud.firestore {
           );
 
         allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+
+      // Owner-private Canvas LMS Integration Connection
+      match /integrations/{integrationId} {
+        allow get: if isOwner(userId) && integrationId == 'canvas';
+        allow list: if false;
+
+        allow create: if isOwner(userId) &&
+          integrationId == 'canvas' &&
+          incoming().keys().hasAll([
+            'userId', 'mode', 'schoolHost', 'accessToken', 'icsFeedUrl',
+            'proxyUrl', 'studentName', 'lastSyncMillis', 'autoSyncEnabled',
+            'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'mode', 'schoolHost', 'accessToken', 'icsFeedUrl',
+            'proxyUrl', 'studentName', 'lastSyncMillis', 'autoSyncEnabled',
+            'createdAt', 'updatedAt'
+          ]) &&
+          isValidCanvasIntegration(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          integrationId == 'canvas' &&
+          isValidCanvasIntegration(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'mode', 'schoolHost', 'accessToken', 'icsFeedUrl',
+            'proxyUrl', 'studentName', 'lastSyncMillis', 'autoSyncEnabled',
+            'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && integrationId == 'canvas';
       }
     }
   }

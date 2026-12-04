@@ -163,6 +163,23 @@ data class CloudCourse(
     )
 }
 
+@Keep
+@IgnoreExtraProperties
+data class CloudCanvasIntegration(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val mode: String = "",
+    val schoolHost: String = "",
+    val accessToken: String = "",
+    val icsFeedUrl: String = "",
+    val proxyUrl: String = "",
+    val studentName: String = "",
+    val lastSyncMillis: Long = 0L,
+    val autoSyncEnabled: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 internal val ALLOWED_ITEM_TYPES = setOf("ASSIGNMENT", "QUIZ", "DISCUSSION", "EVENT", "TODO")
 
 object CloudDocIds {
@@ -325,6 +342,52 @@ object CloudPayloadMappers {
             "colorIndex" to entity.colorIndex.coerceIn(0, 7).toLong(),
             "currentScore" to (validScore ?: FieldValue.delete()),
             "currentGrade" to (validGrade ?: FieldValue.delete()),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    fun canvasIntegrationCreateMap(
+        userId: String,
+        mode: String,
+        schoolHost: String,
+        accessToken: String,
+        icsFeedUrl: String,
+        studentName: String,
+        lastSyncMillis: Long
+    ): Map<String, Any> {
+        val safeMode = if (mode == "ICS_FEED") "ICS_FEED" else "CANVAS_API"
+        return mapOf(
+            "userId" to userId,
+            "mode" to safeMode,
+            "schoolHost" to schoolHost.trim().take(200),
+            "accessToken" to accessToken.trim().take(2000),
+            "icsFeedUrl" to icsFeedUrl.trim().take(2000),
+            "proxyUrl" to "",
+            "studentName" to studentName.trim().take(160),
+            "lastSyncMillis" to lastSyncMillis.coerceAtLeast(0L),
+            "autoSyncEnabled" to true,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    fun canvasIntegrationUpdateMap(
+        mode: String,
+        schoolHost: String,
+        accessToken: String,
+        icsFeedUrl: String,
+        studentName: String,
+        lastSyncMillis: Long
+    ): Map<String, Any> {
+        val safeMode = if (mode == "ICS_FEED") "ICS_FEED" else "CANVAS_API"
+        return mapOf(
+            "mode" to safeMode,
+            "schoolHost" to schoolHost.trim().take(200),
+            "accessToken" to accessToken.trim().take(2000),
+            "icsFeedUrl" to icsFeedUrl.trim().take(2000),
+            "studentName" to studentName.trim().take(160),
+            "lastSyncMillis" to lastSyncMillis.coerceAtLeast(0L),
+            "autoSyncEnabled" to true,
             "updatedAt" to FieldValue.serverTimestamp()
         )
     }

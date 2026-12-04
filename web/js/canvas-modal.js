@@ -1,9 +1,9 @@
-import { el, icon } from './dom.js?v=8';
+import { el, icon } from './dom.js?v=11';
 import {
   normalizeCanvasHost,
   normalizeProxyUrl,
   parseCanvasIcsText
-} from './canvas.js?v=8';
+} from './canvas.js?v=11';
 
 export function renderCanvasConnectModal({
   connection,
@@ -208,7 +208,7 @@ export function renderCanvasConnectModal({
           el(
             'span',
             { className: 'muted', style: { fontSize: '12px' } },
-            'In Canvas: open Account → Settings → Approved Integrations → "+ New Access Token", copy it, and paste here. Stored only on this device.'
+            'In Canvas: open Account → Settings → Approved Integrations → "+ New Access Token", copy it, and paste here. Saved privately to your Google account so it stays connected across updates & log-ins.'
           )
         )
       );

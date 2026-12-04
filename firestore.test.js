@@ -463,3 +463,79 @@ test("Courses: owner syncs courses & grades; invalid scores and cross-user denie
   );
 });
 
+// --- CANVAS INTEGRATION ---
+
+test("CanvasIntegration: owner CRUD succeeds on doc 'canvas'; list, invalid payloads, and cross-user denied", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+
+  const canvasRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("integrations")
+    .doc("canvas");
+
+  const validIntegration = {
+    userId: ALICE_UID,
+    mode: "CANVAS_API",
+    schoolHost: "hkaa.instructure.com",
+    accessToken: "sample_token_value",
+    icsFeedUrl: "",
+    proxyUrl: "",
+    studentName: "Alice Student",
+    lastSyncMillis: Date.now() - 5000,
+    autoSyncEnabled: true,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Unauthenticated denied
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("integrations").doc("canvas").get()
+  );
+
+  // Listing /integrations denied
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("integrations").get()
+  );
+
+  // Arbitrary doc IDs denied
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("integrations").doc("other").set(validIntegration)
+  );
+
+  // Owner create & get succeed
+  await assertSucceeds(canvasRef.set(validIntegration));
+  await assertSucceeds(canvasRef.get());
+
+  // Owner update succeeds
+  await assertSucceeds(
+    canvasRef.update({
+      lastSyncMillis: Date.now() - 500,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject invalid mode enum
+  await assertFails(
+    canvasRef.update({
+      mode: "UNKNOWN_MODE",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Reject cross-user read, update, delete
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("integrations").doc("canvas").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("integrations").doc("canvas").delete()
+  );
+
+  // Owner delete succeeds
+  await assertSucceeds(canvasRef.delete());
+});
+
+
