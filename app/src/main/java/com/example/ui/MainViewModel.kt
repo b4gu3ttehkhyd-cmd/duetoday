@@ -21,6 +21,8 @@ import com.example.data.repository.CanvasRepository
 import com.example.data.repository.CloudSyncStatus
 import com.example.data.security.AccountMetadata
 import com.example.data.security.SecureCredentialsStore
+import com.example.data.update.AppUpdateChecker
+import com.example.data.update.AppUpdateInfo
 import com.example.data.workspace.GoogleWorkspaceSyncManager
 import com.example.data.workspace.WorkspaceAuthExpiredException
 import com.example.ui.util.DueBucket
@@ -70,6 +72,17 @@ data class GeminiStudyUiState(
     val isStreaming: Boolean = false,
     val messages: List<GeminiChatMessage> = emptyList(),
     val pendingImages: List<Bitmap> = emptyList()
+)
+
+data class AppUpdateUiState(
+    val installedSummary: String = "",
+    val isChecking: Boolean = false,
+    val availableUpdate: AppUpdateInfo? = null,
+    val latestKnownInfo: AppUpdateInfo? = null,
+    val isBannerDismissed: Boolean = false,
+    val showPromptDialog: Boolean = false,
+    val lastCheckedMillis: Long = 0L,
+    val errorMessage: String? = null
 )
 
 enum class AppTab {
@@ -197,7 +210,8 @@ class MainViewModel(
     private val credentialsStore: SecureCredentialsStore,
     private val workspaceSyncManager: GoogleWorkspaceSyncManager,
     private val scheduleExtractor: ScheduleScreenshotExtractor,
-    private val studyAssistant: GeminiStudyAssistant
+    private val studyAssistant: GeminiStudyAssistant,
+    private val appUpdateChecker: AppUpdateChecker = AppUpdateChecker(appContext)
 ) : ViewModel() {
 
     private val controls = MutableStateFlow(UiControlState())
@@ -207,6 +221,11 @@ class MainViewModel(
 
     private val _geminiState = MutableStateFlow(GeminiStudyUiState())
     val geminiState: StateFlow<GeminiStudyUiState> = _geminiState.asStateFlow()
+
+    private val _appUpdateState = MutableStateFlow(
+        AppUpdateUiState(installedSummary = appUpdateChecker.installedVersionSummary())
+    )
+    val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
 
     private var geminiStreamJob: Job? = null
     private var workspaceAutoSyncJob: Job? = null
@@ -380,6 +399,7 @@ class MainViewModel(
 
     init {
         repository.startCloudSync(viewModelScope)
+        checkForAppUpdates(manual = false)
         viewModelScope.launch {
             repository.rescheduleRemindersInternal()
             // Auto-sync Canvas immediately whenever the app opens
@@ -403,6 +423,111 @@ class MainViewModel(
         ) {
             lastAutoSyncAttemptMillis = now
             syncCanvas(silentOnSuccess = true)
+        }
+        if (!_appUpdateState.value.isChecking &&
+            now - _appUpdateState.value.lastCheckedMillis >= 5 * 60_000L
+        ) {
+            checkForAppUpdates(manual = false)
+        }
+    }
+
+    fun checkForAppUpdates(manual: Boolean = true) {
+        if (_appUpdateState.value.isChecking) return
+        viewModelScope.launch {
+            _appUpdateState.update { it.copy(isChecking = true, errorMessage = null) }
+            val result = appUpdateChecker.checkForUpdates()
+            val checkedAt = System.currentTimeMillis()
+            result.fold(
+                onSuccess = { info ->
+                    val updateKey = info.updateKey
+                    val dialogDismissed = updateKey.isNotBlank() &&
+                        credentialsStore.getDismissedUpdateDialogKey() == updateKey
+                    val bannerDismissed = updateKey.isNotBlank() &&
+                        credentialsStore.getDismissedUpdateBannerKey() == updateKey
+
+                    if (info.isUpdateAvailable) {
+                        _appUpdateState.update {
+                            it.copy(
+                                isChecking = false,
+                                availableUpdate = info,
+                                latestKnownInfo = info,
+                                isBannerDismissed = if (manual) false else bannerDismissed,
+                                showPromptDialog = if (manual) true else !dialogDismissed,
+                                lastCheckedMillis = checkedAt,
+                                errorMessage = null
+                            )
+                        }
+                    } else {
+                        _appUpdateState.update {
+                            it.copy(
+                                isChecking = false,
+                                availableUpdate = null,
+                                latestKnownInfo = info,
+                                isBannerDismissed = false,
+                                showPromptDialog = false,
+                                lastCheckedMillis = checkedAt,
+                                errorMessage = null
+                            )
+                        }
+                        if (manual) {
+                            controls.update {
+                                it.copy(
+                                    snackbarMessage = "You're on the latest version of DueToday",
+                                    snackbarActionLabel = null,
+                                    snackbarEventId = it.snackbarEventId + 1L,
+                                    pendingUndoAction = null
+                                )
+                            }
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    val message = error.localizedMessage ?: "Couldn't check for updates right now."
+                    _appUpdateState.update {
+                        it.copy(
+                            isChecking = false,
+                            errorMessage = if (manual) message else null
+                        )
+                    }
+                    if (manual) {
+                        controls.update {
+                            it.copy(
+                                snackbarMessage = message,
+                                snackbarActionLabel = null,
+                                snackbarEventId = it.snackbarEventId + 1L,
+                                pendingUndoAction = null
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    fun dismissAppUpdateDialog() {
+        val key = _appUpdateState.value.availableUpdate?.updateKey.orEmpty()
+        if (key.isNotBlank()) {
+            credentialsStore.setDismissedUpdateDialogKey(key)
+        }
+        _appUpdateState.update { it.copy(showPromptDialog = false) }
+    }
+
+    fun dismissAppUpdateBanner() {
+        val key = _appUpdateState.value.availableUpdate?.updateKey.orEmpty()
+        if (key.isNotBlank()) {
+            credentialsStore.setDismissedUpdateBannerKey(key)
+        }
+        _appUpdateState.update { it.copy(isBannerDismissed = true) }
+    }
+
+    fun onAppUpdateBrowserLaunchFailed(message: String) {
+        controls.update {
+            it.copy(
+                snackbarMessage = message,
+                snackbarActionLabel = null,
+                snackbarEventId = it.snackbarEventId + 1L,
+                pendingUndoAction = null
+            )
         }
     }
 

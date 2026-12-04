@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -99,6 +100,7 @@ import com.example.data.repository.CanvasRepository
 import com.example.data.security.SecureCredentialsStore
 import com.example.data.workspace.GoogleWorkspaceSyncManager
 import com.example.ui.AppTab
+import com.example.ui.AppUpdateUiState
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenshotImportUiState
@@ -329,8 +331,19 @@ fun DueTodayApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val importState by viewModel.screenshotImportState.collectAsStateWithLifecycle()
     val geminiState by viewModel.geminiState.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val browserErrorMsg = stringResource(R.string.account_update_browser_error)
+
+    val launchUpdateDownload: (String) -> Unit = { downloadUrl ->
+        viewModel.dismissAppUpdateDialog()
+        launchExternalUpdateDownload(
+            context = context,
+            url = downloadUrl,
+            onError = { viewModel.onAppUpdateBrowserLaunchFailed(browserErrorMsg) }
+        )
+    }
 
     val workspaceConsentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -563,9 +576,11 @@ fun DueTodayApp(
                 ) {
                     MainTabContent(
                         uiState = uiState,
+                        appUpdateState = appUpdateState,
                         viewModel = viewModel,
                         onLaunchScheduleImport = launchSchedulePhotoPicker,
                         onConnectOrSyncWorkspace = launchWorkspaceSyncOrConnect,
+                        onOpenUpdateDownload = launchUpdateDownload,
                         onSignOut = onSignOut,
                         onRequestToggleItem = onRequestToggleItem,
                         onRequestToggleNote = onRequestToggleNote,
@@ -621,6 +636,53 @@ fun DueTodayApp(
                     modifier = Modifier.testTag("cancel_mark_done_button")
                 ) {
                     Text(stringResource(R.string.courses_cancel))
+                }
+            }
+        )
+    }
+
+    // Play-style Update Available Prompt Dialog
+    val pendingDialogUpdate = appUpdateState.availableUpdate
+    if (appUpdateState.showPromptDialog && pendingDialogUpdate != null) {
+        val versionLabel = if (pendingDialogUpdate.shortSha.isNotBlank()) {
+            "v${pendingDialogUpdate.versionName} (${pendingDialogUpdate.shortSha})"
+        } else {
+            "v${pendingDialogUpdate.versionName}"
+        }
+        val bodyText = if (pendingDialogUpdate.formattedSize.isNotBlank()) {
+            stringResource(
+                R.string.app_update_dialog_body_with_size,
+                versionLabel,
+                pendingDialogUpdate.formattedSize
+            )
+        } else {
+            stringResource(R.string.app_update_dialog_body, versionLabel)
+        }
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissAppUpdateDialog() },
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.SystemUpdate,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text(stringResource(R.string.app_update_dialog_title)) },
+            text = { Text(bodyText) },
+            confirmButton = {
+                Button(
+                    onClick = { launchUpdateDownload(pendingDialogUpdate.downloadUrl) },
+                    modifier = Modifier.testTag("app_update_dialog_confirm")
+                ) {
+                    Text(stringResource(R.string.app_update_cta))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.dismissAppUpdateDialog() },
+                    modifier = Modifier.testTag("app_update_dialog_dismiss")
+                ) {
+                    Text(stringResource(R.string.app_update_later))
                 }
             }
         )
@@ -722,9 +784,11 @@ fun DueTodayApp(
 @Composable
 private fun MainTabContent(
     uiState: MainUiState,
+    appUpdateState: AppUpdateUiState,
     viewModel: MainViewModel,
     onLaunchScheduleImport: () -> Unit,
     onConnectOrSyncWorkspace: () -> Unit,
+    onOpenUpdateDownload: (String) -> Unit,
     onSignOut: () -> Unit,
     onRequestToggleItem: (AcademicItemEntity) -> Unit,
     onRequestToggleNote: (PersonalNoteEntity) -> Unit,
@@ -738,6 +802,9 @@ private fun MainTabContent(
         when (tab) {
             AppTab.TODAY -> TodayScreen(
                 uiState = uiState,
+                appUpdateState = appUpdateState,
+                onOpenUpdateDownload = onOpenUpdateDownload,
+                onDismissUpdateBanner = { viewModel.dismissAppUpdateBanner() },
                 onSyncNow = { viewModel.syncCanvas() },
                 onOpenConnect = { viewModel.openConnectScreen() },
                 onItemClick = { viewModel.openItemDetail(it) },
@@ -794,6 +861,9 @@ private fun MainTabContent(
 
             AppTab.ACCOUNT -> AccountCoursesScreen(
                 uiState = uiState,
+                appUpdateState = appUpdateState,
+                onCheckForUpdates = { viewModel.checkForAppUpdates(manual = true) },
+                onOpenUpdateDownload = onOpenUpdateDownload,
                 onSyncNow = { viewModel.syncCanvas() },
                 onSyncCloudNow = { viewModel.syncCloudNow() },
                 onConnectOrSyncWorkspace = onConnectOrSyncWorkspace,
@@ -808,6 +878,21 @@ private fun MainTabContent(
                 }
             )
         }
+    }
+}
+
+private fun launchExternalUpdateDownload(
+    context: android.content.Context,
+    url: String,
+    onError: () -> Unit
+) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching {
+        context.startActivity(intent)
+    }.onFailure {
+        onError()
     }
 }
 

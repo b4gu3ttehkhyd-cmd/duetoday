@@ -10,8 +10,10 @@ import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -28,7 +30,7 @@ import kotlin.math.roundToInt
 private const val TAG = "ScheduleExtractor"
 private const val MAX_IMAGE_DIMENSION_PX = 2560
 private const val PER_ATTEMPT_TIMEOUT_MS = 55_000L
-private const val PRIMARY_MODEL_NAME = "gemini-3.8-flash"
+private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
 
 data class ExtractedClassDraft(
@@ -104,26 +106,28 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
         )
     }
 
-    private val jsonConfig by lazy {
-        generationConfig {
-            temperature = 0.1f
-            maxOutputTokens = 8192
-            responseMimeType = "application/json"
-            responseSchema = scheduleSchema
+    private fun createScanConfig(level: ThinkingLevel) = generationConfig {
+        temperature = 0.1f
+        maxOutputTokens = 8192
+        responseMimeType = "application/json"
+        responseSchema = scheduleSchema
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
         }
     }
 
     private val primaryModel by lazy {
+        // gemini-4-hydrogen defaults to HIGH and rejects MINIMAL with HTTP 400; LOW keeps scan latency responsive.
         Firebase.ai.generativeModel(
             modelName = PRIMARY_MODEL_NAME,
-            generationConfig = jsonConfig
+            generationConfig = createScanConfig(ThinkingLevel.LOW)
         )
     }
 
     private val fallbackModel by lazy {
         Firebase.ai.generativeModel(
             modelName = FALLBACK_MODEL_NAME,
-            generationConfig = jsonConfig
+            generationConfig = createScanConfig(ThinkingLevel.MINIMAL)
         )
     }
 
@@ -143,7 +147,7 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
             }
         }
 
-        // Try Gemini 3.8 Flash first for highest vision fidelity on dense phone & iPad grids;
+        // Try Gemini 4 Hydrogen first for highest vision fidelity on dense phone & iPad grids;
         // automatically fall back to Gemini 3.5 Flash-Lite on transient traffic spikes, empty
         // responses, or malformed JSON truncation.
         val attempts = listOf(

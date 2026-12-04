@@ -316,4 +316,23 @@
     <string name="firebase_missing_title">Firebase config missing in this APK</string>
     <string name="firebase_missing_body">This APK was built without app/google-services.json, so Google Sign-In and cloud sync could not start.</string>
     <string name="firebase_missing_steps">How to fix in GitHub:\n1. Open your repository Settings → Secrets and variables → Actions.\n2. Add a repository secret named GOOGLE_SERVICES_JSON with the contents of app/google-services.json.\n3. Re-run the Build DueToday APK &amp; Deploy Web App workflow and re-download the APK.</string>
+
+    <!-- App Updates (GitHub Pages Release Feed) -->
+    <string name="app_update_dialog_title">Update available</string>
+    <string name="app_update_dialog_body">A newer DueToday build (%1$s) is ready. Tap Update to download and install the latest APK in your browser.</string>
+    <string name="app_update_dialog_body_with_size">A newer DueToday build (%1$s • %2$s) is ready. Tap Update to download and install the latest APK in your browser.</string>
+    <string name="app_update_cta">Update</string>
+    <string name="app_update_later">Later</string>
+    <string name="app_update_banner_eyebrow">NEW BUILD AVAILABLE</string>
+    <string name="app_update_banner_title">DueToday update ready (%1$s)</string>
+    <string name="app_update_banner_body">Tap Update to download the newest APK release.</string>
+    <string name="app_update_dismiss_cd">Dismiss update banner</string>
+    <string name="account_update_card_title">App Updates</string>
+    <string name="account_update_installed_label">Installed: %1$s</string>
+    <string name="account_update_status_available">New build ready: %1$s</string>
+    <string name="account_update_status_uptodate">Up to date</string>
+    <string name="account_update_status_checking">Checking for updates…</string>
+    <string name="account_update_check_cta">Check Updates</string>
+    <string name="account_update_open_cta">Update App</string>
+    <string name="account_update_browser_error">Couldn\'t open browser to download update.</string>
 </resources>

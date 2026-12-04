@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SyncProblem
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,6 +69,7 @@ import com.example.R
 import com.example.data.repository.CloudSyncStatus
 import com.example.data.security.ConnectionMode
 import com.example.reminders.ClassReminderScheduler
+import com.example.ui.AppUpdateUiState
 import com.example.ui.MainUiState
 import com.example.ui.WorkspaceSyncStatus
 import com.example.ui.components.GradeBadge
@@ -79,6 +81,9 @@ import com.example.ui.util.GradeFormatter
 @Composable
 fun AccountCoursesScreen(
     uiState: MainUiState,
+    appUpdateState: AppUpdateUiState,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateDownload: (String) -> Unit,
     onSyncNow: () -> Unit,
     onSyncCloudNow: () -> Unit,
     onConnectOrSyncWorkspace: () -> Unit,
@@ -245,6 +250,183 @@ fun AccountCoursesScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(stringResource(R.string.account_google_sign_out))
+                        }
+                    }
+                }
+            }
+        }
+
+        // App Updates Card (Play-style Check & Update)
+        item(key = "app_updates_card") {
+            val availableUpdate = appUpdateState.availableUpdate
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (availableUpdate != null) {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("account_app_updates_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (availableUpdate != null) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = if (availableUpdate != null) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.account_update_card_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.account_update_installed_label,
+                                    appUpdateState.installedSummary.ifBlank { "v1.0" }
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            when {
+                                appUpdateState.isChecking -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.account_update_status_checking),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                }
+
+                                availableUpdate != null -> {
+                                    val label = buildString {
+                                        append("v").append(availableUpdate.versionName)
+                                        if (availableUpdate.shortSha.isNotBlank()) {
+                                            append(" (").append(availableUpdate.shortSha).append(")")
+                                        }
+                                        if (availableUpdate.formattedSize.isNotBlank()) {
+                                            append(" • ").append(availableUpdate.formattedSize)
+                                        }
+                                    }
+                                    Text(
+                                        text = stringResource(R.string.account_update_status_available, label),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+
+                                !appUpdateState.errorMessage.isNullOrBlank() -> {
+                                    Text(
+                                        text = appUpdateState.errorMessage,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+
+                                appUpdateState.latestKnownInfo != null -> {
+                                    Text(
+                                        text = stringResource(R.string.account_update_status_uptodate),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.tertiary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (availableUpdate != null) {
+                            Button(
+                                onClick = { onOpenUpdateDownload(availableUpdate.downloadUrl) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("account_install_update_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SystemUpdate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.account_update_open_cta))
+                            }
+
+                            OutlinedButton(
+                                onClick = onCheckForUpdates,
+                                enabled = !appUpdateState.isChecking,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("account_check_update_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.account_update_check_cta))
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = onCheckForUpdates,
+                                enabled = !appUpdateState.isChecking,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("account_check_update_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.account_update_check_cta))
+                            }
                         }
                     }
                 }

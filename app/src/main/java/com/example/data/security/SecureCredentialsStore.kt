@@ -200,6 +200,16 @@ class SecureCredentialsStore(context: Context) {
         }.apply()
     }
 
+    fun getDismissedUpdateDialogKey(): String = prefs.getString(KEY_DISMISSED_UPDATE_DIALOG, "") ?: ""
+    fun setDismissedUpdateDialogKey(key: String) {
+        prefs.edit().putString(KEY_DISMISSED_UPDATE_DIALOG, key).apply()
+    }
+
+    fun getDismissedUpdateBannerKey(): String = prefs.getString(KEY_DISMISSED_UPDATE_BANNER, "") ?: ""
+    fun setDismissedUpdateBannerKey(key: String) {
+        prefs.edit().putString(KEY_DISMISSED_UPDATE_BANNER, key).apply()
+    }
+
     fun clearWorkspaceSync() {
         prefs.edit()
             .putBoolean(KEY_WORKSPACE_SYNC_ENABLED, false)
@@ -326,5 +336,7 @@ class SecureCredentialsStore(context: Context) {
         private const val KEY_WORKSPACE_TASKS_COUNT = "workspace_tasks_count"
         private const val KEY_WORKSPACE_CALENDAR_ID = "workspace_calendar_id"
         private const val KEY_WORKSPACE_TASKLIST_ID = "workspace_tasklist_id"
+        private const val KEY_DISMISSED_UPDATE_DIALOG = "dismissed_update_dialog_key"
+        private const val KEY_DISMISSED_UPDATE_BANNER = "dismissed_update_banner_key"
     }
 }

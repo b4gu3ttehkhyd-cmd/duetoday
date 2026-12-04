@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Grade
 import androidx.compose.material.icons.outlined.Link
@@ -36,12 +37,14 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -68,6 +71,7 @@ import com.example.ai.StudyContextBuilder
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.ClassSessionEntity
 import com.example.data.local.PersonalNoteEntity
+import com.example.ui.AppUpdateUiState
 import com.example.ui.MainUiState
 import com.example.ui.components.AssignmentCard
 import com.example.ui.components.GradeBadge
@@ -82,6 +86,9 @@ import com.example.ui.util.GradeFormatter
 @Composable
 fun TodayScreen(
     uiState: MainUiState,
+    appUpdateState: AppUpdateUiState,
+    onOpenUpdateDownload: (String) -> Unit,
+    onDismissUpdateBanner: () -> Unit,
     onSyncNow: () -> Unit,
     onOpenConnect: () -> Unit,
     onItemClick: (AcademicItemEntity) -> Unit,
@@ -200,6 +207,102 @@ fun TodayScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(stringResource(R.string.today_link_canvas_cta))
+                    }
+                }
+            }
+        }
+
+        // App Update Available Banner
+        val availableUpdate = appUpdateState.availableUpdate
+        if (availableUpdate != null && !appUpdateState.isBannerDismissed) {
+            item(key = "today_app_update_banner") {
+                val versionBadge = buildString {
+                    append("v").append(availableUpdate.versionName)
+                    if (availableUpdate.shortSha.isNotBlank()) {
+                        append(" • ").append(availableUpdate.shortSha)
+                    }
+                    if (availableUpdate.formattedSize.isNotBlank()) {
+                        append(" • ").append(availableUpdate.formattedSize)
+                    }
+                }
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("today_update_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.app_update_banner_eyebrow),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                Text(
+                                    text = stringResource(R.string.app_update_banner_title, versionBadge),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.app_update_banner_body),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = onDismissUpdateBanner,
+                                modifier = Modifier.testTag("today_update_dismiss_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = stringResource(R.string.app_update_dismiss_cd),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = { onOpenUpdateDownload(availableUpdate.downloadUrl) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("today_update_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SystemUpdate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.app_update_cta))
+                        }
                     }
                 }
             }

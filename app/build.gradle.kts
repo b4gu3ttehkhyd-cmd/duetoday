@@ -20,6 +20,13 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val appCommitSha = (System.getenv("GITHUB_SHA") ?: "")
+      .trim()
+      .replace(Regex("[^a-zA-Z0-9._-]"), "")
+    val appBuildTimeMs = System.getenv("APP_BUILD_TIME_MS")?.toLongOrNull() ?: 0L
+    buildConfigField("String", "APP_COMMIT_SHA", "\"$appCommitSha\"")
+    buildConfigField("long", "APP_BUILD_TIME_MS", "${appBuildTimeMs}L")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

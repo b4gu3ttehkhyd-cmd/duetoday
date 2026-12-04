@@ -62,7 +62,10 @@ jobs:
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon
+        run: |
+          APP_BUILD_TIME_MS=$(date +%s%3N)
+          echo "APP_BUILD_TIME_MS=${APP_BUILD_TIME_MS}" >> "$GITHUB_ENV"
+          APP_BUILD_TIME_MS="$APP_BUILD_TIME_MS" gradle :app:assembleDebug --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -100,12 +103,21 @@ jobs:
               if m:
                   version_name = m.group(1)
 
+          raw_build_ms = (os.environ.get('APP_BUILD_TIME_MS') or '').strip()
+          built_at_ms = int(raw_build_ms) if raw_build_ms.isdigit() else int(
+              datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000
+          )
+          built_at_iso = datetime.datetime.fromtimestamp(
+              built_at_ms / 1000.0, tz=datetime.timezone.utc
+          ).isoformat().replace('+00:00', 'Z')
+
           build_info = {
               'apkUrl': './downloads/DueToday.apk',
               'versionName': version_name,
               'sizeBytes': os.path.getsize(apk_path),
               'sha256': sha256.hexdigest(),
-              'builtAtIso': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),
+              'builtAtIso': built_at_iso,
+              'builtAtMs': built_at_ms,
               'commitSha': os.environ.get('COMMIT_SHA', '')
           }
           with open('pages-dist/downloads/build-info.json', 'w', encoding='utf-8') as f:
