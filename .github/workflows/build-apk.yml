@@ -56,9 +56,10 @@ jobs:
           elif [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
           elif [ ! -f debug.keystore ]; then
-            echo "::error::debug.keystore is missing. Add the DEBUG_KEYSTORE_BASE64 secret in GitHub repo Settings -> Secrets and variables -> Actions (copied from debug.keystore.base64) so Google Sign-In SHA-1 matches Firebase."
-            exit 1
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret is not set. Generating a temporary debug keystore so the web app can still deploy; Google Sign-In in this GitHub-built APK requires setting DEBUG_KEYSTORE_BASE64 and adding its SHA-1 fingerprint in Firebase Console."
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
 
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-daemon
