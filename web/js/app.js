@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=3';
+import { el, icon } from './dom.js?v=4';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -19,14 +19,16 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=3';
+} from './formatters.js?v=4';
 import {
   deleteClassSessionCloud,
   deletePersonalNoteCloud,
   ensureUserProfile,
   initFirebase,
+  isAiAvailable,
   onAuthChanged,
   saveClassSessionsCloud,
+  saveExtractedClassesBatchCloud,
   savePersonalNoteCloud,
   signInWithGoogleAccount,
   signOutAccount,
@@ -34,20 +36,28 @@ import {
   toggleAcademicItemCompleted,
   toggleNoteFieldCloud,
   updateShowCompletedPref
-} from './firebase.js?v=3';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=3';
+} from './firebase.js?v=4';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=4';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
   renderIosInstallModal,
-  renderNoteModal
-} from './modals.js?v=3';
+  renderNoteModal,
+  renderScheduleScanModal
+} from './modals.js?v=4';
+import {
+  buildAssignmentHelpPrompt,
+  extractScheduleFromAttachments,
+  streamStudyReply
+} from './ai.js?v=4';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=4';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
   { id: 'classes', label: 'Classes', icon: 'classes' },
   { id: 'due', label: 'Due', icon: 'due' },
   { id: 'notes', label: 'Notes', icon: 'notes' },
+  { id: 'gemini', label: 'Gemini', icon: 'sparkle' },
   { id: 'account', label: 'Account', icon: 'account' }
 ];
 
@@ -82,6 +92,12 @@ const state = {
   dueCourseId: null,
   dueFilter: 'todo', // 'todo' | 'all' | 'done'
   noteFilter: 'todo', // 'todo' | 'reminders' | 'pinned' | 'done'
+
+  // Gemini Study Helper state
+  geminiMessages: [],
+  geminiDraft: '',
+  geminiAttachments: [],
+  geminiStreaming: false,
 
   // Active modal descriptor
   modal: null
@@ -215,6 +231,10 @@ async function handleSignOut() {
     state.classes = [];
     state.notes = [];
     state.items = [];
+    state.geminiMessages = [];
+    state.geminiDraft = '';
+    state.geminiAttachments = [];
+    state.geminiStreaming = false;
     state.showLanding = true;
     showToast('Signed out');
     render();
@@ -231,6 +251,135 @@ async function handleToggleItem(item, nextCompleted) {
   } catch (err) {
     showToast(err?.message || 'Could not update assignment');
   }
+}
+
+function makeMsgId(prefix) {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+async function runGeminiTurn(priorMessages, userPrompt, attachments) {
+  const assistantId = makeMsgId('ai');
+  const assistantPlaceholder = {
+    id: assistantId,
+    role: 'assistant',
+    text: '',
+    isStreaming: true,
+    isError: false,
+    savedAsNote: false
+  };
+
+  state.geminiStreaming = true;
+  state.geminiMessages = [...state.geminiMessages, assistantPlaceholder];
+  render();
+
+  try {
+    const finalReply = await streamStudyReply({
+      state,
+      priorMessages,
+      userPrompt,
+      attachments,
+      onStreamingText: (partialText) => {
+        const target = state.geminiMessages.find((m) => m.id === assistantId);
+        if (target) {
+          target.text = partialText;
+          target.isStreaming = true;
+        }
+        if (!updateStreamingMessageDom(assistantId, partialText)) {
+          render();
+        }
+      }
+    });
+
+    state.geminiStreaming = false;
+    state.geminiMessages = state.geminiMessages.map((m) => {
+      if (m.id !== assistantId) return m;
+      if (finalReply && finalReply.trim()) {
+        return { ...m, text: finalReply, isStreaming: false, isError: false };
+      }
+      return {
+        ...m,
+        text: 'Gemini returned an empty response. Please try again.',
+        isStreaming: false,
+        isError: true
+      };
+    });
+    render();
+  } catch (err) {
+    state.geminiStreaming = false;
+    const rawMsg = err?.message || 'Could not reach Gemini right now. Please try again.';
+    state.geminiMessages = state.geminiMessages.map((m) =>
+      m.id === assistantId
+        ? { ...m, text: rawMsg, isStreaming: false, isError: true }
+        : m
+    );
+    render();
+  }
+}
+
+async function handleSendGeminiPrompt(promptText) {
+  if (state.geminiStreaming) return;
+  const cleanPrompt = String(promptText || '').trim();
+  const attachments = [...(state.geminiAttachments || [])];
+  if (!cleanPrompt && !attachments.length) return;
+
+  const priorMessages = [...state.geminiMessages];
+  const userMsg = {
+    id: makeMsgId('user'),
+    role: 'user',
+    text: cleanPrompt || 'Please analyze this photo and help me with this work.',
+    attachments
+  };
+
+  state.geminiDraft = '';
+  state.geminiAttachments = [];
+  state.geminiMessages = [...priorMessages, userMsg];
+  await runGeminiTurn(priorMessages, userMsg.text, attachments);
+}
+
+async function handleRetryGemini() {
+  if (state.geminiStreaming) return;
+  const lastUserIdx = [...state.geminiMessages].map((m) => m.role).lastIndexOf('user');
+  if (lastUserIdx === -1) return;
+  const lastUser = state.geminiMessages[lastUserIdx];
+  const priorMessages = state.geminiMessages.slice(0, lastUserIdx);
+  state.geminiMessages = [...priorMessages, lastUser];
+  await runGeminiTurn(priorMessages, lastUser.text, lastUser.attachments || []);
+}
+
+async function handleSaveGeminiAsNote(msg) {
+  if (!state.user || !msg?.text || msg.savedAsNote) return;
+  const lines = msg.text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const rawTitle = (lines[0] || 'Gemini Study Plan')
+    .replace(/^[#\-*•\s]+/, '')
+    .replace(/\*\*/g, '')
+    .replace(/`/g, '')
+    .slice(0, 80)
+    .trim() || 'Gemini Study Plan';
+  const cleanBody = msg.text.replace(/\*\*/g, '').trim().slice(0, 5000);
+
+  try {
+    await savePersonalNoteCloud(state.user.uid, {
+      title: rawTitle,
+      body: cleanBody,
+      remindAtMillis: null,
+      pinned: true,
+      colorIndex: 0
+    });
+    state.geminiMessages = state.geminiMessages.map((m) =>
+      m.id === msg.id ? { ...m, savedAsNote: true } : m
+    );
+    showToast('Saved Gemini plan to Notes');
+    render();
+  } catch (err) {
+    showToast(err?.message || 'Could not save note');
+  }
+}
+
+function handleAskGeminiAboutItem(item, course) {
+  const prompt = buildAssignmentHelpPrompt(item, course);
+  state.activeTab = 'gemini';
+  render();
+  handleSendGeminiPrompt(prompt);
 }
 
 function appendNodes(parent, ...nodes) {
@@ -258,8 +407,13 @@ function render() {
     activeEl.tagName === 'INPUT' &&
     activeEl.type === 'search' &&
     state.activeTab === 'due';
-  const selStart = restoreDueSearch ? activeEl.selectionStart : null;
-  const selEnd = restoreDueSearch ? activeEl.selectionEnd : null;
+  const restoreGeminiInput =
+    activeEl &&
+    activeEl.tagName === 'TEXTAREA' &&
+    activeEl.classList.contains('ai-composer-input') &&
+    state.activeTab === 'gemini';
+  const selStart = (restoreDueSearch || restoreGeminiInput) ? activeEl.selectionStart : null;
+  const selEnd = (restoreDueSearch || restoreGeminiInput) ? activeEl.selectionEnd : null;
 
   dueResultsHost = null;
   appRoot.replaceChildren();
@@ -301,16 +455,18 @@ function render() {
 
   appRoot.appendChild(renderWorkspaceShell());
 
-  if (restoreDueSearch) {
-    const nextSearch = appRoot.querySelector('input[type="search"]');
-    if (nextSearch) {
-      nextSearch.focus();
-      if (selStart != null && selEnd != null) {
-        try {
-          nextSearch.setSelectionRange(selStart, selEnd);
-        } catch {
-          // Ignore unsupported selection APIs
-        }
+  const restoreTarget = restoreDueSearch
+    ? appRoot.querySelector('input[type="search"]')
+    : restoreGeminiInput
+      ? appRoot.querySelector('textarea.ai-composer-input')
+      : null;
+  if (restoreTarget && !restoreTarget.disabled) {
+    restoreTarget.focus();
+    if (selStart != null && selEnd != null) {
+      try {
+        restoreTarget.setSelectionRange(selStart, selEnd);
+      } catch {
+        // Ignore unsupported selection APIs
       }
     }
   }
@@ -433,6 +589,32 @@ function renderWorkspaceShell() {
     renderDueTab(main);
   } else if (state.activeTab === 'notes') {
     renderNotesTab(main);
+  } else if (state.activeTab === 'gemini') {
+    renderGeminiTab(main, {
+      state,
+      aiAvailable: isAiAvailable(),
+      onSendPrompt: handleSendGeminiPrompt,
+      onRetry: handleRetryGemini,
+      onClearChat: () => {
+        state.geminiMessages = [];
+        state.geminiDraft = '';
+        state.geminiAttachments = [];
+        render();
+      },
+      onSaveAsNote: handleSaveGeminiAsNote,
+      onDraftChange: (val) => {
+        state.geminiDraft = val;
+      },
+      onAddAttachments: (added) => {
+        state.geminiAttachments = [...state.geminiAttachments, ...added].slice(0, 3);
+        render();
+      },
+      onRemoveAttachment: (id) => {
+        state.geminiAttachments = state.geminiAttachments.filter((a) => a.id !== id);
+        render();
+      },
+      onToast: showToast
+    });
   } else {
     renderAccountTab(main);
   }
@@ -528,6 +710,29 @@ function renderTodayTab(container) {
         ),
         el('div', { className: 'progress-track' }, el('div', { className: 'progress-fill', style: { width: `${progressPct}%` } }))
       )
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'ai-promo-card',
+        onClick: () => {
+          state.activeTab = 'gemini';
+          render();
+        }
+      },
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '12px' } },
+        el('div', { className: 'platform-icon-box' }, icon('sparkle', 22)),
+        el(
+          'div',
+          { className: 'stack-sm', style: { gap: '2px' } },
+          el('strong', { className: 'heading-sm' }, 'Ask Gemini Study Helper'),
+          el('span', { className: 'muted', style: { fontSize: '13px' } }, 'Plan today around your classes, grades & Canvas deadlines.')
+        )
+      ),
+      el('span', { className: 'badge badge-primary' }, 'Open')
     )
   );
 
@@ -732,14 +937,28 @@ function renderClassesTab(container) {
         el('h1', { className: 'heading-lg' }, 'Class Schedule')
       ),
       el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-primary btn-sm',
-          onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
-        },
-        icon('plus', 16),
-        'Add Class'
+        'div',
+        { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-tonal btn-sm',
+            onClick: () => openModal({ type: 'scanSchedule' })
+          },
+          icon('scan', 16),
+          'Scan Schedule'
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
+          },
+          icon('plus', 16),
+          'Add Class'
+        )
       )
     ),
     el(
@@ -1363,7 +1582,19 @@ function renderModal() {
         item: state.modal.item,
         course: state.modal.course,
         onClose: closeModal,
-        onToggleComplete: handleToggleItem
+        onToggleComplete: handleToggleItem,
+        onAskGemini: handleAskGeminiAboutItem
+      })
+    );
+  } else if (state.modal.type === 'scanSchedule') {
+    modalRoot.appendChild(
+      renderScheduleScanModal({
+        onClose: closeModal,
+        onExtract: extractScheduleFromAttachments,
+        onSaveDrafts: async (drafts) => {
+          const count = await saveExtractedClassesBatchCloud(state.user.uid, drafts);
+          showToast(`Imported ${count} class ${count === 1 ? 'session' : 'sessions'}`);
+        }
       })
     );
   } else if (state.modal.type === 'class') {

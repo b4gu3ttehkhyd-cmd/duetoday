@@ -1,15 +1,17 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=3';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=4';
 import {
   COURSE_PALETTE,
   courseColor,
   formatCountdownBadge,
   formatFullDueDateTime,
   formatPoints,
+  formatTimeRange,
   inputTimeToMinute,
   isItemDone,
   minuteToInputTime,
   shortDayLabel
-} from './formatters.js?v=3';
+} from './formatters.js?v=4';
+import { resizeImageFileToAttachment } from './ai.js?v=4';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -134,7 +136,7 @@ function iosStepCard(stepNumber, heading, description, iconEl) {
   );
 }
 
-export function renderAssignmentDetailModal({ item, course, onClose, onToggleComplete }) {
+export function renderAssignmentDetailModal({ item, course, onClose, onToggleComplete, onAskGemini }) {
   const done = isItemDone(item);
   const color = courseColor(course?.colorIndex ?? item.courseColorIndex ?? 0);
   const points = formatPoints(item.pointsPossible);
@@ -196,6 +198,23 @@ export function renderAssignmentDetailModal({ item, course, onClose, onToggleCom
   }
 
   const footer = [];
+  if (onAskGemini) {
+    footer.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-secondary btn-sm',
+          onClick: () => {
+            onClose();
+            onAskGemini(item, course);
+          }
+        },
+        icon('sparkle', 16),
+        'Ask Gemini'
+      )
+    );
+  }
   if (hasValidUrl) {
     footer.push(
       el(
@@ -684,3 +703,224 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
 
   return createModalShell(isEdit ? 'Edit Note' : 'New Note / Reminder', onClose, body, footer);
 }
+
+export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
+  let attachments = [];
+  let drafts = [];
+  let metaNote = '';
+  let sourceHint = '';
+  let scanning = false;
+  let saving = false;
+
+  const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
+  const previewHost = el('div', { className: 'ai-attach-strip' });
+  const resultsHost = el('div', { className: 'stack-sm' });
+  const statusEl = el('p', { className: 'muted', style: { margin: '0', fontSize: '13.5px' } }, 'Upload 1–3 screenshots of your Alma or school timetable.');
+
+  const showError = (msg) => {
+    errorBox.replaceChildren(el('span', {}, msg));
+    errorBox.style.display = 'flex';
+  };
+  const clearError = () => {
+    errorBox.style.display = 'none';
+  };
+
+  const fileInput = el('input', {
+    type: 'file',
+    accept: 'image/*',
+    multiple: true,
+    style: { display: 'none' },
+    onChange: async (e) => {
+      clearError();
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (!files.length) return;
+      const slots = Math.max(0, 3 - attachments.length);
+      for (const file of files.slice(0, slots)) {
+        try {
+          attachments.push(await resizeImageFileToAttachment(file, 2200));
+        } catch (err) {
+          showError(err?.message || 'Could not read image.');
+        }
+      }
+      renderPreviews();
+      syncButtons();
+    }
+  });
+
+  const scanBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-secondary btn-sm',
+      disabled: true,
+      onClick: async () => {
+        if (!attachments.length || scanning || saving) return;
+        clearError();
+        scanning = true;
+        drafts = [];
+        renderResults();
+        syncButtons();
+        statusEl.textContent = 'Scanning schedule screenshots with Gemini…';
+        try {
+          const result = await onExtract(attachments);
+          sourceHint = result.sourceHint || '';
+          metaNote = result.notes || '';
+          drafts = result.classes || [];
+          if (!drafts.length) {
+            showError(metaNote || 'No classes were detected. Try a clearer or closer screenshot of your timetable.');
+            statusEl.textContent = 'Try another screenshot or adjust the crop.';
+          } else {
+            statusEl.textContent = `Found ${drafts.length} class ${drafts.length === 1 ? 'slot' : 'slots'}${sourceHint ? ` (${sourceHint})` : ''}. Uncheck any you don't want to import.`;
+          }
+        } catch (err) {
+          showError(err?.message || 'Schedule scan failed. Please try again.');
+          statusEl.textContent = 'Scan failed.';
+        } finally {
+          scanning = false;
+          renderResults();
+          syncButtons();
+        }
+      }
+    },
+    icon('sparkle', 16),
+    'Scan with Gemini'
+  );
+
+  const importBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-primary btn-sm',
+      disabled: true,
+      onClick: async () => {
+        const selected = drafts.filter((d) => d.selected);
+        if (!selected.length || saving || scanning) return;
+        clearError();
+        saving = true;
+        syncButtons();
+        try {
+          await onSaveDrafts(selected);
+          onClose();
+        } catch (err) {
+          showError(err?.message || 'Could not save imported classes.');
+          saving = false;
+          syncButtons();
+        }
+      }
+    },
+    icon('check', 16),
+    'Import Classes'
+  );
+
+  function syncButtons() {
+    scanBtn.disabled = scanning || saving || !attachments.length;
+    scanBtn.textContent = scanning ? 'Scanning…' : 'Scan with Gemini';
+    const selectedCount = drafts.filter((d) => d.selected).length;
+    importBtn.disabled = saving || scanning || selectedCount === 0;
+    importBtn.textContent = saving ? 'Importing…' : selectedCount > 0 ? `Import (${selectedCount})` : 'Import Classes';
+  }
+
+  function renderPreviews() {
+    previewHost.replaceChildren();
+    for (const att of attachments) {
+      previewHost.appendChild(
+        el(
+          'div',
+          { className: 'ai-attach-thumb' },
+          el('img', { src: att.previewUrl, alt: att.name }),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'ai-attach-remove',
+              'aria-label': `Remove ${att.name}`,
+              onClick: () => {
+                attachments = attachments.filter((a) => a.id !== att.id);
+                renderPreviews();
+                syncButtons();
+              }
+            },
+            icon('close', 13)
+          )
+        )
+      );
+    }
+  }
+
+  function renderResults() {
+    resultsHost.replaceChildren();
+    if (metaNote && drafts.length) {
+      resultsHost.appendChild(el('div', { className: 'info-callout' }, el('span', { className: 'muted' }, metaNote)));
+    }
+    if (!drafts.length) return;
+    const list = el('div', { className: 'scan-draft-list' });
+    for (const draft of drafts) {
+      const daysLabel = draft.daysOfWeek.map((d) => shortDayLabel(d)).join(', ');
+      const meta = [daysLabel, formatTimeRange(draft.startMinuteOfDay, draft.endMinuteOfDay)];
+      if (draft.location) meta.push(draft.location);
+      if (draft.instructor) meta.push(draft.instructor);
+
+      list.appendChild(
+        el(
+          'div',
+          {
+            className: 'item-card',
+            onClick: () => {
+              draft.selected = !draft.selected;
+              renderResults();
+              syncButtons();
+            }
+          },
+          el('div', { className: 'accent-bar', style: { backgroundColor: courseColor(draft.colorIndex) } }),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: `check-btn${draft.selected ? ' checked' : ''}`,
+              'aria-label': draft.selected ? `Deselect ${draft.className}` : `Select ${draft.className}`
+            },
+            draft.selected ? icon('check', 15) : null
+          ),
+          el(
+            'div',
+            { className: 'item-body' },
+            el('strong', { className: 'item-title' }, draft.className),
+            draft.courseCode ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, draft.courseCode) : null,
+            el('div', { className: 'item-meta' }, meta.join(' • '))
+          )
+        )
+      );
+    }
+    resultsHost.appendChild(list);
+  }
+
+  const body = [
+    errorBox,
+    statusEl,
+    fileInput,
+    el(
+      'div',
+      { className: 'row-wrap' },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-tonal btn-sm',
+          onClick: () => fileInput.click()
+        },
+        icon('image', 16),
+        'Choose Screenshots (up to 3)'
+      ),
+      scanBtn
+    ),
+    previewHost,
+    resultsHost
+  ];
+
+  return createModalShell('Scan Schedule with Gemini', onClose, body, [
+    el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
+    importBtn
+  ]);
+}
+

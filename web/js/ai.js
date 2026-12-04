@@ -1,0 +1,645 @@
+import { el } from './dom.js?v=4';
+import { createGenerativeModel } from './firebase.js?v=4';
+import {
+  currentIsoDayOfWeek,
+  currentMinuteOfDay,
+  evaluateClassStatusToday,
+  formatCourseGrade,
+  formatFullDueDateTime,
+  formatPoints,
+  formatTimeRange,
+  fullDayLabel,
+  isDueTodayCalendarDay,
+  isItemDone,
+  shortDayLabel
+} from './formatters.js?v=4';
+
+const PRIMARY_CHAT_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_CHAT_MODEL = 'gemini-3.5-flash-lite';
+const PRIMARY_SCAN_MODEL = 'gemini-3.8-flash';
+const PRIMARY_TIMEOUT_MS = 25000;
+const FALLBACK_TIMEOUT_MS = 35000;
+const SCAN_TIMEOUT_MS = 50000;
+
+const STUDY_SYSTEM_INSTRUCTION = `You are DueToday Study Helper, a calm, sharp, supportive academic tutor built directly inside the student's DueToday planner app.
+You receive a real-time [LIVE SYNCED STUDENT WORKSPACE] block containing the student's current courses, live Canvas grades, overdue/missing assignments, due-today and upcoming work, assignment descriptions, recurring weekly class schedule, and personal notes/reminders.
+
+Rules:
+1. Always ground your answers in the synced workspace data (exact assignment titles, course names, due times, points, grades, free blocks between classes, and notes).
+2. Never invent assignments, grades, or due dates that are not in the synced workspace. If Canvas is not connected or an assignment has no description yet, say so clearly and ask the student to paste details or attach a photo/screenshot of the prompt.
+3. Be genuinely helpful and actionable: prioritize by urgency/points/grade impact, propose realistic time-blocked study plans fitting around their actual class schedule, break essays/projects into concrete steps, explain concepts clearly, and quiz or review drafts when asked.
+4. Keep responses crisp, well-structured, and easy to scan using short headings or bullet lists.
+5. Support academic integrity: teach, outline, scaffold, and give feedback rather than encouraging dishonesty.`;
+
+const SCHEDULE_EXTRACTION_PROMPT = `You are extracting a student's recurring school class schedule from screenshot(s) taken on a phone, iPad, tablet, or computer — commonly from Alma (getalma.com / HKAA) or another school student portal.
+
+IMPORTANT:
+- Ignore browser tabs, URL bars, sidebars, and headers — focus strictly on the schedule grid or period table.
+- Read EVERY weekday column (Monday through Friday/Sunday) and EVERY row/period from top to bottom.
+- Skip empty/blank grey boxes that only show a period badge with no class title or time.
+- Include every populated class card (including Homeroom, Study Hall, Chapel, PE, Labs, Yearbook, etc.).
+- Group identical className + start/end time + location + instructor across multiple weekdays into one entry with all matching daysOfWeek (1=Mon..7=Sun).
+- If the same class meets at a different time or room on another day, emit separate entries for each distinct slot.
+- Use 24-hour times (startHour 0..23, startMinute 0..59, endHour 0..23, endMinute 0..59). Infer school-day hours if AM/PM is omitted (7:00-11:59 = AM, 12:00-17:59 = PM).`;
+
+const SCHEDULE_RESPONSE_SCHEMA = {
+  type: 'object',
+  properties: {
+    sourceHint: { type: 'string' },
+    notes: { type: 'string' },
+    classes: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          className: { type: 'string' },
+          courseCode: { type: 'string' },
+          location: { type: 'string' },
+          instructor: { type: 'string' },
+          daysOfWeek: { type: 'array', items: { type: 'integer' } },
+          startHour: { type: 'integer' },
+          startMinute: { type: 'integer' },
+          endHour: { type: 'integer' },
+          endMinute: { type: 'integer' }
+        },
+        required: ['className', 'daysOfWeek', 'startHour', 'startMinute', 'endHour', 'endMinute']
+      }
+    }
+  },
+  required: ['classes']
+};
+
+function isTransientAiError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  if (msg.includes('app check') || /\b(?:400|401|403)\b/.test(msg)) {
+    return false;
+  }
+  return (
+    msg.includes('timed out') ||
+    msg.includes('timeout') ||
+    /\b(?:429|503|504)\b/.test(msg) ||
+    msg.includes('unavailable') ||
+    msg.includes('overloaded') ||
+    msg.includes('high demand') ||
+    msg.includes('resource exhausted') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('quota') ||
+    msg.includes('rate limit') ||
+    msg.includes('too many requests') ||
+    msg.includes('deadline exceeded')
+  );
+}
+
+function withTimeoutPromise(promiseFactory, timeoutMs, label) {
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s.`));
+    }, timeoutMs);
+  });
+  return Promise.race([promiseFactory(), timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+export function buildStudyDigest(state, nowMs = Date.now()) {
+  const todayIso = currentIsoDayOfWeek(nowMs);
+  const overdueItems = state.items.filter(
+    (it) => !isItemDone(it) && (it.canvasMissing || (it.dueAtMillis != null && it.dueAtMillis < nowMs))
+  );
+  const dueTodayPending = state.items.filter(
+    (it) => !isItemDone(it) && isDueTodayCalendarDay(it.dueAtMillis, nowMs) && (it.dueAtMillis == null || it.dueAtMillis >= nowMs)
+  );
+  const todayClasses = state.classes.filter((c) => Number(c.dayOfWeek) === todayIso);
+  const activeNotes = state.notes.filter((n) => !n.completed);
+  const upcomingPending = state.items.filter((it) => !isItemDone(it)).length;
+
+  return {
+    courseCount: state.courses.length,
+    dueTodayCount: dueTodayPending.length,
+    overdueCount: overdueItems.length,
+    upcomingCount: upcomingPending,
+    classesTodayCount: todayClasses.length,
+    activeNotesCount: activeNotes.length,
+    overdueItems,
+    dueTodayPending,
+    todayClasses,
+    activeNotes
+  };
+}
+
+export function buildSuggestedPrompts(state, nowMs = Date.now()) {
+  const digest = buildStudyDigest(state, nowMs);
+  const prompts = [];
+  const topUrgent = digest.overdueItems[0] || digest.dueTodayPending[0];
+  if (topUrgent?.title) {
+    prompts.push(`Help me finish "${topUrgent.title.slice(0, 36)}"`);
+  }
+  if (digest.overdueCount > 0 || digest.dueTodayCount > 0) {
+    prompts.push('Build my study plan for today');
+    prompts.push('What should I prioritize first?');
+  } else if (digest.upcomingCount > 0) {
+    prompts.push("What's coming up this week?");
+    prompts.push('Help me get ahead on assignments');
+  } else {
+    prompts.push('Plan my study routine for today');
+  }
+
+  const graded = state.courses
+    .filter((c) => typeof c.currentScore === 'number' && !Number.isNaN(c.currentScore))
+    .sort((a, b) => a.currentScore - b.currentScore);
+  if (graded.length) {
+    const label = (graded[0].courseCode || graded[0].name || 'my lowest class').slice(0, 24);
+    prompts.push(`How can I raise my grade in ${label}?`);
+  } else if (digest.classesTodayCount > 0) {
+    prompts.push("Prep me for today's classes");
+  }
+
+  if (digest.activeNotesCount > 0) {
+    prompts.push('Turn my notes & tasks into an action list');
+  }
+  return Array.from(new Set(prompts)).slice(0, 4);
+}
+
+export function buildAssignmentHelpPrompt(item, course, nowMs = Date.now()) {
+  const isAllDay = Boolean(item.allDay ?? item.isAllDay);
+  const dueText = formatFullDueDateTime(item.dueAtMillis, isAllDay);
+  const status = item.canvasGraded
+    ? 'Graded'
+    : item.canvasSubmitted
+      ? 'Submitted'
+      : item.localCompleted
+        ? 'Checked off'
+        : item.canvasMissing
+          ? 'Missing / Overdue'
+          : item.dueAtMillis != null && item.dueAtMillis < nowMs
+            ? 'Past due'
+            : 'To Do';
+  const pointsText = formatPoints(item.pointsPossible) || 'Not specified';
+  const gradeText = course ? formatCourseGrade(course) : null;
+  const courseName = course?.name || item.courseName || 'Course';
+  const desc = (item.descriptionPlain || '').trim().slice(0, 1800);
+
+  const lines = [
+    'Help me with this specific assignment:',
+    `- Title: ${item.title || 'Untitled item'}`,
+    `- Course: ${courseName}${gradeText ? ` (Current grade: ${gradeText})` : ''}`,
+    `- Type: ${item.itemType || 'Assignment'}`,
+    `- Due: ${dueText} (${status})`,
+    `- Points: ${pointsText}`
+  ];
+  if (desc) {
+    lines.push('- Instructions/Details:', desc);
+  }
+  lines.push(
+    '',
+    'Break down what I need to do, give me a step-by-step plan or outline to get started, and ask if I want you to explain any concept or check my draft.'
+  );
+  return lines.join('\n');
+}
+
+export function buildWorkspaceSnapshot(state, nowMs = Date.now()) {
+  const todayIso = currentIsoDayOfWeek(nowMs);
+  const nowMin = currentMinuteOfDay(nowMs);
+  const digest = buildStudyDigest(state, nowMs);
+  const studentName = state.profile?.displayName || state.user?.displayName || 'Student';
+  const courseById = new Map();
+  for (const c of state.courses) {
+    const id = c.courseId ?? c.docId;
+    if (id != null && id !== '') courseById.set(String(id), c);
+  }
+
+  const lines = [
+    `CURRENT TIME: ${new Date(nowMs).toLocaleString()}`,
+    `STUDENT: ${studentName}`,
+    ''
+  ];
+
+  lines.push(`=== COURSES & LIVE GRADES (${state.courses.length}) ===`);
+  if (!state.courses.length) {
+    lines.push('No Canvas courses synced yet.');
+  } else {
+    for (const c of state.courses) {
+      const cid = String(c.courseId ?? c.docId ?? '');
+      const grade = formatCourseGrade(c) || 'No grade posted';
+      const pending = state.items.filter((it) => !isItemDone(it) && String(it.courseId ?? '') === cid).length;
+      const code = c.courseCode && c.courseCode !== c.name ? ` [${c.courseCode}]` : '';
+      lines.push(`- ${c.name}${code} | Grade: ${grade} | Pending items: ${pending}`);
+    }
+  }
+  lines.push('');
+
+  const formatItemLine = (it) => {
+    const cName = courseById.get(String(it.courseId ?? ''))?.name || it.courseName || 'Course';
+    const dueLabel = formatFullDueDateTime(it.dueAtMillis, Boolean(it.allDay ?? it.isAllDay));
+    const pts = formatPoints(it.pointsPossible);
+    const missing = it.canvasMissing ? ' [MISSING]' : '';
+    const out = [`- [${cName}] ${it.title || 'Untitled'} (${it.itemType || 'ITEM'})${missing} | Due: ${dueLabel}${pts ? ` | ${pts}` : ''}`];
+    if (it.descriptionPlain && it.descriptionPlain.trim()) {
+      out.push(`  Details: ${it.descriptionPlain.replace(/\s+/g, ' ').trim().slice(0, 260)}`);
+    }
+    return out;
+  };
+
+  lines.push(`=== OVERDUE / MISSING WORK (${digest.overdueItems.length}) ===`);
+  if (!digest.overdueItems.length) {
+    lines.push('None.');
+  } else {
+    for (const it of digest.overdueItems.slice(0, 15)) {
+      lines.push(...formatItemLine(it));
+    }
+  }
+  lines.push('');
+
+  lines.push(`=== DUE TODAY PENDING (${digest.dueTodayPending.length}) ===`);
+  if (!digest.dueTodayPending.length) {
+    lines.push('None pending for today.');
+  } else {
+    for (const it of digest.dueTodayPending) {
+      lines.push(...formatItemLine(it));
+    }
+  }
+  lines.push('');
+
+  const urgentIds = new Set([...digest.overdueItems, ...digest.dueTodayPending].map((it) => it.docId));
+  const upcoming = state.items.filter((it) => !isItemDone(it) && !urgentIds.has(it.docId));
+  lines.push(`=== UPCOMING & OTHER PENDING WORK (${upcoming.length}) ===`);
+  if (!upcoming.length) {
+    lines.push('No other pending assignments.');
+  } else {
+    for (const it of upcoming.slice(0, 25)) {
+      lines.push(...formatItemLine(it));
+    }
+  }
+  lines.push('');
+
+  lines.push(`=== TODAY'S CLASSES (${fullDayLabel(todayIso)}, ${digest.todayClasses.length}) ===`);
+  if (!digest.todayClasses.length) {
+    lines.push('No classes scheduled today.');
+  } else {
+    for (const s of digest.todayClasses) {
+      const status = evaluateClassStatusToday(s.startMinuteOfDay, s.endMinuteOfDay, nowMin);
+      const room = s.location ? ` | Room: ${s.location}` : '';
+      const teacher = s.instructor ? ` | Teacher: ${s.instructor}` : '';
+      lines.push(`- ${formatTimeRange(s.startMinuteOfDay, s.endMinuteOfDay)}: ${s.className} [${status.label}]${room}${teacher}`);
+    }
+  }
+  if (state.classes.length) {
+    lines.push('Weekly Schedule Summary:');
+    for (let d = 1; d <= 7; d += 1) {
+      const dayList = state.classes
+        .filter((s) => Number(s.dayOfWeek) === d)
+        .sort((a, b) => a.startMinuteOfDay - b.startMinuteOfDay);
+      if (dayList.length) {
+        lines.push(
+          `  ${shortDayLabel(d)}: ${dayList.map((s) => `${s.className} (${formatTimeRange(s.startMinuteOfDay, s.endMinuteOfDay)})`).join(', ')}`
+        );
+      }
+    }
+  }
+  lines.push('');
+
+  lines.push(`=== PERSONAL NOTES & TO-DOS (${digest.activeNotes.length} active) ===`);
+  if (!digest.activeNotes.length) {
+    lines.push('No active personal notes.');
+  } else {
+    for (const n of digest.activeNotes.slice(0, 15)) {
+      const pin = n.pinned ? '[PINNED] ' : '';
+      const rem = n.remindAtMillis != null ? ` | Reminder: ${formatFullDueDateTime(n.remindAtMillis)}` : '';
+      const body = n.body ? ` — ${n.body.replace(/\s+/g, ' ').trim().slice(0, 180)}` : '';
+      lines.push(`- ${pin}${n.title}${rem}${body}`);
+    }
+  }
+
+  return lines.join('\n').trim();
+}
+
+export function resizeImageFileToAttachment(file, maxPx = 1920) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type?.startsWith('image/')) {
+      reject(new Error('Please select an image file (PNG, JPG, or WebP).'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected image.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Could not decode the selected image.'));
+      img.onload = () => {
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        const longest = Math.max(w, h);
+        if (longest > maxPx && longest > 0) {
+          const scale = maxPx / longest;
+          w = Math.max(1, Math.round(w * scale));
+          h = Math.max(1, Math.round(h * scale));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+        const base64 = dataUrl.split(',')[1] || '';
+        resolve({
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          name: file.name || 'image.jpg',
+          mimeType: 'image/jpeg',
+          base64,
+          previewUrl: dataUrl
+        });
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function buildParts(text, attachments = []) {
+  const parts = [];
+  for (const att of attachments) {
+    if (att?.base64) {
+      parts.push({ inlineData: { mimeType: att.mimeType || 'image/jpeg', data: att.base64 } });
+    }
+  }
+  if (text && text.trim()) {
+    parts.push({ text: text.trim() });
+  } else if (attachments.length) {
+    parts.push({ text: 'Please analyze this photo and help me with this work.' });
+  }
+  return parts;
+}
+
+export async function streamStudyReply({ state, priorMessages, userPrompt, attachments = [], onStreamingText }) {
+  const snapshot = buildWorkspaceSnapshot(state);
+  const history = [
+    { role: 'user', parts: [{ text: `[LIVE SYNCED STUDENT WORKSPACE]\n${snapshot}` }] },
+    {
+      role: 'model',
+      parts: [{ text: 'Synced. I can see your current classes, Canvas grades, due dates, and personal notes. What would you like help with?' }]
+    }
+  ];
+
+  const validPrior = (priorMessages || [])
+    .filter((m) => !m.isError && !m.isStreaming && ((m.text && m.text.trim()) || m.attachments?.length))
+    .slice(-16);
+
+  for (const msg of validPrior) {
+    history.push({
+      role: msg.role === 'user' ? 'user' : 'model',
+      parts: buildParts(msg.text, msg.attachments)
+    });
+  }
+
+  const outgoingParts = buildParts(userPrompt, attachments);
+
+  const runOnModel = async (modelName, thinkingLevel, timeoutMs) => {
+    const model = createGenerativeModel({
+      model: modelName,
+      systemInstruction: STUDY_SYSTEM_INSTRUCTION,
+      generationConfig: {
+        temperature: 0.4,
+        maxOutputTokens: 4096,
+        thinkingConfig: { thinkingLevel }
+      }
+    });
+
+    return withTimeoutPromise(
+      async () => {
+        const chat = model.startChat({ history });
+        const result = await chat.sendMessageStream(outgoingParts);
+        let accumulated = '';
+        for await (const chunk of result.stream) {
+          let delta = '';
+          try {
+            delta = chunk.text() || '';
+          } catch {
+            delta = '';
+          }
+          if (delta) {
+            accumulated += delta;
+            onStreamingText?.(accumulated);
+          }
+        }
+        if (!accumulated) {
+          try {
+            const finalResp = await result.response;
+            accumulated = finalResp?.text?.() || '';
+            if (accumulated) onStreamingText?.(accumulated);
+          } catch {
+            // Keep empty check below
+          }
+        }
+        return accumulated;
+      },
+      timeoutMs,
+      'Gemini Study Helper'
+    );
+  };
+
+  try {
+    return await runOnModel(PRIMARY_CHAT_MODEL, 'LOW', PRIMARY_TIMEOUT_MS);
+  } catch (err) {
+    if (!isTransientAiError(err)) {
+      throw err;
+    }
+    return runOnModel(FALLBACK_CHAT_MODEL, 'MINIMAL', FALLBACK_TIMEOUT_MS);
+  }
+}
+
+export async function extractScheduleFromAttachments(attachments) {
+  if (!attachments || !attachments.length) {
+    throw new Error('Select at least one schedule screenshot first.');
+  }
+  const parts = [{ text: SCHEDULE_EXTRACTION_PROMPT }];
+  for (const att of attachments.slice(0, 3)) {
+    parts.push({ inlineData: { mimeType: att.mimeType || 'image/jpeg', data: att.base64 } });
+  }
+
+  const runScan = async (modelName, thinkingLevel) => {
+    const model = createGenerativeModel({
+      model: modelName,
+      generationConfig: {
+        temperature: 0.1,
+        maxOutputTokens: 8192,
+        responseMimeType: 'application/json',
+        responseSchema: SCHEDULE_RESPONSE_SCHEMA,
+        thinkingConfig: { thinkingLevel }
+      }
+    });
+    return withTimeoutPromise(
+      async () => {
+        const result = await model.generateContentStream(parts);
+        let jsonText = '';
+        for await (const chunk of result.stream) {
+          try {
+            jsonText += chunk.text() || '';
+          } catch {
+            // Ignore non-text thought chunks
+          }
+        }
+        if (!jsonText.trim()) {
+          const finalResp = await result.response;
+          jsonText = finalResp?.text?.() || '';
+        }
+        if (!jsonText.trim()) {
+          throw new Error('Schedule scan returned an empty response. Please try again.');
+        }
+        return parseExtractedScheduleJson(jsonText);
+      },
+      SCAN_TIMEOUT_MS,
+      'Schedule scan'
+    );
+  };
+
+  try {
+    const parsed = await runScan(PRIMARY_SCAN_MODEL, 'LOW');
+    if (parsed.classes.length > 0) return parsed;
+    return await runScan(FALLBACK_CHAT_MODEL, 'MINIMAL');
+  } catch (err) {
+    if (!isTransientAiError(err) && !(err instanceof SyntaxError)) {
+      throw err;
+    }
+    return runScan(FALLBACK_CHAT_MODEL, 'MINIMAL');
+  }
+}
+
+function parseExtractedScheduleJson(rawJson) {
+  const root = JSON.parse(rawJson);
+  const sourceHint = String(root.sourceHint || '').trim();
+  const notes = String(root.notes || '').trim();
+  const classesArr = Array.isArray(root.classes) ? root.classes : [];
+  const colorByName = new Map();
+  const seen = new Set();
+  const drafts = [];
+
+  for (const obj of classesArr) {
+    const className = String(obj?.className || '').trim();
+    if (!className) continue;
+
+    let startHour = Number(obj.startHour);
+    const startMinute = Math.max(0, Math.min(59, Math.round(Number(obj.startMinute) || 0)));
+    let endHour = Number(obj.endHour);
+    const endMinute = Math.max(0, Math.min(59, Math.round(Number(obj.endMinute) || 0)));
+    if (Number.isNaN(startHour) || Number.isNaN(endHour) || startHour < 0 || startHour > 23 || endHour < 0 || endHour > 23) {
+      continue;
+    }
+    if (startHour >= 1 && startHour <= 6 && endHour >= 1 && endHour <= 7) {
+      startHour += 12;
+      endHour += 12;
+    } else if (startHour >= 11 && startHour <= 13 && endHour >= 1 && endHour <= 6) {
+      endHour += 12;
+    }
+    const startTotal = Math.max(0, Math.min(1438, startHour * 60 + startMinute));
+    const rawEnd = Math.max(0, Math.min(1439, endHour * 60 + endMinute));
+    const endTotal = rawEnd > startTotal ? rawEnd : Math.min(1439, startTotal + 45);
+
+    const days = Array.from(
+      new Set((Array.isArray(obj.daysOfWeek) ? obj.daysOfWeek : []).map(Number).filter((d) => d >= 1 && d <= 7))
+    ).sort((a, b) => a - b);
+    if (!days.length) continue;
+
+    const dedupeKey = `${className.toLowerCase()}|${startTotal}|${endTotal}|${days.join(',')}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const norm = className.toLowerCase();
+    if (!colorByName.has(norm)) {
+      let hash = 0;
+      for (let i = 0; i < norm.length; i += 1) hash = (hash * 31 + norm.charCodeAt(i)) | 0;
+      colorByName.set(norm, Math.abs(hash + colorByName.size) % 8);
+    }
+
+    drafts.push({
+      id: `draft_${drafts.length}_${Math.random().toString(36).slice(2, 6)}`,
+      className,
+      courseCode: String(obj.courseCode || '').trim(),
+      location: String(obj.location || '').trim(),
+      instructor: String(obj.instructor || '').trim(),
+      daysOfWeek: days,
+      startMinuteOfDay: startTotal,
+      endMinuteOfDay: endTotal,
+      colorIndex: colorByName.get(norm),
+      selected: true
+    });
+  }
+
+  drafts.sort((a, b) => (a.daysOfWeek[0] - b.daysOfWeek[0]) || (a.startMinuteOfDay - b.startMinuteOfDay));
+  return { sourceHint, notes, classes: drafts };
+}
+
+/**
+ * Safe plain-DOM formatter for Gemini markdown replies (no innerHTML).
+ */
+export function renderFormattedAiText(text) {
+  const frag = document.createDocumentFragment();
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  let listEl = null;
+
+  const flushList = () => {
+    if (listEl) {
+      frag.appendChild(listEl);
+      listEl = null;
+    }
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushList();
+      continue;
+    }
+    const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      flushList();
+      frag.appendChild(el('div', { className: 'ai-md-heading' }, ...parseInlineSegments(headingMatch[2])));
+      continue;
+    }
+    const bulletMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+    if (bulletMatch) {
+      if (!listEl || listEl.tagName !== 'UL') {
+        flushList();
+        listEl = el('ul', { className: 'ai-md-list' });
+      }
+      listEl.appendChild(el('li', {}, ...parseInlineSegments(bulletMatch[1])));
+      continue;
+    }
+    const numMatch = trimmed.match(/^\d+[.)]\s+(.+)$/);
+    if (numMatch) {
+      if (!listEl || listEl.tagName !== 'OL') {
+        flushList();
+        listEl = el('ol', { className: 'ai-md-list' });
+      }
+      listEl.appendChild(el('li', {}, ...parseInlineSegments(numMatch[1])));
+      continue;
+    }
+    flushList();
+    frag.appendChild(el('p', { className: 'ai-md-p' }, ...parseInlineSegments(trimmed)));
+  }
+  flushList();
+  return frag;
+}
+
+function parseInlineSegments(line) {
+  const parts = [];
+  const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let lastIndex = 0;
+  let match = regex.exec(line);
+  while (match) {
+    if (match.index > lastIndex) {
+      parts.push(line.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(el('strong', {}, token.slice(2, -2)));
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      parts.push(el('code', { className: 'ai-md-code' }, token.slice(1, -1)));
+    }
+    lastIndex = regex.lastIndex;
+    match = regex.exec(line);
+  }
+  if (lastIndex < line.length) {
+    parts.push(line.slice(lastIndex));
+  }
+  return parts.length ? parts : [line];
+}

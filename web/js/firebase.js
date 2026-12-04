@@ -1,19 +1,21 @@
-const FIREBASE_SDK_VERSION = '11.4.0';
+const FIREBASE_SDK_VERSION = '13.4.0';
 
 let firebaseModules = null;
 let appInstance = null;
 let authInstance = null;
 let dbInstance = null;
+let aiInstance = null;
 
 async function loadFirebaseSdk() {
   if (firebaseModules) return firebaseModules;
   const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}`;
-  const [appMod, authMod, fsMod] = await Promise.all([
+  const [appMod, authMod, fsMod, aiMod] = await Promise.all([
     import(`${base}/firebase-app.js`),
     import(`${base}/firebase-auth.js`),
-    import(`${base}/firebase-firestore.js`)
+    import(`${base}/firebase-firestore.js`),
+    import(`${base}/firebase-ai.js`).catch(() => null)
   ]);
-  firebaseModules = { appMod, authMod, fsMod };
+  firebaseModules = { appMod, authMod, fsMod, aiMod };
   return firebaseModules;
 }
 
@@ -47,6 +49,7 @@ export async function initFirebase() {
   dbInstance = config.databaseId
     ? fsMod.getFirestore(appInstance, config.databaseId)
     : fsMod.getFirestore(appInstance);
+  aiInstance = null;
 
   // Resolve any pending Google Sign-In redirect (e.g., iOS Safari Home Screen PWA)
   try {
@@ -56,6 +59,24 @@ export async function initFirebase() {
   }
 
   return { ready: true, config };
+}
+
+export function isAiAvailable() {
+  return Boolean(appInstance && firebaseModules?.aiMod);
+}
+
+export function createGenerativeModel({ model, generationConfig, systemInstruction }) {
+  if (!appInstance || !firebaseModules?.aiMod) {
+    throw new Error('Firebase AI Logic is not available in this session yet.');
+  }
+  const { aiMod } = firebaseModules;
+  if (!aiInstance) {
+    aiInstance = aiMod.getAI(appInstance, { backend: new aiMod.GoogleAIBackend() });
+  }
+  const params = { model };
+  if (generationConfig) params.generationConfig = generationConfig;
+  if (systemInstruction) params.systemInstruction = systemInstruction;
+  return aiMod.getGenerativeModel(aiInstance, params);
 }
 
 export function onAuthChanged(callback) {
@@ -303,6 +324,62 @@ export async function deleteClassSessionCloud(uid, docId) {
   if (!dbInstance || !firebaseModules || !uid || !docId) return;
   const { fsMod } = firebaseModules;
   await fsMod.deleteDoc(fsMod.doc(dbInstance, 'users', uid, 'class_sessions', docId));
+}
+
+export async function saveExtractedClassesBatchCloud(uid, drafts) {
+  if (!dbInstance || !firebaseModules || !uid) return 0;
+  const { fsMod } = firebaseModules;
+  const selected = (drafts || []).filter((d) => d.selected && d.className && d.daysOfWeek?.length);
+  if (!selected.length) return 0;
+
+  let savedCount = 0;
+  let batch = fsMod.writeBatch(dbInstance);
+  let opsInBatch = 0;
+
+  for (const draft of selected) {
+    const cleanName = String(draft.className || '').trim().slice(0, 160);
+    if (!cleanName) continue;
+    const baseFields = {
+      className: cleanName,
+      courseCode: String(draft.courseCode || '').trim().slice(0, 80),
+      location: String(draft.location || '').trim().slice(0, 160),
+      instructor: String(draft.instructor || '').trim().slice(0, 120),
+      startMinuteOfDay: Math.max(0, Math.min(1439, Math.round(Number(draft.startMinuteOfDay) || 540))),
+      endMinuteOfDay: Math.max(0, Math.min(1439, Math.round(Number(draft.endMinuteOfDay) || 590))),
+      colorIndex: Math.max(0, Math.min(7, Math.round(Number(draft.colorIndex) || 0))),
+      reminderEnabled: true,
+      reminderMinutesBefore: 15
+    };
+    const days = Array.from(new Set(draft.daysOfWeek))
+      .map((d) => Math.max(1, Math.min(7, Math.round(Number(d)))))
+      .sort((a, b) => a - b);
+
+    for (const day of days) {
+      const localId = generateLocalId();
+      const docId = `s_${localId}`;
+      const ref = fsMod.doc(dbInstance, 'users', uid, 'class_sessions', docId);
+      batch.set(ref, {
+        userId: uid,
+        localId,
+        ...baseFields,
+        dayOfWeek: day,
+        createdAt: fsMod.serverTimestamp(),
+        updatedAt: fsMod.serverTimestamp()
+      });
+      savedCount += 1;
+      opsInBatch += 1;
+      if (opsInBatch >= 400) {
+        await batch.commit();
+        batch = fsMod.writeBatch(dbInstance);
+        opsInBatch = 0;
+      }
+    }
+  }
+
+  if (opsInBatch > 0) {
+    await batch.commit();
+  }
+  return savedCount;
 }
 
 export async function savePersonalNoteCloud(uid, payload) {
