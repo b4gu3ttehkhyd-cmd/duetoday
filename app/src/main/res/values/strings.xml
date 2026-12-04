@@ -5,6 +5,7 @@
     <string name="nav_today">Today</string>
     <string name="nav_classes">Classes</string>
     <string name="nav_upcoming">Due</string>
+    <string name="nav_focus">Focus</string>
     <string name="nav_notes">Notes</string>
     <string name="nav_courses">Account</string>
 
@@ -366,4 +367,37 @@
     <string name="account_update_check_cta">Check Updates</string>
     <string name="account_update_open_cta">Update App</string>
     <string name="account_update_browser_error">Couldn\'t open browser to download update.</string>
+
+    <!-- Focus Timer Screen -->
+    <string name="focus_eyebrow">DEEP WORK TIMER</string>
+    <string name="focus_title">Focus Timer</string>
+    <string name="focus_mode_focus">Focus</string>
+    <string name="focus_mode_short_break">Short Break</string>
+    <string name="focus_mode_long_break">Long Break</string>
+    <string name="focus_start">Start</string>
+    <string name="focus_resume">Resume</string>
+    <string name="focus_pause">Pause</string>
+    <string name="focus_reset_cd">Reset timer</string>
+    <string name="focus_skip_cd">Complete and switch phase</string>
+    <string name="focus_ends_at">Ends at %1$s</string>
+    <string name="focus_ready_label">Ready when you are</string>
+    <string name="focus_paused_label">Paused</string>
+    <string name="focus_duration_label">Duration</string>
+    <string name="focus_minutes_chip">%1$dm</string>
+    <string name="focus_custom_minus_cd">Decrease duration by 5 minutes</string>
+    <string name="focus_custom_plus_cd">Increase duration by 5 minutes</string>
+    <string name="focus_task_section">Focusing On</string>
+    <string name="focus_task_pick_hint">Pick an assignment or note (optional)</string>
+    <string name="focus_task_clear_cd">Clear linked task</string>
+    <string name="focus_task_none_due">No open assignments or notes — tap below to enter a custom topic.</string>
+    <string name="focus_custom_topic_placeholder">Custom study goal (e.g. Chapter 4 review)</string>
+    <string name="focus_custom_topic_set">Set</string>
+    <string name="focus_stats_title">Today\'s Focus</string>
+    <string name="focus_stats_sessions">Sessions</string>
+    <string name="focus_stats_minutes">Minutes</string>
+    <string name="focus_stats_cycle">Cycle</string>
+    <string name="focus_sound_toggle">Completion chime</string>
+    <string name="focus_autobreak_toggle">Auto-start breaks</string>
+    <string name="focus_recent_title">Completed Today</string>
+    <string name="detail_start_focus">Focus (25m)</string>
 </resources>

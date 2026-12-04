@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=15';
+import { el, icon } from './dom.js?v=16';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -19,7 +19,7 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=15';
+} from './formatters.js?v=16';
 import {
   deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
@@ -40,8 +40,8 @@ import {
   toggleNoteFieldCloud,
   updateAcademicItemStatus,
   updateShowCompletedPref
-} from './firebase.js?v=15';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=15';
+} from './firebase.js?v=16';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=16';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
@@ -49,13 +49,13 @@ import {
   renderIosInstallModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=15';
+} from './modals.js?v=16';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=15';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=15';
+} from './ai.js?v=16';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=16';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -63,13 +63,25 @@ import {
   loadSavedCanvasConnection,
   normalizeCanvasConnectionRecord,
   saveCanvasConnection
-} from './canvas.js?v=15';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=15';
+} from './canvas.js?v=16';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=16';
+import {
+  FOCUS_MODES,
+  completeFocusSessionIfDue,
+  defaultFocusState,
+  getConfiguredMinutes,
+  loadFocusState,
+  playFocusChime,
+  renderFocusTab,
+  saveFocusState,
+  updateFocusClockDom
+} from './focus-tab.js?v=16';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
   { id: 'classes', label: 'Classes', icon: 'classes' },
   { id: 'due', label: 'Due', icon: 'due' },
+  { id: 'focus', label: 'Focus', icon: 'timer' },
   { id: 'notes', label: 'Notes', icon: 'notes' },
   { id: 'account', label: 'Account', icon: 'account' }
 ];
@@ -119,6 +131,9 @@ const state = {
   canvasSyncing: false,
   canvasSyncError: null,
 
+  // Focus timer state (persisted locally)
+  focus: defaultFocusState(),
+
   // Active modal descriptor
   modal: null
 };
@@ -126,6 +141,7 @@ const state = {
 let unsubWorkspace = null;
 let dueResultsHost = null;
 let canvasAutoSyncTimer = null;
+let focusTickerInterval = null;
 let visibilitySyncBound = false;
 let swRegistration = null;
 let lastSwUpdateCheckMs = 0;
@@ -422,6 +438,7 @@ async function handleSignIn() {
 async function handleSignOut() {
   try {
     stopCanvasAutoSyncLoop();
+    stopFocusTicker();
     if (unsubWorkspace) {
       unsubWorkspace();
       unsubWorkspace = null;
@@ -442,6 +459,7 @@ async function handleSignOut() {
     state.cloudCanvasLoaded = false;
     state.canvasSyncing = false;
     state.canvasSyncError = null;
+    state.focus = defaultFocusState();
     state.showLanding = true;
     showToast('Signed out');
     render();
@@ -817,6 +835,263 @@ function handleAskGeminiAboutItem(item, course) {
   handleSendGeminiPrompt(prompt);
 }
 
+/* ---------- FOCUS TIMER CONTROLLER ---------- */
+
+function focusUid() {
+  return state.user?.uid || '';
+}
+
+function stopFocusTicker() {
+  if (focusTickerInterval) {
+    clearInterval(focusTickerInterval);
+    focusTickerInterval = null;
+  }
+}
+
+function startFocusTickerIfNeeded() {
+  stopFocusTicker();
+  if (!state.focus?.isRunning || !state.focus?.endAtMs) return;
+  focusTickerInterval = setInterval(() => {
+    const now = Date.now();
+    const current = state.focus;
+    if (!current.isRunning || !current.endAtMs) {
+      stopFocusTicker();
+      return;
+    }
+    const rem = Math.max(0, current.endAtMs - now);
+    if (rem <= 0) {
+      const res = completeFocusSessionIfDue(focusUid(), current, { nowMs: now });
+      if (res) {
+        onFocusPhaseCompleted(res);
+      } else {
+        stopFocusTicker();
+      }
+      return;
+    }
+    state.focus = { ...current, remainingMs: rem };
+    updateFocusClockDom(state.focus);
+  }, 250);
+}
+
+function reconcileFocusTimer() {
+  const now = Date.now();
+  const uid = focusUid();
+  const loaded = loadFocusState(uid, now);
+  if (loaded.isRunning && loaded.endAtMs && loaded.endAtMs <= now + 500) {
+    const res = completeFocusSessionIfDue(uid, loaded, { nowMs: now });
+    if (res) {
+      onFocusPhaseCompleted(res);
+      return;
+    }
+  }
+  state.focus = loaded;
+  if (loaded.isRunning) {
+    startFocusTickerIfNeeded();
+  } else {
+    stopFocusTicker();
+  }
+}
+
+function onFocusPhaseCompleted(res) {
+  state.focus = res.nextState;
+  if (res.nextState.soundEnabled) {
+    playFocusChime();
+  }
+  if (res.nextState.isRunning && res.nextState.endAtMs) {
+    startFocusTickerIfNeeded();
+  } else {
+    stopFocusTicker();
+  }
+  const msg = res.completedMode === 'focus'
+    ? `Focus complete (${res.completedMinutes}m)! Ready for a break.`
+    : 'Break complete — ready for another Focus block.';
+  showToast(msg);
+  render();
+}
+
+function handleSelectFocusMode(modeId) {
+  const modeMeta = FOCUS_MODES[modeId];
+  if (!modeMeta) return;
+  const current = state.focus;
+  if (current.mode === modeId && !current.isRunning) return;
+  stopFocusTicker();
+  const mins = modeId === 'short'
+    ? current.shortBreakMinutes
+    : modeId === 'long'
+      ? current.longBreakMinutes
+      : current.focusMinutes;
+  const totalMs = mins * 60_000;
+  state.focus = saveFocusState(focusUid(), {
+    ...current,
+    mode: modeId,
+    totalDurationMs: totalMs,
+    remainingMs: totalMs,
+    endAtMs: null,
+    isRunning: false
+  });
+  render();
+}
+
+function handleToggleFocusRun() {
+  const now = Date.now();
+  const current = state.focus;
+  if (current.isRunning) {
+    const remaining = current.endAtMs ? Math.max(0, current.endAtMs - now) : current.remainingMs;
+    stopFocusTicker();
+    state.focus = saveFocusState(focusUid(), {
+      ...current,
+      remainingMs: remaining,
+      endAtMs: null,
+      isRunning: false
+    }, now);
+    render();
+    return;
+  }
+
+  const configuredMs = getConfiguredMinutes(current) * 60_000;
+  const remaining = current.remainingMs >= 1000 ? current.remainingMs : configuredMs;
+  const total = current.remainingMs >= 1000 && current.totalDurationMs >= remaining ? current.totalDurationMs : configuredMs;
+  state.focus = saveFocusState(focusUid(), {
+    ...current,
+    totalDurationMs: total,
+    remainingMs: remaining,
+    endAtMs: now + remaining,
+    isRunning: true
+  }, now);
+  startFocusTickerIfNeeded();
+  render();
+}
+
+function handleResetFocus() {
+  const current = state.focus;
+  const freshMs = getConfiguredMinutes(current) * 60_000;
+  stopFocusTicker();
+  state.focus = saveFocusState(focusUid(), {
+    ...current,
+    totalDurationMs: freshMs,
+    remainingMs: freshMs,
+    endAtMs: null,
+    isRunning: false
+  });
+  render();
+}
+
+function handleSkipFocusPhase() {
+  stopFocusTicker();
+  const res = completeFocusSessionIfDue(focusUid(), state.focus, { forceComplete: true });
+  if (!res) return;
+  state.focus = res.nextState;
+  if (res.nextState.isRunning && res.nextState.endAtMs) {
+    startFocusTickerIfNeeded();
+  }
+  showToast(
+    res.completedMode === 'focus'
+      ? `Logged ${res.completedMinutes}m focus session`
+      : 'Skipped to focus session'
+  );
+  render();
+}
+
+function handleSelectFocusPreset(minutes) {
+  const current = state.focus;
+  const meta = FOCUS_MODES[current.mode] || FOCUS_MODES.focus;
+  const clamped = Math.max(meta.min, Math.min(meta.max, Math.round(minutes)));
+  const totalMs = clamped * 60_000;
+  stopFocusTicker();
+  const patch = current.mode === 'short'
+    ? { shortBreakMinutes: clamped }
+    : current.mode === 'long'
+      ? { longBreakMinutes: clamped }
+      : { focusMinutes: clamped };
+  state.focus = saveFocusState(focusUid(), {
+    ...current,
+    ...patch,
+    totalDurationMs: totalMs,
+    remainingMs: totalMs,
+    endAtMs: null,
+    isRunning: false
+  });
+  render();
+}
+
+function handleAdjustFocusMinutes(delta) {
+  handleSelectFocusPreset(getConfiguredMinutes(state.focus) + delta);
+}
+
+function handleLinkFocusItem(item) {
+  const course = courseMapById().get(String(item.courseId ?? ''));
+  state.focus = saveFocusState(focusUid(), {
+    ...state.focus,
+    linkedTaskId: `item:${item.docId}`,
+    linkedTaskTitle: item.title || 'Untitled assignment',
+    linkedCourseName: course?.name || item.courseName || ''
+  });
+  render();
+}
+
+function handleLinkFocusNote(note) {
+  state.focus = saveFocusState(focusUid(), {
+    ...state.focus,
+    linkedTaskId: `note:${note.docId}`,
+    linkedTaskTitle: note.title || 'Note',
+    linkedCourseName: 'Note'
+  });
+  render();
+}
+
+function handleSetCustomFocusGoal(goalText) {
+  const clean = String(goalText || '').trim().slice(0, 120);
+  if (!clean) return;
+  state.focus = saveFocusState(focusUid(), {
+    ...state.focus,
+    linkedTaskId: 'custom',
+    linkedTaskTitle: clean,
+    linkedCourseName: 'Custom Goal'
+  });
+  render();
+}
+
+function handleClearFocusGoal() {
+  state.focus = saveFocusState(focusUid(), {
+    ...state.focus,
+    linkedTaskId: null,
+    linkedTaskTitle: '',
+    linkedCourseName: ''
+  });
+  render();
+}
+
+function handleToggleFocusSound(enabled) {
+  state.focus = saveFocusState(focusUid(), { ...state.focus, soundEnabled: Boolean(enabled) });
+  render();
+}
+
+function handleToggleFocusAutoBreak(enabled) {
+  state.focus = saveFocusState(focusUid(), { ...state.focus, autoStartBreak: Boolean(enabled) });
+  render();
+}
+
+function handleStartFocusForItem(item, course) {
+  const now = Date.now();
+  const current = state.focus;
+  const durationMs = (current.focusMinutes || 25) * 60_000;
+  stopFocusTicker();
+  state.focus = saveFocusState(focusUid(), {
+    ...current,
+    mode: 'focus',
+    totalDurationMs: durationMs,
+    remainingMs: durationMs,
+    endAtMs: now + durationMs,
+    isRunning: true,
+    linkedTaskId: `item:${item.docId}`,
+    linkedTaskTitle: item.title || 'Untitled assignment',
+    linkedCourseName: course?.name || item.courseName || ''
+  }, now);
+  startFocusTickerIfNeeded();
+  showToast(`Started ${current.focusMinutes || 25}m focus for ${item.title || 'assignment'}`);
+  navigateToTab('focus');
+}
+
 function appendNodes(parent, ...nodes) {
   for (const node of nodes) {
     if (node instanceof Node) {
@@ -956,7 +1231,10 @@ function renderWorkspaceShell(navAnim) {
               onClick: () => navigateToTab(tab.id)
             },
             icon(tab.icon, 20),
-            tab.label
+            el('span', { style: { flex: '1' } }, tab.label),
+            tab.id === 'focus' && state.focus?.isRunning
+              ? el('span', { className: 'rail-dot', 'aria-label': 'Timer running' })
+              : null
           )
         ),
         el(
@@ -1030,6 +1308,24 @@ function renderWorkspaceShell(navAnim) {
     renderClassesTab(mainStack, { shouldStagger, navAnim });
   } else if (state.activeTab === 'due') {
     renderDueTab(mainStack, { shouldStagger });
+  } else if (state.activeTab === 'focus') {
+    renderFocusTab(mainStack, {
+      state,
+      focusState: state.focus,
+      shouldStagger,
+      onSelectMode: handleSelectFocusMode,
+      onToggleRun: handleToggleFocusRun,
+      onReset: handleResetFocus,
+      onSkipPhase: handleSkipFocusPhase,
+      onSelectPreset: handleSelectFocusPreset,
+      onAdjustMinutes: handleAdjustFocusMinutes,
+      onLinkItem: handleLinkFocusItem,
+      onLinkNote: handleLinkFocusNote,
+      onSetCustomGoal: handleSetCustomFocusGoal,
+      onClearGoal: handleClearFocusGoal,
+      onToggleSound: handleToggleFocusSound,
+      onToggleAutoBreak: handleToggleFocusAutoBreak
+    });
   } else if (state.activeTab === 'notes') {
     renderNotesTab(mainStack, { shouldStagger });
   } else {
@@ -1049,8 +1345,15 @@ function renderWorkspaceShell(navAnim) {
           className: `nav-tab-btn${state.activeTab === tab.id ? ' active' : ''}`,
           onClick: () => navigateToTab(tab.id)
         },
-        el('span', { className: 'nav-pill' }, icon(tab.icon, 21)),
-        tab.label
+        el(
+          'span',
+          { className: 'nav-pill' },
+          icon(tab.icon, 20),
+          tab.id === 'focus' && state.focus?.isRunning
+            ? el('span', { className: 'nav-tab-dot', 'aria-label': 'Timer running' })
+            : null
+        ),
+        el('span', { className: 'nav-tab-label' }, tab.label)
       )
     )
   );
@@ -2407,7 +2710,8 @@ function renderModal() {
         course: state.modal.course,
         onClose: closeModal,
         onToggleComplete: requestToggleItem,
-        onAskGemini: handleAskGeminiAboutItem
+        onAskGemini: handleAskGeminiAboutItem,
+        onStartFocus: handleStartFocusForItem
       })
     );
   } else if (state.modal.type === 'confirmDone') {
@@ -2590,6 +2894,7 @@ async function bootstrap() {
     visibilitySyncBound = true;
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
+        reconcileFocusTimer();
         checkForAppUpdate({ silent: true, forceReload: false });
         if (state.user && isCanvasConnected() && !state.canvasSyncing) {
           const last = state.canvasConn?.lastSyncMillis || 0;
@@ -2601,6 +2906,7 @@ async function bootstrap() {
     });
     window.addEventListener('pageshow', (e) => {
       if (e.persisted) {
+        reconcileFocusTimer();
         checkForAppUpdate({ silent: true, forceReload: false });
       }
     });
@@ -2609,6 +2915,7 @@ async function bootstrap() {
   let initialAuthResolved = false;
   onAuthChanged(async (user) => {
     stopCanvasAutoSyncLoop();
+    stopFocusTicker();
     if (unsubWorkspace) {
       unsubWorkspace();
       unsubWorkspace = null;
@@ -2623,6 +2930,7 @@ async function bootstrap() {
       state.showLanding = false;
       state.authError = null;
       state.canvasConn = loadSavedCanvasConnection(user.uid);
+      reconcileFocusTimer();
       try {
         await ensureUserProfile(user);
       } catch (err) {

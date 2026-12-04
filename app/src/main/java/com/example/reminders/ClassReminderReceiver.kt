@@ -3,8 +3,10 @@ package com.example.reminders
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.example.data.focus.FocusTimerStore
 import com.example.data.local.DueTodayDatabase
 import com.example.data.security.SecureCredentialsStore
+import com.example.ui.focus.FocusMode
 import com.example.ui.util.DueDateFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,6 +88,28 @@ class ClassReminderReceiver : BroadcastReceiver() {
                                     noteId = currentNote.id,
                                     title = currentNote.title,
                                     body = currentNote.body
+                                )
+                            }
+                        }
+                    }
+
+                    ClassReminderScheduler.ACTION_FOCUS_TIMER_END -> {
+                        val focusStore = FocusTimerStore(appContext)
+                        val result = focusStore.completeRunningSessionIfDue()
+                        if (result != null) {
+                            ClassReminderScheduler.postFocusTimerCompleteNotification(
+                                context = appContext,
+                                wasFocusSession = result.completedMode == FocusMode.FOCUS,
+                                durationMinutes = result.completedMinutes,
+                                taskTitle = result.taskTitle
+                            )
+                            val nextAnchor = result.nextState.endAtEpochMillis
+                            if (result.nextState.isRunning && nextAnchor != null) {
+                                ClassReminderScheduler.scheduleFocusTimerEnd(
+                                    context = appContext,
+                                    endAtMillis = nextAnchor,
+                                    modeName = result.nextState.mode.name,
+                                    taskTitle = result.nextState.linkedTaskTitle
                                 )
                             }
                         }

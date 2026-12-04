@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=15';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=16';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -10,8 +10,8 @@ import {
   isItemDone,
   minuteToInputTime,
   shortDayLabel
-} from './formatters.js?v=15';
-import { resizeImageFileToAttachment } from './ai.js?v=15';
+} from './formatters.js?v=16';
+import { resizeImageFileToAttachment } from './ai.js?v=16';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -136,7 +136,7 @@ function iosStepCard(stepNumber, heading, description, iconEl) {
   );
 }
 
-export function renderAssignmentDetailModal({ item, course, onClose, onToggleComplete, onAskGemini }) {
+export function renderAssignmentDetailModal({ item, course, onClose, onToggleComplete, onAskGemini, onStartFocus }) {
   const done = isItemDone(item);
   const color = courseColor(course?.colorIndex ?? item.courseColorIndex ?? 0);
   const points = formatPoints(item.pointsPossible);
@@ -198,6 +198,23 @@ export function renderAssignmentDetailModal({ item, course, onClose, onToggleCom
   }
 
   const footer = [];
+  if (onStartFocus) {
+    footer.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-tonal btn-sm',
+          onClick: () => {
+            onClose();
+            onStartFocus(item, course);
+          }
+        },
+        icon('timer', 16),
+        'Focus (25m)'
+      )
+    );
+  }
   if (onAskGemini) {
     footer.push(
       el(

@@ -1,10 +1,10 @@
-import { el, icon } from './dom.js?v=15';
+import { el, icon } from './dom.js?v=16';
 import {
   buildStudyDigest,
   buildSuggestedPrompts,
   renderFormattedAiText,
   resizeImageFileToAttachment
-} from './ai.js?v=15';
+} from './ai.js?v=16';
 
 const seenMessageIds = new Set();
 

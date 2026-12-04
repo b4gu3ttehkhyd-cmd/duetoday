@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.StickyNote2
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -50,8 +51,11 @@ import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -116,10 +120,12 @@ import com.example.ui.components.AddEditClassSheet
 import com.example.ui.components.AddEditNoteSheet
 import com.example.ui.components.AssignmentDetailSheet
 import com.example.ui.components.ScheduleImportSheet
+import com.example.ui.focus.FocusTimerUiState
 import com.example.ui.screens.AccountCoursesScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ClassScheduleScreen
 import com.example.ui.screens.ConnectScreen
+import com.example.ui.screens.FocusScreen
 import com.example.ui.screens.GeminiStudyScreen
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ScheduleScreen
@@ -232,6 +238,13 @@ private val appDestinations = listOf(
         selectedIcon = Icons.Filled.EventNote,
         unselectedIcon = Icons.Outlined.EventNote,
         testTag = "nav_tab_due_dates"
+    ),
+    NavDestination(
+        tab = AppTab.FOCUS,
+        labelRes = R.string.nav_focus,
+        selectedIcon = Icons.Filled.Timer,
+        unselectedIcon = Icons.Outlined.Timer,
+        testTag = "nav_tab_focus"
     ),
     NavDestination(
         tab = AppTab.NOTES,
@@ -348,6 +361,7 @@ fun DueTodayApp(
     viewModel: MainViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val focusState by viewModel.focusState.collectAsStateWithLifecycle()
     val importState by viewModel.screenshotImportState.collectAsStateWithLifecycle()
     val geminiState by viewModel.geminiState.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
@@ -525,16 +539,30 @@ fun DueTodayApp(
                                         selected = selected,
                                         onClick = { viewModel.selectTab(dest.tab) },
                                         icon = {
-                                            Icon(
-                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = stringResource(dest.labelRes),
-                                                modifier = Modifier.graphicsLayer {
-                                                    scaleX = iconScale
-                                                    scaleY = iconScale
+                                            BadgedBox(
+                                                badge = {
+                                                    if (dest.tab == AppTab.FOCUS && focusState.isRunning) {
+                                                        Badge(containerColor = MaterialTheme.colorScheme.tertiary)
+                                                    }
                                                 }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = stringResource(dest.labelRes),
+                                                    modifier = Modifier.graphicsLayer {
+                                                        scaleX = iconScale
+                                                        scaleY = iconScale
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(dest.labelRes),
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                         },
-                                        label = { Text(stringResource(dest.labelRes)) },
                                         modifier = Modifier.testTag(dest.testTag)
                                     )
                                 }
@@ -634,16 +662,30 @@ fun DueTodayApp(
                                         selected = selected,
                                         onClick = { viewModel.selectTab(dest.tab) },
                                         icon = {
-                                            Icon(
-                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = stringResource(dest.labelRes),
-                                                modifier = Modifier.graphicsLayer {
-                                                    scaleX = iconScale
-                                                    scaleY = iconScale
+                                            BadgedBox(
+                                                badge = {
+                                                    if (dest.tab == AppTab.FOCUS && focusState.isRunning) {
+                                                        Badge(containerColor = MaterialTheme.colorScheme.tertiary)
+                                                    }
                                                 }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = stringResource(dest.labelRes),
+                                                    modifier = Modifier.graphicsLayer {
+                                                        scaleX = iconScale
+                                                        scaleY = iconScale
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(dest.labelRes),
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                         },
-                                        label = { Text(stringResource(dest.labelRes)) },
                                         modifier = Modifier.testTag(dest.testTag)
                                     )
                                 }
@@ -658,6 +700,7 @@ fun DueTodayApp(
                         ) {
                             MainTabContent(
                                 uiState = uiState,
+                                focusState = focusState,
                                 appUpdateState = appUpdateState,
                                 viewModel = viewModel,
                                 onLaunchScheduleImport = launchSchedulePhotoPicker,
@@ -683,7 +726,8 @@ fun DueTodayApp(
             item = item,
             onDismiss = { viewModel.closeItemDetail() },
             onToggleComplete = { onRequestToggleItem(item) },
-            onAskGemini = { viewModel.openGeminiForAssignment(item) }
+            onAskGemini = { viewModel.openGeminiForAssignment(item) },
+            onStartFocus = { viewModel.startFocusForItem(item) }
         )
     }
 
@@ -870,6 +914,7 @@ fun DueTodayApp(
 @Composable
 private fun MainTabContent(
     uiState: MainUiState,
+    focusState: FocusTimerUiState,
     appUpdateState: AppUpdateUiState,
     viewModel: MainViewModel,
     onLaunchScheduleImport: () -> Unit,
@@ -883,6 +928,7 @@ private fun MainTabContent(
     val todayListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val classesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val dueDatesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val focusListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val notesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val accountListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
 
@@ -947,6 +993,25 @@ private fun MainTabContent(
                 onOpenConnect = { viewModel.openConnectScreen() },
                 onSyncNow = { viewModel.syncCanvas() },
                 listState = dueDatesListState
+            )
+
+            AppTab.FOCUS -> FocusScreen(
+                uiState = uiState,
+                focusState = focusState,
+                onSelectMode = { viewModel.selectFocusMode(it) },
+                onStartOrResume = { viewModel.startOrResumeFocusTimer() },
+                onPause = { viewModel.pauseFocusTimer() },
+                onReset = { viewModel.resetFocusTimer() },
+                onSkipPhase = { viewModel.skipFocusPhase() },
+                onSelectPresetMinutes = { viewModel.setFocusPresetMinutes(it) },
+                onAdjustMinutes = { viewModel.adjustFocusMinutes(it) },
+                onLinkItem = { viewModel.linkFocusItem(it) },
+                onLinkNote = { viewModel.linkFocusNote(it) },
+                onSetCustomGoal = { viewModel.setCustomFocusGoal(it) },
+                onClearGoal = { viewModel.clearFocusGoal() },
+                onToggleSound = { viewModel.setFocusSoundEnabled(it) },
+                onToggleAutoBreak = { viewModel.setFocusAutoStartBreak(it) },
+                listState = focusListState
             )
 
             AppTab.NOTES -> NotesScreen(

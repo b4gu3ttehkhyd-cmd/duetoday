@@ -37,6 +37,7 @@ object ClassReminderScheduler {
     const val ACTION_MORNING_SUMMARY = "com.example.action.MORNING_SUMMARY"
     const val ACTION_ASSIGNMENT_REMINDER = "com.example.action.ASSIGNMENT_REMINDER"
     const val ACTION_NOTE_REMINDER = "com.example.action.NOTE_REMINDER"
+    const val ACTION_FOCUS_TIMER_END = "com.example.action.FOCUS_TIMER_END"
 
     const val EXTRA_SESSION_ID = "extra_session_id"
     const val EXTRA_CLASS_NAME = "extra_class_name"
@@ -53,7 +54,11 @@ object ClassReminderScheduler {
     const val EXTRA_NOTE_TITLE = "extra_note_title"
     const val EXTRA_NOTE_BODY = "extra_note_body"
 
+    const val EXTRA_FOCUS_MODE = "extra_focus_mode"
+    const val EXTRA_FOCUS_TASK_TITLE = "extra_focus_task_title"
+
     private const val MORNING_SUMMARY_REQUEST_CODE = 900_001
+    private const val FOCUS_TIMER_REQUEST_CODE = 900_002
     private const val CLASS_SESSION_REQUEST_BASE = 200_000
     private const val ASSIGNMENT_REQUEST_BASE = 400_000
     private const val NOTE_REQUEST_BASE = 600_000
@@ -160,6 +165,46 @@ object ClassReminderScheduler {
     fun cancelNoteReminder(context: Context, noteId: Long) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         cancelNoteReminder(context, alarmManager, noteId)
+    }
+
+    fun scheduleFocusTimerEnd(
+        context: Context,
+        endAtMillis: Long,
+        modeName: String,
+        taskTitle: String
+    ) {
+        if (endAtMillis <= System.currentTimeMillis() + 1_000L) return
+        ensureNotificationChannel(context)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, ClassReminderReceiver::class.java).apply {
+            action = ACTION_FOCUS_TIMER_END
+            putExtra(EXTRA_FOCUS_MODE, modeName)
+            putExtra(EXTRA_FOCUS_TASK_TITLE, taskTitle)
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            FOCUS_TIMER_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endAtMillis, pi)
+    }
+
+    fun cancelFocusTimerEnd(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, ClassReminderReceiver::class.java).apply {
+            action = ACTION_FOCUS_TIMER_END
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            FOCUS_TIMER_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (pi != null) {
+            alarmManager.cancel(pi)
+            pi.cancel()
+        }
     }
 
     private fun cancelSessionReminder(context: Context, alarmManager: AlarmManager, sessionId: Long) {
@@ -524,6 +569,47 @@ object ClassReminderScheduler {
 
         return try {
             NotificationManagerCompat.from(context).notify(notifId, builder.build())
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    fun postFocusTimerCompleteNotification(
+        context: Context,
+        wasFocusSession: Boolean,
+        durationMinutes: Int,
+        taskTitle: String
+    ): Boolean {
+        if (!hasNotificationPermission(context)) return false
+        ensureNotificationChannel(context)
+
+        val title = if (wasFocusSession) {
+            "Focus session complete ($durationMinutes min)"
+        } else {
+            "Break finished — ready to focus"
+        }
+        val body = if (wasFocusSession) {
+            if (taskTitle.isNotBlank()) {
+                "Finished block for \"$taskTitle\". Time for a short break."
+            } else {
+                "Nice work! Take a quick breather before your next session."
+            }
+        } else {
+            "Jump back into DueToday Focus when you're ready for the next block."
+        }
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(buildOpenAppPendingIntent(context, FOCUS_TIMER_REQUEST_CODE))
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(context).notify(FOCUS_TIMER_REQUEST_CODE, notification)
             true
         } catch (_: SecurityException) {
             false

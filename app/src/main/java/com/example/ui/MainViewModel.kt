@@ -21,12 +21,18 @@ import com.example.data.local.CourseEntity
 import com.example.data.local.PersonalNoteEntity
 import com.example.data.repository.CanvasRepository
 import com.example.data.repository.CloudSyncStatus
+import android.media.AudioManager
+import android.media.ToneGenerator
+import com.example.data.focus.FocusTimerStore
 import com.example.data.security.AccountMetadata
 import com.example.data.security.SecureCredentialsStore
 import com.example.data.update.AppUpdateChecker
 import com.example.data.update.AppUpdateInfo
 import com.example.data.workspace.GoogleWorkspaceSyncManager
 import com.example.data.workspace.WorkspaceAuthExpiredException
+import com.example.reminders.ClassReminderScheduler
+import com.example.ui.focus.FocusMode
+import com.example.ui.focus.FocusTimerUiState
 import com.example.ui.util.DueBucket
 import com.example.ui.util.DueDateFormatter
 import kotlinx.coroutines.CancellationException
@@ -95,6 +101,7 @@ enum class AppTab {
     TODAY,
     CLASSES,
     DUE_DATES,
+    FOCUS,
     NOTES,
     ACCOUNT
 }
@@ -235,8 +242,13 @@ class MainViewModel(
     )
     val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
 
+    private val focusTimerStore = FocusTimerStore(appContext)
+    private val _focusState = MutableStateFlow(focusTimerStore.loadState())
+    val focusState: StateFlow<FocusTimerUiState> = _focusState.asStateFlow()
+
     private var geminiStreamJob: Job? = null
     private var workspaceAutoSyncJob: Job? = null
+    private var focusTickerJob: Job? = null
     private var lastImportUris: List<Uri> = emptyList()
     private var lastAutoSyncAttemptMillis: Long = 0L
 
@@ -406,6 +418,7 @@ class MainViewModel(
     )
 
     init {
+        reconcileFocusTimer()
         repository.startCloudSync(viewModelScope)
         checkForAppUpdates(manual = false)
         viewModelScope.launch {
@@ -421,6 +434,7 @@ class MainViewModel(
     }
 
     fun onAppResumed() {
+        reconcileFocusTimer()
         val now = System.currentTimeMillis()
         if (repository.cloudSyncStatus.value is CloudSyncStatus.Error) {
             repository.startCloudSync(viewModelScope)
@@ -641,11 +655,13 @@ class MainViewModel(
 
     fun prepareForSignOut() {
         workspaceAutoSyncJob?.cancel()
+        focusTickerJob?.cancel()
         repository.stopCloudSync()
     }
 
     override fun onCleared() {
         workspaceAutoSyncJob?.cancel()
+        focusTickerJob?.cancel()
         repository.stopCloudSync()
         super.onCleared()
     }
@@ -1355,6 +1371,347 @@ class MainViewModel(
         controls.update { it.copy(selectedItemIdForDetail = null) }
         _geminiState.update { it.copy(isOpen = true) }
         sendGeminiMessage(prompt)
+    }
+
+    // --- Focus Timer (Pomodoro & Task-Linked Study Blocks) ---
+
+    fun startOrResumeFocusTimer() {
+        val now = System.currentTimeMillis()
+        val current = _focusState.value
+        if (current.isRunning) return
+        val remaining = if (current.remainingMillis >= 1_000L) {
+            current.remainingMillis
+        } else {
+            current.currentConfiguredMinutes * 60_000L
+        }
+        val total = if (current.remainingMillis >= 1_000L && current.totalDurationMillis >= remaining) {
+            current.totalDurationMillis
+        } else {
+            current.currentConfiguredMinutes * 60_000L
+        }
+        val endAt = now + remaining
+        val next = current.copy(
+            totalDurationMillis = total,
+            remainingMillis = remaining,
+            endAtEpochMillis = endAt,
+            isRunning = true
+        )
+        focusTimerStore.saveState(next, now)
+        _focusState.value = next
+        ClassReminderScheduler.scheduleFocusTimerEnd(
+            context = appContext,
+            endAtMillis = endAt,
+            modeName = next.mode.name,
+            taskTitle = next.linkedTaskTitle
+        )
+        startFocusTickerIfNeeded()
+    }
+
+    fun pauseFocusTimer() {
+        val now = System.currentTimeMillis()
+        val current = _focusState.value
+        if (!current.isRunning) return
+        val remaining = current.endAtEpochMillis?.let { (it - now).coerceAtLeast(0L) } ?: current.remainingMillis
+        val next = current.copy(
+            remainingMillis = remaining,
+            endAtEpochMillis = null,
+            isRunning = false
+        )
+        focusTickerJob?.cancel()
+        focusTimerStore.saveState(next, now)
+        _focusState.value = next
+        ClassReminderScheduler.cancelFocusTimerEnd(appContext)
+    }
+
+    fun resetFocusTimer() {
+        val now = System.currentTimeMillis()
+        val current = _focusState.value
+        val freshMs = current.currentConfiguredMinutes * 60_000L
+        val next = current.copy(
+            totalDurationMillis = freshMs,
+            remainingMillis = freshMs,
+            endAtEpochMillis = null,
+            isRunning = false
+        )
+        focusTickerJob?.cancel()
+        focusTimerStore.saveState(next, now)
+        _focusState.value = next
+        ClassReminderScheduler.cancelFocusTimerEnd(appContext)
+    }
+
+    fun skipFocusPhase() {
+        focusTickerJob?.cancel()
+        ClassReminderScheduler.cancelFocusTimerEnd(appContext)
+        val result = focusTimerStore.completeRunningSessionIfDue(forceComplete = true) ?: return
+        _focusState.value = result.nextState
+        if (result.nextState.isRunning && result.nextState.endAtEpochMillis != null) {
+            ClassReminderScheduler.scheduleFocusTimerEnd(
+                context = appContext,
+                endAtMillis = result.nextState.endAtEpochMillis,
+                modeName = result.nextState.mode.name,
+                taskTitle = result.nextState.linkedTaskTitle
+            )
+            startFocusTickerIfNeeded()
+        }
+        val msg = if (result.completedMode == FocusMode.FOCUS) {
+            "Logged ${result.completedMinutes}m focus session"
+        } else {
+            "Skipped to focus session"
+        }
+        controls.update { it.copy(snackbarMessage = msg, snackbarActionLabel = null) }
+    }
+
+    fun selectFocusMode(mode: FocusMode) {
+        val now = System.currentTimeMillis()
+        val current = _focusState.value
+        if (current.mode == mode && !current.isRunning) return
+        focusTickerJob?.cancel()
+        ClassReminderScheduler.cancelFocusTimerEnd(appContext)
+        val mins = when (mode) {
+            FocusMode.FOCUS -> current.focusMinutes
+            FocusMode.SHORT_BREAK -> current.shortBreakMinutes
+            FocusMode.LONG_BREAK -> current.longBreakMinutes
+        }
+        val totalMs = mins * 60_000L
+        val next = current.copy(
+            mode = mode,
+            totalDurationMillis = totalMs,
+            remainingMillis = totalMs,
+            endAtEpochMillis = null,
+            isRunning = false
+        )
+        focusTimerStore.saveState(next, now)
+        _focusState.value = next
+    }
+
+    fun setFocusPresetMinutes(minutes: Int) {
+        val now = System.currentTimeMillis()
+        val current = _focusState.value
+        focusTickerJob?.cancel()
+        ClassReminderScheduler.cancelFocusTimerEnd(appContext)
+        val clamped = when (current.mode) {
+            FocusMode.FOCUS -> minutes.coerceIn(5, 120)
+            FocusMode.SHORT_BREAK -> minutes.coerceIn(1, 30)
+            FocusMode.LONG_BREAK -> minutes.coerceIn(5, 60)
+        }
+        val totalMs = clamped * 60_000L
+        val next = when (current.mode) {
+            FocusMode.FOCUS -> current.copy(
+                focusMinutes = clamped,
+                totalDurationMillis = totalMs,
+                remainingMillis = totalMs,
+                endAtEpochMillis = null,
+                isRunning = false
+            )
+            FocusMode.SHORT_BREAK -> current.copy(
+                shortBreakMinutes = clamped,
+                totalDurationMillis = totalMs,
+                remainingMillis = totalMs,
+                endAtEpochMillis = null,
+                isRunning = false
+            )
+            FocusMode.LONG_BREAK -> current.copy(
+                longBreakMinutes = clamped,
+                totalDurationMillis = totalMs,
+                remainingMillis = totalMs,
+                endAtEpochMillis = null,
+                isRunning = false
+            )
+        }
+        focusTimerStore.saveState(next, now)
+        _focusState.value = next
+    }
+
+    fun adjustFocusMinutes(deltaMinutes: Int) {
+        val current = _focusState.value
+        setFocusPresetMinutes(current.currentConfiguredMinutes + deltaMinutes)
+    }
+
+    fun linkFocusItem(item: AcademicItemEntity) {
+        val now = System.currentTimeMillis()
+        val course = uiState.value.courses.firstOrNull { it.id == item.courseId }
+        val next = _focusState.value.copy(
+            linkedTaskId = "item:${item.id}",
+            linkedTaskTitle = item.title,
+            linkedCourseName = course?.name ?: item.courseName
+        )
+        focusTimerStore.saveState(next, now)
+        _focusState.value = next
+    }
+
+    fun linkFocusNote(note: PersonalNoteEntity) {
+        val now = System.currentTimeMillis()
+        val next = _focusState.value.copy(
+            linkedTaskId = "note:${note.id}",
+            linkedTaskTitle = note.title,
+            linkedCourseName = "Note"
+        )
+        focusTimerStore.saveState(next, now)
+        _focusState.value = next
+    }
+
+    fun setCustomFocusGoal(title: String) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val next = _focusState.value.copy(
+            linkedTaskId = "custom",
+            linkedTaskTitle = clean.take(120),
+            linkedCourseName = "Custom Goal"
+        )
+        focusTimerStore.saveState(next, now)
+        _focusState.value = next
+    }
+
+    fun clearFocusGoal() {
+        val now = System.currentTimeMillis()
+        val next = _focusState.value.copy(
+            linkedTaskId = null,
+            linkedTaskTitle = "",
+            linkedCourseName = ""
+        )
+        focusTimerStore.saveState(next, now)
+        _focusState.value = next
+    }
+
+    fun setFocusSoundEnabled(enabled: Boolean) {
+        val now = System.currentTimeMillis()
+        val next = _focusState.value.copy(soundEnabled = enabled)
+        focusTimerStore.saveState(next, now)
+        _focusState.value = next
+    }
+
+    fun setFocusAutoStartBreak(enabled: Boolean) {
+        val now = System.currentTimeMillis()
+        val next = _focusState.value.copy(autoStartBreak = enabled)
+        focusTimerStore.saveState(next, now)
+        _focusState.value = next
+    }
+
+    fun startFocusForItem(item: AcademicItemEntity) {
+        val now = System.currentTimeMillis()
+        val course = uiState.value.courses.firstOrNull { it.id == item.courseId }
+        focusTickerJob?.cancel()
+        ClassReminderScheduler.cancelFocusTimerEnd(appContext)
+        val current = _focusState.value
+        val durationMs = current.focusMinutes * 60_000L
+        val endAt = now + durationMs
+        val next = current.copy(
+            mode = FocusMode.FOCUS,
+            totalDurationMillis = durationMs,
+            remainingMillis = durationMs,
+            endAtEpochMillis = endAt,
+            isRunning = true,
+            linkedTaskId = "item:${item.id}",
+            linkedTaskTitle = item.title,
+            linkedCourseName = course?.name ?: item.courseName
+        )
+        focusTimerStore.saveState(next, now)
+        _focusState.value = next
+        controls.update {
+            it.copy(
+                selectedItemIdForDetail = null,
+                selectedTab = AppTab.FOCUS,
+                snackbarMessage = "Started ${current.focusMinutes}m focus for ${item.title}"
+            )
+        }
+        ClassReminderScheduler.scheduleFocusTimerEnd(
+            context = appContext,
+            endAtMillis = endAt,
+            modeName = next.mode.name,
+            taskTitle = next.linkedTaskTitle
+        )
+        startFocusTickerIfNeeded()
+    }
+
+    private fun reconcileFocusTimer() {
+        val now = System.currentTimeMillis()
+        val loaded = focusTimerStore.loadState(now)
+        val anchorEnd = loaded.endAtEpochMillis
+        if (loaded.isRunning && anchorEnd != null && anchorEnd <= now + 500L) {
+            val completed = focusTimerStore.completeRunningSessionIfDue(nowMillis = now)
+            if (completed != null) {
+                onFocusPhaseCompleted(completed)
+                return
+            }
+        }
+        _focusState.value = loaded
+        if (loaded.isRunning) {
+            startFocusTickerIfNeeded()
+        } else {
+            focusTickerJob?.cancel()
+        }
+    }
+
+    private fun startFocusTickerIfNeeded() {
+        focusTickerJob?.cancel()
+        focusTickerJob = viewModelScope.launch {
+            while (true) {
+                delay(250L)
+                val now = System.currentTimeMillis()
+                val current = _focusState.value
+                val endAt = current.endAtEpochMillis
+                if (!current.isRunning || endAt == null) {
+                    break
+                }
+                val rem = (endAt - now).coerceAtLeast(0L)
+                if (rem <= 0L) {
+                    val result = focusTimerStore.completeRunningSessionIfDue(nowMillis = now)
+                    if (result != null) {
+                        onFocusPhaseCompleted(result)
+                    } else {
+                        _focusState.value = focusTimerStore.loadState(now)
+                    }
+                    if (!_focusState.value.isRunning) {
+                        break
+                    }
+                } else {
+                    _focusState.value = current.copy(remainingMillis = rem)
+                }
+            }
+        }
+    }
+
+    private fun onFocusPhaseCompleted(result: FocusTimerStore.CompletionResult) {
+        _focusState.value = result.nextState
+        if (result.nextState.soundEnabled) {
+            playFocusCompletionTone()
+        }
+        ClassReminderScheduler.postFocusTimerCompleteNotification(
+            context = appContext,
+            wasFocusSession = result.completedMode == FocusMode.FOCUS,
+            durationMinutes = result.completedMinutes,
+            taskTitle = result.taskTitle
+        )
+        val nextAnchor = result.nextState.endAtEpochMillis
+        if (result.nextState.isRunning && nextAnchor != null) {
+            ClassReminderScheduler.scheduleFocusTimerEnd(
+                context = appContext,
+                endAtMillis = nextAnchor,
+                modeName = result.nextState.mode.name,
+                taskTitle = result.nextState.linkedTaskTitle
+            )
+            startFocusTickerIfNeeded()
+        } else {
+            focusTickerJob?.cancel()
+        }
+        val msg = if (result.completedMode == FocusMode.FOCUS) {
+            "Focus session complete (${result.completedMinutes}m)! Ready for a break."
+        } else {
+            "Break complete — ready for another Focus block."
+        }
+        controls.update { it.copy(snackbarMessage = msg, snackbarActionLabel = null) }
+    }
+
+    private fun playFocusCompletionTone() {
+        runCatching {
+            val toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
+            toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 420)
+            viewModelScope.launch {
+                delay(650L)
+                runCatching { toneGen.release() }
+            }
+        }
     }
 
     fun clearGeminiChat() {
