@@ -57,13 +57,13 @@ import {
   renderIosInstallModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=27';
+} from './modals.js?v=28';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=27';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=27';
+} from './ai.js?v=28';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=28';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -87,7 +87,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=27';
 
-const WEB_APP_VERSION = 'v27';
+const WEB_APP_VERSION = 'v28';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },

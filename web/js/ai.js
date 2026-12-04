@@ -17,10 +17,12 @@ import {
 
 const PRIMARY_CHAT_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_CHAT_MODEL = 'gemini-3.5-flash-lite';
-const PRIMARY_SCAN_MODEL = 'gemini-4-hydrogen';
+const PRIMARY_SCAN_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_SCAN_MODEL = 'gemini-4-hydrogen';
 const PRIMARY_TIMEOUT_MS = 25000;
 const FALLBACK_TIMEOUT_MS = 35000;
-const SCAN_TIMEOUT_MS = 50000;
+const SCAN_PRIMARY_TIMEOUT_MS = 20000;
+const SCAN_FALLBACK_TIMEOUT_MS = 35000;
 
 const STUDY_SYSTEM_INSTRUCTION = `You are DueToday Study Helper, a calm, sharp, supportive academic tutor built directly inside the student's DueToday planner app.
 You receive a real-time [LIVE SYNCED STUDENT WORKSPACE] block containing the student's current courses, live Canvas grades, overdue/missing assignments, due-today and upcoming work, assignment descriptions, recurring weekly class schedule, and personal notes/reminders.
@@ -455,7 +457,7 @@ export async function extractScheduleFromAttachments(attachments) {
     parts.push({ inlineData: { mimeType: att.mimeType || 'image/jpeg', data: att.base64 } });
   }
 
-  const runScan = async (modelName, thinkingLevel) => {
+  const runScan = async (modelName, thinkingLevel, timeoutMs) => {
     const model = createGenerativeModel({
       model: modelName,
       generationConfig: {
@@ -486,20 +488,20 @@ export async function extractScheduleFromAttachments(attachments) {
         }
         return parseExtractedScheduleJson(jsonText);
       },
-      SCAN_TIMEOUT_MS,
+      timeoutMs,
       'Schedule scan'
     );
   };
 
   try {
-    const parsed = await runScan(PRIMARY_SCAN_MODEL, 'LOW');
+    const parsed = await runScan(PRIMARY_SCAN_MODEL, 'MINIMAL', SCAN_PRIMARY_TIMEOUT_MS);
     if (parsed.classes.length > 0) return parsed;
-    return await runScan(FALLBACK_CHAT_MODEL, 'MINIMAL');
+    return await runScan(FALLBACK_SCAN_MODEL, 'LOW', SCAN_FALLBACK_TIMEOUT_MS);
   } catch (err) {
     if (!isTransientAiError(err) && !(err instanceof SyntaxError)) {
       throw err;
     }
-    return runScan(FALLBACK_CHAT_MODEL, 'MINIMAL');
+    return runScan(FALLBACK_SCAN_MODEL, 'LOW', SCAN_FALLBACK_TIMEOUT_MS);
   }
 }
 

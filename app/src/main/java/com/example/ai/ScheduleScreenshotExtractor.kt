@@ -18,7 +18,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -31,11 +30,11 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val TAG = "ScheduleExtractor"
-private const val MAX_IMAGE_DIMENSION_PX = 1800
-private const val PRIMARY_ATTEMPT_TIMEOUT_MS = 30_000L
+private const val MAX_IMAGE_DIMENSION_PX = 1440
+private const val PRIMARY_ATTEMPT_TIMEOUT_MS = 20_000L
 private const val FALLBACK_ATTEMPT_TIMEOUT_MS = 35_000L
-private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
-private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
+private const val PRIMARY_MODEL_NAME = "gemini-3.5-flash-lite"
+private const val FALLBACK_MODEL_NAME = "gemini-4-hydrogen"
 
 data class ExtractedClassDraft(
     val id: String = UUID.randomUUID().toString(),
@@ -121,17 +120,18 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
     }
 
     private val primaryModel by lazy {
-        // gemini-4-hydrogen defaults to HIGH and rejects MINIMAL with HTTP 400; LOW keeps scan latency responsive.
+        // Ultra-fast multimodal JSON extraction (~3-6s) for interactive schedule scanning.
         Firebase.ai.generativeModel(
             modelName = PRIMARY_MODEL_NAME,
-            generationConfig = createScanConfig(ThinkingLevel.LOW)
+            generationConfig = createScanConfig(ThinkingLevel.MINIMAL)
         )
     }
 
     private val fallbackModel by lazy {
+        // gemini-4-hydrogen defaults to HIGH and rejects MINIMAL with HTTP 400; LOW keeps fallback responsive.
         Firebase.ai.generativeModel(
             modelName = FALLBACK_MODEL_NAME,
-            generationConfig = createScanConfig(ThinkingLevel.MINIMAL)
+            generationConfig = createScanConfig(ThinkingLevel.LOW)
         )
     }
 
@@ -151,9 +151,9 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
             }
         }
 
-        // Try Gemini 4 Hydrogen first for highest vision fidelity on dense phone & iPad grids;
-        // automatically fall back to Gemini 3.5 Flash-Lite on timeouts, transient traffic spikes,
-        // empty responses, or malformed JSON truncation.
+        // Try ultra-fast Gemini 3.5 Flash-Lite (MINIMAL thinking) first for 3-6s timetable scans;
+        // automatically fall back to Gemini 4 Hydrogen (LOW thinking) if Flash-Lite finds 0 classes,
+        // times out, hits a transient error, or emits malformed JSON.
         val attempts = listOf(
             Triple(PRIMARY_MODEL_NAME, primaryModel, PRIMARY_ATTEMPT_TIMEOUT_MS),
             Triple(FALLBACK_MODEL_NAME, fallbackModel, FALLBACK_ATTEMPT_TIMEOUT_MS)
@@ -163,18 +163,21 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
         for ((index, triple) in attempts.withIndex()) {
             val (modelName, model, attemptTimeoutMs) = triple
             try {
-                if (index > 0) {
-                    delay(500L)
+                val jsonText = withTimeout(attemptTimeoutMs) {
+                    val buffer = StringBuilder()
+                    model.generateContentStream(requestContent).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            buffer.append(delta)
+                        }
+                    }
+                    buffer.toString()
                 }
-                val response = withTimeout(attemptTimeoutMs) {
-                    model.generateContent(requestContent)
-                }
-                val jsonText = response.text
-                if (jsonText.isNullOrBlank()) {
+                if (jsonText.isBlank()) {
                     throw IOException("Schedule scan returned an empty response. Please try again.")
                 }
                 val parsed = parseScheduleJson(jsonText)
-                // If primary model returned 0 classes on a complex tablet screenshot, let fallback try once
+                // If primary model returned 0 classes on a complex screenshot, let fallback try once
                 if (parsed.classes.isEmpty() && index == 0) {
                     Log.w(TAG, "Primary model ($modelName) found 0 classes; trying fallback model.")
                     continue
