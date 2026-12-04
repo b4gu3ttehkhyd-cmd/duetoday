@@ -93,6 +93,7 @@ jobs:
               print('::error::app/google-services.json is a placeholder. Add the GOOGLE_SERVICES_JSON secret in GitHub repo Settings -> Secrets and variables -> Actions.')
               raise SystemExit(1)
 
+          provisioned_project_id = repo_project_id if repo_is_valid else 'gen-lang-client-0770935430'
           if os.path.exists(xml_path):
               tree = ET.parse(xml_path)
               root = tree.getroot()
@@ -106,7 +107,7 @@ jobs:
                   db_elem.text = override_db
                   tree.write(xml_path, encoding='utf-8', xml_declaration=True)
                   current_db = override_db
-              elif not used_repo_default and project_id != repo_project_id and current_db.startswith('ai-studio-android-') and db_elem is not None:
+              elif not used_repo_default and project_id != provisioned_project_id and current_db.startswith('ai-studio-android-') and db_elem is not None:
                   print(f'::notice::Custom project "{project_id}" selected without FIRESTORE_DATABASE_ID. Switching firestore_database_id to "(default)".')
                   db_elem.text = '(default)'
                   tree.write(xml_path, encoding='utf-8', xml_declaration=True)
