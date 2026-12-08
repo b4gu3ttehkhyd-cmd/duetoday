@@ -448,4 +448,20 @@
     <string name="focus_autobreak_toggle">Auto-start breaks</string>
     <string name="focus_recent_title">Completed Today</string>
     <string name="detail_start_focus">Focus (25m)</string>
+
+    <!-- Canvas Announcements -->
+    <string name="today_section_announcements">Announcements</string>
+    <string name="today_section_announcements_unread">Announcements (%1$d new)</string>
+    <string name="today_announcements_see_all">See all (%1$d)</string>
+    <string name="announcements_sheet_title">Canvas Announcements</string>
+    <string name="announcements_mark_all_read">Mark all read</string>
+    <string name="announcements_mark_read">Mark read</string>
+    <string name="announcements_mark_unread">Mark unread</string>
+    <string name="announcements_ask_gemini">Summarize with Gemini</string>
+    <string name="announcements_message_heading">Announcement</string>
+    <string name="announcements_no_body">No additional text was included in this announcement.</string>
+    <string name="announcements_default_course">Canvas</string>
+    <string name="announcements_posted_by">Posted by %1$s</string>
+    <string name="announcements_filter_all">All (%1$d)</string>
+    <string name="announcements_empty">No Canvas announcements synced yet.</string>
 </resources>

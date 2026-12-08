@@ -51,4 +51,13 @@ interface CanvasApiService {
         @Query("include[]") includeSubmission: String = "submission",
         @Query("per_page") perPage: Int = 40
     ): List<CanvasAssignmentDto>
+
+    @GET("api/v1/announcements")
+    suspend fun getAnnouncements(
+        @Query("context_codes[]") contextCodes: List<String>,
+        @Query("start_date") startDateIso: String,
+        @Query("end_date") endDateIso: String,
+        @Query("active_only") activeOnly: Boolean = true,
+        @Query("per_page") perPage: Int = 50
+    ): List<CanvasAnnouncementDto>
 }

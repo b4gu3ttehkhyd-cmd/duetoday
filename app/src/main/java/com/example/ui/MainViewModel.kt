@@ -20,6 +20,7 @@ import com.example.ai.ScheduleScreenshotExtractor
 import com.example.ai.StudyContextBuilder
 import com.example.auth.GoogleWorkspaceAuthHelper
 import com.example.data.local.AcademicItemEntity
+import com.example.data.local.AnnouncementEntity
 import com.example.data.local.ClassSessionEntity
 import com.example.data.local.CourseEntity
 import com.example.data.local.PersonalNoteEntity
@@ -175,6 +176,8 @@ private data class UiControlState(
     val selectedCourseId: String? = null,
     val statusFilter: ScheduleStatusFilter = ScheduleStatusFilter.PENDING,
     val selectedItemIdForDetail: String? = null,
+    val selectedAnnouncementIdForDetail: String? = null,
+    val showAllAnnouncementsSheet: Boolean = false,
     val showAddEditClassSheet: Boolean = false,
     val editingClassSession: ClassSessionEntity? = null,
     val notesFilter: NotesFilter = NotesFilter.ACTIVE,
@@ -192,6 +195,8 @@ data class MainUiState(
     val account: AccountMetadata = AccountMetadata(),
     val courses: List<CourseEntity> = emptyList(),
     val allItems: List<AcademicItemEntity> = emptyList(),
+    val announcements: List<AnnouncementEntity> = emptyList(),
+    val unreadAnnouncementsCount: Int = 0,
     val allClassSessions: List<ClassSessionEntity> = emptyList(),
     val todayClasses: List<ClassSessionEntity> = emptyList(),
     val selectedDayClasses: List<ClassSessionEntity> = emptyList(),
@@ -220,6 +225,8 @@ data class MainUiState(
     val selectedCourseId: String? = null,
     val statusFilter: ScheduleStatusFilter = ScheduleStatusFilter.PENDING,
     val selectedDetailItem: AcademicItemEntity? = null,
+    val selectedDetailAnnouncement: AnnouncementEntity? = null,
+    val showAllAnnouncementsSheet: Boolean = false,
     val showAddEditClassSheet: Boolean = false,
     val editingClassSession: ClassSessionEntity? = null,
     val showAddEditNoteSheet: Boolean = false,
@@ -263,12 +270,13 @@ class MainViewModel(
 
     val uiState: StateFlow<MainUiState> = combine(
         combine(repository.accountMetadata, repository.cloudSyncStatus) { acc, syncStatus -> acc to syncStatus },
-        repository.courses,
+        combine(repository.courses, repository.announcements) { crs, anns -> crs to anns },
         repository.academicItems,
         combine(repository.classSessions, repository.personalNotes) { sessions, notes -> sessions to notes },
         controls
-    ) { accountAndCloud, courses, items, sessionsAndNotes, ctrl ->
+    ) { accountAndCloud, coursesAndAnnouncements, items, sessionsAndNotes, ctrl ->
         val (account, cloudStatus) = accountAndCloud
+        val (courses, announcements) = coursesAndAnnouncements
         val (classSessions, personalNotes) = sessionsAndNotes
         val now = System.currentTimeMillis()
         val todayIso = DueDateFormatter.currentIsoDayOfWeek(now)
@@ -365,6 +373,10 @@ class MainViewModel(
             personalNotes.isNotEmpty()
         val showConnect = !hasEnteredApp || ctrl.showConnectOverlay
         val selectedDetail = ctrl.selectedItemIdForDetail?.let { id -> items.firstOrNull { it.id == id } }
+        val selectedAnnouncement = ctrl.selectedAnnouncementIdForDetail?.let { id ->
+            announcements.firstOrNull { it.id == id }
+        }
+        val unreadAnnouncementsCount = announcements.count { !it.isRead }
 
         val effectiveWorkspaceStatus = ctrl.workspaceSyncOverride ?: if (account.workspaceSyncEnabled) {
             WorkspaceSyncStatus.Synced(
@@ -384,6 +396,8 @@ class MainViewModel(
             account = account,
             courses = courses,
             allItems = items,
+            announcements = announcements,
+            unreadAnnouncementsCount = unreadAnnouncementsCount,
             allClassSessions = classSessions,
             todayClasses = todayClasses,
             selectedDayClasses = selectedDayClasses,
@@ -412,6 +426,8 @@ class MainViewModel(
             selectedCourseId = ctrl.selectedCourseId,
             statusFilter = ctrl.statusFilter,
             selectedDetailItem = selectedDetail,
+            selectedDetailAnnouncement = selectedAnnouncement,
+            showAllAnnouncementsSheet = ctrl.showAllAnnouncementsSheet,
             showAddEditClassSheet = ctrl.showAddEditClassSheet,
             editingClassSession = ctrl.editingClassSession,
             showAddEditNoteSheet = ctrl.showAddEditNoteSheet,
@@ -951,6 +967,40 @@ class MainViewModel(
 
     fun closeItemDetail() {
         controls.update { it.copy(selectedItemIdForDetail = null) }
+    }
+
+    fun openAnnouncementDetail(announcement: AnnouncementEntity) {
+        controls.update { it.copy(selectedAnnouncementIdForDetail = announcement.id) }
+        if (!announcement.isRead) {
+            viewModelScope.launch {
+                repository.setAnnouncementRead(announcement.id, true)
+            }
+        }
+    }
+
+    fun closeAnnouncementDetail() {
+        controls.update { it.copy(selectedAnnouncementIdForDetail = null) }
+    }
+
+    fun toggleAnnouncementRead(announcement: AnnouncementEntity) {
+        val nextRead = !announcement.isRead
+        viewModelScope.launch {
+            repository.setAnnouncementRead(announcement.id, nextRead)
+        }
+    }
+
+    fun markAllAnnouncementsRead() {
+        viewModelScope.launch {
+            repository.markAllAnnouncementsRead()
+        }
+    }
+
+    fun openAllAnnouncementsSheet() {
+        controls.update { it.copy(showAllAnnouncementsSheet = true) }
+    }
+
+    fun closeAllAnnouncementsSheet() {
+        controls.update { it.copy(showAllAnnouncementsSheet = false) }
     }
 
     fun updateSearchQuery(query: String) {
@@ -1501,6 +1551,28 @@ class MainViewModel(
                 isStreaming = false,
                 activeChatId = null,
                 activeChatTitle = item.title.trim().take(64),
+                messages = emptyList(),
+                pendingAttachments = emptyList()
+            )
+        }
+        sendGeminiMessage(prompt)
+    }
+
+    fun openGeminiForAnnouncement(announcement: AnnouncementEntity) {
+        val prompt = StudyContextBuilder.buildAnnouncementHelpPrompt(announcement)
+        controls.update {
+            it.copy(
+                selectedAnnouncementIdForDetail = null,
+                showAllAnnouncementsSheet = false
+            )
+        }
+        geminiStreamJob?.cancel()
+        _geminiState.update {
+            it.copy(
+                isOpen = true,
+                isStreaming = false,
+                activeChatId = null,
+                activeChatTitle = announcement.title.trim().take(64),
                 messages = emptyList(),
                 pendingAttachments = emptyList()
             )

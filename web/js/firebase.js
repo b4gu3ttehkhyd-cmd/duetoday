@@ -353,15 +353,25 @@ function sortGeminiChats(list) {
   });
 }
 
+function sortAnnouncements(list) {
+  return [...list].sort((a, b) => {
+    const aTime = Number(a.postedAtMillis || 0);
+    const bTime = Number(b.postedAtMillis || 0);
+    if (bTime !== aTime) return bTime - aTime;
+    return String(a.title || '').localeCompare(String(b.title || ''));
+  });
+}
+
 async function fetchWorkspaceViaRest(uid, handlers) {
   if (!uid || !loadedProjectId || activeWorkspaceUid !== uid) return false;
   const headers = await getAuthHeaders();
-  const [profile, courses, classes, notes, items, canvasDoc, geminiChats] = await Promise.all([
+  const [profile, courses, classes, notes, items, announcements, canvasDoc, geminiChats] = await Promise.all([
     restGetDoc(`users/${uid}`, headers),
     restListCollection(`users/${uid}/courses`, headers),
     restListCollection(`users/${uid}/class_sessions`, headers),
     restListCollection(`users/${uid}/personal_notes`, headers),
     restListCollection(`users/${uid}/academic_items`, headers),
+    restListCollection(`users/${uid}/announcements`, headers).catch(() => []),
     restGetDoc(`users/${uid}/integrations/canvas`, headers).catch(() => null),
     restListCollection(`users/${uid}/gemini_chats`, headers).catch(() => [])
   ]);
@@ -373,6 +383,7 @@ async function fetchWorkspaceViaRest(uid, handlers) {
   handlers?.onClasses?.(sortClasses(classes), { fromCache: false, empty: classes.length === 0 });
   handlers?.onNotes?.(sortNotes(notes), { fromCache: false, empty: notes.length === 0 });
   handlers?.onItems?.(sortAcademicItems(items), { fromCache: false, empty: items.length === 0 });
+  handlers?.onAnnouncements?.(sortAnnouncements(announcements), { fromCache: false, empty: announcements.length === 0 });
   handlers?.onCanvasIntegration?.(canvasDoc, { fromCache: false });
   handlers?.onGeminiChats?.(sortGeminiChats(geminiChats), { fromCache: false, empty: geminiChats.length === 0 });
   return true;
@@ -1218,6 +1229,29 @@ export function subscribeUserWorkspace(uid, handlers) {
     )
   );
 
+  unsubs.push(
+    fsMod.onSnapshot(
+      fsMod.collection(userRef, 'announcements'),
+      (snap) => {
+        if (activeWorkspaceUid !== uid) return;
+        if (!snap.metadata?.fromCache) handlers.onHealthy?.();
+        const list = sortAnnouncements(snap.docs.map((d) => ({ docId: d.id, ...d.data() })));
+        handlers.onAnnouncements?.(list, {
+          fromCache: Boolean(snap.metadata?.fromCache),
+          empty: snap.empty
+        });
+      },
+      (err) => {
+        if (activeWorkspaceUid !== uid) return;
+        if (isInternalAssertionError(err)) {
+          activateRestWorkspaceFallback();
+          return;
+        }
+        console.warn('Announcements listener warning:', err?.code || err?.message || err);
+      }
+    )
+  );
+
   const sdkTeardown = () => {
     unsubs.forEach((fn) => {
       try {
@@ -1433,6 +1467,73 @@ export async function updateAcademicItemStatus(uid, docIdsOrId, { localCompleted
         })
       );
       await restCommitWrites(writes, headers);
+    }
+  );
+}
+
+export async function updateAnnouncementReadCloud(uid, docId, nextRead) {
+  if (!uid || !docId || String(docId).startsWith('local_')) return;
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      const ref = fsMod.doc(dbInstance, 'users', uid, 'announcements', docId);
+      await commitWriteWithTimeout(
+        fsMod.updateDoc(ref, {
+          read: Boolean(nextRead),
+          updatedAt: fsMod.serverTimestamp()
+        }),
+        8000,
+        'Announcement read update'
+      );
+    },
+    async () => {
+      await restCommitWrites([
+        buildRestWrite({
+          relPath: `users/${uid}/announcements/${docId}`,
+          fields: {
+            read: Boolean(nextRead),
+            updatedAt: SERVER_TIMESTAMP_SENTINEL
+          },
+          exists: true,
+          updateOnlyFields: ['read']
+        })
+      ]);
+    }
+  );
+}
+
+export async function markAllAnnouncementsReadCloud(uid, docIds = []) {
+  if (!uid) return;
+  const cleanIds = Array.from(
+    new Set((docIds || []).filter((id) => id && !String(id).startsWith('local_')))
+  );
+  if (!cleanIds.length) return;
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      const batch = fsMod.writeBatch(dbInstance);
+      for (const docId of cleanIds.slice(0, 100)) {
+        const ref = fsMod.doc(dbInstance, 'users', uid, 'announcements', docId);
+        batch.update(ref, {
+          read: true,
+          updatedAt: fsMod.serverTimestamp()
+        });
+      }
+      await commitWriteWithTimeout(batch.commit(), 8000, 'Mark announcements read');
+    },
+    async () => {
+      const writes = cleanIds.slice(0, 100).map((docId) =>
+        buildRestWrite({
+          relPath: `users/${uid}/announcements/${docId}`,
+          fields: {
+            read: true,
+            updatedAt: SERVER_TIMESTAMP_SENTINEL
+          },
+          exists: true,
+          updateOnlyFields: ['read']
+        })
+      );
+      await restCommitWrites(writes);
     }
   );
 }
@@ -2072,16 +2173,18 @@ async function sha256Hex32(rawText) {
  * Syncs Canvas courses & assignments to Firestore via REST (zero WatchStream interference)
  * or SDK, preserving localCompleted across legacy IDs and device platforms.
  */
-async function syncCanvasWorkspaceViaRest(uid, { schoolHost, courses = [], items = [], meta = {} }) {
+async function syncCanvasWorkspaceViaRest(uid, { schoolHost, courses = [], items = [], announcements = [], meta = {} }) {
   const headers = await getAuthHeaders();
-  const [userSnap, existingCourseDocs, existingItemDocs] = await Promise.all([
+  const [userSnap, existingCourseDocs, existingItemDocs, existingAnnouncementDocs] = await Promise.all([
     restGetDoc(`users/${uid}`, headers).catch(() => null),
     restListCollection(`users/${uid}/courses`, headers),
-    restListCollection(`users/${uid}/academic_items`, headers)
+    restListCollection(`users/${uid}/academic_items`, headers),
+    restListCollection(`users/${uid}/announcements`, headers).catch(() => [])
   ]);
 
   const existingCourseIds = new Set(existingCourseDocs.map((d) => d.docId));
   const existingItemsById = new Map(existingItemDocs.map((d) => [d.docId, d]));
+  const existingAnnouncementsById = new Map(existingAnnouncementDocs.map((d) => [d.docId, d]));
 
   const preservedDoneKeys = new Set();
   for (const data of existingItemDocs) {
@@ -2094,6 +2197,7 @@ async function syncCanvasWorkspaceViaRest(uid, { schoolHost, courses = [], items
 
   const targetCourseDocIds = new Set();
   const targetItemDocIds = new Set();
+  const targetAnnouncementDocIds = new Set();
   const ALLOWED_TYPES = new Set(['ASSIGNMENT', 'QUIZ', 'DISCUSSION', 'EVENT', 'TODO']);
   const writes = [];
 
@@ -2241,8 +2345,77 @@ async function syncCanvasWorkspaceViaRest(uid, { schoolHost, courses = [], items
     }
   }
 
+  const boundedAnnouncements = (Array.isArray(announcements) ? announcements : []).slice(0, 60);
+  for (const ann of boundedAnnouncements) {
+    const rawAnnId = String(ann.announcementId || '').trim().slice(0, 256);
+    const rawCid = String(ann.courseId || 'canvas_general').trim().slice(0, 128);
+    const cleanTitle = String(ann.title || '').trim().slice(0, 400);
+    if (!rawAnnId || !cleanTitle) continue;
+    const docId = `ann_${await sha256Hex32(rawAnnId)}`;
+    targetAnnouncementDocIds.add(docId);
+    const prev = existingAnnouncementsById.get(docId);
+    const cleanCourseName = String(ann.courseName || prev?.courseName || 'Canvas').trim().slice(0, 200);
+    const colorIdx = Math.max(0, Math.min(7, Math.round(Number(ann.courseColorIndex ?? prev?.courseColorIndex ?? 0))));
+    const cleanMessage = String(ann.messagePlain || prev?.messagePlain || '').slice(0, 8000);
+    const cleanAuthor = String(ann.authorName || prev?.authorName || '').trim().slice(0, 160);
+    const postedAt = Math.max(0, Math.round(Number(ann.postedAtMillis ?? prev?.postedAtMillis ?? Date.now())));
+    const htmlUrlRaw = typeof ann.htmlUrl === 'string' && ann.htmlUrl.trim()
+      ? ann.htmlUrl.trim().slice(0, 1000)
+      : (typeof prev?.htmlUrl === 'string' && prev.htmlUrl.trim() ? prev.htmlUrl.trim().slice(0, 1000) : null);
+    const syncedAt = Math.max(0, Math.round(Number(ann.syncedAtMillis) || Date.now()));
+    const mergedRead = Boolean(prev?.read || ann.read);
+
+    if (prev) {
+      writes.push(
+        buildRestWrite({
+          relPath: `users/${uid}/announcements/${docId}`,
+          fields: {
+            courseId: rawCid,
+            courseName: cleanCourseName,
+            courseColorIndex: colorIdx,
+            title: cleanTitle,
+            messagePlain: cleanMessage,
+            authorName: cleanAuthor,
+            postedAtMillis: postedAt,
+            htmlUrl: htmlUrlRaw !== null ? htmlUrlRaw : DELETE_FIELD_SENTINEL,
+            read: mergedRead,
+            syncedAtMillis: syncedAt,
+            updatedAt: SERVER_TIMESTAMP_SENTINEL
+          },
+          exists: true,
+          updateOnlyFields: [
+            'courseId', 'courseName', 'courseColorIndex', 'title',
+            'messagePlain', 'authorName', 'postedAtMillis', 'htmlUrl', 'read', 'syncedAtMillis'
+          ]
+        })
+      );
+    } else {
+      const payload = {
+        userId: uid,
+        announcementId: rawAnnId,
+        courseId: rawCid,
+        courseName: cleanCourseName,
+        courseColorIndex: colorIdx,
+        title: cleanTitle,
+        messagePlain: cleanMessage,
+        authorName: cleanAuthor,
+        postedAtMillis: postedAt,
+        read: mergedRead,
+        syncedAtMillis: syncedAt,
+        createdAt: SERVER_TIMESTAMP_SENTINEL,
+        updatedAt: SERVER_TIMESTAMP_SENTINEL
+      };
+      if (htmlUrlRaw !== null) payload.htmlUrl = htmlUrlRaw;
+      writes.push(buildRestWrite({ relPath: `users/${uid}/announcements/${docId}`, fields: payload }));
+      existingAnnouncementsById.set(docId, payload);
+    }
+  }
+
   const canPruneCourses = meta.forcePruneCourses === true || (meta.canPruneCourses !== false && boundedCourses.length > 0);
   const canPruneItems = meta.forcePruneItems === true || (meta.canPruneItems !== false && boundedItems.length > 0);
+  const canPruneAnnouncements =
+    meta.forcePruneAnnouncements === true ||
+    (meta.canPruneAnnouncements === true && boundedAnnouncements.length > 0);
   if (canPruneCourses) {
     for (const d of existingCourseDocs) {
       if (!targetCourseDocIds.has(d.docId)) {
@@ -2257,12 +2430,24 @@ async function syncCanvasWorkspaceViaRest(uid, { schoolHost, courses = [], items
       }
     }
   }
+  if (canPruneAnnouncements) {
+    for (const d of existingAnnouncementDocs) {
+      if (!targetAnnouncementDocIds.has(d.docId)) {
+        writes.push({ delete: restDocumentName(`users/${uid}/announcements/${d.docId}`) });
+      }
+    }
+  }
 
   await restCommitWrites(writes, headers);
   if (sdkStreamBroken && activeWorkspaceHandlers && activeWorkspaceUid === uid) {
     fetchWorkspaceViaRest(uid, activeWorkspaceHandlers).catch(() => {});
   }
-  return { coursesCount: boundedCourses.length, itemsCount: boundedItems.length, cloudDeferred: false };
+  return {
+    coursesCount: boundedCourses.length,
+    itemsCount: boundedItems.length,
+    announcementsCount: boundedAnnouncements.length,
+    cloudDeferred: false
+  };
 }
 
 /**

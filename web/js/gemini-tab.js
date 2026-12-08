@@ -1,11 +1,11 @@
-import { el, icon } from './dom.js?v=37';
+import { el, icon } from './dom.js?v=38';
 import { formatFileSize } from './formatters.js?v=27';
 import {
   buildStudyDigest,
   buildSuggestedPrompts,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=37';
+} from './ai.js?v=38';
 
 const MAX_CHAT_ATTACHMENTS = 5;
 const ACCEPTED_FILE_TYPES =

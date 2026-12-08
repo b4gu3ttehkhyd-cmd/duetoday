@@ -12,9 +12,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CourseEntity::class,
         AcademicItemEntity::class,
         ClassSessionEntity::class,
-        PersonalNoteEntity::class
+        PersonalNoteEntity::class,
+        AnnouncementEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class DueTodayDatabase : RoomDatabase() {
@@ -53,6 +54,29 @@ abstract class DueTodayDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `announcements` (
+                        `id` TEXT NOT NULL,
+                        `courseId` TEXT NOT NULL,
+                        `courseName` TEXT NOT NULL,
+                        `courseColorIndex` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `messagePlain` TEXT NOT NULL,
+                        `authorName` TEXT NOT NULL,
+                        `postedAtMillis` INTEGER NOT NULL,
+                        `htmlUrl` TEXT,
+                        `isRead` INTEGER NOT NULL,
+                        `syncedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): DueTodayDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -60,7 +84,7 @@ abstract class DueTodayDatabase : RoomDatabase() {
                     DueTodayDatabase::class.java,
                     "duetoday_canvas_cache.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

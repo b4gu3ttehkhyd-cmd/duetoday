@@ -187,6 +187,9 @@ data class CanvasPlannableDto(
     @Json(name = "points_possible") val pointsPossible: Double? = null,
     val description: String? = null,
     val details: String? = null,
+    val message: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "updated_at") val updatedAt: String? = null,
     @Json(name = "all_day") val allDay: Boolean? = null
 )
 
@@ -216,4 +219,25 @@ data class CanvasUpcomingEventDto(
     @Json(name = "context_name") val contextName: String? = null,
     @Json(name = "html_url") val htmlUrl: String? = null,
     val assignment: CanvasAssignmentDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CanvasAnnouncementAuthorDto(
+    val id: Long? = null,
+    @Json(name = "display_name") val displayName: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CanvasAnnouncementDto(
+    val id: Long,
+    val title: String? = null,
+    val message: String? = null,
+    @Json(name = "posted_at") val postedAt: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "last_reply_at") val lastReplyAt: String? = null,
+    @Json(name = "context_code") val contextCode: String? = null,
+    @Json(name = "html_url") val htmlUrl: String? = null,
+    @Json(name = "user_name") val userName: String? = null,
+    val author: CanvasAnnouncementAuthorDto? = null,
+    @Json(name = "read_state") val readState: String? = null
 )

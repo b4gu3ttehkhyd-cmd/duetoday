@@ -1,6 +1,7 @@
 package com.example.ai
 
 import com.example.data.local.AcademicItemEntity
+import com.example.data.local.AnnouncementEntity
 import com.example.data.local.CourseEntity
 import com.example.ui.MainUiState
 import com.example.ui.util.DueDateFormatter
@@ -101,6 +102,25 @@ object StudyContextBuilder {
             }
             appendLine()
             append("Break down what I need to do, give me a step-by-step plan or outline to get started, and ask if I want you to explain any concept or check my draft.")
+        }
+    }
+
+    fun buildAnnouncementHelpPrompt(announcement: AnnouncementEntity): String {
+        val postedLabel = SimpleDateFormat("EEE, MMM d 'at' h:mm a", Locale.US)
+            .format(Date(announcement.postedAtMillis))
+        val bodySnippet = announcement.messagePlain.trim().take(2400)
+        return buildString {
+            appendLine("Summarize this Canvas announcement and tell me what I actually need to do or remember:")
+            appendLine("- Course: ${announcement.courseName}")
+            appendLine("- Title: ${announcement.title}")
+            if (announcement.authorName.isNotBlank()) {
+                appendLine("- Posted by: ${announcement.authorName}")
+            }
+            appendLine("- Posted: $postedLabel")
+            if (bodySnippet.isNotBlank()) {
+                appendLine("- Message:")
+                appendLine(bodySnippet)
+            }
         }
     }
 
@@ -235,6 +255,22 @@ object StudyContextBuilder {
                     val bodySnippet = note.body.trim().replace(Regex("\\s+"), " ").take(180)
                         .takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
                     appendLine("- $pinTag${note.title}$remTag$bodySnippet")
+                }
+            }
+
+            // 7. Recent Canvas Course Announcements
+            if (uiState.announcements.isNotEmpty()) {
+                appendLine()
+                appendLine("=== RECENT CANVAS ANNOUNCEMENTS (${uiState.announcements.size}, ${uiState.unreadAnnouncementsCount} unread) ===")
+                uiState.announcements.take(8).forEach { ann ->
+                    val readTag = if (!ann.isRead) "[UNREAD] " else ""
+                    val authorTag = ann.authorName.takeIf { it.isNotBlank() }?.let { " by $it" }.orEmpty()
+                    val postedStr = dateFormat.format(Date(ann.postedAtMillis))
+                    val snippet = ann.messagePlain.trim().replace(Regex("\\s+"), " ").take(260)
+                    appendLine("- $readTag[${ann.courseName}] ${ann.title}$authorTag ($postedStr)")
+                    if (snippet.isNotBlank()) {
+                        appendLine("  Message: $snippet")
+                    }
                 }
             }
         }.trim()

@@ -24,6 +24,7 @@ export function loadCachedCanvasData(uid = null) {
     return {
       courses: Array.isArray(parsed.courses) ? parsed.courses : [],
       items: Array.isArray(parsed.items) ? parsed.items : [],
+      announcements: Array.isArray(parsed.announcements) ? parsed.announcements : [],
       syncedAtMillis: Number(parsed.syncedAtMillis) || 0
     };
   } catch {
@@ -31,7 +32,7 @@ export function loadCachedCanvasData(uid = null) {
   }
 }
 
-export function saveCachedCanvasData(uid, { courses = [], items = [], syncedAtMillis = Date.now() }) {
+export function saveCachedCanvasData(uid, { courses = [], items = [], announcements = [], syncedAtMillis = Date.now() }) {
   if (!uid) return;
   try {
     localStorage.setItem(
@@ -39,6 +40,7 @@ export function saveCachedCanvasData(uid, { courses = [], items = [], syncedAtMi
       JSON.stringify({
         courses: courses.slice(0, 60),
         items: items.slice(0, 200),
+        announcements: announcements.slice(0, 60),
         syncedAtMillis: Number(syncedAtMillis) || Date.now()
       })
     );
@@ -397,6 +399,29 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
     courseById.set(cid, courseObj);
   });
 
+  // Fetch Canvas course announcements (last 60 days, up to 25 active courses).
+  // Gracefully returns null if an older Cloudflare Worker hasn't allowlisted /api/v1/announcements yet.
+  let announcementsApiOk = false;
+  let rawAnnouncements = [];
+  if (courses.length > 0) {
+    const annStartIso = new Date(nowMs - 60 * 86400 * 1000).toISOString();
+    const annEndIso = new Date(nowMs + 2 * 86400 * 1000).toISOString();
+    const contextParams = courses
+      .slice(0, 25)
+      .map((c) => `context_codes[]=${encodeURIComponent(`course_${c.courseId}`)}`)
+      .join('&');
+    const annRes = await canvasGetJson({
+      proxyUrl,
+      schoolHost: host,
+      accessToken: token,
+      pathAndQuery: `/api/v1/announcements?${contextParams}&start_date=${encodeURIComponent(annStartIso)}&end_date=${encodeURIComponent(annEndIso)}&active_only=true&per_page=50`
+    }).catch(() => null);
+    if (Array.isArray(annRes)) {
+      announcementsApiOk = true;
+      rawAnnouncements = annRes;
+    }
+  }
+
   // Conditional fallback #2: only hit per-course /assignments if /planner/items failed or returned empty
   let courseAssignOkCount = 0;
   let firstCourseAssignErr = null;
@@ -456,11 +481,63 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
     }
   };
 
+  const announcementsById = new Map();
+  const upsertAnnouncement = (entry) => {
+    if (!entry || !entry.announcementId || !entry.title) return;
+    const prev = announcementsById.get(entry.announcementId);
+    if (!prev) {
+      announcementsById.set(entry.announcementId, entry);
+    } else {
+      announcementsById.set(entry.announcementId, {
+        ...prev,
+        ...entry,
+        messagePlain: entry.messagePlain || prev.messagePlain || '',
+        authorName: entry.authorName || prev.authorName || '',
+        htmlUrl: entry.htmlUrl || prev.htmlUrl || null,
+        postedAtMillis: Math.max(Number(prev.postedAtMillis) || 0, Number(entry.postedAtMillis) || 0)
+      });
+    }
+  };
+
+  // Process full course announcements from /api/v1/announcements
+  for (const ann of rawAnnouncements) {
+    if (!ann || ann.id == null) continue;
+    const title = String(ann.title || '').trim();
+    if (!title) continue;
+    const contextCode = String(ann.context_code || '').trim();
+    const cid = contextCode.startsWith('course_') ? contextCode.slice('course_'.length) : 'canvas_general';
+    if (cid !== 'canvas_general' && courseById.size > 0 && !courseById.has(cid)) continue;
+    const course = courseById.get(cid);
+    const postedMs =
+      parseIsoMillis(ann.posted_at) ??
+      parseIsoMillis(ann.created_at) ??
+      parseIsoMillis(ann.delayed_post_at) ??
+      nowMs;
+    const rawHtmlUrl = String(ann.html_url || ann.url || '').trim();
+    const htmlUrl = rawHtmlUrl
+      ? (rawHtmlUrl.startsWith('http') ? rawHtmlUrl : `https://${host}${rawHtmlUrl}`)
+      : null;
+    const authorName = String(ann.author?.display_name || ann.user_name || '').trim().slice(0, 160);
+
+    upsertAnnouncement({
+      announcementId: `ann_${ann.id}`,
+      courseId: cid,
+      courseName: course?.name || 'Canvas',
+      courseColorIndex: course?.colorIndex ?? stableColorIndex(cid),
+      title: title.slice(0, 400),
+      messagePlain: stripHtmlToPlain(ann.message || '').slice(0, 8000),
+      authorName,
+      postedAtMillis: postedMs,
+      htmlUrl: htmlUrl ? htmlUrl.slice(0, 1000) : null,
+      read: ann.read_state === 'read',
+      syncedAtMillis: nowMs
+    });
+  }
+
   // Process planner items using canonical Android-compatible IDs (`asgn_` / `plan_`)
   for (const p of Array.isArray(plannerItems) ? plannerItems : []) {
     const plannable = p?.plannable || {};
     const rawType = String(p?.plannable_type || 'assignment').toLowerCase();
-    if (rawType.includes('announcement')) continue;
     const plannableId = p?.plannable_id ?? plannable?.id;
     if (plannableId == null) continue;
     const rawCid = p?.course_id ?? plannable?.course_id;
@@ -469,6 +546,31 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
     const course = courseById.get(cid);
     const title = String(plannable?.title || p?.title || '').trim();
     if (!title) continue;
+
+    if (rawType.includes('announcement')) {
+      const annId = `ann_${plannableId}`;
+      const postedMs =
+        parseIsoMillis(p?.plannable_date || plannable?.created_at || plannable?.updated_at) ?? nowMs;
+      const rawHtmlUrl = String(p?.html_url || '').trim();
+      const htmlUrl = rawHtmlUrl
+        ? (rawHtmlUrl.startsWith('http') ? rawHtmlUrl : `https://${host}${rawHtmlUrl}`)
+        : null;
+      const existing = announcementsById.get(annId);
+      upsertAnnouncement({
+        announcementId: annId,
+        courseId: cid,
+        courseName: course?.name || String(p?.context_name || 'Canvas').trim().slice(0, 200),
+        courseColorIndex: course?.colorIndex ?? stableColorIndex(cid),
+        title: title.slice(0, 400),
+        messagePlain: existing?.messagePlain || stripHtmlToPlain(plannable?.message || plannable?.description || '').slice(0, 8000),
+        authorName: existing?.authorName || '',
+        postedAtMillis: existing?.postedAtMillis || postedMs,
+        htmlUrl: existing?.htmlUrl || (htmlUrl ? htmlUrl.slice(0, 1000) : null),
+        read: Boolean(existing?.read || p?.planner_override?.dismissed),
+        syncedAtMillis: nowMs
+      });
+      continue;
+    }
 
     const itemType = mapCanvasItemType(rawType);
     const dueAtMillis = parseIsoMillis(p?.plannable_date || plannable?.due_at || plannable?.todo_date);
@@ -589,16 +691,21 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
   });
 
   const dedupedItems = dedupeAcademicItems(Array.from(itemsById.values())).map(({ _duplicateDocIds, ...clean }) => clean);
+  const announcements = Array.from(announcementsById.values())
+    .sort((a, b) => (Number(b.postedAtMillis) || 0) - (Number(a.postedAtMillis) || 0))
+    .slice(0, 60);
 
   return {
     schoolHost: host,
     studentName: String(userDto?.name || userDto?.short_name || '').trim(),
     courses,
     items: dedupedItems,
+    announcements,
     syncedAtMillis: nowMs,
     meta: {
       canPruneCourses: Array.isArray(rawCourses) && courses.length > 0,
-      canPruneItems: anyItemEndpointSucceeded
+      canPruneItems: anyItemEndpointSucceeded,
+      canPruneAnnouncements: announcementsApiOk && announcements.length > 0
     }
   };
 }
@@ -721,10 +828,12 @@ export function parseCanvasIcsText(rawText, schoolHost = '') {
     studentName: '',
     courses: Array.from(courseByKey.values()),
     items,
+    announcements: [],
     syncedAtMillis: nowMs,
     meta: {
       canPruneCourses: courseByKey.size > 0,
-      canPruneItems: items.length > 0
+      canPruneItems: items.length > 0,
+      canPruneAnnouncements: false
     }
   };
 }

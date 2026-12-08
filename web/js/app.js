@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=37';
+import { el, icon } from './dom.js?v=38';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -37,6 +37,7 @@ import {
   isAiAvailable,
   isOfflineFirestoreError,
   linkPasswordToCurrentUser,
+  markAllAnnouncementsReadCloud,
   onAuthChanged,
   purgeStaleFirestoreIndexedDb,
   reconnectCloudSync,
@@ -53,11 +54,15 @@ import {
   syncCanvasWorkspaceToCloud,
   toggleNoteFieldCloud,
   updateAcademicItemStatus,
+  updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=37';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=36';
+} from './firebase.js?v=38';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=38';
 import {
+  formatRelativePostedTime,
+  renderAllAnnouncementsModal,
+  renderAnnouncementDetailModal,
   renderAssignmentDetailModal,
   renderClassModal,
   renderConfirmDialogModal,
@@ -66,19 +71,20 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=37';
+} from './modals.js?v=38';
 import {
   analyzeScreenSnapshot,
+  buildAnnouncementHelpPrompt,
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=37';
+} from './ai.js?v=38';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=37';
-import { createScreenAssistController } from './screen-assist.js?v=37';
+} from './gemini-tab.js?v=38';
+import { createScreenAssistController } from './screen-assist.js?v=38';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -88,8 +94,8 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=27';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=36';
+} from './canvas.js?v=38';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=38';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -100,9 +106,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=36';
+} from './focus-tab.js?v=38';
 
-const WEB_APP_VERSION = 'v37';
+const WEB_APP_VERSION = 'v38';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -136,6 +142,7 @@ const state = {
   classes: [],
   notes: [],
   items: [],
+  announcements: [],
   syncError: null,
   cloudSyncing: false,
 
@@ -546,6 +553,7 @@ function resetWorkspaceStateForAccountSwitch() {
   state.classes = [];
   state.notes = [];
   state.items = [];
+  state.announcements = [];
   state.syncError = null;
   state.cloudSyncing = false;
   state.dueSearch = '';
@@ -666,11 +674,35 @@ function applyCanvasSnapshotLocally(uid, snapshot, { resetLocalDone = false } = 
     };
   });
 
+  const existingAnnById = new Map();
+  if (!resetLocalDone) {
+    for (const prev of state.announcements) {
+      const key = String(prev.announcementId || prev.docId || '');
+      if (key) existingAnnById.set(key, prev);
+    }
+  }
+
+  const nextAnnouncements = Array.isArray(snapshot.announcements) && snapshot.announcements.length > 0
+    ? snapshot.announcements.map((ann) => {
+        const prev = existingAnnById.get(String(ann.announcementId || ''));
+        return {
+          ...ann,
+          docId: ann.docId || prev?.docId || `local_ann_${ann.announcementId}`,
+          messagePlain: ann.messagePlain || prev?.messagePlain || '',
+          authorName: ann.authorName || prev?.authorName || '',
+          htmlUrl: ann.htmlUrl || prev?.htmlUrl || null,
+          read: Boolean(prev?.read || ann.read)
+        };
+      })
+    : (resetLocalDone ? [] : state.announcements);
+
   state.courses = nextCourses;
   state.items = dedupeAcademicItems(rawItems);
+  state.announcements = nextAnnouncements;
   saveCachedCanvasData(uid, {
     courses: state.courses,
     items: state.items,
+    announcements: state.announcements,
     syncedAtMillis: snapshot.syncedAtMillis || Date.now()
   });
 }
@@ -767,7 +799,7 @@ function attachWorkspaceSubscription(user) {
       }
       state.courses = Array.from(byId.values());
       if (state.courses.length || !meta?.fromCache) {
-        saveCachedCanvasData(user.uid, { courses: state.courses, items: state.items });
+        saveCachedCanvasData(user.uid, { courses: state.courses, items: state.items, announcements: state.announcements });
       }
       render();
     },
@@ -794,7 +826,25 @@ function attachWorkspaceSubscription(user) {
       }
       state.items = dedupeAcademicItems(items);
       if (state.items.length || !meta?.fromCache) {
-        saveCachedCanvasData(user.uid, { courses: state.courses, items: state.items });
+        saveCachedCanvasData(user.uid, { courses: state.courses, items: state.items, announcements: state.announcements });
+      }
+      render();
+    },
+    onAnnouncements: (announcements, meta) => {
+      if (state.user?.uid !== user.uid) return;
+      if (meta?.fromCache && announcements.length === 0 && state.announcements.length > 0) {
+        return;
+      }
+      state.announcements = announcements;
+      if (state.announcements.length || !meta?.fromCache) {
+        saveCachedCanvasData(user.uid, { courses: state.courses, items: state.items, announcements: state.announcements });
+      }
+      if (state.modal?.type === 'announcementDetail' && state.modal.announcement) {
+        const key = state.modal.announcement.announcementId || state.modal.announcement.docId;
+        const fresh = announcements.find((a) => (a.announcementId || a.docId) === key);
+        if (fresh) {
+          state.modal = { ...state.modal, announcement: fresh };
+        }
       }
       render();
     },
@@ -873,12 +923,13 @@ async function handleRetryCloudSync() {
       await flushPendingCanvasCloudMirror({ showFeedback: true });
       return;
     }
-    if (state.courses.length || state.items.length) {
+    if (state.courses.length || state.items.length || state.announcements.length) {
       const summary = await syncCanvasWorkspaceToCloud(state.user.uid, {
         schoolHost: state.canvasConn?.schoolHost || '',
         courses: state.courses,
         items: state.items,
-        meta: { canPruneCourses: false, canPruneItems: false }
+        announcements: state.announcements,
+        meta: { canPruneCourses: false, canPruneItems: false, canPruneAnnouncements: false }
       });
       if (state.canvasConn) {
         await saveCanvasIntegrationCloud(state.user.uid, state.canvasConn);
@@ -959,7 +1010,12 @@ async function runCanvasSync({ silent = false } = {}) {
     saveCanvasConnection(updatedConn, uid);
 
     if (!silent) {
-      showToast(`Synced ${syncedSnapshot.courses.length} courses & ${syncedSnapshot.items.length} deadlines`);
+      const annCount = Array.isArray(syncedSnapshot.announcements) ? syncedSnapshot.announcements.length : 0;
+      showToast(
+        annCount > 0
+          ? `Synced ${syncedSnapshot.courses.length} courses, ${syncedSnapshot.items.length} deadlines & ${annCount} announcements`
+          : `Synced ${syncedSnapshot.courses.length} courses & ${syncedSnapshot.items.length} deadlines`
+      );
     }
   } catch (err) {
     const msg = err?.message || 'Canvas sync failed. Check your connection and try again.';
@@ -1091,7 +1147,7 @@ async function executeToggleItem(item) {
   const applyLocalStatus = (patch) => {
     const idSet = new Set(targetDocIds);
     state.items = state.items.map((it) => (idSet.has(it.docId) ? { ...it, ...patch } : it));
-    saveCachedCanvasData(uid, { courses: state.courses, items: state.items });
+    saveCachedCanvasData(uid, { courses: state.courses, items: state.items, announcements: state.announcements });
     render();
   };
 
@@ -1543,6 +1599,71 @@ function handleAskGeminiAboutItem(item, course) {
   state.geminiAttachments = [];
   openGeminiOverlay();
   handleSendGeminiPrompt(prompt);
+}
+
+function handleAskGeminiAboutAnnouncement(announcement) {
+  if (state.geminiStreaming || !announcement) return;
+  const prompt = buildAnnouncementHelpPrompt(announcement);
+  state.activeGeminiChatId = null;
+  state.activeGeminiChatTitle = announcement?.title ? String(announcement.title).trim().slice(0, 80) : 'Announcement';
+  state.geminiMessages = [];
+  state.geminiDraft = '';
+  state.geminiAttachments = [];
+  openGeminiOverlay();
+  handleSendGeminiPrompt(prompt);
+}
+
+async function setAnnouncementReadState(announcement, nextRead) {
+  if (!state.user || !announcement) return;
+  const uid = state.user.uid;
+  const key = announcement.announcementId || announcement.docId;
+  state.announcements = state.announcements.map((a) =>
+    (a.announcementId || a.docId) === key ? { ...a, read: Boolean(nextRead) } : a
+  );
+  saveCachedCanvasData(uid, { courses: state.courses, items: state.items, announcements: state.announcements });
+  render();
+  if (announcement.docId && !String(announcement.docId).startsWith('local_')) {
+    try {
+      await updateAnnouncementReadCloud(uid, announcement.docId, Boolean(nextRead));
+    } catch (err) {
+      console.warn('Could not update announcement read state in cloud:', err?.message || err);
+    }
+  }
+}
+
+function openAnnouncementDetail(announcement) {
+  if (!announcement) return;
+  const nextAnn = announcement.read ? announcement : { ...announcement, read: true };
+  if (!announcement.read) {
+    setAnnouncementReadState(announcement, true);
+  }
+  openModal({ type: 'announcementDetail', announcement: nextAnn });
+}
+
+async function handleToggleAnnouncementRead(announcement) {
+  if (!announcement) return;
+  const nextRead = !announcement.read;
+  await setAnnouncementReadState(announcement, nextRead);
+  showToast(nextRead ? 'Marked as read' : 'Marked as unread');
+}
+
+async function handleMarkAllAnnouncementsRead() {
+  if (!state.user) return;
+  const uid = state.user.uid;
+  const unreadDocIds = state.announcements
+    .filter((a) => !a.read && a.docId && !String(a.docId).startsWith('local_'))
+    .map((a) => a.docId);
+  state.announcements = state.announcements.map((a) => ({ ...a, read: true }));
+  saveCachedCanvasData(uid, { courses: state.courses, items: state.items, announcements: state.announcements });
+  render();
+  if (unreadDocIds.length) {
+    try {
+      await markAllAnnouncementsReadCloud(uid, unreadDocIds);
+    } catch (err) {
+      console.warn('Could not mark all announcements read in cloud:', err?.message || err);
+    }
+  }
+  showToast('All announcements marked read');
 }
 
 /* ---------- FOCUS TIMER CONTROLLER ---------- */
@@ -2391,6 +2512,34 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     );
   }
 
+  // Canvas Course Announcements
+  if (state.announcements.length) {
+    const unreadAnnCount = state.announcements.filter((a) => !a.read).length;
+    const annHeading = unreadAnnCount > 0
+      ? `Announcements (${unreadAnnCount} unread)`
+      : 'Announcements';
+    container.appendChild(
+      staggerNode(
+        sectionHeader(annHeading, `See All (${state.announcements.length})`, () => {
+          openModal({ type: 'allAnnouncements' });
+        }),
+        sIdx++,
+        shouldStagger
+      )
+    );
+    container.appendChild(
+      staggerNode(
+        el(
+          'div',
+          { className: 'stack-sm' },
+          ...state.announcements.slice(0, 3).map((ann) => renderAnnouncementRowCard(ann))
+        ),
+        sIdx++,
+        shouldStagger
+      )
+    );
+  }
+
   // Overdue / Needs Attention
   if (overdueItems.length) {
     container.appendChild(
@@ -2573,6 +2722,55 @@ function sectionHeader(title, actionLabel, onAction) {
     actionLabel && onAction
       ? el('button', { type: 'button', className: 'btn btn-ghost btn-sm', onClick: onAction }, actionLabel)
       : null
+  );
+}
+
+function renderAnnouncementRowCard(ann) {
+  const color = courseColor(ann?.courseColorIndex ?? 0);
+  const snippet = String(ann?.messagePlain || '').replace(/\s+/g, ' ').trim();
+  return el(
+    'button',
+    {
+      type: 'button',
+      className: `announcement-card${ann?.read ? '' : ' unread'}`,
+      onClick: () => openAnnouncementDetail(ann)
+    },
+    el('div', { className: 'accent-bar', style: { backgroundColor: color } }),
+    el(
+      'div',
+      { className: 'item-body' },
+      el(
+        'div',
+        { className: 'row-between', style: { gap: '8px' } },
+        el(
+          'div',
+          { className: 'row-gap', style: { gap: '6px', minWidth: '0' } },
+          !ann?.read ? el('span', { className: 'announcement-unread-dot', 'aria-label': 'Unread' }) : null,
+          el(
+            'span',
+            {
+              className: 'muted',
+              style: {
+                fontSize: '12px',
+                fontWeight: '600',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap'
+              }
+            },
+            ann?.courseName || 'Canvas'
+          )
+        ),
+        el(
+          'span',
+          { className: 'muted', style: { fontSize: '11.5px', flexShrink: '0' } },
+          formatRelativePostedTime(ann?.postedAtMillis)
+        )
+      ),
+      el('strong', { className: 'item-title' }, ann?.title || 'Announcement'),
+      snippet ? el('div', { className: 'announcement-snippet' }, snippet) : null,
+      ann?.authorName ? el('div', { className: 'item-meta' }, `Posted by ${ann.authorName}`) : null
+    )
   );
 }
 
@@ -3516,6 +3714,24 @@ function renderModal() {
         onStartFocus: handleStartFocusForItem
       })
     );
+  } else if (state.modal.type === 'announcementDetail') {
+    modalRoot.appendChild(
+      renderAnnouncementDetailModal({
+        announcement: state.modal.announcement,
+        onClose: closeModal,
+        onToggleRead: handleToggleAnnouncementRead,
+        onAskGemini: handleAskGeminiAboutAnnouncement
+      })
+    );
+  } else if (state.modal.type === 'allAnnouncements') {
+    modalRoot.appendChild(
+      renderAllAnnouncementsModal({
+        announcements: state.announcements,
+        onClose: closeModal,
+        onSelectAnnouncement: openAnnouncementDetail,
+        onMarkAllRead: handleMarkAllAnnouncementsRead
+      })
+    );
   } else if (state.modal.type === 'confirmDone') {
     modalRoot.appendChild(
       renderConfirmDialogModal({
@@ -3804,6 +4020,7 @@ async function bootstrap() {
       if (cachedData) {
         if (cachedData.courses.length) state.courses = cachedData.courses;
         if (cachedData.items.length) state.items = dedupeAcademicItems(cachedData.items);
+        if (cachedData.announcements?.length) state.announcements = cachedData.announcements;
       }
       const cachedChats = loadCachedGeminiChats(user.uid);
       if (cachedChats.length) {

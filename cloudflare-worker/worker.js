@@ -28,6 +28,7 @@ const ALLOWED_PATH_PATTERNS = [
   /^\/api\/v1\/courses$/,
   /^\/api\/v1\/courses\/\d+\/assignments$/,
   /^\/api\/v1\/planner\/items$/,
+  /^\/api\/v1\/announcements$/,
   /^\/feeds\/calendars\/[A-Za-z0-9_.\-]+\.ics$/
 ];
 

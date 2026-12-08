@@ -1,5 +1,5 @@
-import { el } from './dom.js?v=37';
-import { createGenerativeModel } from './firebase.js?v=37';
+import { el } from './dom.js?v=38';
+import { createGenerativeModel } from './firebase.js?v=38';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -254,6 +254,28 @@ export function buildAssignmentHelpPrompt(item, course, nowMs = Date.now()) {
   return lines.join('\n');
 }
 
+export function buildAnnouncementHelpPrompt(announcement) {
+  const postedText = announcement?.postedAtMillis
+    ? formatFullDueDateTime(announcement.postedAtMillis, false)
+    : 'Recently';
+  const body = String(announcement?.messagePlain || '').trim().slice(0, 2400);
+  const lines = [
+    'Summarize this Canvas course announcement and tell me if there are any deadlines, schedule changes, or action items I need to handle:',
+    `- Title: ${announcement?.title || 'Untitled announcement'}`,
+    `- Course: ${announcement?.courseName || 'Course'}`,
+    `- Posted: ${postedText}`
+  ];
+  if (announcement?.authorName && String(announcement.authorName).trim()) {
+    lines.push(`- Posted by: ${String(announcement.authorName).trim()}`);
+  }
+  if (body) {
+    lines.push('- Message:', body);
+  } else {
+    lines.push('- Message: (No message body synced yet.)');
+  }
+  return lines.join('\n');
+}
+
 export function buildWorkspaceSnapshot(state, nowMs = Date.now()) {
   const todayIso = currentIsoDayOfWeek(nowMs);
   const nowMin = currentMinuteOfDay(nowMs);
@@ -364,6 +386,23 @@ export function buildWorkspaceSnapshot(state, nowMs = Date.now()) {
       const rem = n.remindAtMillis != null ? ` | Reminder: ${formatFullDueDateTime(n.remindAtMillis)}` : '';
       const body = n.body ? ` — ${n.body.replace(/\s+/g, ' ').trim().slice(0, 180)}` : '';
       lines.push(`- ${pin}${n.title}${rem}${body}`);
+    }
+  }
+  lines.push('');
+
+  const recentAnnouncements = Array.isArray(state.announcements) ? state.announcements : [];
+  lines.push(`=== RECENT CANVAS ANNOUNCEMENTS (${recentAnnouncements.length}) ===`);
+  if (!recentAnnouncements.length) {
+    lines.push('No Canvas announcements synced yet.');
+  } else {
+    for (const ann of recentAnnouncements.slice(0, 8)) {
+      const posted = ann.postedAtMillis ? formatFullDueDateTime(ann.postedAtMillis, false) : 'Recent';
+      const author = ann.authorName ? ` by ${ann.authorName}` : '';
+      const unreadTag = ann.read ? '' : ' [UNREAD]';
+      lines.push(`- [${ann.courseName || 'Canvas'}] ${ann.title || 'Announcement'}${unreadTag} (${posted}${author})`);
+      if (ann.messagePlain && ann.messagePlain.trim()) {
+        lines.push(`  Message: ${ann.messagePlain.replace(/\s+/g, ' ').trim().slice(0, 260)}`);
+      }
     }
   }
 

@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.R
 import com.example.ai.SavedGeminiChat
 import com.example.data.local.AcademicItemEntity
+import com.example.data.local.AnnouncementEntity
 import com.example.data.local.ClassSessionEntity
 import com.example.data.local.CourseEntity
 import com.example.data.local.PersonalNoteEntity
@@ -463,6 +464,7 @@ class CloudSyncRepository(
     private fun classesCollection(userId: String) = userDocRef(userId).collection("class_sessions")
     private fun notesCollection(userId: String) = userDocRef(userId).collection("personal_notes")
     private fun academicItemsCollection(userId: String) = userDocRef(userId).collection("academic_items")
+    private fun announcementsCollection(userId: String) = userDocRef(userId).collection("announcements")
     private fun geminiChatsCollection(userId: String) = userDocRef(userId).collection("gemini_chats")
     private fun canvasIntegrationDocRef(userId: String) =
         userDocRef(userId).collection("integrations").document("canvas")
@@ -643,6 +645,33 @@ class CloudSyncRepository(
                     CloudListSnapshot(
                         items = snapshot.toObjects(
                             CloudGeminiChat::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ),
+                        isFromCache = snapshot.metadata.isFromCache
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = unwrapFirestoreException(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeAnnouncements(userId: String): Flow<CloudListSnapshot<CloudAnnouncement>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/announcements"
+        emitAll(
+            announcementsCollection(uid)
+                .snapshots(MetadataChanges.INCLUDE)
+                .map { snapshot ->
+                    CloudListSnapshot(
+                        items = snapshot.toObjects(
+                            CloudAnnouncement::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         ),
                         isFromCache = snapshot.metadata.isFromCache
@@ -1366,6 +1395,195 @@ class CloudSyncRepository(
             val uid = requireUserId(userId)
             withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
                 geminiChatsCollection(uid).document(docId).delete().await()
+            }
+            Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    // --- Canvas Announcements Sync ---
+
+    suspend fun syncAnnouncementsBatch(
+        userId: String,
+        announcements: List<AnnouncementEntity>,
+        pruneRemoved: Boolean
+    ): Result<Unit> {
+        val path = "users/$userId/announcements"
+        return try {
+            val uid = requireUserId(userId)
+            val collection = announcementsCollection(uid)
+            val existing = getExistingCollectionDocsResilient(collection)
+            val existingDocs = existing.docs
+            val existingById = existingDocs.associateBy { it.id }
+            val bounded = announcements
+                .sortedByDescending { it.postedAtMillis }
+                .take(60)
+            val incomingIds = bounded.map { CloudDocIds.announcementDocId(it.id) }.toSet()
+
+            val pendingBatches = mutableListOf<com.google.firebase.firestore.WriteBatch>()
+            var currentBatch = db.batch()
+            var opsInBatch = 0
+
+            fun ensureBatchCapacity() {
+                if (opsInBatch >= 400) {
+                    pendingBatches.add(currentBatch)
+                    currentBatch = db.batch()
+                    opsInBatch = 0
+                }
+            }
+
+            if (pruneRemoved && existing.fromServer) {
+                existingDocs.forEach { doc ->
+                    if (doc.id !in incomingIds) {
+                        ensureBatchCapacity()
+                        currentBatch.delete(doc.reference)
+                        opsInBatch++
+                    }
+                }
+            }
+
+            bounded.forEach { entity ->
+                val docId = CloudDocIds.announcementDocId(entity.id)
+                val ref = collection.document(docId)
+                val existingSnap = existingById[docId]
+                if (existingSnap != null) {
+                    // Preserve read=true if another device already marked it read
+                    val cloudRead = existingSnap.getBoolean("read") == true
+                    val mergedEntity = if (cloudRead && !entity.isRead) entity.copy(isRead = true) else entity
+                    ensureBatchCapacity()
+                    currentBatch.update(ref, CloudPayloadMappers.announcementUpdateMap(mergedEntity))
+                    opsInBatch++
+                } else if (existing.fromServer) {
+                    ensureBatchCapacity()
+                    currentBatch.set(ref, CloudPayloadMappers.announcementCreateMap(uid, entity))
+                    opsInBatch++
+                }
+            }
+
+            if (opsInBatch > 0) {
+                pendingBatches.add(currentBatch)
+            }
+            if (pendingBatches.isNotEmpty()) {
+                withTimeout(CLOUD_BATCH_TIMEOUT_MS) {
+                    pendingBatches.forEach { it.commit().await() }
+                }
+            }
+            if (!existing.fromServer) {
+                Result.failure(IOException("Cloud unreachable right now — saved on device. Tap Sync Cloud to retry."))
+            } else {
+                Result.success(Unit)
+            }
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    suspend fun updateAnnouncementRead(
+        userId: String,
+        entity: AnnouncementEntity,
+        read: Boolean
+    ): Result<Unit> {
+        val docId = CloudDocIds.announcementDocId(entity.id)
+        val path = "users/$userId/announcements/$docId"
+        return try {
+            val uid = requireUserId(userId)
+            val ref = announcementsCollection(uid).document(docId)
+            val exists = docExistsResilient(ref)
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                if (exists) {
+                    ref.update(
+                        mapOf(
+                            "read" to read,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    ref.set(
+                        CloudPayloadMappers.announcementCreateMap(uid, entity.copy(isRead = read))
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    suspend fun markAllAnnouncementsRead(
+        userId: String,
+        announcements: List<AnnouncementEntity>
+    ): Result<Unit> {
+        val path = "users/$userId/announcements"
+        return try {
+            val uid = requireUserId(userId)
+            val collection = announcementsCollection(uid)
+            val existing = getExistingCollectionDocsResilient(collection)
+            val existingIds = existing.docs.map { it.id }.toSet()
+            val unread = announcements.filter { !it.isRead }
+            if (unread.isEmpty()) return Result.success(Unit)
+
+            val batch = db.batch()
+            var ops = 0
+            unread.take(200).forEach { entity ->
+                val docId = CloudDocIds.announcementDocId(entity.id)
+                if (docId in existingIds) {
+                    batch.update(
+                        collection.document(docId),
+                        mapOf(
+                            "read" to true,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    ops++
+                }
+            }
+            if (ops > 0) {
+                withTimeout(CLOUD_BATCH_TIMEOUT_MS) {
+                    batch.commit().await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    suspend fun clearAnnouncements(userId: String): Result<Unit> {
+        val path = "users/$userId/announcements"
+        return try {
+            val uid = requireUserId(userId)
+            val docs = withTimeout(CLOUD_READ_TIMEOUT_MS) { announcementsCollection(uid).get().await().documents }
+            withTimeout(CLOUD_BATCH_TIMEOUT_MS) {
+                docs.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
             }
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {

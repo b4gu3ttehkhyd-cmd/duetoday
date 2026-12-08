@@ -57,11 +57,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.AcademicItemEntity
+import com.example.data.local.AnnouncementEntity
 import com.example.data.local.ClassSessionEntity
 import com.example.data.local.CourseEntity
 import com.example.data.local.PersonalNoteEntity
 import com.example.ui.AppUpdateUiState
 import com.example.ui.MainUiState
+import com.example.ui.components.AnnouncementRowCard
 import com.example.ui.components.AssignmentCard
 import com.example.ui.components.GradeBadge
 import com.example.ui.theme.DueTodayMotion
@@ -96,6 +98,8 @@ fun TodayScreen(
     onCourseClick: (String) -> Unit,
     onOpenAccountTab: () -> Unit,
     onOpenGemini: () -> Unit,
+    onAnnouncementClick: (AnnouncementEntity) -> Unit = {},
+    onOpenAllAnnouncements: () -> Unit = {},
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
 ) {
@@ -603,6 +607,40 @@ fun TodayScreen(
                     onClick = { onEditClassClick(session) },
                     nowMinute = nowMinute,
                     modifier = Modifier.testTag("today_class_card_${session.id}")
+                )
+            }
+        }
+
+        // 4b. Canvas Announcements (when synced)
+        if (uiState.announcements.isNotEmpty()) {
+            item(key = "section_today_announcements_header", contentType = "section_header") {
+                IosSectionHeader(
+                    title = if (uiState.unreadAnnouncementsCount > 0) {
+                        stringResource(
+                            R.string.today_section_announcements_unread,
+                            uiState.unreadAnnouncementsCount
+                        )
+                    } else {
+                        stringResource(R.string.today_section_announcements)
+                    },
+                    actionLabel = stringResource(
+                        R.string.today_announcements_see_all,
+                        uiState.announcements.size
+                    ),
+                    onAction = onOpenAllAnnouncements,
+                    actionTestTag = "today_see_all_announcements_button"
+                )
+            }
+
+            items(
+                items = uiState.announcements.take(3),
+                key = { "today_ann_${it.id}" },
+                contentType = { "announcement_card" }
+            ) { announcement ->
+                AnnouncementRowCard(
+                    announcement = announcement,
+                    nowMillis = nowMillis,
+                    onClick = { onAnnouncementClick(announcement) }
                 )
             }
         }

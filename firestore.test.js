@@ -140,6 +140,9 @@ test("Unauthenticated user: denied across all collections", async () => {
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("gemini_chats").get()
   );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("announcements").get()
+  );
 });
 
 // --- USER PROFILE & PII ISOLATION ---
@@ -661,6 +664,124 @@ test("GeminiChats: owner CRUD & list queries succeed; immutables, bounds, and cr
   // Owner delete succeeds
   await assertSucceeds(chatRef.delete());
 });
+
+// --- CANVAS ANNOUNCEMENTS ---
+
+test("Announcements: owner sync, read toggle, and delete succeed; immutables, bounds, and cross-user denied", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+  const postedMs = Date.now() - 3600000;
+
+  const annDocId = "ann_abcdef1234567890abcdef1234567890";
+  const annRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("announcements")
+    .doc(annDocId);
+
+  const validAnnouncement = {
+    userId: ALICE_UID,
+    announcementId: "ann_987654",
+    courseId: "101",
+    courseName: "Biology B",
+    courseColorIndex: 2,
+    title: "Chapter 5 Quiz Moved to Friday",
+    messagePlain: "Hi everyone, please note the Chapter 5 quiz is now on Friday instead of Wednesday.",
+    authorName: "Ms. Narayan",
+    postedAtMillis: postedMs,
+    htmlUrl: "https://hkaa.instructure.com/courses/101/discussion_topics/987654",
+    read: false,
+    syncedAtMillis: Date.now() - 1000,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Unauthenticated denied
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("announcements").doc(annDocId).set(validAnnouncement)
+  );
+
+  // Empty collection list succeeds for owner
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("announcements").get()
+  );
+
+  // Valid create with optional htmlUrl
+  await assertSucceeds(annRef.set(validAnnouncement));
+  await assertSucceeds(annRef.get());
+
+  // Valid create omitting optional htmlUrl
+  const noUrlPayload = { ...validAnnouncement, announcementId: "ann_987655" };
+  delete noUrlPayload.htmlUrl;
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("announcements").doc("ann_nourl12345").set(noUrlPayload)
+  );
+
+  // Action 1: Mark announcement as read
+  await assertSucceeds(
+    annRef.update({
+      read: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Action 2: Refresh metadata from Canvas sync
+  await assertSucceeds(
+    annRef.update({
+      title: "Chapter 5 Quiz Moved to Friday (Updated)",
+      messagePlain: "Updated: Study guide is now posted in Modules.",
+      syncedAtMillis: Date.now() - 400,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Reject mutating immutable announcementId
+  await assertFails(
+    annRef.update({
+      announcementId: "ann_changed",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Reject ghost/shadow field
+  await assertFails(
+    annRef.update({
+      isRead: true,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Reject oversized title (> 400 chars)
+  await assertFails(
+    annRef.update({
+      title: "x".repeat(401),
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Reject cross-user list, get, update, delete
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("announcements").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("announcements").doc(annDocId).get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("announcements").doc(annDocId).update({
+      read: true,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("announcements").doc(annDocId).delete()
+  );
+
+  // Owner delete succeeds
+  await assertSucceeds(annRef.delete());
+});
+
 
 
 

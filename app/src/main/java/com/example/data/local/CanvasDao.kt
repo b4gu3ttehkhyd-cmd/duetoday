@@ -85,5 +85,38 @@ interface CanvasDao {
     suspend fun clearAll() {
         deleteAllCourses()
         deleteAllItems()
+        deleteAllAnnouncements()
+    }
+
+    // --- Canvas Announcements ---
+
+    @Query("SELECT * FROM announcements ORDER BY postedAtMillis DESC, title ASC")
+    fun observeAnnouncements(): Flow<List<AnnouncementEntity>>
+
+    @Query("SELECT * FROM announcements ORDER BY postedAtMillis DESC")
+    suspend fun getAllAnnouncementsOnce(): List<AnnouncementEntity>
+
+    @Query("SELECT * FROM announcements WHERE id = :announcementId LIMIT 1")
+    suspend fun getAnnouncementById(announcementId: String): AnnouncementEntity?
+
+    @Query("SELECT id FROM announcements WHERE isRead = 1")
+    suspend fun getReadAnnouncementIds(): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAnnouncements(announcements: List<AnnouncementEntity>)
+
+    @Query("DELETE FROM announcements")
+    suspend fun deleteAllAnnouncements()
+
+    @Query("UPDATE announcements SET isRead = :read WHERE id = :announcementId")
+    suspend fun setAnnouncementRead(announcementId: String, read: Boolean)
+
+    @Query("UPDATE announcements SET isRead = 1")
+    suspend fun markAllAnnouncementsRead()
+
+    @Transaction
+    suspend fun replaceAnnouncements(announcements: List<AnnouncementEntity>) {
+        deleteAllAnnouncements()
+        if (announcements.isNotEmpty()) insertAnnouncements(announcements)
     }
 }

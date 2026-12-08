@@ -4,6 +4,7 @@ import androidx.annotation.Keep
 import com.example.ai.GeminiChatCodec
 import com.example.ai.SavedGeminiChat
 import com.example.data.local.AcademicItemEntity
+import com.example.data.local.AnnouncementEntity
 import com.example.data.local.ClassSessionEntity
 import com.example.data.local.CourseEntity
 import com.example.data.local.PersonalNoteEntity
@@ -213,6 +214,40 @@ data class CloudGeminiChat(
     }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class CloudAnnouncement(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val announcementId: String = "",
+    val courseId: String = "",
+    val courseName: String = "",
+    val courseColorIndex: Long = 0L,
+    val title: String = "",
+    val messagePlain: String = "",
+    val authorName: String = "",
+    val postedAtMillis: Long = 0L,
+    val htmlUrl: String? = null,
+    val read: Boolean = false,
+    val syncedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toEntity(): AnnouncementEntity = AnnouncementEntity(
+        id = announcementId.ifBlank { id },
+        courseId = courseId.ifBlank { "cloud_course" },
+        courseName = courseName,
+        courseColorIndex = courseColorIndex.toInt().coerceIn(0, 7),
+        title = title,
+        messagePlain = messagePlain,
+        authorName = authorName,
+        postedAtMillis = postedAtMillis.coerceAtLeast(0L),
+        htmlUrl = htmlUrl,
+        isRead = read,
+        syncedAtMillis = syncedAtMillis.coerceAtLeast(0L)
+    )
+}
+
 internal val ALLOWED_ITEM_TYPES = setOf("ASSIGNMENT", "QUIZ", "DISCUSSION", "EVENT", "TODO")
 
 object CloudDocIds {
@@ -232,6 +267,13 @@ object CloudDocIds {
             .digest(rawItemId.toByteArray(Charsets.UTF_8))
         val hex = digest.joinToString("") { "%02x".format(it) }.take(32)
         return "item_$hex"
+    }
+
+    fun announcementDocId(rawAnnouncementId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(rawAnnouncementId.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }.take(32)
+        return "ann_$hex"
     }
 }
 
@@ -459,4 +501,39 @@ object CloudPayloadMappers {
             "updatedAt" to FieldValue.serverTimestamp()
         )
     }
+
+    fun announcementCreateMap(userId: String, entity: AnnouncementEntity): Map<String, Any> {
+        val raw = mutableMapOf<String, Any?>(
+            "userId" to userId,
+            "announcementId" to entity.id.trim().ifBlank { "ann" }.take(256),
+            "courseId" to entity.courseId.trim().ifBlank { "course" }.take(128),
+            "courseName" to entity.courseName.trim().take(200),
+            "courseColorIndex" to entity.courseColorIndex.coerceIn(0, 7).toLong(),
+            "title" to entity.title.trim().ifBlank { "Announcement" }.take(400),
+            "messagePlain" to entity.messagePlain.take(8000),
+            "authorName" to entity.authorName.trim().take(160),
+            "postedAtMillis" to entity.postedAtMillis.coerceAtLeast(0L),
+            "htmlUrl" to entity.htmlUrl?.takeIf { it.isNotBlank() }?.take(1000),
+            "read" to entity.isRead,
+            "syncedAtMillis" to entity.syncedAtMillis.coerceAtLeast(0L),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+
+    fun announcementUpdateMap(entity: AnnouncementEntity): Map<String, Any> = mapOf(
+        "courseId" to entity.courseId.trim().ifBlank { "course" }.take(128),
+        "courseName" to entity.courseName.trim().take(200),
+        "courseColorIndex" to entity.courseColorIndex.coerceIn(0, 7).toLong(),
+        "title" to entity.title.trim().ifBlank { "Announcement" }.take(400),
+        "messagePlain" to entity.messagePlain.take(8000),
+        "authorName" to entity.authorName.trim().take(160),
+        "postedAtMillis" to entity.postedAtMillis.coerceAtLeast(0L),
+        "htmlUrl" to (entity.htmlUrl?.takeIf { it.isNotBlank() }?.take(1000) ?: FieldValue.delete()),
+        "read" to entity.isRead,
+        "syncedAtMillis" to entity.syncedAtMillis.coerceAtLeast(0L),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
 }

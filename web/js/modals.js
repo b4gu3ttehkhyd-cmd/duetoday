@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=37';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=38';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -12,7 +12,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=27';
-import { resizeImageFileToAttachment } from './ai.js?v=37';
+import { resizeImageFileToAttachment } from './ai.js?v=38';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -1374,4 +1374,274 @@ export function renderLinkPasswordModal({ email, onClose, onLinkPassword, onSend
   requestAnimationFrame(() => pass1.focus());
 
   return createModalShell('Set School Login Password', onClose, [form], []);
+}
+
+export function formatRelativePostedTime(epochMillis, nowMs = Date.now()) {
+  if (!epochMillis || epochMillis <= 0) return 'Recently';
+  const diffSec = Math.max(0, Math.floor((nowMs - epochMillis) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return new Date(epochMillis).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+export function renderAnnouncementDetailModal({
+  announcement,
+  onClose,
+  onToggleRead,
+  onAskGemini
+}) {
+  const color = courseColor(announcement?.courseColorIndex ?? 0);
+  const externalUrl = announcement?.htmlUrl || '';
+  const hasValidUrl = isSafeExternalUrl(externalUrl);
+  const postedLabel = announcement?.postedAtMillis
+    ? formatFullDueDateTime(announcement.postedAtMillis, false)
+    : 'Recently';
+  const authorText = String(announcement?.authorName || '').trim();
+  const isRead = Boolean(announcement?.read);
+  const bodyText = String(announcement?.messagePlain || '').trim();
+
+  const body = [
+    el(
+      'div',
+      { className: 'row-between', style: { gap: '8px' } },
+      el(
+        'div',
+        { className: 'row-gap', style: { minWidth: '0' } },
+        el('span', { className: 'course-dot', style: { backgroundColor: color } }),
+        el(
+          'span',
+          { className: 'muted', style: { fontWeight: '600', fontSize: '13.5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+          announcement?.courseName || 'Canvas'
+        )
+      ),
+      el(
+        'span',
+        { className: isRead ? 'badge badge-neutral' : 'badge badge-primary' },
+        isRead ? 'Read' : 'Unread'
+      )
+    ),
+    el('h3', { className: 'heading-md', style: { fontSize: '20px' } }, announcement?.title || 'Announcement'),
+    el(
+      'div',
+      { className: 'card-subtle stack-sm', style: { gap: '2px' } },
+      el('span', { className: 'field-label' }, authorText ? `Posted by ${authorText}` : 'Posted'),
+      el('strong', { style: { fontSize: '14px' } }, postedLabel)
+    ),
+    el(
+      'div',
+      { className: 'stack-sm', style: { gap: '6px' } },
+      el('span', { className: 'field-label' }, 'Announcement'),
+      el(
+        'div',
+        { className: 'detail-description announcement-body-box' },
+        bodyText || 'No message body was included in this announcement.'
+      )
+    )
+  ];
+
+  const footer = [];
+  if (onAskGemini) {
+    footer.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-secondary btn-sm',
+          onClick: () => {
+            onClose();
+            onAskGemini(announcement);
+          }
+        },
+        icon('sparkle', 16),
+        'Summarize with Gemini'
+      )
+    );
+  }
+  if (hasValidUrl) {
+    footer.push(
+      el(
+        'a',
+        {
+          href: externalUrl.trim(),
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          className: 'btn btn-outline btn-sm'
+        },
+        icon('external', 16),
+        'Open in Canvas'
+      )
+    );
+  }
+  if (onToggleRead) {
+    footer.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: isRead ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
+          onClick: async () => {
+            onClose();
+            await onToggleRead(announcement);
+          }
+        },
+        icon('check', 16),
+        isRead ? 'Mark Unread' : 'Mark Read'
+      )
+    );
+  }
+
+  return createModalShell('Course Announcement', onClose, body, footer);
+}
+
+export function renderAllAnnouncementsModal({
+  announcements = [],
+  onClose,
+  onSelectAnnouncement,
+  onMarkAllRead
+}) {
+  let selectedCourseId = null;
+  const courseMap = new Map();
+  for (const ann of announcements) {
+    const cid = String(ann.courseId || 'canvas_general');
+    if (!courseMap.has(cid)) {
+      courseMap.set(cid, {
+        courseId: cid,
+        name: ann.courseName || 'Canvas',
+        colorIndex: ann.courseColorIndex ?? 0
+      });
+    }
+  }
+  const courses = Array.from(courseMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const unreadCount = announcements.filter((a) => !a.read).length;
+
+  const chipHost = el('div', { className: 'chip-row', style: { flexWrap: 'wrap' } });
+  const listHost = el('div', { className: 'stack-sm', style: { maxHeight: '55vh', overflowY: 'auto' } });
+
+  function renderChips() {
+    chipHost.replaceChildren();
+    chipHost.appendChild(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: `chip${selectedCourseId === null ? ' active' : ''}`,
+          onClick: () => {
+            selectedCourseId = null;
+            renderChips();
+            renderList();
+          }
+        },
+        `All (${announcements.length})`
+      )
+    );
+    for (const c of courses) {
+      chipHost.appendChild(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `chip${selectedCourseId === c.courseId ? ' active' : ''}`,
+            onClick: () => {
+              selectedCourseId = c.courseId;
+              renderChips();
+              renderList();
+            }
+          },
+          el('span', { className: 'course-dot', style: { backgroundColor: courseColor(c.colorIndex) } }),
+          c.name
+        )
+      );
+    }
+  }
+
+  function renderList() {
+    listHost.replaceChildren();
+    const filtered = selectedCourseId
+      ? announcements.filter((a) => String(a.courseId || 'canvas_general') === selectedCourseId)
+      : announcements;
+    if (!filtered.length) {
+      listHost.appendChild(
+        el(
+          'div',
+          { className: 'empty-state' },
+          el('strong', { className: 'heading-sm' }, 'No announcements'),
+          el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'Announcements from your Canvas courses will appear here after syncing.')
+        )
+      );
+      return;
+    }
+    for (const ann of filtered) {
+      const color = courseColor(ann.courseColorIndex ?? 0);
+      const snippet = String(ann.messagePlain || '').replace(/\s+/g, ' ').trim();
+      listHost.appendChild(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `announcement-card${ann.read ? '' : ' unread'}`,
+            onClick: () => {
+              onClose();
+              onSelectAnnouncement(ann);
+            }
+          },
+          el('div', { className: 'accent-bar', style: { backgroundColor: color } }),
+          el(
+            'div',
+            { className: 'item-body' },
+            el(
+              'div',
+              { className: 'row-between', style: { gap: '8px' } },
+              el(
+                'div',
+                { className: 'row-gap', style: { gap: '6px', minWidth: '0' } },
+                !ann.read ? el('span', { className: 'announcement-unread-dot', 'aria-label': 'Unread' }) : null,
+                el('span', { className: 'muted', style: { fontSize: '12px', fontWeight: '600', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, ann.courseName || 'Canvas')
+              ),
+              el('span', { className: 'muted', style: { fontSize: '11.5px', flexShrink: '0' } }, formatRelativePostedTime(ann.postedAtMillis))
+            ),
+            el('strong', { className: 'item-title' }, ann.title || 'Announcement'),
+            snippet ? el('div', { className: 'announcement-snippet' }, snippet) : null,
+            ann.authorName ? el('div', { className: 'item-meta' }, `Posted by ${ann.authorName}`) : null
+          )
+        )
+      );
+    }
+  }
+
+  renderChips();
+  renderList();
+
+  const body = [];
+  if (courses.length > 1) {
+    body.push(chipHost);
+  }
+  body.push(listHost);
+
+  const footer = [];
+  if (unreadCount > 0 && onMarkAllRead) {
+    footer.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-tonal btn-sm',
+          onClick: async () => {
+            onClose();
+            await onMarkAllRead();
+          }
+        },
+        icon('check', 16),
+        `Mark All Read (${unreadCount})`
+      )
+    );
+  }
+  footer.push(el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onClose }, 'Done'));
+
+  return createModalShell(`Announcements (${announcements.length})`, onClose, body, footer);
 }

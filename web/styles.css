@@ -3039,6 +3039,65 @@ a:hover {
   text-overflow: ellipsis;
 }
 
+/* --- Canvas Course Announcements --- */
+
+.announcement-card {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  width: 100%;
+  padding: 13px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--outline);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: transform 0.14s var(--ease-expo), border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.announcement-card:hover {
+  border-color: var(--primary);
+  background: var(--surface-variant);
+}
+
+.announcement-card:active {
+  transform: scale(0.992);
+}
+
+.announcement-card.unread {
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--outline));
+  background: color-mix(in srgb, var(--primary-container) 34%, var(--surface));
+}
+
+.announcement-unread-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--primary);
+  flex-shrink: 0;
+}
+
+.announcement-snippet {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.announcement-body-box {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 36vh;
+  overflow-y: auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

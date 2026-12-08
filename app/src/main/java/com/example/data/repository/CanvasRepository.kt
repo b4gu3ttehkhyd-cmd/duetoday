@@ -9,6 +9,7 @@ import androidx.compose.runtime.Immutable
 import com.example.ai.SavedGeminiChat
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.local.AcademicItemEntity
+import com.example.data.local.AnnouncementEntity
 import com.example.data.local.ClassSessionEntity
 import com.example.data.local.CourseEntity
 import com.example.data.local.DueTodayDatabase
@@ -97,6 +98,7 @@ class CanvasRepository(
     val accountMetadata: StateFlow<AccountMetadata> = credentialsStore.metadata
     val courses: Flow<List<CourseEntity>> = canvasDao.observeCourses()
     val academicItems: Flow<List<AcademicItemEntity>> = canvasDao.observeItems()
+    val announcements: Flow<List<AnnouncementEntity>> = canvasDao.observeAnnouncements()
     val classSessions: Flow<List<ClassSessionEntity>> = classScheduleDao.observeAllSessions()
     val personalNotes: Flow<List<PersonalNoteEntity>> = personalNoteDao.observeAllNotes()
 
@@ -356,6 +358,33 @@ class CanvasRepository(
                 }
             }
 
+            launch {
+                try {
+                    syncRepo.observeAnnouncements(uid).collect { snapshot ->
+                        val incoming = snapshot.items
+                            .map { it.toEntity() }
+                            .sortedWith(compareByDescending<AnnouncementEntity> { it.postedAtMillis }.thenBy { it.id })
+                        val current = canvasDao.getAllAnnouncementsOnce()
+                            .sortedWith(compareByDescending<AnnouncementEntity> { it.postedAtMillis }.thenBy { it.id })
+                        if (snapshot.isFromCache && incoming.isEmpty() && current.isNotEmpty()) {
+                            return@collect
+                        }
+                        if (incoming != current) {
+                            canvasDao.replaceAnnouncements(incoming)
+                        }
+                        if (!snapshot.isFromCache) {
+                            _cloudSyncStatus.value = CloudSyncStatus.Synced(System.currentTimeMillis())
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    val firestoreErr = unwrapFirestoreException(e)
+                    if (firestoreErr == null) throw e
+                    Log.w(TAG, "Announcements sync listener warning: ${firestoreErr.message}")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Announcements sync listener warning: ${e.message}")
+                }
+            }
+
             // Concurrent bootstrap: if cloud has no data yet, seed from on-device cache
             launch {
                 val inventoryResult = syncRepo.getCloudInventorySummary(uid)
@@ -514,6 +543,7 @@ class CanvasRepository(
                 syncRepo.ensureNetworkEnabled()
                 val localCourses = canvasDao.getAllCoursesOnce()
                 val localItems = canvasDao.getAllItemsOnce()
+                val localAnnouncements = canvasDao.getAllAnnouncementsOnce()
                 val localSessions = classScheduleDao.getAllSessionsOnce()
                 val localNotes = personalNoteDao.getAllNotesOnce()
 
@@ -540,6 +570,13 @@ class CanvasRepository(
                             Result.success(Unit)
                         }
                     }
+                    val announcementsDef = async {
+                        if (localAnnouncements.isNotEmpty()) {
+                            syncRepo.syncAnnouncementsBatch(uid, localAnnouncements, pruneRemoved = false)
+                        } else {
+                            Result.success(Unit)
+                        }
+                    }
                     val sessionsDef = async {
                         if (localSessions.isNotEmpty()) {
                             syncRepo.syncClassSessionsBatch(uid, localSessions, replaceExisting = false)
@@ -561,6 +598,7 @@ class CanvasRepository(
                         profileDef.await(),
                         coursesDef.await(),
                         itemsDef.await(),
+                        announcementsDef.await(),
                         sessionsDef.await(),
                         notesDef.await(),
                         integrationDef.await()
@@ -593,6 +631,7 @@ class CanvasRepository(
         if (ownerUid != uid) return
         val localCourses = canvasDao.getAllCoursesOnce()
         val localItems = canvasDao.getAllItemsOnce()
+        val localAnnouncements = canvasDao.getAllAnnouncementsOnce()
         val localSessions = classScheduleDao.getAllSessionsOnce()
         val localNotes = personalNoteDao.getAllNotesOnce()
 
@@ -602,6 +641,9 @@ class CanvasRepository(
             }
             if (localItems.isNotEmpty()) {
                 launch { syncRepo.syncAcademicItemsBatch(uid, localItems, pruneRemoved = false) }
+            }
+            if (localAnnouncements.isNotEmpty()) {
+                launch { syncRepo.syncAnnouncementsBatch(uid, localAnnouncements, pruneRemoved = false) }
             }
             if (localSessions.isNotEmpty()) {
                 launch { syncRepo.syncClassSessionsBatch(uid, localSessions, replaceExisting = false) }
@@ -657,7 +699,10 @@ class CanvasRepository(
         items: List<AcademicItemEntity>,
         pruneCourses: Boolean,
         syncItems: Boolean,
-        pruneItems: Boolean
+        pruneItems: Boolean,
+        announcements: List<AnnouncementEntity> = emptyList(),
+        syncAnnouncements: Boolean = false,
+        pruneAnnouncements: Boolean = false
     ) {
         val syncRepo = cloudSync ?: return
         val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return
@@ -666,13 +711,20 @@ class CanvasRepository(
             try {
                 withTimeout(18_000L) {
                     syncRepo.ensureNetworkEnabled()
-                    val (cRes, iRes, intRes, profRes) = coroutineScope {
+                    val (cRes, iRes, aRes, intRes, profRes) = coroutineScope {
                         val cDef = async {
                             syncRepo.syncCoursesBatch(uid, courses, pruneRemoved = pruneCourses)
                         }
                         val iDef = async {
                             if (syncItems) {
                                 syncRepo.syncAcademicItemsBatch(uid, items, pruneRemoved = pruneItems)
+                            } else {
+                                Result.success(Unit)
+                            }
+                        }
+                        val aDef = async {
+                            if (syncAnnouncements) {
+                                syncRepo.syncAnnouncementsBatch(uid, announcements, pruneRemoved = pruneAnnouncements)
                             } else {
                                 Result.success(Unit)
                             }
@@ -696,9 +748,9 @@ class CanvasRepository(
                                 metadata = credentialsStore.metadata.value
                             )
                         }
-                        MirrorBatchResult(cDef.await(), iDef.await(), intDef.await(), profDef.await())
+                        MirrorBatchResult(cDef.await(), iDef.await(), aDef.await(), intDef.await(), profDef.await())
                     }
-                    val firstFailure = listOf(cRes, iRes, intRes, profRes).firstOrNull { it.isFailure }
+                    val firstFailure = listOf(cRes, iRes, aRes, intRes, profRes).firstOrNull { it.isFailure }
                     if (firstFailure != null) {
                         updateSyncStatusFromResult(firstFailure)
                     } else {
@@ -849,6 +901,28 @@ class CanvasRepository(
         credentialsStore.setOnboardingSkipped(true)
     }
 
+    suspend fun setAnnouncementRead(announcementId: String, read: Boolean) = withContext(Dispatchers.IO) {
+        canvasDao.setAnnouncementRead(announcementId, read)
+        val syncRepo = cloudSync
+        val uid = signedInUserId?.takeIf { it.isNotBlank() }
+        if (syncRepo != null && uid != null) {
+            val entity = canvasDao.getAnnouncementById(announcementId)
+            if (entity != null) {
+                updateSyncStatusFromResult(syncRepo.updateAnnouncementRead(uid, entity, read))
+            }
+        }
+    }
+
+    suspend fun markAllAnnouncementsRead() = withContext(Dispatchers.IO) {
+        val allBefore = canvasDao.getAllAnnouncementsOnce()
+        canvasDao.markAllAnnouncementsRead()
+        val syncRepo = cloudSync
+        val uid = signedInUserId?.takeIf { it.isNotBlank() }
+        if (syncRepo != null && uid != null) {
+            updateSyncStatusFromResult(syncRepo.markAllAnnouncementsRead(uid, allBefore))
+        }
+    }
+
     suspend fun disconnectCanvas() = withContext(Dispatchers.IO) {
         credentialsStore.clearConnection()
         canvasDao.clearAll()
@@ -857,6 +931,7 @@ class CanvasRepository(
         if (syncRepo != null && uid != null) {
             syncRepo.clearCourses(uid)
             syncRepo.clearAcademicItems(uid)
+            syncRepo.clearAnnouncements(uid)
             syncRepo.deleteCanvasIntegration(uid)
             pushProfileToCloud()
         }
@@ -1135,6 +1210,11 @@ class CanvasRepository(
             } else {
                 canvasDao.getLocallyCompletedIds().toSet()
             }
+            val preservedReadAnnouncements = if (persistCredentials) {
+                emptySet()
+            } else {
+                canvasDao.getReadAnnouncementIds().toSet()
+            }
             val existingStudentName = if (persistCredentials) {
                 ""
             } else {
@@ -1274,16 +1354,103 @@ class CanvasRepository(
                 return full.takeIf { UrlSecurityValidator.isSafeExternalWebUrl(it) }
             }
 
-            // 1. Planner items (richest unified source of student due dates + submission states)
+            val mergedAnnouncements = LinkedHashMap<String, AnnouncementEntity>()
+            val contextCodesForAnnouncements = activeCourses
+                .mapNotNull { c -> c.id.toLongOrNull()?.let { "course_$it" } }
+                .take(25)
+            val announcementsApiResult = if (contextCodesForAnnouncements.isNotEmpty()) {
+                val annStartIso = CanvasDateParser.formatIsoDateOnlyOffsetDays(-60, now)
+                val annEndIso = CanvasDateParser.formatIsoDateOnlyOffsetDays(2, now)
+                runCatchingNonCancellation {
+                    withTimeout(9_000L) {
+                        api.getAnnouncements(
+                            contextCodes = contextCodesForAnnouncements,
+                            startDateIso = annStartIso,
+                            endDateIso = annEndIso,
+                            activeOnly = true,
+                            perPage = 50
+                        )
+                    }
+                }
+            } else {
+                Result.success(emptyList())
+            }
+            val rawAnnouncementsApi = announcementsApiResult.getOrDefault(emptyList())
+            for (dto in rawAnnouncementsApi) {
+                val title = dto.title?.trim().orEmpty()
+                if (title.isEmpty()) continue
+                val parsedCourseId = dto.contextCode
+                    ?.removePrefix("course_")
+                    ?.toLongOrNull()
+                if (parsedCourseId != null && activeCourseIds.isNotEmpty() && !activeCourseIds.contains(parsedCourseId.toString())) {
+                    continue
+                }
+                val course = resolveCourse(parsedCourseId, null)
+                val stableKey = "ann_${dto.id}"
+                val postedAt = CanvasDateParser.parseIsoToEpochMillis(
+                    dto.postedAt ?: dto.createdAt ?: dto.lastReplyAt
+                ) ?: now
+                val bodyPlain = UrlSecurityValidator.stripHtmlToPlainText(dto.message)
+                val author = dto.author?.displayName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: dto.userName?.trim().orEmpty()
+                val alreadyRead = preservedReadAnnouncements.contains(stableKey) ||
+                    dto.readState.equals("read", ignoreCase = true)
+
+                mergedAnnouncements[stableKey] = AnnouncementEntity(
+                    id = stableKey,
+                    courseId = course.id,
+                    courseName = course.courseCode.ifBlank { course.name },
+                    courseColorIndex = course.colorIndex,
+                    title = title,
+                    messagePlain = bodyPlain,
+                    authorName = author,
+                    postedAtMillis = postedAt,
+                    htmlUrl = resolveAbsoluteUrl(dto.htmlUrl),
+                    isRead = alreadyRead,
+                    syncedAtMillis = now
+                )
+            }
+
+            // 1. Planner items (richest unified source of student due dates + submission states + announcement fallback)
+            var plannerAnnouncementFound = false
             for (item in rawPlanner) {
                 val plannable = item.plannable ?: continue
                 val title = plannable.title?.trim().orEmpty()
                 if (title.isEmpty()) continue
                 val rawType = item.plannableType.orEmpty().lowercase()
-                if (rawType.contains("announcement")) continue
-
                 val resolvedCourseId = item.courseId ?: plannable.courseId
                 if (resolvedCourseId != null && activeCourseIds.isNotEmpty() && !activeCourseIds.contains(resolvedCourseId.toString())) {
+                    continue
+                }
+                if (rawType.contains("announcement")) {
+                    plannerAnnouncementFound = true
+                    val annNumId = item.plannableId ?: plannable.id
+                    val stableKey = "ann_${annNumId ?: abs(title.hashCode())}"
+                    val existingAnn = mergedAnnouncements[stableKey]
+                    val course = resolveCourse(resolvedCourseId, item.contextName)
+                    val postedAt = CanvasDateParser.parseIsoToEpochMillis(
+                        item.plannableDate ?: plannable.createdAt ?: plannable.updatedAt
+                    ) ?: existingAnn?.postedAtMillis ?: now
+                    val bodyPlain = UrlSecurityValidator.stripHtmlToPlainText(
+                        plannable.message ?: plannable.description ?: plannable.details
+                    )
+                    val dismissed = item.plannerOverride?.dismissed == true || item.plannerOverride?.markedComplete == true
+                    val alreadyRead = (existingAnn?.isRead == true) ||
+                        preservedReadAnnouncements.contains(stableKey) ||
+                        dismissed
+                    mergedAnnouncements[stableKey] = AnnouncementEntity(
+                        id = stableKey,
+                        courseId = course.id,
+                        courseName = course.courseCode.ifBlank { course.name },
+                        courseColorIndex = course.colorIndex,
+                        title = existingAnn?.title?.ifBlank { title } ?: title,
+                        messagePlain = existingAnn?.messagePlain?.ifBlank { bodyPlain } ?: bodyPlain,
+                        authorName = existingAnn?.authorName.orEmpty(),
+                        postedAtMillis = existingAnn?.postedAtMillis ?: postedAt,
+                        htmlUrl = existingAnn?.htmlUrl ?: resolveAbsoluteUrl(item.htmlUrl),
+                        isRead = alreadyRead,
+                        syncedAtMillis = now
+                    )
                     continue
                 }
 
@@ -1459,7 +1626,11 @@ class CanvasRepository(
 
             val finalCourses = courseMap.values.sortedBy { it.name.lowercase() }
             val finalItems = mergedItems.values.toList()
+            val finalAnnouncements = mergedAnnouncements.values
+                .sortedByDescending { it.postedAtMillis }
+                .take(60)
             val canReplaceCourses = wave1.courses.isSuccess && (persistCredentials || finalCourses.isNotEmpty())
+            val canReplaceAnnouncements = announcementsApiResult.isSuccess || plannerAnnouncementFound
 
             if (canReplaceCourses && anyItemEndpointSucceeded) {
                 canvasDao.replaceCache(finalCourses, finalItems)
@@ -1467,6 +1638,9 @@ class CanvasRepository(
                 canvasDao.replaceCourses(finalCourses)
             } else if (anyItemEndpointSucceeded) {
                 canvasDao.replaceItems(finalItems)
+            }
+            if (canReplaceAnnouncements) {
+                canvasDao.replaceAnnouncements(finalAnnouncements)
             }
             rescheduleRemindersInternal()
 
@@ -1483,7 +1657,7 @@ class CanvasRepository(
                 credentialsStore.updateLastSync(now, studentName)
             }
 
-            // Mirror updated Canvas courses & deadlines to Firestore asynchronously so sync finishes immediately
+            // Mirror updated Canvas courses, deadlines, and announcements to Firestore asynchronously
             launchCloudMirrorAfterCanvasSync(
                 mode = "CANVAS_API",
                 schoolHost = schoolHost,
@@ -1495,7 +1669,10 @@ class CanvasRepository(
                 items = finalItems,
                 pruneCourses = canReplaceCourses,
                 syncItems = anyItemEndpointSucceeded,
-                pruneItems = anyItemEndpointSucceeded && (persistCredentials || finalItems.isNotEmpty())
+                pruneItems = anyItemEndpointSucceeded && (persistCredentials || finalItems.isNotEmpty()),
+                announcements = finalAnnouncements,
+                syncAnnouncements = canReplaceAnnouncements,
+                pruneAnnouncements = announcementsApiResult.isSuccess && (persistCredentials || finalAnnouncements.isNotEmpty())
             )
 
             val storedCourseCount = if (canReplaceCourses) finalCourses.size else canvasDao.getAllCoursesOnce().size
@@ -1773,6 +1950,7 @@ class CanvasRepository(
     private data class MirrorBatchResult(
         val courses: Result<Unit>,
         val items: Result<Unit>,
+        val announcements: Result<Unit>,
         val integration: Result<Unit>,
         val profile: Result<Unit>
     )

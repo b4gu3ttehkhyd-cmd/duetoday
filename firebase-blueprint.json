@@ -512,6 +512,86 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CloudAnnouncement": {
+      "title": "Synced Canvas Announcement",
+      "description": "A Canvas course announcement synced across the signed-in student's devices with cross-device read state.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "announcementId": {
+          "type": "string",
+          "description": "Canonical Canvas announcement identifier (e.g. ann_123456)."
+        },
+        "courseId": {
+          "type": "string",
+          "description": "Canvas course ID that owns this announcement."
+        },
+        "courseName": {
+          "type": "string",
+          "description": "Display name of the course."
+        },
+        "courseColorIndex": {
+          "type": "integer",
+          "description": "Course accent color index (0-7)."
+        },
+        "title": {
+          "type": "string",
+          "description": "Announcement headline/title."
+        },
+        "messagePlain": {
+          "type": "string",
+          "description": "Plain-text body extracted from the Canvas announcement HTML."
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Instructor or author display name."
+        },
+        "postedAtMillis": {
+          "type": "integer",
+          "description": "Epoch millis when the announcement was posted."
+        },
+        "htmlUrl": {
+          "type": "string",
+          "description": "Optional direct HTTPS link to view the announcement in Canvas."
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the student has read this announcement (synced across devices)."
+        },
+        "syncedAtMillis": {
+          "type": "integer",
+          "description": "Epoch millis when this announcement was last synced from Canvas."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "announcementId",
+        "courseId",
+        "courseName",
+        "courseColorIndex",
+        "title",
+        "messagePlain",
+        "authorName",
+        "postedAtMillis",
+        "read",
+        "syncedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -534,6 +614,10 @@
     "/users/{userId}/academic_items/{itemId}": {
       "schema": { "$ref": "#/entities/CloudAcademicItem" },
       "description": "Synced Canvas assignments, due dates, and completion states for the signed-in user."
+    },
+    "/users/{userId}/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/CloudAnnouncement" },
+      "description": "Synced Canvas course announcements and read states for the signed-in user."
     },
     "/users/{userId}/integrations/{integrationId}": {
       "schema": { "$ref": "#/entities/CloudCanvasIntegration" },

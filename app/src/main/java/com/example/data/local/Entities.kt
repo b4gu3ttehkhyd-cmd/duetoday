@@ -75,3 +75,22 @@ data class PersonalNoteEntity(
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
+
+/**
+ * Represents a synced Canvas course announcement with cross-device read state.
+ */
+@Immutable
+@Entity(tableName = "announcements")
+data class AnnouncementEntity(
+    @PrimaryKey val id: String,
+    val courseId: String,
+    val courseName: String,
+    val courseColorIndex: Int,
+    val title: String,
+    val messagePlain: String,
+    val authorName: String,
+    val postedAtMillis: Long,
+    val htmlUrl: String?,
+    val isRead: Boolean = false,
+    val syncedAtMillis: Long
+)

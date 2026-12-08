@@ -153,6 +153,24 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidAnnouncement(data, userId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.announcementId is string && data.announcementId.size() >= 1 && data.announcementId.size() <= 256 &&
+        data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+        data.courseName is string && data.courseName.size() <= 200 &&
+        data.courseColorIndex is int && data.courseColorIndex >= 0 && data.courseColorIndex <= 7 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 400 &&
+        data.messagePlain is string && data.messagePlain.size() <= 8000 &&
+        data.authorName is string && data.authorName.size() <= 160 &&
+        data.postedAtMillis is int && data.postedAtMillis >= 0 &&
+        (!('htmlUrl' in data) || data.htmlUrl == null || (data.htmlUrl is string && data.htmlUrl.size() <= 1000)) &&
+        data.read is bool &&
+        data.syncedAtMillis is int && data.syncedAtMillis >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- Collection Rules ---
 
     // Owner-private User Profile & Preferences (isolates PII like email)
@@ -405,6 +423,45 @@ service cloud.firestore {
           ]);
 
         allow delete: if isOwner(userId) && isValidId(chatId);
+      }
+
+      // Synced Canvas Course Announcements & Read States
+      match /announcements/{announcementId} {
+        allow get: if isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(announcementId) &&
+          incoming().keys().hasAll([
+            'userId', 'announcementId', 'courseId', 'courseName', 'courseColorIndex',
+            'title', 'messagePlain', 'authorName', 'postedAtMillis',
+            'read', 'syncedAtMillis', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'announcementId', 'courseId', 'courseName', 'courseColorIndex',
+            'title', 'messagePlain', 'authorName', 'postedAtMillis', 'htmlUrl',
+            'read', 'syncedAtMillis', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidAnnouncement(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(announcementId) &&
+          isValidAnnouncement(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().announcementId == existing().announcementId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Action: Mark announcement read or unread
+            incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']) ||
+            // Action: Refresh announcement metadata from Canvas sync
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'courseId', 'courseName', 'courseColorIndex', 'title', 'messagePlain',
+              'authorName', 'postedAtMillis', 'htmlUrl', 'read', 'syncedAtMillis',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(announcementId);
       }
     }
   }

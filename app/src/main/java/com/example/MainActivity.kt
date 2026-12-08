@@ -130,6 +130,8 @@ import com.example.ui.MainViewModel
 import com.example.ui.ScreenshotImportUiState
 import com.example.ui.components.AddEditClassSheet
 import com.example.ui.components.AddEditNoteSheet
+import com.example.ui.components.AllAnnouncementsSheet
+import com.example.ui.components.AnnouncementDetailSheet
 import com.example.ui.components.AssignmentDetailSheet
 import com.example.ui.components.ScheduleImportSheet
 import com.example.ui.screens.AccountCoursesScreen
@@ -488,6 +490,7 @@ fun DueTodayApp(
     LaunchedEffect(
         uiState.courses,
         uiState.allItems,
+        uiState.announcements,
         uiState.allClassSessions,
         uiState.activeNotesCount
     ) {
@@ -829,6 +832,27 @@ fun DueTodayApp(
         )
     }
 
+    // All Canvas Announcements Bottom Sheet
+    if (uiState.showAllAnnouncementsSheet) {
+        AllAnnouncementsSheet(
+            announcements = uiState.announcements,
+            unreadCount = uiState.unreadAnnouncementsCount,
+            onDismiss = { viewModel.closeAllAnnouncementsSheet() },
+            onAnnouncementClick = { viewModel.openAnnouncementDetail(it) },
+            onMarkAllRead = { viewModel.markAllAnnouncementsRead() }
+        )
+    }
+
+    // Single Canvas Announcement Detail Bottom Sheet
+    uiState.selectedDetailAnnouncement?.let { announcement ->
+        AnnouncementDetailSheet(
+            announcement = announcement,
+            onDismiss = { viewModel.closeAnnouncementDetail() },
+            onToggleRead = { viewModel.toggleAnnouncementRead(announcement) },
+            onAskGemini = { viewModel.openGeminiForAnnouncement(announcement) }
+        )
+    }
+
     // Mark Done Confirmation Dialog (prevents accidental misclicks)
     pendingMarkDoneConfirm?.let { target ->
         AlertDialog(
@@ -1106,6 +1130,8 @@ private fun MainTabContent(
                 onCourseClick = { viewModel.openCourseInDueDates(it) },
                 onOpenAccountTab = { viewModel.selectTab(AppTab.ACCOUNT) },
                 onOpenGemini = { viewModel.openGeminiHelper() },
+                onAnnouncementClick = { viewModel.openAnnouncementDetail(it) },
+                onOpenAllAnnouncements = { viewModel.openAllAnnouncementsSheet() },
                 listState = todayListState
             )
 
