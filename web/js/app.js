@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=39';
+import { el, icon } from './dom.js?v=40';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -57,8 +57,8 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=39';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=39';
+} from './firebase.js?v=40';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=40';
 import {
   formatRelativePostedTime,
   renderAllAnnouncementsModal,
@@ -71,20 +71,20 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=39';
+} from './modals.js?v=40';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=39';
+} from './ai.js?v=40';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=39';
-import { createScreenAssistController } from './screen-assist.js?v=39';
+} from './gemini-tab.js?v=40';
+import { createScreenAssistController } from './screen-assist.js?v=40';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -94,8 +94,8 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=39';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=39';
+} from './canvas.js?v=40';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=40';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -106,9 +106,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=39';
+} from './focus-tab.js?v=40';
 
-const WEB_APP_VERSION = 'v39';
+const WEB_APP_VERSION = 'v40';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -194,14 +194,15 @@ let landingAnimDone = false;
 
 let screenAssistState = {
   active: false,
-  autoSolve: true,
   analyzing: false,
   pipOpen: false,
   pipMode: 'none',
+  cropRect: null,
   status: 'Idle',
   answer: '',
   error: '',
   previewDataUrl: '',
+  fullFrameDataUrl: '',
   updatedAt: 0
 };
 
@@ -212,7 +213,7 @@ function saveScreenAssistAnswerToChat() {
     {
       id: `screen_user_${Date.now()}`,
       role: 'user',
-      text: 'Live Screen capture',
+      text: screenAssistState.cropRect ? 'Circle to Search capture' : 'Live Screen capture',
       attachments: screenAssistState.previewDataUrl
         ? [{ id: `sc_${Date.now()}`, name: 'screen.jpg', badge: 'IMG', previewUrl: screenAssistState.previewDataUrl }]
         : []
@@ -237,7 +238,7 @@ function updateScreenAssistDockDom(nextState) {
   const dockStatus = document.querySelector('[data-screen-dock-status]');
   const dockFloatBtn = document.querySelector('[data-screen-dock-float]');
   if (!dockStatus) return false;
-  dockStatus.textContent = nextState.status || 'Watching screen…';
+  dockStatus.textContent = nextState.status || 'Circle an area or tap Solve';
   if (dockFloatBtn) {
     dockFloatBtn.replaceChildren(
       icon('popout', 14),
@@ -252,6 +253,7 @@ const screenAssist = createScreenAssistController({
   onStateChange: (nextState) => {
     const wasActive = screenAssistState.active;
     const wasPip = screenAssistState.pipOpen;
+    const wasAnalyzing = screenAssistState.analyzing;
     screenAssistState = nextState;
     if (state.geminiOpen) {
       if (wasActive !== nextState.active || wasPip !== nextState.pipOpen) {
@@ -259,14 +261,18 @@ const screenAssist = createScreenAssistController({
       } else if (!updateScreenAssistDom(nextState)) {
         render();
       }
-    } else if (wasActive !== nextState.active || wasPip !== nextState.pipOpen) {
+    } else if (
+      wasActive !== nextState.active ||
+      wasPip !== nextState.pipOpen ||
+      wasAnalyzing !== nextState.analyzing
+    ) {
       render();
     } else if (nextState.active) {
       updateScreenAssistDockDom(nextState);
     }
   },
-  onAnalyzeFrame: ({ base64, mimeType, customQuestion }) =>
-    analyzeScreenSnapshot({ base64, mimeType, state, customQuestion }),
+  onAnalyzeFrame: ({ base64, mimeType, customQuestion, hasCustomRegion }) =>
+    analyzeScreenSnapshot({ base64, mimeType, state, customQuestion, hasCustomRegion }),
   onSaveAnswerToChat: saveScreenAssistAnswerToChat,
   onToast: (msg, opts) => showToast(msg, opts)
 });
@@ -2298,9 +2304,11 @@ function renderWorkspaceShell(navAnim) {
           screenAssist.start();
         }
       },
-      onScanScreenNow: () => screenAssist.scanNow(),
+      onScanScreenNow: () => screenAssist.scanNow({ fullScreen: true }),
+      onCancelScreenSolve: () => screenAssist.cancelSolving(),
+      onSolveScreenRegion: (cropRect) => screenAssist.scanNow({ cropRect }),
+      onRefreshScreenSnapshot: () => screenAssist.refreshFullFrameSnapshot(),
       onSwitchScreen: () => screenAssist.switchScreen(),
-      onToggleScreenAuto: () => screenAssist.toggleAutoSolve(),
       onOpenScreenPip: () => screenAssist.openFloatingWindow(),
       onSendScreenAnswerToChat: saveScreenAssistAnswerToChat,
       onToast: showToast
@@ -2332,13 +2340,24 @@ function renderWorkspaceShell(navAnim) {
           el(
             'span',
             { className: 'muted ai-screen-dock-status', dataset: { screenDockStatus: '1' } },
-            screenAssistState.status || 'Watching screen…'
+            screenAssistState.status || 'Circle an area or tap Solve'
           )
         )
       ),
       el(
         'div',
         { className: 'ai-screen-dock-actions' },
+        screenAssistState.analyzing
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-danger btn-sm',
+                onClick: () => screenAssist.cancelSolving()
+              },
+              'Stop Solving'
+            )
+          : null,
         screenAssist.isPipSupported()
           ? el(
               'button',

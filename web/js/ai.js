@@ -1,5 +1,5 @@
-import { el } from './dom.js?v=39';
-import { createGenerativeModel } from './firebase.js?v=39';
+import { el } from './dom.js?v=40';
+import { createGenerativeModel } from './firebase.js?v=40';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -872,25 +872,58 @@ export async function streamStudyReply({ state, priorMessages, userPrompt, attac
   }
 }
 
-const SCREEN_ASSIST_PROMPT = `Look at this live screenshot of the student's screen.
-Find every visible question, math problem, multiple-choice item, fill-in-the-blank, or study task shown on screen and provide all the answers clearly.
-- Put ALL final answers at the very top first, each starting with ✅ (and numbered like ✅ 1. ..., ✅ 2. ... when there are multiple questions).
-- Below the answers list, include concise, plain-language steps or brief explanations for each question.
-- Follow all plain-number math rules (no LaTeX) and write like a real human (no AI buzzwords, no em dashes, no filler greetings).
-- If there are no visible questions, problems, or study prompts on this screen right now, reply briefly with: No questions detected on screen yet.`;
+const SCREEN_ASSIST_PROMPT = `Look at this live screenshot of the user's screen.
+Answer EVERY visible question, problem, prompt, or task of ANY type clearly and accurately, including:
+- Math, physics, chemistry, statistics, graphing, and word problems
+- Multiple-choice, true/false, matching, ordering, dropdown, and fill-in-the-blank questions
+- Reading comprehension, history, English, short-answer, and essay/writing prompts
+- Coding, computer science, debugging, error messages, and terminal output
+- Foreign language translation, grammar, vocabulary, and spelling
+- Diagrams, charts, tables, maps, visual identification, and general knowledge questions
 
-export async function analyzeScreenSnapshot({ base64, mimeType = 'image/jpeg', state, customQuestion = '' }) {
+Formatting rules (STRICT):
+- NEVER put ✅ in front of a question, and NEVER restate or rephrase the question on the ✅ line.
+- Put ✅ ONLY directly in front of the actual answer itself.
+- If there is 1 question: start immediately with ✅ followed by ONLY the direct answer (do not repeat or rephrase the question).
+- If there are multiple questions: either put the short question number/label on its own plain line WITHOUT ✅ and put ✅ ONLY on the answer line right below it, or write concise numbered answers like "✅ 1. B) Photosynthesis" / "✅ 2. x = 5" without restating the question text.
+- For English, reading, history, or short-answer questions: put ONLY the clean, ready-to-use human-written answer on the ✅ line (never put a rephrased question before the answer on the same line).
+- Below the answers, include concise, plain-language steps or brief explanations when helpful.
+- Follow all plain-number math rules (no LaTeX) and write like a real human (no AI buzzwords, no em dashes, no filler greetings).
+- If there is no explicit question visible, concisely explain, summarize, or answer the main content shown on screen.`;
+
+const SCREEN_ASSIST_REGION_PROMPT = `The user specifically circled or highlighted this cropped region of their screen using Circle to Search.
+Solve, answer, or explain EVERYTHING inside this selected area directly (whether it is math, multiple choice, reading/writing, science, history, coding, a diagram, a foreign language, an error message, or any general question).
+
+Formatting rules (STRICT):
+- NEVER put ✅ in front of a question, and NEVER restate or rephrase the question on the ✅ line.
+- Put ✅ ONLY directly in front of the actual answer itself.
+- For English, reading, history, or short-answer questions: put ONLY the clean, natural, ready-to-use answer on the ✅ line. If you need to label multiple questions, put the brief question label on its own plain line WITHOUT ✅, then put ✅ on the next line with ONLY the answer.
+- For multiple-choice or matching, state the exact letter and option text directly after ✅.
+- Below the answer(s), give brief, plain-language steps or explanation when helpful.
+- Follow all plain-number math rules (no LaTeX) and write like a real human (no AI buzzwords, no em dashes, no filler greetings).`;
+
+export async function analyzeScreenSnapshot({
+  base64,
+  mimeType = 'image/jpeg',
+  state,
+  customQuestion = '',
+  hasCustomRegion = false
+}) {
   if (!base64) {
     throw new Error('Could not capture a screen frame.');
   }
   const snapshot = state ? buildWorkspaceSnapshot(state) : '';
   const trimmedQuestion = String(customQuestion || '').trim();
   const promptBody = trimmedQuestion
-    ? `Look at this live screenshot of the student's screen and answer their specific question clearly and directly:
+    ? `Look at this ${hasCustomRegion ? 'circled/cropped area of the user’s screen' : 'live screenshot of the user’s screen'} and answer their specific question clearly and directly:
 "${trimmedQuestion}"
-- Put the direct answer at the top first (starting with ✅ when applicable), followed by brief, clear steps or explanation.
+- NEVER put ✅ in front of a question and NEVER restate or rephrase the question before the answer.
+- Put ✅ ONLY directly in front of the actual answer itself at the top, followed by brief, clear steps or explanation below.
+- Answer ANY subject or question type (math, multiple-choice, essays, coding, science, languages, general knowledge, or visual analysis).
 - Follow all plain-number math rules (no LaTeX) and write like a real human (no AI buzzwords, no em dashes, no filler greetings).`
-    : SCREEN_ASSIST_PROMPT;
+    : hasCustomRegion
+      ? SCREEN_ASSIST_REGION_PROMPT
+      : SCREEN_ASSIST_PROMPT;
 
   const parts = [
     { inlineData: { mimeType, data: base64 } },
@@ -906,8 +939,8 @@ export async function analyzeScreenSnapshot({ base64, mimeType = 'image/jpeg', s
       model: modelName,
       systemInstruction: STUDY_SYSTEM_INSTRUCTION,
       generationConfig: {
-        temperature: 0.25,
-        maxOutputTokens: 2048,
+        temperature: 0.3,
+        maxOutputTokens: 4096,
         thinkingConfig: { thinkingLevel }
       }
     });

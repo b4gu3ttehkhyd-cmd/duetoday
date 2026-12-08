@@ -1,11 +1,11 @@
-import { el, icon } from './dom.js?v=39';
+import { el, icon } from './dom.js?v=40';
 import { formatFileSize } from './formatters.js?v=27';
 import {
   buildStudyDigest,
   buildSuggestedPrompts,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=39';
+} from './ai.js?v=40';
 
 const MAX_CHAT_ATTACHMENTS = 5;
 const ACCEPTED_FILE_TYPES =
@@ -53,24 +53,21 @@ function hasDraggedFiles(event) {
 export function updateScreenAssistDom(screenState) {
   const statusEl = document.querySelector('[data-screen-assist-status]');
   const bodyEl = document.querySelector('[data-screen-assist-body]');
-  const autoBtn = document.querySelector('[data-screen-assist-auto]');
   const scanBtn = document.querySelector('[data-screen-assist-scan]');
   const sendBtn = document.querySelector('[data-screen-assist-send]');
   const thumbEl = document.querySelector('[data-screen-assist-thumb]');
+  const circleImg = document.querySelector('[data-screen-circle-img]');
   if (!bodyEl) return false;
 
   if (statusEl) {
-    statusEl.textContent = screenState.status || 'Watching screen…';
-  }
-  if (autoBtn) {
-    autoBtn.textContent = screenState.autoSolve ? 'Auto: ON' : 'Auto: OFF';
-    autoBtn.classList.toggle('selected', Boolean(screenState.autoSolve));
+    statusEl.textContent = screenState.status || 'Circle an area or tap Solve Screen';
   }
   if (scanBtn) {
-    scanBtn.disabled = Boolean(screenState.analyzing);
+    scanBtn.disabled = false;
+    scanBtn.className = screenState.analyzing ? 'btn btn-danger btn-sm' : 'btn btn-tonal btn-sm';
     scanBtn.replaceChildren(
-      icon('refresh', 14),
-      screenState.analyzing ? 'Solving…' : 'Scan Now'
+      icon(screenState.analyzing ? 'close' : 'sparkle', 14),
+      screenState.analyzing ? 'Stop Solving' : 'Solve Screen'
     );
   }
   if (sendBtn) {
@@ -83,6 +80,9 @@ export function updateScreenAssistDom(screenState) {
     } else {
       thumbEl.style.display = 'none';
     }
+  }
+  if (circleImg && screenState.fullFrameDataUrl) {
+    circleImg.src = screenState.fullFrameDataUrl;
   }
   fillScreenAssistAnswerBody(bodyEl, screenState);
   return true;
@@ -104,7 +104,7 @@ function fillScreenAssistAnswerBody(bodyEl, screenState) {
         el('span', { className: 'ai-dot' }),
         el('span', { className: 'ai-dot' }),
         el('span', { className: 'ai-dot' }),
-        el('span', { className: 'muted', style: { fontSize: '13px', marginLeft: '4px' } }, 'Reading your screen and solving…')
+        el('span', { className: 'muted', style: { fontSize: '13px', marginLeft: '4px' } }, 'Solving your selection…')
       )
     );
   } else {
@@ -112,7 +112,7 @@ function fillScreenAssistAnswerBody(bodyEl, screenState) {
       el(
         'p',
         { className: 'muted', style: { margin: '0', fontSize: '13px' } },
-        'Share a tab, window, or screen with questions on it. Gemini automatically detects changes and floats answers on top of every tab and app.'
+        'Circle any question, diagram, or paragraph using Circle to Search, or tap Solve Screen to answer everything visible.'
       )
     );
   }
@@ -265,8 +265,10 @@ export function renderGeminiTab(container, {
   onRemoveAttachment,
   onToggleScreenAssist,
   onScanScreenNow,
+  onCancelScreenSolve,
+  onSolveScreenRegion,
+  onRefreshScreenSnapshot,
   onSwitchScreen,
-  onToggleScreenAuto,
   onOpenScreenPip,
   onSendScreenAnswerToChat,
   onToggleHistory,
@@ -633,6 +635,18 @@ export function renderGeminiTab(container, {
       className: 'ai-screen-body',
       dataset: { screenAssistBody: '1' }
     });
+    answerBody.addEventListener('copy', (e) => {
+      const sel = window.getSelection?.();
+      const raw = sel ? sel.toString() : '';
+      if (!raw || !e.clipboardData) return;
+      e.preventDefault();
+      const clean = raw
+        .replace(/^\s*✅\s*/gm, '')
+        .replace(/\*\*(.*?)\*\*/g, '$1')
+        .replace(/`([^`]+)`/g, '$1')
+        .trim();
+      e.clipboardData.setData('text/plain', clean);
+    });
     fillScreenAssistAnswerBody(answerBody, screenAssist);
 
     const previewImg = el('img', {
@@ -641,6 +655,170 @@ export function renderGeminiTab(container, {
       src: screenAssist.previewDataUrl || '',
       style: { display: screenAssist.previewDataUrl ? 'block' : 'none' },
       dataset: { screenAssistThumb: '1' }
+    });
+
+    // Interactive in-tab Circle-to-Search picker (for Safari/Firefox or when PiP is closed)
+    let pickerOpen = false;
+    const circleImg = el('img', {
+      className: 'ai-circle-img',
+      alt: 'Shared screen snapshot for Circle to Search',
+      src: screenAssist.fullFrameDataUrl || screenAssist.previewDataUrl || '',
+      dataset: { screenCircleImg: '1' }
+    });
+    const circleCanvas = el('canvas', { className: 'ai-circle-canvas' });
+    const circleStage = el(
+      'div',
+      { className: 'ai-circle-stage' },
+      circleImg,
+      circleCanvas,
+      el('div', { className: 'ai-circle-hint' }, '✦ Circle or drag over any part of the screen to solve')
+    );
+    const circlePickerWrap = el(
+      'div',
+      { className: 'ai-circle-picker', style: { display: 'none' } },
+      circleStage,
+      el(
+        'div',
+        { className: 'row-between', style: { gap: '8px' } },
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-ghost btn-sm',
+            onClick: () => {
+              const fresh = onRefreshScreenSnapshot?.();
+              if (fresh) circleImg.src = fresh;
+            }
+          },
+          icon('refresh', 14),
+          'Refresh Frame'
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-ghost btn-sm',
+            onClick: () => {
+              pickerOpen = false;
+              circlePickerWrap.style.display = 'none';
+            }
+          },
+          'Close'
+        )
+      )
+    );
+
+    let inTabDrawing = false;
+    let inTabPts = [];
+    const syncInTabCanvasSize = () => {
+      const r = circleStage.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      circleCanvas.width = Math.round(r.width * dpr);
+      circleCanvas.height = Math.round(r.height * dpr);
+      const ctx = circleCanvas.getContext('2d');
+      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    const drawInTabTrail = (pts) => {
+      const r = circleStage.getBoundingClientRect();
+      const ctx = circleCanvas.getContext('2d');
+      if (!ctx || !r.width || !r.height) return;
+      ctx.clearRect(0, 0, r.width, r.height);
+      if (pts.length < 2) return;
+      const grad = ctx.createLinearGradient(0, 0, r.width, r.height);
+      grad.addColorStop(0, '#60a5fa');
+      grad.addColorStop(0.5, '#818cf8');
+      grad.addColorStop(1, '#38bdf8');
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 6;
+      ctx.shadowColor = 'rgba(96, 165, 250, 0.85)';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    };
+    circleStage.addEventListener('pointerdown', (e) => {
+      syncInTabCanvasSize();
+      const r = circleStage.getBoundingClientRect();
+      inTabDrawing = true;
+      inTabPts = [{ x: e.clientX - r.left, y: e.clientY - r.top }];
+      try {
+        circleStage.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
+    });
+    circleStage.addEventListener('pointermove', (e) => {
+      if (!inTabDrawing) return;
+      const r = circleStage.getBoundingClientRect();
+      inTabPts.push({
+        x: Math.max(0, Math.min(r.width, e.clientX - r.left)),
+        y: Math.max(0, Math.min(r.height, e.clientY - r.top))
+      });
+      drawInTabTrail(inTabPts);
+    });
+    const finishInTabLasso = () => {
+      if (!inTabDrawing) return;
+      inTabDrawing = false;
+      const r = circleStage.getBoundingClientRect();
+      drawInTabTrail([]);
+      if (inTabPts.length < 3 || !r.width || !r.height) return;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const p of inTabPts) {
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+      const nw = circleImg.naturalWidth || r.width;
+      const nh = circleImg.naturalHeight || r.height;
+      const cr = r.width / r.height;
+      const mr = nw / nh;
+      let fw = r.width;
+      let fh = r.height;
+      let fx = 0;
+      let fy = 0;
+      if (mr > cr) {
+        fh = r.width / mr;
+        fy = (r.height - fh) / 2;
+      } else {
+        fw = r.height * mr;
+        fx = (r.width - fw) / 2;
+      }
+      const padX = fw * 0.02;
+      const padY = fh * 0.02;
+      const bx1 = Math.max(fx, minX - padX);
+      const by1 = Math.max(fy, minY - padY);
+      const bx2 = Math.min(fx + fw, maxX + padX);
+      const by2 = Math.min(fy + fh, maxY + padY);
+      const wNorm = (bx2 - bx1) / fw;
+      const hNorm = (by2 - by1) / fh;
+      if (wNorm < 0.02 || hNorm < 0.02) return;
+      pickerOpen = false;
+      circlePickerWrap.style.display = 'none';
+      onSolveScreenRegion?.({
+        x: (bx1 - fx) / fw,
+        y: (by1 - fy) / fh,
+        w: wNorm,
+        h: hNorm
+      });
+    };
+    circleStage.addEventListener('pointerup', finishInTabLasso);
+    circleStage.addEventListener('pointercancel', () => {
+      inTabDrawing = false;
+      drawInTabTrail([]);
     });
 
     screenPanel = el(
@@ -656,7 +834,7 @@ export function renderGeminiTab(container, {
           el(
             'div',
             { className: 'stack-sm', style: { gap: '1px', minWidth: '0' } },
-            el('strong', { style: { fontSize: '13.5px' } }, 'Live Screen Solver'),
+            el('strong', { style: { fontSize: '13.5px' } }, 'Gemini Circle to Search'),
             el(
               'span',
               {
@@ -664,7 +842,7 @@ export function renderGeminiTab(container, {
                 style: { fontSize: '12px' },
                 dataset: { screenAssistStatus: '1' }
               },
-              screenAssist.status || 'Watching screen…'
+              screenAssist.status || 'Circle an area or tap Solve Screen'
             )
           )
         ),
@@ -677,23 +855,36 @@ export function renderGeminiTab(container, {
           'button',
           {
             type: 'button',
-            className: `chip${screenAssist.autoSolve ? ' selected' : ''}`,
-            dataset: { screenAssistAuto: '1' },
-            onClick: onToggleScreenAuto
+            className: 'btn btn-tonal btn-sm',
+            onClick: () => {
+              pickerOpen = !pickerOpen;
+              if (pickerOpen) {
+                const fresh = onRefreshScreenSnapshot?.();
+                if (fresh) circleImg.src = fresh;
+              }
+              circlePickerWrap.style.display = pickerOpen ? 'flex' : 'none';
+              if (pickerOpen) requestAnimationFrame(syncInTabCanvasSize);
+            }
           },
-          screenAssist.autoSolve ? 'Auto: ON' : 'Auto: OFF'
+          icon('sparkle', 14),
+          'Circle Area'
         ),
         el(
           'button',
           {
             type: 'button',
-            className: 'btn btn-tonal btn-sm',
-            disabled: Boolean(screenAssist.analyzing),
+            className: screenAssist.analyzing ? 'btn btn-danger btn-sm' : 'btn btn-tonal btn-sm',
             dataset: { screenAssistScan: '1' },
-            onClick: onScanScreenNow
+            onClick: () => {
+              if (screenAssist.analyzing) {
+                onCancelScreenSolve?.();
+              } else {
+                onScanScreenNow?.();
+              }
+            }
           },
-          icon('refresh', 14),
-          screenAssist.analyzing ? 'Solving…' : 'Scan Now'
+          icon(screenAssist.analyzing ? 'close' : 'sparkle', 14),
+          screenAssist.analyzing ? 'Stop Solving' : 'Solve Screen'
         ),
         screenPipSupported
           ? el(
@@ -732,6 +923,7 @@ export function renderGeminiTab(container, {
           'Save to Chat'
         )
       ),
+      circlePickerWrap,
       answerBody
     );
   }

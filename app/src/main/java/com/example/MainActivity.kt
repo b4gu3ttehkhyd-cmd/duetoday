@@ -1037,7 +1037,8 @@ fun DueTodayApp(
             },
             onToggleLiveScreen = toggleLiveScreenAssist,
             onScanLiveScreenNow = { ScreenAssistService.scanNow(context) },
-            onToggleLiveScreenAuto = { ScreenAssistService.toggleAuto(context) }
+            onCancelLiveScreenSolve = { ScreenAssistService.cancelSolve(context) },
+            onCircleLiveScreenArea = { ScreenAssistService.openCirclePicker(context) }
         )
     }
 

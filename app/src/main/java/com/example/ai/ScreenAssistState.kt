@@ -7,8 +7,8 @@ import kotlinx.coroutines.flow.update
 
 data class ScreenAssistUiState(
     val isRunning: Boolean = false,
-    val autoSolve: Boolean = true,
     val isAnalyzing: Boolean = false,
+    val hasCustomRegion: Boolean = false,
     val statusText: String = "",
     val latestAnswer: String = "",
     val errorMessage: String? = null,
@@ -31,6 +31,7 @@ object ScreenAssistStateHolder {
             it.copy(
                 isRunning = false,
                 isAnalyzing = false,
+                hasCustomRegion = false,
                 statusText = "",
                 errorMessage = null
             )

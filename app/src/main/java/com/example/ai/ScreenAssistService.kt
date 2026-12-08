@@ -6,14 +6,20 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
@@ -34,31 +40,32 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Foreground mediaProjection service that watches the student's screen with explicit user consent,
- * automatically detects when new questions appear, solves them with Gemini, and displays the
- * answers in a draggable, collapsible DueToday floating card (and in the ongoing notification).
+ * Foreground MediaProjection service delivering a Gemini Live / Circle-to-Search floating
+ * assistant over any app: freehand Circle-to-Search region selection, all-question-type solving,
+ * instant Stop Solving, no auto-scan, and clean plain-text copying.
  */
 class ScreenAssistService : Service() {
 
@@ -70,7 +77,6 @@ class ScreenAssistService : Service() {
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
-    private var watchJob: Job? = null
     private var activeAnalyzeJob: Job? = null
 
     private var screenWidthPx = 1080
@@ -79,21 +85,24 @@ class ScreenAssistService : Service() {
     private var captureWidth = 720
     private var captureHeight = 1560
 
-    private var lastAnalyzedLuma: IntArray? = null
-    private var lastObservedLuma: IntArray? = null
-    private var lastScanCompletedMs = 0L
+    // Normalized [0..1] crop region from Circle-to-Search (null = full screen)
+    private var activeCropRegion: RectF? = null
 
-    // Floating overlay UI references
+    // Floating Gemini Live sheet UI references
     private var overlayRoot: View? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private var statusView: TextView? = null
-    private var answerView: TextView? = null
+    private var answerContainer: LinearLayout? = null
     private var answerScroll: ScrollView? = null
     private var controlsRow: LinearLayout? = null
-    private var autoChipView: TextView? = null
-    private var scanChipView: TextView? = null
+    private var solveActionBtn: TextView? = null
+    private var copyActionBtn: TextView? = null
     private var collapseButtonView: TextView? = null
     private var isOverlayCollapsed = false
+    private var lastRenderedAnswerKey: String = ""
+
+    // Full-screen Circle-to-Search lasso selector overlay
+    private var selectorOverlayRoot: View? = null
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -131,12 +140,19 @@ class ScreenAssistService : Service() {
 
             ACTION_SCAN_NOW -> {
                 if (ScreenAssistStateHolder.state.value.isRunning) {
-                    triggerScanNow(manual = true)
+                    activeCropRegion = null
+                    triggerSolveNow(cropRegion = null)
                 }
             }
 
-            ACTION_TOGGLE_AUTO -> {
-                toggleAutoMode()
+            ACTION_CANCEL_SOLVE -> {
+                cancelSolving()
+            }
+
+            ACTION_OPEN_CIRCLE_PICKER -> {
+                if (ScreenAssistStateHolder.state.value.isRunning) {
+                    openCircleToSearchSelector()
+                }
             }
 
             ACTION_STOP -> {
@@ -147,9 +163,7 @@ class ScreenAssistService : Service() {
     }
 
     private fun startProjectionSession(resultCode: Int, resultData: Intent) {
-        // Android 14+ requires startForeground with FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-        // BEFORE acquiring MediaProjection.
-        val initialNotif = buildNotification("Watching screen for questions…")
+        val initialNotif = buildNotification("Ready — tap Circle or Solve")
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceCompat.startForeground(
@@ -198,6 +212,7 @@ class ScreenAssistService : Service() {
         projection.registerCallback(projectionCallback, mainHandler)
 
         resolveCaptureDimensions()
+
         val reader = ImageReader.newInstance(
             captureWidth,
             captureHeight,
@@ -233,106 +248,79 @@ class ScreenAssistService : Service() {
             return
         }
 
-        lastAnalyzedLuma = null
-        lastObservedLuma = null
-        lastScanCompletedMs = 0L
-
+        activeCropRegion = null
         ScreenAssistStateHolder.update {
             it.copy(
                 isRunning = true,
                 isAnalyzing = false,
-                statusText = "Watching screen…",
+                hasCustomRegion = false,
+                statusText = "Ready — tap Circle to pick an area or Solve Screen",
                 errorMessage = null
             )
         }
 
         attachOverlayIfPermitted()
         refreshOverlayUi()
-
-        watchJob?.cancel()
-        watchJob = serviceScope.launch {
-            delay(1200L)
-            if (isActive && ScreenAssistStateHolder.state.value.autoSolve) {
-                triggerScanNow(manual = false)
-            }
-            while (isActive) {
-                delay(WATCH_POLL_INTERVAL_MS)
-                val current = ScreenAssistStateHolder.state.value
-                if (!current.isRunning || !current.autoSolve || current.isAnalyzing) continue
-                if (System.currentTimeMillis() - lastScanCompletedMs < MIN_AUTO_COOLDOWN_MS) continue
-
-                val candidate = withContext(Dispatchers.Default) { grabMaskedFrameBitmap() } ?: continue
-                val luma = withContext(Dispatchers.Default) { computeLumaGrid(candidate) }
-                val prevAnalyzed = lastAnalyzedLuma
-                val prevObserved = lastObservedLuma
-                lastObservedLuma = luma
-
-                val diffFromAnalyzed = if (prevAnalyzed != null) meanAbsDiff(luma, prevAnalyzed) else 255f
-                val diffFromPrevPoll = if (prevObserved != null) meanAbsDiff(luma, prevObserved) else 0f
-
-                if (diffFromAnalyzed >= CHANGE_DIFF_THRESHOLD && diffFromPrevPoll < 15f) {
-                    analyzeBitmap(candidate, luma)
-                } else {
-                    candidate.recycle()
-                }
-            }
-        }
     }
 
-    private fun toggleAutoMode() {
-        val nextAuto = !ScreenAssistStateHolder.state.value.autoSolve
+    private fun cancelSolving() {
+        val wasAnalyzing = ScreenAssistStateHolder.state.value.isAnalyzing
+        activeAnalyzeJob?.cancel()
+        activeAnalyzeJob = null
+        if (!wasAnalyzing) return
+
         ScreenAssistStateHolder.update {
             it.copy(
-                autoSolve = nextAuto,
-                statusText = when {
-                    it.isAnalyzing -> it.statusText
-                    nextAuto -> "Watching screen…"
-                    else -> "Auto paused (tap Scan)"
-                }
+                isAnalyzing = false,
+                errorMessage = null,
+                statusText = "Solving stopped"
             )
         }
+        updateNotification("Solving stopped — tap Circle or Solve")
         refreshOverlayUi()
     }
 
-    private fun triggerScanNow(manual: Boolean) {
-        if (ScreenAssistStateHolder.state.value.isAnalyzing) return
-        serviceScope.launch {
-            val bitmap = withContext(Dispatchers.Default) { grabMaskedFrameBitmap() }
-            if (bitmap == null) {
-                if (manual) {
-                    ScreenAssistStateHolder.update {
-                        it.copy(statusText = "Waiting for screen frame…")
-                    }
-                    refreshOverlayUi()
-                }
-                return@launch
-            }
-            val luma = withContext(Dispatchers.Default) { computeLumaGrid(bitmap) }
-            analyzeBitmap(bitmap, luma)
-        }
-    }
-
-    private fun analyzeBitmap(bitmap: Bitmap, luma: IntArray) {
+    private fun triggerSolveNow(cropRegion: RectF?) {
         activeAnalyzeJob?.cancel()
-        lastAnalyzedLuma = luma
-        lastObservedLuma = luma
+        activeAnalyzeJob = null
+        activeCropRegion = cropRegion
+        isOverlayCollapsed = false
 
+        val isCropped = cropRegion != null
         ScreenAssistStateHolder.update {
             it.copy(
                 isAnalyzing = true,
-                statusText = "Reading screen & solving…",
+                hasCustomRegion = isCropped,
+                statusText = if (isCropped) "Solving circled area…" else "Solving full screen…",
                 errorMessage = null
             )
         }
         refreshOverlayUi()
-        updateNotification("Reading screen & solving…")
+        updateNotification(if (isCropped) "Solving circled area…" else "Solving full screen…")
 
         activeAnalyzeJob = serviceScope.launch {
+            var bitmap: Bitmap? = null
             try {
+                // Brief settle so any selector scrim has fully cleared before capturing
+                delay(120L)
+                bitmap = withContext(Dispatchers.Default) {
+                    grabMaskedFrameBitmap(cropRegion)
+                }
+                if (bitmap == null) {
+                    ScreenAssistStateHolder.update {
+                        it.copy(
+                            isAnalyzing = false,
+                            statusText = "Waiting for screen frame — try again"
+                        )
+                    }
+                    return@launch
+                }
+
                 val answer = withContext(Dispatchers.IO) {
                     studyAssistant.analyzeScreenFrame(
                         bitmap = bitmap,
-                        syncedWorkspaceContext = ScreenAssistStateHolder.latestWorkspaceContext
+                        syncedWorkspaceContext = ScreenAssistStateHolder.latestWorkspaceContext,
+                        isCroppedRegion = isCropped
                     )
                 }
                 if (!ScreenAssistStateHolder.state.value.isRunning) return@launch
@@ -342,12 +330,16 @@ class ScreenAssistService : Service() {
                         latestAnswer = answer,
                         errorMessage = null,
                         updatedAtMillis = System.currentTimeMillis(),
-                        statusText = if (it.autoSolve) "Watching for changes…" else "Ready (tap Scan)"
+                        statusText = if (isCropped) "Solved circled area" else "Solved full screen"
                     )
                 }
-                val summaryLine = answer.lineSequence().firstOrNull { it.isNotBlank() }
+                val summaryLine = toCleanPlainText(answer)
+                    .lineSequence()
+                    .firstOrNull { it.isNotBlank() }
                     ?: "Answers updated"
                 updateNotification(summaryLine.take(120))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Screen solve failed", e)
                 if (!ScreenAssistStateHolder.state.value.isRunning) return@launch
@@ -355,13 +347,12 @@ class ScreenAssistService : Service() {
                     it.copy(
                         isAnalyzing = false,
                         errorMessage = e.message ?: "Could not solve screen right now.",
-                        statusText = "Scan failed — tap Scan"
+                        statusText = "Could not solve — try circling again"
                     )
                 }
-                updateNotification("Scan failed — tap Scan in overlay")
+                updateNotification("Solve failed — tap Circle or Solve")
             } finally {
-                bitmap.recycle()
-                lastScanCompletedMs = System.currentTimeMillis()
+                bitmap?.recycle()
                 refreshOverlayUi()
             }
         }
@@ -381,7 +372,7 @@ class ScreenAssistService : Service() {
         captureHeight = max(240, (screenHeightPx * scale).roundToInt())
     }
 
-    private fun grabMaskedFrameBitmap(): Bitmap? {
+    private fun grabMaskedFrameBitmap(cropRegion: RectF?): Bitmap? {
         val reader = imageReader ?: return null
         val image = try {
             reader.acquireLatestImage()
@@ -399,30 +390,48 @@ class ScreenAssistService : Service() {
 
             val rawBitmap = Bitmap.createBitmap(paddedWidth, captureHeight, Bitmap.Config.ARGB_8888)
             rawBitmap.copyPixelsFromBuffer(buffer)
-            val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, captureWidth, captureHeight)
-            if (cropped !== rawBitmap) {
+            val fullFrame = Bitmap.createBitmap(rawBitmap, 0, 0, captureWidth, captureHeight)
+            if (fullFrame !== rawBitmap) {
                 rawBitmap.recycle()
             }
 
-            // Mask out our own floating DueToday card on the captured copy so Gemini never
-            // reads its own previous answers and the user experiences zero screen flicker.
+            // Mask out our own floating Gemini card so Gemini never reads its own answers
             val overlay = overlayRoot
             val params = overlayParams
-            if (overlay != null && params != null && overlay.width > 0 && overlay.height > 0) {
+            if (overlay != null && overlay.visibility == View.VISIBLE && params != null && overlay.width > 0 && overlay.height > 0) {
                 val scaleX = captureWidth.toFloat() / screenWidthPx.toFloat()
                 val scaleY = captureHeight.toFloat() / screenHeightPx.toFloat()
                 val left = (params.x * scaleX).coerceIn(0f, captureWidth.toFloat())
                 val top = (params.y * scaleY).coerceIn(0f, captureHeight.toFloat())
                 val right = ((params.x + overlay.width) * scaleX).coerceIn(left, captureWidth.toFloat())
                 val bottom = ((params.y + overlay.height) * scaleY).coerceIn(top, captureHeight.toFloat())
-                val canvas = Canvas(cropped)
+                val canvas = Canvas(fullFrame)
                 val maskPaint = Paint().apply {
-                    color = Color.rgb(18, 22, 31)
+                    color = Color.rgb(13, 16, 23)
                     style = Paint.Style.FILL
                 }
                 canvas.drawRect(left, top, right, bottom, maskPaint)
             }
-            cropped
+
+            if (cropRegion == null) {
+                fullFrame
+            } else {
+                val leftPx = (cropRegion.left * captureWidth).roundToInt().coerceIn(0, captureWidth - 16)
+                val topPx = (cropRegion.top * captureHeight).roundToInt().coerceIn(0, captureHeight - 16)
+                val rightPx = (cropRegion.right * captureWidth).roundToInt().coerceIn(leftPx + 16, captureWidth)
+                val bottomPx = (cropRegion.bottom * captureHeight).roundToInt().coerceIn(topPx + 16, captureHeight)
+                val cropped = Bitmap.createBitmap(
+                    fullFrame,
+                    leftPx,
+                    topPx,
+                    rightPx - leftPx,
+                    bottomPx - topPx
+                )
+                if (cropped !== fullFrame) {
+                    fullFrame.recycle()
+                }
+                cropped
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Frame capture failed", e)
             null
@@ -431,31 +440,104 @@ class ScreenAssistService : Service() {
         }
     }
 
-    private fun computeLumaGrid(bitmap: Bitmap): IntArray {
-        val small = Bitmap.createScaledBitmap(bitmap, DIFF_W, DIFF_H, false)
-        val pixels = IntArray(DIFF_W * DIFF_H)
-        small.getPixels(pixels, 0, DIFF_W, 0, 0, DIFF_W, DIFF_H)
-        if (small !== bitmap) {
-            small.recycle()
+    private fun openCircleToSearchSelector() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Enable 'Appear on top' permission for Circle to Search.", Toast.LENGTH_SHORT).show()
+            return
         }
-        val out = IntArray(pixels.size)
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            val r = (c shr 16) and 0xFF
-            val g = (c shr 8) and 0xFF
-            val b = c and 0xFF
-            out[i] = (r * 77 + g * 150 + b * 29) shr 8
+        removeSelectorOverlay()
+        overlayRoot?.visibility = View.INVISIBLE
+
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).roundToInt()
+
+        val root = FrameLayout(this)
+
+        val lassoView = CircleLassoOverlayView(this) { selectedNormalizedRect ->
+            removeSelectorOverlay()
+            overlayRoot?.visibility = View.VISIBLE
+            if (selectedNormalizedRect != null) {
+                triggerSolveNow(cropRegion = selectedNormalizedRect)
+            } else {
+                refreshOverlayUi()
+            }
         }
-        return out
+        root.addView(
+            lassoView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        // Floating top Circle-to-Search pill banner
+        val banner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(238, 16, 21, 32))
+                cornerRadius = dp(999).toFloat()
+                setStroke(dp(1), Color.argb(170, 96, 165, 250))
+            }
+            elevation = dp(12).toFloat()
+        }
+
+        val hintTv = TextView(this).apply {
+            text = "✦ Circle or drag over any question"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, dp(10), 0)
+        }
+        val cancelBtn = makePillButton("Cancel", bgColor = Color.rgb(44, 53, 72)) {
+            removeSelectorOverlay()
+            overlayRoot?.visibility = View.VISIBLE
+            refreshOverlayUi()
+        }
+        banner.addView(hintTv)
+        banner.addView(cancelBtn)
+
+        root.addView(
+            banner,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = dp(48)
+            }
+        )
+
+        val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            windowType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+
+        try {
+            windowManager.addView(root, params)
+            selectorOverlayRoot = root
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not attach Circle to Search overlay", e)
+            overlayRoot?.visibility = View.VISIBLE
+        }
     }
 
-    private fun meanAbsDiff(a: IntArray, b: IntArray): Float {
-        if (a.size != b.size || a.isEmpty()) return 255f
-        var sum = 0L
-        for (i in a.indices) {
-            sum += abs(a[i] - b[i])
-        }
-        return sum.toFloat() / a.size.toFloat()
+    private fun removeSelectorOverlay() {
+        val view = selectorOverlayRoot ?: return
+        runCatching { windowManager.removeView(view) }
+        selectorOverlayRoot = null
     }
 
     private fun attachOverlayIfPermitted() {
@@ -465,15 +547,43 @@ class ScreenAssistService : Service() {
         val density = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).roundToInt()
 
+        val expandedWidthPx = min((screenWidthPx * 0.92f).roundToInt(), dp(410))
+
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            clipToOutline = true
             background = GradientDrawable().apply {
-                setColor(Color.argb(242, 18, 23, 34))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.argb(110, 125, 179, 255))
+                setColor(Color.argb(248, 13, 16, 23))
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), Color.argb(135, 96, 165, 250))
             }
-            elevation = dp(10).toFloat()
+            elevation = dp(14).toFloat()
+        }
+
+        // Signature Gemini multi-hue top aura bar
+        val auraStrip = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(
+                    Color.rgb(66, 133, 244),
+                    Color.rgb(129, 140, 248),
+                    Color.rgb(56, 189, 248)
+                )
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(3)
+            )
+        }
+        card.addView(auraStrip)
+
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
 
         // Draggable Header Bar
@@ -486,13 +596,18 @@ class ScreenAssistService : Service() {
             )
         }
 
-        val dotView = View(this).apply {
+        val sparkleBadge = TextView(this).apply {
+            text = "✦"
+            setTextColor(Color.rgb(147, 197, 253))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.rgb(52, 211, 153))
+                setColor(Color.argb(50, 66, 133, 244))
+                setStroke(dp(1), Color.argb(110, 129, 140, 248))
             }
-            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
-                marginEnd = dp(8)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
+                marginEnd = dp(9)
             }
         }
 
@@ -502,18 +617,18 @@ class ScreenAssistService : Service() {
         }
 
         val titleTv = TextView(this).apply {
-            text = "DueToday Live"
+            text = "Gemini • Circle to Search"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
             typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
 
         val statusTv = TextView(this).apply {
-            text = "Watching screen…"
+            text = "Ready — tap Circle or Solve"
             setTextColor(Color.rgb(156, 173, 200))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -521,23 +636,23 @@ class ScreenAssistService : Service() {
         titleCol.addView(titleTv)
         titleCol.addView(statusTv)
 
-        val collapseBtn = makeHeaderPillButton("Hide") {
+        val collapseBtn = makePillButton("Mini", bgColor = Color.rgb(31, 40, 58)) {
             isOverlayCollapsed = !isOverlayCollapsed
             refreshOverlayUi()
         }
         collapseButtonView = collapseBtn
 
-        val closeBtn = makeHeaderPillButton("✕", bgColor = Color.rgb(92, 34, 42)) {
+        val closeBtn = makePillButton("✕", bgColor = Color.rgb(96, 32, 42)) {
             stopSessionAndSelf()
         }
         (closeBtn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
 
-        header.addView(dotView)
+        header.addView(sparkleBadge)
         header.addView(titleCol)
         header.addView(collapseBtn)
         header.addView(closeBtn)
 
-        // Controls row
+        // Controls row: Circle Area, Solve Screen / Stop Solving, Copy, App
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -545,23 +660,39 @@ class ScreenAssistService : Service() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(8)
+                topMargin = dp(10)
             }
         }
         controlsRow = controls
 
-        val autoChip = makeHeaderPillButton("Auto: ON", bgColor = Color.rgb(37, 84, 156)) {
-            toggleAutoMode()
+        val circleBtn = makePillButton("◯ Circle", bgColor = Color.rgb(37, 99, 235)) {
+            openCircleToSearchSelector()
         }
-        autoChipView = autoChip
 
-        val scanChip = makeHeaderPillButton("Scan Now", bgColor = Color.rgb(42, 54, 78)) {
-            triggerScanNow(manual = true)
+        val solveBtn = makePillButton("Solve Screen", bgColor = Color.rgb(42, 54, 78)) {
+            if (ScreenAssistStateHolder.state.value.isAnalyzing) {
+                cancelSolving()
+            } else {
+                triggerSolveNow(cropRegion = null)
+            }
         }
-        (scanChip.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
-        scanChipView = scanChip
+        (solveBtn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
+        solveActionBtn = solveBtn
 
-        val openAppChip = makeHeaderPillButton("App", bgColor = Color.rgb(36, 44, 60)) {
+        val copyBtn = makePillButton("Copy", bgColor = Color.rgb(34, 43, 60)) {
+            val raw = ScreenAssistStateHolder.state.value.latestAnswer
+            if (raw.isNotBlank()) {
+                val clean = toCleanPlainText(raw)
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("Gemini Answer", clean))
+                Toast.makeText(this, "Copied plain text", Toast.LENGTH_SHORT).show()
+            }
+        }
+        (copyBtn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
+        copyBtn.visibility = View.GONE
+        copyActionBtn = copyBtn
+
+        val openAppChip = makePillButton("App", bgColor = Color.rgb(31, 40, 56)) {
             val openIntent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
@@ -569,40 +700,43 @@ class ScreenAssistService : Service() {
         }
         (openAppChip.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
 
-        controls.addView(autoChip)
-        controls.addView(scanChip)
+        controls.addView(circleBtn)
+        controls.addView(solveBtn)
+        controls.addView(copyBtn)
         controls.addView(openAppChip)
 
-        // Scrollable answer box
-        val answerTv = TextView(this).apply {
-            text = "Open a worksheet, quiz, or problem on screen — answers will appear here automatically."
-            setTextColor(Color.rgb(238, 243, 255))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setLineSpacing(dp(2).toFloat(), 1.15f)
-            setTextIsSelectable(true)
+        // Spacious scrollable answer sheet
+        val answersStack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
-        answerView = answerTv
+        answerContainer = answersStack
 
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = true
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.rgb(26, 33, 48))
-                cornerRadius = dp(12).toFloat()
+                setColor(Color.rgb(20, 25, 37))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.argb(38, 255, 255, 255))
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(190)
+                dp(250)
             ).apply {
-                topMargin = dp(8)
+                topMargin = dp(10)
             }
-            addView(answerTv)
+            addView(answersStack)
         }
         answerScroll = scroll
 
-        card.addView(header)
-        card.addView(controls)
-        card.addView(scroll)
+        inner.addView(header)
+        inner.addView(controls)
+        inner.addView(scroll)
+        card.addView(inner)
 
         val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -612,7 +746,7 @@ class ScreenAssistService : Service() {
         }
 
         val params = WindowManager.LayoutParams(
-            dp(312),
+            expandedWidthPx,
             WindowManager.LayoutParams.WRAP_CONTENT,
             windowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -620,11 +754,11 @@ class ScreenAssistService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(16)
-            y = dp(90)
+            x = max(0, (screenWidthPx - expandedWidthPx) / 2)
+            y = dp(76)
         }
 
-        // Allow dragging the floating helper cleanly by its header
+        // Allow dragging the floating Gemini card smoothly by its header
         var dragStartX = 0
         var dragStartY = 0
         var touchStartX = 0f
@@ -661,7 +795,7 @@ class ScreenAssistService : Service() {
         }
     }
 
-    private fun makeHeaderPillButton(
+    private fun makePillButton(
         label: String,
         bgColor: Int = Color.rgb(38, 48, 68),
         onClick: () -> Unit
@@ -671,11 +805,11 @@ class ScreenAssistService : Service() {
         return TextView(this).apply {
             text = label
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            minHeight = dp(32)
-            setPadding(dp(10), dp(5), dp(10), dp(5))
+            minHeight = dp(34)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
             background = GradientDrawable().apply {
                 setColor(bgColor)
                 cornerRadius = dp(999).toFloat()
@@ -688,59 +822,205 @@ class ScreenAssistService : Service() {
         }
     }
 
+    private fun populateAnswerViews(state: ScreenAssistUiState) {
+        val container = answerContainer ?: return
+        val key = "${state.isAnalyzing}|${state.errorMessage}|${state.latestAnswer}"
+        if (key == lastRenderedAnswerKey) return
+        lastRenderedAnswerKey = key
+
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).roundToInt()
+
+        container.removeAllViews()
+
+        when {
+            !state.errorMessage.isNullOrBlank() -> {
+                container.addView(
+                    TextView(this).apply {
+                        text = state.errorMessage
+                        setTextColor(Color.rgb(254, 202, 202))
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    }
+                )
+            }
+
+            state.isAnalyzing -> {
+                container.addView(
+                    TextView(this).apply {
+                        text = if (state.hasCustomRegion) {
+                            "✦ Solving your circled area… Tap Stop Solving anytime."
+                        } else {
+                            "✦ Solving everything on screen… Tap Stop Solving anytime."
+                        }
+                        setTextColor(Color.rgb(191, 219, 254))
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                        setLineSpacing(dp(2).toFloat(), 1.2f)
+                    }
+                )
+            }
+
+            state.latestAnswer.isNotBlank() -> {
+                val lines = state.latestAnswer.replace("\r\n", "\n").split("\n")
+                for (rawLine in lines) {
+                    val trimmed = rawLine.trim()
+                    if (trimmed.isEmpty()) continue
+
+                    if (trimmed.startsWith("✅")) {
+                        val answerOnly = trimmed.removePrefix("✅").trim()
+                        // If a line is purely a question ending with ?, don't highlight it as an answer
+                        if (answerOnly.endsWith("?") && answerOnly.length < 180) {
+                            container.addView(
+                                TextView(this).apply {
+                                    text = cleanMarkdownLine(answerOnly)
+                                    setTextColor(Color.rgb(203, 213, 225))
+                                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                                    typeface = Typeface.DEFAULT_BOLD
+                                    setPadding(0, dp(4), 0, dp(4))
+                                }
+                            )
+                            continue
+                        }
+
+                        // Highlight ONLY the answer card; keep ✅ separate so selecting text copies pure plain text
+                        val highlightRow = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            setPadding(dp(11), dp(9), dp(11), dp(9))
+                            background = GradientDrawable().apply {
+                                setColor(Color.argb(46, 16, 185, 129))
+                                cornerRadius = dp(12).toFloat()
+                                setStroke(dp(1), Color.argb(100, 52, 211, 153))
+                            }
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply {
+                                bottomMargin = dp(8)
+                            }
+                        }
+
+                        val badgeTv = TextView(this).apply {
+                            text = "✅"
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                            setPadding(0, 0, dp(7), 0)
+                        }
+                        val answerTv = TextView(this).apply {
+                            text = cleanMarkdownLine(answerOnly)
+                            setTextColor(Color.rgb(236, 253, 245))
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                            typeface = Typeface.DEFAULT_BOLD
+                            setLineSpacing(dp(2).toFloat(), 1.18f)
+                            setTextIsSelectable(true)
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        }
+                        highlightRow.addView(badgeTv)
+                        highlightRow.addView(answerTv)
+                        container.addView(highlightRow)
+                    } else {
+                        val isHeading = trimmed.startsWith("#")
+                        val display = cleanMarkdownLine(trimmed.replace(Regex("^#{1,6}\\s+"), ""))
+                        container.addView(
+                            TextView(this).apply {
+                                text = display
+                                setTextColor(if (isHeading) Color.rgb(147, 197, 253) else Color.rgb(226, 232, 240))
+                                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isHeading) 14f else 13.5f)
+                                if (isHeading) typeface = Typeface.DEFAULT_BOLD
+                                setLineSpacing(dp(2).toFloat(), 1.18f)
+                                setTextIsSelectable(true)
+                                layoutParams = LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT,
+                                    LinearLayout.LayoutParams.WRAP_CONTENT
+                                ).apply {
+                                    bottomMargin = dp(6)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                container.addView(
+                    TextView(this).apply {
+                        text = "Tap ◯ Circle to circle any question on screen (math, English, multiple choice, code, diagrams, or anything else), or tap Solve Screen."
+                        setTextColor(Color.rgb(148, 163, 184))
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                        setLineSpacing(dp(2).toFloat(), 1.2f)
+                    }
+                )
+            }
+        }
+    }
+
+    private fun cleanMarkdownLine(line: String): String =
+        line
+            .replace(Regex("\\*\\*(.*?)\\*\\*"), "$1")
+            .replace(Regex("__(.*?)__"), "$1")
+            .replace(Regex("`([^`]+)`"), "$1")
+            .trim()
+
+    private fun toCleanPlainText(raw: String): String =
+        raw.replace("\r\n", "\n")
+            .lines()
+            .joinToString("\n") { line ->
+                cleanMarkdownLine(
+                    line.replace(Regex("^\\s*✅\\s*"), "")
+                        .replace(Regex("^\\s*#{1,6}\\s+"), "")
+                )
+            }
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
+
     private fun refreshOverlayUi() {
         val state = ScreenAssistStateHolder.state.value
         val density = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).roundToInt()
 
-        statusView?.text = state.statusText.ifBlank { "Watching screen…" }
-        collapseButtonView?.text = if (isOverlayCollapsed) "Show" else "Hide"
+        statusView?.text = state.statusText.ifBlank { "Ready — tap Circle or Solve" }
+        collapseButtonView?.text = if (isOverlayCollapsed) "Expand" else "Mini"
         controlsRow?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
         answerScroll?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
 
-        autoChipView?.apply {
-            text = if (state.autoSolve) "Auto: ON" else "Auto: OFF"
+        solveActionBtn?.apply {
+            text = if (state.isAnalyzing) "■ Stop Solving" else "Solve Screen"
             background = GradientDrawable().apply {
-                setColor(if (state.autoSolve) Color.rgb(37, 84, 156) else Color.rgb(44, 52, 68))
+                setColor(if (state.isAnalyzing) Color.rgb(220, 38, 38) else Color.rgb(42, 54, 78))
                 cornerRadius = dp(999).toFloat()
             }
         }
-        scanChipView?.apply {
-            text = if (state.isAnalyzing) "Solving…" else "Scan Now"
-            isEnabled = !state.isAnalyzing
-            alpha = if (state.isAnalyzing) 0.65f else 1f
+        copyActionBtn?.visibility = if (!state.isAnalyzing && state.latestAnswer.isNotBlank()) {
+            View.VISIBLE
+        } else {
+            View.GONE
         }
-        answerView?.text = when {
-            !state.errorMessage.isNullOrBlank() -> state.errorMessage
-            state.latestAnswer.isNotBlank() -> state.latestAnswer
-            state.isAnalyzing -> "Reading your screen and solving…"
-            else -> "Open a worksheet, quiz, or problem on screen — answers will appear here automatically."
-        }
+
+        populateAnswerViews(state)
+
         val params = overlayParams
         val root = overlayRoot
         if (params != null && root != null) {
-            params.width = if (isOverlayCollapsed) dp(236) else dp(312)
+            val expandedWidthPx = min((screenWidthPx * 0.92f).roundToInt(), dp(410))
+            params.width = if (isOverlayCollapsed) dp(248) else expandedWidthPx
             runCatching { windowManager.updateViewLayout(root, params) }
         }
     }
 
     private fun removeOverlay() {
+        removeSelectorOverlay()
         val view = overlayRoot ?: return
         runCatching { windowManager.removeView(view) }
         overlayRoot = null
         overlayParams = null
         statusView = null
-        answerView = null
+        answerContainer = null
         answerScroll = null
         controlsRow = null
-        autoChipView = null
-        scanChipView = null
+        solveActionBtn = null
+        copyActionBtn = null
         collapseButtonView = null
+        lastRenderedAnswerKey = ""
     }
 
     private fun teardownProjectionOnly() {
-        watchJob?.cancel()
-        watchJob = null
         activeAnalyzeJob?.cancel()
         activeAnalyzeJob = null
         runCatching { virtualDisplay?.release() }
@@ -775,10 +1055,10 @@ class ScreenAssistService : Service() {
             val manager = getSystemService(NotificationManager::class.java) ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "DueToday Live Screen Helper",
+                "DueToday Gemini Circle to Search",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Active while DueToday is watching your screen to show answers."
+                description = "Active while DueToday Gemini Live screen sharing is running."
                 setShowBadge(false)
             }
             manager.createNotificationChannel(channel)
@@ -794,10 +1074,10 @@ class ScreenAssistService : Service() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val scanPending = PendingIntent.getService(
+        val circlePending = PendingIntent.getService(
             this,
             11,
-            Intent(this, ScreenAssistService::class.java).apply { action = ACTION_SCAN_NOW },
+            Intent(this, ScreenAssistService::class.java).apply { action = ACTION_OPEN_CIRCLE_PICKER },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val stopPending = PendingIntent.getService(
@@ -809,13 +1089,13 @@ class ScreenAssistService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("DueToday Live Screen Active")
+            .setContentTitle("Gemini Circle to Search Active")
             .setContentText(contentText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppPending)
-            .addAction(0, "Scan Now", scanPending)
+            .addAction(0, "Circle Area", circlePending)
             .addAction(0, "Stop", stopPending)
             .build()
     }
@@ -825,20 +1105,136 @@ class ScreenAssistService : Service() {
         runCatching { manager.notify(NOTIF_ID, buildNotification(contentText)) }
     }
 
+    /**
+     * Full-screen translucent Circle-to-Search canvas that lets the user draw a glowing
+     * Gemini circle, scribble, or drag around any question on screen.
+     */
+    private class CircleLassoOverlayView(
+        context: Context,
+        private val onRegionSelected: (RectF?) -> Unit
+    ) : View(context) {
+
+        private val path = Path()
+        private var minX = Float.MAX_VALUE
+        private var minY = Float.MAX_VALUE
+        private var maxX = Float.MIN_VALUE
+        private var maxY = Float.MIN_VALUE
+        private var hasMoved = false
+
+        private val scrimPaint = Paint().apply {
+            color = Color.argb(115, 8, 12, 22)
+            style = Paint.Style.FILL
+        }
+
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 22f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            alpha = 185
+        }
+
+        private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 7f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = Color.WHITE
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            if (w > 0 && h > 0) {
+                glowPaint.shader = LinearGradient(
+                    0f,
+                    0f,
+                    w.toFloat(),
+                    h.toFloat(),
+                    intArrayOf(
+                        Color.rgb(66, 133, 244),
+                        Color.rgb(129, 140, 248),
+                        Color.rgb(56, 189, 248)
+                    ),
+                    null,
+                    Shader.TileMode.CLAMP
+                )
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrimPaint)
+            if (hasMoved) {
+                canvas.drawPath(path, glowPaint)
+                canvas.drawPath(path, corePaint)
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val x = event.x.coerceIn(0f, width.toFloat())
+            val y = event.y.coerceIn(0f, height.toFloat())
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    path.reset()
+                    path.moveTo(x, y)
+                    minX = x
+                    maxX = x
+                    minY = y
+                    maxY = y
+                    hasMoved = false
+                    invalidate()
+                    return true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    path.lineTo(x, y)
+                    minX = min(minX, x)
+                    maxX = max(maxX, x)
+                    minY = min(minY, y)
+                    maxY = max(maxY, y)
+                    hasMoved = true
+                    invalidate()
+                    return true
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    if (!hasMoved || width <= 0 || height <= 0) {
+                        onRegionSelected(null)
+                        return true
+                    }
+                    val padX = width * 0.025f
+                    val padY = height * 0.02f
+                    val left = ((minX - padX) / width.toFloat()).coerceIn(0f, 1f)
+                    val top = ((minY - padY) / height.toFloat()).coerceIn(0f, 1f)
+                    val right = ((maxX + padX) / width.toFloat()).coerceIn(left, 1f)
+                    val bottom = ((maxY + padY) / height.toFloat()).coerceIn(top, 1f)
+                    if ((right - left) < 0.04f || (bottom - top) < 0.03f) {
+                        onRegionSelected(null)
+                    } else {
+                        onRegionSelected(RectF(left, top, right, bottom))
+                    }
+                    return true
+                }
+
+                MotionEvent.ACTION_CANCEL -> {
+                    onRegionSelected(null)
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+    }
+
     companion object {
         private const val TAG = "ScreenAssistService"
         private const val CHANNEL_ID = "duetoday_live_screen"
         private const val NOTIF_ID = 4108
-        private const val WATCH_POLL_INTERVAL_MS = 3500L
-        private const val MIN_AUTO_COOLDOWN_MS = 5000L
-        private const val CHANGE_DIFF_THRESHOLD = 9.5f
-        private const val MAX_CAPTURE_EDGE_PX = 1080
-        private const val DIFF_W = 32
-        private const val DIFF_H = 18
+        private const val MAX_CAPTURE_EDGE_PX = 1280
 
         const val ACTION_START = "com.example.action.SCREEN_ASSIST_START"
         const val ACTION_SCAN_NOW = "com.example.action.SCREEN_ASSIST_SCAN_NOW"
-        const val ACTION_TOGGLE_AUTO = "com.example.action.SCREEN_ASSIST_TOGGLE_AUTO"
+        const val ACTION_CANCEL_SOLVE = "com.example.action.SCREEN_ASSIST_CANCEL_SOLVE"
+        const val ACTION_OPEN_CIRCLE_PICKER = "com.example.action.SCREEN_ASSIST_CIRCLE_PICKER"
         const val ACTION_STOP = "com.example.action.SCREEN_ASSIST_STOP"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
@@ -863,9 +1259,16 @@ class ScreenAssistService : Service() {
             context.startService(intent)
         }
 
-        fun toggleAuto(context: Context) {
+        fun cancelSolve(context: Context) {
             val intent = Intent(context, ScreenAssistService::class.java).apply {
-                action = ACTION_TOGGLE_AUTO
+                action = ACTION_CANCEL_SOLVE
+            }
+            context.startService(intent)
+        }
+
+        fun openCirclePicker(context: Context) {
+            val intent = Intent(context, ScreenAssistService::class.java).apply {
+                action = ACTION_OPEN_CIRCLE_PICKER
             }
             context.startService(intent)
         }

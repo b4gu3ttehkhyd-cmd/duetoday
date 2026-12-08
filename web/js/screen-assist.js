@@ -1,14 +1,9 @@
-import { renderFormattedAiText } from './ai.js?v=39';
+import { renderFormattedAiText } from './ai.js?v=40';
 
-const WATCH_INTERVAL_MS = 2500;
-const MIN_AUTO_SCAN_COOLDOWN_MS = 4500;
-const CHANGE_DIFF_THRESHOLD = 9.5;
-const MAX_CAPTURE_WIDTH = 1440;
-const DIFF_W = 32;
-const DIFF_H = 18;
-const PIP_WIDTH = 410;
-const PIP_HEIGHT = 530;
-const PIP_MIN_HEIGHT = 112;
+const MAX_CAPTURE_WIDTH = 1600;
+const PIP_WIDTH = 500;
+const PIP_HEIGHT = 680;
+const MIN_REGION_FRACTION = 0.02;
 
 export function isScreenShareSupported() {
   return Boolean(
@@ -44,12 +39,93 @@ export function isFloatingWindowSupported() {
   return isDocumentPipSupported() || isVideoPipSupported();
 }
 
+function clamp01(v) {
+  return Math.max(0, Math.min(1, v));
+}
+
+function normalizeCropRect(rect) {
+  if (!rect) return null;
+  const x = clamp01(Number(rect.x) || 0);
+  const y = clamp01(Number(rect.y) || 0);
+  const w = clamp01(Number(rect.w) || 0);
+  const h = clamp01(Number(rect.h) || 0);
+  if (w < MIN_REGION_FRACTION || h < MIN_REGION_FRACTION) return null;
+  const clampedW = Math.min(w, 1 - x);
+  const clampedH = Math.min(h, 1 - y);
+  if (clampedW < MIN_REGION_FRACTION || clampedH < MIN_REGION_FRACTION) return null;
+  return { x, y, w: clampedW, h: clampedH };
+}
+
 /**
- * Manages live browser screen sharing via getDisplayMedia(), smart pixel-diff
- * change detection so Gemini automatically solves new screens without spamming,
- * and an always-on-top floating window via Document Picture-in-Picture (Chrome/Edge)
- * or Canvas-to-Video Picture-in-Picture fallback (Safari/Firefox) so answers stay
- * hovering above every tab and desktop app.
+ * Computes the rendered rectangle of a video inside an object-fit: contain box
+ * so pointer coordinates map accurately onto the actual shared screen pixels.
+ */
+function computeContainedRect(containerW, containerH, mediaW, mediaH) {
+  if (!containerW || !containerH || !mediaW || !mediaH) {
+    return { x: 0, y: 0, w: containerW, h: containerH };
+  }
+  const containerRatio = containerW / containerH;
+  const mediaRatio = mediaW / mediaH;
+  let w = containerW;
+  let h = containerH;
+  let x = 0;
+  let y = 0;
+  if (mediaRatio > containerRatio) {
+    w = containerW;
+    h = containerW / mediaRatio;
+    y = (containerH - h) / 2;
+  } else {
+    h = containerH;
+    w = containerH * mediaRatio;
+    x = (containerW - w) / 2;
+  }
+  return { x, y, w, h };
+}
+
+function createSparkleSvg(doc, size = 20, idSuffix = 'pip') {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = doc.createElementNS(ns, 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const defs = doc.createElementNS(ns, 'defs');
+  const grad = doc.createElementNS(ns, 'linearGradient');
+  grad.setAttribute('id', `gem-grad-${idSuffix}`);
+  grad.setAttribute('x1', '0%');
+  grad.setAttribute('y1', '0%');
+  grad.setAttribute('x2', '100%');
+  grad.setAttribute('y2', '100%');
+
+  const stops = [
+    ['0%', '#60A5FA'],
+    ['50%', '#818CF8'],
+    ['100%', '#38BDF8']
+  ];
+  for (const [offset, color] of stops) {
+    const s = doc.createElementNS(ns, 'stop');
+    s.setAttribute('offset', offset);
+    s.setAttribute('stop-color', color);
+    grad.appendChild(s);
+  }
+  defs.appendChild(grad);
+  svg.appendChild(defs);
+
+  const path = doc.createElementNS(ns, 'path');
+  path.setAttribute(
+    'd',
+    'M12 2C12.8 7.2 16.8 11.2 22 12C16.8 12.8 12.8 16.8 12 22C11.2 16.8 7.2 12.8 2 12C7.2 11.2 11.2 7.2 12 2Z'
+  );
+  path.setAttribute('fill', `url(#gem-grad-${idSuffix})`);
+  svg.appendChild(path);
+  return svg;
+}
+
+/**
+ * Manages live browser screen sharing via getDisplayMedia() with Circle-to-Search
+ * region selection, manual/on-demand solving (no auto-scan), instant Stop Solving,
+ * and a spacious Gemini Live / Circle-to-Search always-on-top floating window.
  */
 export function createScreenAssistController({
   onStateChange,
@@ -59,19 +135,15 @@ export function createScreenAssistController({
 }) {
   let stream = null;
   let videoEl = null;
-  let watchTimer = null;
-  let diffCanvas = null;
-  let diffCtx = null;
   let captureCanvas = null;
   let captureCtx = null;
-  let lastAnalyzedLuma = null;
-  let lastObservedLuma = null;
-  let lastScanCompletedAt = 0;
   let lastCapturedFrame = null;
+  let solveGeneration = 0;
 
-  // Document PiP state (Chrome / Edge / Brave / Arc / Opera)
+  // Document PiP state (Chrome / Edge / Chromebook / Brave / Arc)
   let pipWindow = null;
-  let pipMinimized = false;
+  let pipVideoEl = null;
+  let pipCircleMode = true;
   let lastPipBodySignature = '';
 
   // Canvas-to-Video PiP fallback state (Safari / Firefox)
@@ -82,14 +154,15 @@ export function createScreenAssistController({
 
   const current = {
     active: false,
-    autoSolve: true,
     analyzing: false,
     pipOpen: false,
     pipMode: 'none', // 'none' | 'document' | 'video'
+    cropRect: null, // null (full screen) | { x, y, w, h } normalized 0..1
     status: 'Idle',
     answer: '',
     error: '',
     previewDataUrl: '',
+    fullFrameDataUrl: '',
     updatedAt: 0
   };
 
@@ -98,44 +171,22 @@ export function createScreenAssistController({
     syncPipWindow();
   }
 
-  function computeFrameLuma() {
-    if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
-      return null;
-    }
-    if (!diffCanvas) {
-      diffCanvas = document.createElement('canvas');
-      diffCanvas.width = DIFF_W;
-      diffCanvas.height = DIFF_H;
-      diffCtx = diffCanvas.getContext('2d', { willReadFrequently: true });
-    }
-    if (!diffCtx) return null;
-    diffCtx.drawImage(videoEl, 0, 0, DIFF_W, DIFF_H);
-    const pixels = diffCtx.getImageData(0, 0, DIFF_W, DIFF_H).data;
-    const luma = new Uint8Array(DIFF_W * DIFF_H);
-    for (let i = 0, j = 0; i < pixels.length; i += 4, j += 1) {
-      luma[j] = (pixels[i] * 77 + pixels[i + 1] * 150 + pixels[i + 2] * 29) >> 8;
-    }
-    return luma;
-  }
-
-  function meanAbsDiff(a, b) {
-    if (!a || !b || a.length !== b.length) return 255;
-    let sum = 0;
-    for (let i = 0; i < a.length; i += 1) {
-      sum += Math.abs(a[i] - b[i]);
-    }
-    return sum / a.length;
-  }
-
-  function captureJpegFrame() {
+  function captureJpegFrame({ cropRect = null } = {}) {
     if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
       return null;
     }
     const vw = videoEl.videoWidth;
     const vh = videoEl.videoHeight;
-    const scale = Math.min(1, MAX_CAPTURE_WIDTH / Math.max(vw, vh));
-    const targetW = Math.max(1, Math.round(vw * scale));
-    const targetH = Math.max(1, Math.round(vh * scale));
+    const norm = normalizeCropRect(cropRect);
+
+    const sx = norm ? Math.round(vw * norm.x) : 0;
+    const sy = norm ? Math.round(vh * norm.y) : 0;
+    const sw = norm ? Math.max(8, Math.round(vw * norm.w)) : vw;
+    const sh = norm ? Math.max(8, Math.round(vh * norm.h)) : vh;
+
+    const scale = Math.min(1, MAX_CAPTURE_WIDTH / Math.max(sw, sh));
+    const targetW = Math.max(1, Math.round(sw * scale));
+    const targetH = Math.max(1, Math.round(sh * scale));
 
     if (!captureCanvas) {
       captureCanvas = document.createElement('canvas');
@@ -144,86 +195,119 @@ export function createScreenAssistController({
     if (!captureCtx) return null;
     captureCanvas.width = targetW;
     captureCanvas.height = targetH;
-    captureCtx.drawImage(videoEl, 0, 0, targetW, targetH);
+    captureCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, targetW, targetH);
 
-    const dataUrl = captureCanvas.toDataURL('image/jpeg', 0.82);
+    const dataUrl = captureCanvas.toDataURL('image/jpeg', 0.88);
     const commaIdx = dataUrl.indexOf(',');
     if (commaIdx < 0) return null;
     const frame = {
       dataUrl,
       base64: dataUrl.slice(commaIdx + 1),
-      mimeType: 'image/jpeg'
+      mimeType: 'image/jpeg',
+      hasCustomRegion: Boolean(norm)
     };
-    lastCapturedFrame = frame;
     return frame;
   }
 
-  async function scanNow({ silentIfBusy = false, customQuestion = '' } = {}) {
-    if (!current.active) return;
-    if (current.analyzing) {
-      if (!silentIfBusy) onToast?.('Still solving the current screen…');
-      return;
+  function refreshFullFrameSnapshot() {
+    const full = captureJpegFrame({ cropRect: null });
+    if (full?.dataUrl) {
+      current.fullFrameDataUrl = full.dataUrl;
+      emit();
+      return full.dataUrl;
     }
-    const frame = captureJpegFrame() || lastCapturedFrame;
-    const luma = computeFrameLuma();
+    return current.fullFrameDataUrl || '';
+  }
+
+  function cancelSolving() {
+    if (!current.analyzing) return;
+    solveGeneration += 1;
+    current.analyzing = false;
+    current.error = '';
+    current.status = 'Solving stopped — circle an area or solve full screen';
+    emit();
+  }
+
+  async function scanNow({
+    silentIfBusy = false,
+    customQuestion = '',
+    cropRect = undefined,
+    fullScreen = false
+  } = {}) {
+    if (!current.active) return;
+
+    // If a new explicit circle/solve request arrives while busy, supersede previous solve cleanly
+    if (current.analyzing) {
+      if (silentIfBusy) return;
+      solveGeneration += 1;
+    }
+
+    if (fullScreen) {
+      current.cropRect = null;
+    } else if (cropRect !== undefined) {
+      current.cropRect = normalizeCropRect(cropRect);
+    }
+
+    const activeCrop = current.cropRect;
+    const frame = captureJpegFrame({ cropRect: activeCrop }) || lastCapturedFrame;
     if (!frame) {
       if (!silentIfBusy) onToast?.('Waiting for screen video to be ready…');
       return;
     }
 
+    const fullSnap = captureJpegFrame({ cropRect: null });
+    if (fullSnap?.dataUrl) {
+      current.fullFrameDataUrl = fullSnap.dataUrl;
+    }
+    lastCapturedFrame = frame;
+
+    const myGen = ++solveGeneration;
     const question = String(customQuestion || '').trim();
     current.analyzing = true;
     current.error = '';
-    current.status = question ? 'Answering your question…' : 'Reading screen & solving…';
     current.previewDataUrl = frame.dataUrl;
-    if (luma) {
-      lastAnalyzedLuma = luma;
-      lastObservedLuma = luma;
-    }
+    current.status = question
+      ? 'Answering your question…'
+      : activeCrop
+        ? 'Solving circled area…'
+        : 'Solving full screen…';
+
+    // Collapse the big drawing canvas once solving begins so the Gemini answer sheet is spacious
+    pipCircleMode = false;
     emit();
 
     try {
       const answer = await onAnalyzeFrame({
         base64: frame.base64,
         mimeType: frame.mimeType,
-        customQuestion: question
+        customQuestion: question,
+        hasCustomRegion: Boolean(activeCrop)
       });
-      if (!current.active) return;
+      if (!current.active || myGen !== solveGeneration) return;
       current.answer = answer;
       current.error = '';
       current.updatedAt = Date.now();
-      current.status = current.autoSolve ? 'Watching for changes…' : 'Paused (tap Scan Now)';
+      current.status = activeCrop
+        ? 'Solved circled area'
+        : 'Solved full screen';
     } catch (err) {
-      if (!current.active) return;
+      if (!current.active || myGen !== solveGeneration) return;
       current.error = err?.message || 'Could not analyze screen right now.';
-      current.status = 'Scan error — tap Scan Now to retry';
+      current.status = 'Could not solve — try circling again';
     } finally {
-      lastScanCompletedAt = Date.now();
-      current.analyzing = false;
-      emit();
+      if (myGen === solveGeneration) {
+        current.analyzing = false;
+        emit();
+      }
     }
   }
 
-  function tickWatchLoop() {
-    if (!current.active || !current.autoSolve || current.analyzing) return;
-    if (Date.now() - lastScanCompletedAt < MIN_AUTO_SCAN_COOLDOWN_MS) return;
-
-    const luma = computeFrameLuma();
-    if (!luma) return;
-
-    if (!lastAnalyzedLuma) {
-      scanNow({ silentIfBusy: true });
-      return;
+  function clearCropRect() {
+    current.cropRect = null;
+    if (current.active && !current.analyzing) {
+      current.status = 'Full screen selected — circle any area or tap Solve Screen';
     }
-
-    const diffFromAnalyzed = meanAbsDiff(luma, lastAnalyzedLuma);
-    const diffFromPrevTick = lastObservedLuma ? meanAbsDiff(luma, lastObservedLuma) : 0;
-    lastObservedLuma = luma;
-
-    // Trigger when the screen changed meaningfully from what we solved, and has mostly settled (not mid-scroll)
-    if (diffFromAnalyzed >= CHANGE_DIFF_THRESHOLD && diffFromPrevTick < 14) {
-      scanNow({ silentIfBusy: true });
-    }
+    emit();
   }
 
   function registerAutoPipActionHandler(enabled) {
@@ -239,15 +323,12 @@ export function createScreenAssistController({
         navigator.mediaSession.setActionHandler('enterpictureinpicture', null);
       }
     } catch {
-      // enterpictureinpicture action is not supported in all browsers
+      // enterpictureinpicture not supported in all browsers
     }
   }
 
   function teardownStreamOnly() {
-    if (watchTimer) {
-      clearInterval(watchTimer);
-      watchTimer = null;
-    }
+    solveGeneration += 1;
     if (stream) {
       for (const track of stream.getTracks()) {
         try {
@@ -262,20 +343,18 @@ export function createScreenAssistController({
       videoEl.srcObject = null;
       videoEl = null;
     }
-    lastAnalyzedLuma = null;
-    lastObservedLuma = null;
+    if (pipVideoEl) {
+      pipVideoEl.srcObject = null;
+    }
     lastCapturedFrame = null;
   }
 
   async function beginScreenCapture({ fromPip = false, keepFocusOnApp = false } = {}) {
     if (!isScreenShareSupported()) {
-      onToast?.('Live screen sharing works on desktop browsers (Chrome, Edge, Safari, Firefox) and the Android app.');
+      onToast?.('Live screen sharing works on desktop browsers (Chrome, Chromebook, Edge, Safari, Firefox) and the Android app.');
       return false;
     }
 
-    // Prefer opener navigator.mediaDevices so stream survives if PiP is closed and reopened.
-    // Chrome propagates user activation from the Document PiP window back to the opener;
-    // if not active on opener, fall back to pipWindow.navigator.mediaDevices.
     const openerHasActivation = Boolean(window.navigator?.userActivation?.isActive);
     const mediaDevices =
       (!fromPip || openerHasActivation) && window.navigator?.mediaDevices?.getDisplayMedia
@@ -287,7 +366,7 @@ export function createScreenAssistController({
     let controller = null;
     const displayOptions = {
       video: {
-        frameRate: { ideal: 2, max: 5 }
+        frameRate: { ideal: 10, max: 15 }
       },
       audio: false,
       selfBrowserSurface: 'exclude'
@@ -324,7 +403,6 @@ export function createScreenAssistController({
       }
     }
 
-    // Replace any previous capture only after the user picked the new screen
     teardownStreamOnly();
     stream = nextStream;
 
@@ -341,18 +419,16 @@ export function createScreenAssistController({
       });
     }
 
-    lastAnalyzedLuma = null;
-    lastObservedLuma = null;
-    lastScanCompletedAt = 0;
-
     current.active = true;
     current.analyzing = false;
+    current.cropRect = null;
     current.error = '';
     current.answer = '';
     current.previewDataUrl = '';
-    current.status = 'Starting live screen…';
+    current.fullFrameDataUrl = '';
+    current.status = 'Circle any question on screen, or tap Solve Screen';
+    pipCircleMode = true;
     registerAutoPipActionHandler(true);
-    emit();
 
     try {
       await videoEl.play();
@@ -360,16 +436,18 @@ export function createScreenAssistController({
       // Some browsers resolve frames even without explicit play promise
     }
 
-    watchTimer = setInterval(tickWatchLoop, WATCH_INTERVAL_MS);
-    setTimeout(() => {
-      if (current.active && !current.analyzing && !lastAnalyzedLuma) {
-        scanNow({ silentIfBusy: true });
-      }
-    }, 650);
+    attachStreamToPipVideo();
+    emit();
 
-    // On browsers where PiP wasn't pre-opened (e.g. Safari/Firefox), offer a 1-click toast to pop out on top
+    // Capture a crisp full-screen preview snapshot once video frames arrive (for in-tab picker)
+    setTimeout(() => {
+      if (current.active) {
+        refreshFullFrameSnapshot();
+      }
+    }, 450);
+
     if (!current.pipOpen && isFloatingWindowSupported()) {
-      onToast?.('Live Screen is watching — float it on top of every tab & app:', {
+      onToast?.('Live Screen is ready — open the floating popup on top of every tab:', {
         actionLabel: 'Float on Top',
         onAction: () => openFloatingWindow(),
         durationMs: 9000
@@ -379,23 +457,25 @@ export function createScreenAssistController({
     return true;
   }
 
-  /**
-   * Starts Live Screen. On Chromium laptops (Chrome/Edge/Brave/Arc), opens the
-   * always-on-top floating Document PiP window IMMEDIATELY so the user picks their
-   * tab/window right from the floating window and never has to switch back to DueToday.
-   */
+  function attachStreamToPipVideo() {
+    if (!pipVideoEl || !stream) return;
+    if (pipVideoEl.srcObject !== stream) {
+      pipVideoEl.srcObject = stream;
+      pipVideoEl.play().catch(() => {});
+    }
+  }
+
   async function start() {
     if (current.active) {
       stop();
       return;
     }
     if (!isScreenShareSupported()) {
-      onToast?.('Live screen sharing works on desktop browsers (Chrome, Edge, Safari, Firefox) and the Android app.');
+      onToast?.('Live screen sharing works on desktop browsers (Chrome, Chromebook, Edge, Safari, Firefox) and the Android app.');
       return;
     }
 
     if (isDocumentPipSupported()) {
-      // If the floating window is already open waiting for a screen pick, start capture directly
       if (pipWindow && !pipWindow.closed) {
         pipWindow.focus();
         await beginScreenCapture({ fromPip: false, keepFocusOnApp: false });
@@ -407,8 +487,6 @@ export function createScreenAssistController({
       }
     }
 
-    // Fallback (Safari / Firefox / PiP blocked): start capture while keeping focus on DueToday
-    // so the user can immediately click "Float on Top" (Video PiP).
     await beginScreenCapture({ fromPip: false, keepFocusOnApp: true });
   }
 
@@ -421,7 +499,8 @@ export function createScreenAssistController({
       }
     }
     pipWindow = null;
-    pipMinimized = false;
+    pipVideoEl = null;
+    pipCircleMode = true;
     lastPipBodySignature = '';
     if (current.pipMode === 'document') {
       current.pipOpen = false;
@@ -465,15 +544,6 @@ export function createScreenAssistController({
     }
   }
 
-  function closePipWindow() {
-    const wasOpen = current.pipOpen;
-    closeDocumentPipWindow();
-    closeVideoPipWindow();
-    if (wasOpen) {
-      emit();
-    }
-  }
-
   function wrapCanvasText(ctx, text, maxWidth) {
     const paragraphs = String(text || '').replace(/\r\n/g, '\n').split('\n');
     const lines = [];
@@ -510,79 +580,78 @@ export function createScreenAssistController({
     const W = videoPipCanvas.width;
     const H = videoPipCanvas.height;
 
-    // Background
-    ctx.fillStyle = '#111622';
+    // Deep Gemini dark surface + soft top aurora glow
+    ctx.fillStyle = '#0d1017';
     ctx.fillRect(0, 0, W, H);
 
-    // Header bar
-    ctx.fillStyle = '#1a2234';
-    ctx.fillRect(0, 0, W, 92);
-    ctx.fillStyle = 'rgba(255,255,255,0.1)';
-    ctx.fillRect(0, 91, W, 1);
+    const glow = ctx.createRadialGradient(W * 0.5, 0, 20, W * 0.5, 0, W * 0.72);
+    glow.addColorStop(0, 'rgba(66, 133, 244, 0.28)');
+    glow.addColorStop(0.5, 'rgba(129, 140, 248, 0.14)');
+    glow.addColorStop(1, 'rgba(13, 16, 23, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, 240);
 
-    // Live dot
-    ctx.beginPath();
-    ctx.arc(36, 46, 9, 0, Math.PI * 2);
-    ctx.fillStyle = current.analyzing ? '#60a5fa' : '#34d399';
-    ctx.fill();
+    // Header
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(0, 96, W, 1);
 
-    // Header title
-    ctx.fillStyle = '#f1f5f9';
-    ctx.font = '700 26px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    ctx.fillText('DueToday Gemini Live', 60, 44);
+    ctx.fillStyle = '#60a5fa';
+    ctx.font = '700 30px system-ui, -apple-system, sans-serif';
+    ctx.fillText('✦', 30, 56);
 
-    // Status subtitle
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '700 28px system-ui, -apple-system, sans-serif';
+    ctx.fillText('Gemini Live', 66, 54);
+
     ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 20px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    ctx.fillText(current.status || 'Watching screen…', 60, 74);
+    ctx.font = '500 20px system-ui, -apple-system, sans-serif';
+    ctx.fillText(current.status || 'Ready to solve', 66, 82);
 
-    // Body text
     const padX = 32;
     const maxW = W - padX * 2;
-    let y = 136;
+    let y = 142;
 
     const bodyText = current.error
       ? `Error: ${current.error}`
       : current.answer
         ? current.answer
         : current.analyzing
-          ? 'Reading your screen and solving…'
-          : 'Switch to your assignment or worksheet — answers appear here automatically.';
+          ? 'Thinking and solving…'
+          : 'Circle an area or tap Solve Screen in DueToday — answers appear here on top of every tab.';
 
-    ctx.font = '500 24px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.font = '500 24px system-ui, -apple-system, sans-serif';
     const lines = wrapCanvasText(ctx, bodyText, maxW);
     for (const item of lines) {
-      if (y > H - 40) break;
+      if (y > H - 46) break;
       if (item.blank) {
         y += 14;
         continue;
       }
       if (current.error) {
         ctx.fillStyle = '#fca5a5';
-        ctx.font = '600 24px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.font = '600 24px system-ui, -apple-system, sans-serif';
       } else if (item.isAnswer) {
         ctx.fillStyle = '#86efac';
-        ctx.font = '700 26px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.font = '700 26px system-ui, -apple-system, sans-serif';
       } else if (item.isHeading) {
         ctx.fillStyle = '#93c5fd';
-        ctx.font = '700 25px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.font = '700 25px system-ui, -apple-system, sans-serif';
       } else if (!current.answer) {
         ctx.fillStyle = '#94a3b8';
-        ctx.font = '500 24px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.font = '500 24px system-ui, -apple-system, sans-serif';
       } else {
         ctx.fillStyle = '#e2e8f0';
-        ctx.font = '500 23px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.font = '500 23px system-ui, -apple-system, sans-serif';
       }
       ctx.fillText(item.text, padX, y);
-      y += item.isAnswer ? 36 : 33;
+      y += item.isAnswer ? 38 : 34;
     }
 
-    // Footer hint
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fillRect(0, H - 46, W, 1);
     ctx.fillStyle = '#64748b';
-    ctx.font = '500 18px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    ctx.fillText('Always on top • Auto-updates when your screen changes', padX, H - 17);
+    ctx.font = '500 18px system-ui, -apple-system, sans-serif';
+    ctx.fillText('Always on top • Circle to Search & Gemini Live', padX, H - 17);
   }
 
   async function openVideoPipWindow() {
@@ -593,7 +662,7 @@ export function createScreenAssistController({
       if (!videoPipCanvas) {
         videoPipCanvas = document.createElement('canvas');
         videoPipCanvas.width = 760;
-        videoPipCanvas.height = 900;
+        videoPipCanvas.height = 920;
         videoPipCtx = videoPipCanvas.getContext('2d');
       }
       renderVideoPipCanvas();
@@ -648,6 +717,60 @@ export function createScreenAssistController({
     }
   }
 
+  function toCleanPlainText(rawText) {
+    return String(rawText || '')
+      .replace(/^\s*✅\s*/gm, '')
+      .replace(/\*\*(.*?)\*\*/g, '$1')
+      .replace(/__(.*?)__/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/^\s*#{1,6}\s+/gm, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  function enhanceAnswerFragment(doc, rawAnswer) {
+    const frag = renderFormattedAiText(rawAnswer);
+    const imported = doc.importNode(frag, true);
+    const wrapper = doc.createElement('div');
+    wrapper.className = 'gem-answer-content';
+    wrapper.appendChild(imported);
+
+    // Highlight ONLY actual answer lines starting with ✅ (never question lines).
+    // Render the ✅ badge as user-select: none so manually copying the answer gives clean text.
+    const blocks = Array.from(wrapper.querySelectorAll('p, li'));
+    for (const node of blocks) {
+      const fullText = (node.textContent || '').trim();
+      if (!fullText.startsWith('✅')) continue;
+
+      // Guard: if a line still accidentally puts a question before the answer ("✅ Question? Answer"),
+      // strip the ✅ from the question part and highlight only the answer text cleanly.
+      const stripLeadingCheck = (el) => {
+        const walker = doc.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
+        const firstText = walker.nextNode();
+        if (firstText && /^\s*✅\s*/.test(firstText.nodeValue || '')) {
+          firstText.nodeValue = (firstText.nodeValue || '').replace(/^\s*✅\s*/, '');
+        }
+      };
+
+      stripLeadingCheck(node);
+
+      const cleanedText = (node.textContent || '').trim();
+      // If the block is strictly a question with no answer after "?", keep it unhighlighted
+      if (cleanedText.endsWith('?') && cleanedText.length < 180) {
+        node.classList.add('gem-question-line');
+        continue;
+      }
+
+      node.classList.add('gem-answer-highlight');
+      const badge = doc.createElement('span');
+      badge.className = 'gem-check-badge';
+      badge.setAttribute('aria-hidden', 'true');
+      badge.textContent = '✅ ';
+      node.insertBefore(badge, node.firstChild);
+    }
+    return wrapper;
+  }
+
   function syncPipWindow() {
     if (current.pipMode === 'video') {
       renderVideoPipCanvas();
@@ -656,100 +779,116 @@ export function createScreenAssistController({
     if (!pipWindow || pipWindow.closed) {
       if (current.pipOpen && current.pipMode === 'document') {
         pipWindow = null;
+        pipVideoEl = null;
         current.pipOpen = false;
         current.pipMode = 'none';
       }
       return;
     }
 
+    attachStreamToPipVideo();
+
     const doc = pipWindow.document;
-    const setupView = doc.getElementById('pip-setup-view');
-    const liveView = doc.getElementById('pip-live-view');
-    const dotEl = doc.getElementById('pip-dot');
-    const statusEl = doc.getElementById('pip-status');
-    const autoBtn = doc.getElementById('pip-auto');
-    const scanBtn = doc.getElementById('pip-scan');
-    const saveBtn = doc.getElementById('pip-save');
-    const stopBtn = doc.getElementById('pip-stop');
-    const minBtn = doc.getElementById('pip-min');
-    const bodyEl = doc.getElementById('pip-body');
-    const askBar = doc.getElementById('pip-ask-bar');
-    const askInput = doc.getElementById('pip-ask-input');
-    const askBtn = doc.getElementById('pip-ask-btn');
+    const shell = doc.getElementById('gem-shell');
+    const setupView = doc.getElementById('gem-setup-view');
+    const liveView = doc.getElementById('gem-live-view');
+    const stageWrap = doc.getElementById('gem-stage-wrap');
+    const cropChipBar = doc.getElementById('gem-crop-chip-bar');
+    const cropThumb = doc.getElementById('gem-crop-thumb');
+    const cropLabel = doc.getElementById('gem-crop-label');
+    const switchBtn = doc.getElementById('gem-switch-btn');
+    const endBtn = doc.getElementById('gem-end-btn');
+    const statusText = doc.getElementById('gem-status-text');
+    const stopSolveBanner = doc.getElementById('gem-solving-banner');
+    const bodyEl = doc.getElementById('gem-body');
+    const resultActions = doc.getElementById('gem-result-actions');
+    const saveBtn = doc.getElementById('gem-save-btn');
+    const askBar = doc.getElementById('gem-ask-bar');
+    const askInput = doc.getElementById('gem-ask-input');
+    const circleToggleBtn = doc.getElementById('gem-circle-toggle-btn');
+    const primaryActionBtn = doc.getElementById('gem-primary-action-btn');
 
-    if (dotEl) {
-      dotEl.className = current.active
-        ? current.analyzing
-          ? 'pip-dot pip-dot-busy'
-          : 'pip-dot'
-        : 'pip-dot pip-dot-idle';
+    if (shell) {
+      shell.classList.toggle('is-solving', Boolean(current.analyzing));
     }
-    if (stopBtn) {
-      stopBtn.style.display = current.active ? 'inline-flex' : 'none';
+    if (switchBtn) switchBtn.style.display = current.active ? 'inline-flex' : 'none';
+    if (endBtn) endBtn.style.display = current.active ? 'inline-flex' : 'none';
+    if (setupView) setupView.style.display = current.active ? 'none' : 'flex';
+    if (liveView) liveView.style.display = current.active ? 'flex' : 'none';
+    if (askBar) askBar.style.display = current.active ? 'flex' : 'none';
+
+    const showFullStage = current.active && (pipCircleMode || (!current.answer && !current.analyzing && !current.error));
+    if (stageWrap) {
+      stageWrap.style.display = showFullStage ? 'flex' : 'none';
     }
-    if (minBtn) {
-      minBtn.textContent = pipMinimized ? 'Expand' : 'Mini';
-      minBtn.title = pipMinimized ? 'Expand floating answers' : 'Minimize to compact bar';
+    if (cropChipBar) {
+      cropChipBar.style.display = current.active && !showFullStage ? 'flex' : 'none';
+    }
+    if (cropThumb) {
+      if (current.previewDataUrl) {
+        cropThumb.src = current.previewDataUrl;
+        cropThumb.style.display = 'block';
+      } else {
+        cropThumb.style.display = 'none';
+      }
+    }
+    if (cropLabel) {
+      cropLabel.textContent = current.cropRect ? 'Circled area' : 'Full screen';
+    }
+    if (statusText) {
+      statusText.textContent = current.status || 'Ready — circle anything to solve';
+    }
+    if (stopSolveBanner) {
+      stopSolveBanner.style.display = current.analyzing ? 'flex' : 'none';
+    }
+    if (circleToggleBtn) {
+      circleToggleBtn.classList.toggle('is-active', showFullStage);
     }
 
-    if (setupView) {
-      setupView.style.display = !current.active && !pipMinimized ? 'flex' : 'none';
-    }
-    if (liveView) {
-      liveView.style.display = current.active ? 'flex' : 'none';
+    if (primaryActionBtn) {
+      if (current.analyzing) {
+        primaryActionBtn.textContent = 'Stop';
+        primaryActionBtn.className = 'gem-pill-send is-stop';
+        primaryActionBtn.title = 'Stop solving';
+      } else {
+        const hasText = Boolean(askInput && askInput.value.trim());
+        primaryActionBtn.textContent = hasText ? 'Ask' : 'Solve';
+        primaryActionBtn.className = 'gem-pill-send';
+        primaryActionBtn.title = hasText ? 'Ask Gemini about this screen' : 'Solve full screen now';
+      }
     }
 
-    if (statusEl) {
-      statusEl.textContent = current.active
-        ? current.status || 'Watching for changes…'
-        : 'Ready — stays floating on top of every tab & app';
-    }
-
-    if (autoBtn) {
-      autoBtn.textContent = current.autoSolve ? 'Auto: ON' : 'Auto: OFF';
-      autoBtn.className = current.autoSolve ? 'pip-btn pip-btn-on' : 'pip-btn';
-    }
-    if (scanBtn) {
-      scanBtn.disabled = current.analyzing;
-      scanBtn.textContent = current.analyzing ? 'Solving…' : 'Scan Now';
+    if (resultActions) {
+      resultActions.style.display = current.active && !current.analyzing && current.answer ? 'flex' : 'none';
     }
     if (saveBtn) {
-      saveBtn.style.display = current.answer && onSaveAnswerToChat ? 'inline-flex' : 'none';
-    }
-    if (askInput) {
-      askInput.disabled = current.analyzing;
-    }
-    if (askBtn) {
-      askBtn.disabled = current.analyzing;
+      saveBtn.style.display = onSaveAnswerToChat ? 'inline-flex' : 'none';
     }
 
     if (bodyEl) {
-      bodyEl.style.display = pipMinimized ? 'none' : 'block';
+      bodyEl.style.display = showFullStage && !current.answer && !current.error && !current.analyzing ? 'none' : 'block';
       const sig = `${current.active}|${current.analyzing}|${current.error}|${current.answer}`;
       if (sig !== lastPipBodySignature) {
         lastPipBodySignature = sig;
         bodyEl.replaceChildren();
         if (current.error) {
-          const errP = doc.createElement('p');
-          errP.className = 'pip-error';
-          errP.textContent = current.error;
-          bodyEl.appendChild(errP);
+          const errBox = doc.createElement('div');
+          errBox.className = 'gem-error-card';
+          errBox.textContent = current.error;
+          bodyEl.appendChild(errBox);
+        } else if (current.analyzing) {
+          const skel = doc.createElement('div');
+          skel.className = 'gem-shimmer-stack';
+          for (const cls of ['w-90', 'w-72', 'w-84', 'w-56']) {
+            const bar = doc.createElement('div');
+            bar.className = `gem-shimmer-line ${cls}`;
+            skel.appendChild(bar);
+          }
+          bodyEl.appendChild(skel);
         } else if (current.answer) {
-          const frag = renderFormattedAiText(current.answer);
-          bodyEl.appendChild(doc.importNode(frag, true));
-        } else {
-          const waitP = doc.createElement('p');
-          waitP.className = 'pip-muted';
-          waitP.textContent = current.analyzing
-            ? 'Reading your screen and solving…'
-            : 'Switch to your assignment or worksheet — answers appear here automatically while this window stays on top.';
-          bodyEl.appendChild(waitP);
+          bodyEl.appendChild(enhanceAnswerFragment(doc, current.answer));
         }
       }
-    }
-
-    if (askBar) {
-      askBar.style.display = current.active && !pipMinimized ? 'flex' : 'none';
     }
   }
 
@@ -770,356 +909,960 @@ export function createScreenAssistController({
       return false;
     }
 
-    pipMinimized = false;
+    pipCircleMode = !current.answer;
     lastPipBodySignature = '';
 
     const doc = pipWindow.document;
-    doc.title = 'Gemini Live — DueToday';
+    doc.title = 'Gemini Live — Circle to Search';
     const style = doc.createElement('style');
     style.textContent = `
       * { box-sizing: border-box; }
-      html, body { height: 100%; }
+      html, body { height: 100%; margin: 0; padding: 0; }
       body {
-        margin: 0;
-        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        background: #121722;
-        color: #eef2ff;
+        font-family: "Google Sans", "DM Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #0d1017;
+        color: #f1f5f9;
+        overflow: hidden;
+        user-select: none;
+      }
+      .gem-shell {
+        position: relative;
         display: flex;
         flex-direction: column;
         height: 100vh;
+        width: 100%;
+        background:
+          radial-gradient(120% 42% at 50% -10%, rgba(66, 133, 244, 0.28), rgba(129, 140, 248, 0.14) 42%, rgba(13, 16, 23, 0) 76%),
+          #0d1017;
         overflow: hidden;
       }
-      .pip-header {
+      .gem-shell::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 3px;
+        background: linear-gradient(90deg, #4285f4, #818cf8, #38bdf8, #4285f4);
+        background-size: 220% 100%;
+        opacity: 0.9;
+        z-index: 4;
+      }
+      .gem-shell.is-solving::before {
+        height: 3.5px;
+        animation: gemAuraSlide 1.6s linear infinite;
+      }
+      @keyframes gemAuraSlide {
+        0% { background-position: 0% 50%; }
+        100% { background-position: 220% 50%; }
+      }
+      @keyframes gemPulse {
+        0%, 100% { transform: scale(1); opacity: 0.95; }
+        50% { transform: scale(1.14); opacity: 1; }
+      }
+      @keyframes gemShimmer {
+        0% { background-position: 200% 0; }
+        100% { background-position: -200% 0; }
+      }
+      .gem-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 8px;
-        padding: 10px 12px;
-        background: #1a2232;
-        border-bottom: 1px solid rgba(255,255,255,0.1);
+        gap: 10px;
+        padding: 14px 16px 10px;
         flex-shrink: 0;
       }
-      .pip-title-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
-      .pip-title { font-size: 13.5px; font-weight: 700; white-space: nowrap; }
-      .pip-pin-badge {
-        font-size: 10.5px;
-        font-weight: 600;
-        color: #93c5fd;
-        background: rgba(59, 130, 246, 0.18);
-        border: 1px solid rgba(96, 165, 250, 0.32);
-        border-radius: 999px;
-        padding: 2px 7px;
-        white-space: nowrap;
+      .gem-brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
       }
-      .pip-header-btns { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
-      .pip-dot {
-        width: 9px;
-        height: 9px;
+      .gem-sparkle-wrap {
+        width: 30px;
+        height: 30px;
         border-radius: 50%;
-        background: #34d399;
-        box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.22);
+        background: rgba(66, 133, 244, 0.14);
+        border: 1px solid rgba(129, 140, 248, 0.35);
+        display: flex;
+        align-items: center;
+        justify-content: center;
         flex-shrink: 0;
       }
-      .pip-dot-busy {
-        background: #60a5fa;
-        box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.28);
+      .gem-shell.is-solving .gem-sparkle-wrap svg {
+        animation: gemPulse 1.1s ease-in-out infinite;
       }
-      .pip-dot-idle {
-        background: #fbbf24;
-        box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.22);
+      .gem-title-col {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
       }
-      .pip-status {
-        font-size: 11.5px;
-        color: #9aa7bd;
-        padding: 7px 12px 4px;
+      .gem-title-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .gem-title {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        color: #f8fafc;
+      }
+      .gem-tag {
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        color: #bae6fd;
+        background: linear-gradient(135deg, rgba(66,133,244,0.24), rgba(129,140,248,0.24));
+        border: 1px solid rgba(147, 197, 253, 0.34);
+        border-radius: 999px;
+        padding: 2px 8px;
+      }
+      .gem-status {
+        font-size: 12px;
+        color: #94a3b8;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .gem-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
         flex-shrink: 0;
       }
-      .pip-setup {
+      .gem-ghost-btn {
+        border: 1px solid rgba(255,255,255,0.13);
+        background: rgba(255,255,255,0.06);
+        color: #e2e8f0;
+        border-radius: 999px;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.14s ease, border-color 0.14s ease;
+      }
+      .gem-ghost-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(147,197,253,0.4); }
+      .gem-ghost-btn.danger {
+        color: #fecaca;
+        border-color: rgba(248, 113, 113, 0.35);
+        background: rgba(239, 68, 68, 0.14);
+      }
+      .gem-ghost-btn.danger:hover { background: rgba(239, 68, 68, 0.26); }
+
+      /* Setup Hero */
+      .gem-setup {
         flex: 1;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
         text-align: center;
-        gap: 14px;
-        padding: 24px 20px;
+        gap: 16px;
+        padding: 28px 26px 40px;
       }
-      .pip-setup-badge {
-        font-size: 11.5px;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
-        color: #6ee7b7;
-        background: rgba(16, 185, 129, 0.14);
-        border: 1px solid rgba(52, 211, 153, 0.3);
-        border-radius: 999px;
-        padding: 4px 10px;
+      .gem-hero-orb {
+        width: 72px;
+        height: 72px;
+        border-radius: 24px;
+        background: radial-gradient(circle at 30% 30%, rgba(96, 165, 250, 0.32), rgba(129, 140, 248, 0.16) 60%, rgba(15, 23, 42, 0.9));
+        border: 1px solid rgba(147, 197, 253, 0.36);
+        box-shadow: 0 12px 36px rgba(59, 130, 246, 0.25);
+        display: flex;
+        align-items: center;
+        justify-content: center;
       }
-      .pip-setup h2 {
+      .gem-setup h2 {
         margin: 0;
-        font-size: 17px;
-        line-height: 1.3;
+        font-size: 21px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
         color: #f8fafc;
       }
-      .pip-setup p {
+      .gem-setup p {
         margin: 0;
-        font-size: 13px;
-        line-height: 1.5;
-        color: #9aa7bd;
-        max-width: 310px;
+        font-size: 13.5px;
+        line-height: 1.55;
+        color: #94a3b8;
+        max-width: 340px;
       }
-      .pip-primary-cta {
+      .gem-setup-cta {
         border: none;
-        background: linear-gradient(135deg, #2563eb, #3b82f6);
+        background: linear-gradient(135deg, #3b82f6, #6366f1 55%, #0ea5e9);
         color: #ffffff;
         border-radius: 999px;
-        padding: 11px 20px;
-        font-size: 14px;
+        padding: 13px 26px;
+        font-size: 14.5px;
         font-weight: 700;
         cursor: pointer;
-        box-shadow: 0 6px 20px rgba(37, 99, 235, 0.38);
+        box-shadow: 0 10px 28px rgba(59, 130, 246, 0.42);
+        transition: transform 0.14s ease, filter 0.14s ease;
       }
-      .pip-primary-cta:hover { filter: brightness(1.08); }
-      .pip-live {
+      .gem-setup-cta:hover { filter: brightness(1.08); transform: translateY(-1px); }
+
+      /* Live Workspace */
+      .gem-live {
         flex: 1;
         min-height: 0;
         display: flex;
         flex-direction: column;
+        gap: 10px;
+        padding: 0 14px 10px;
       }
-      .pip-actions {
+
+      /* Circle-to-Search Interactive Stage */
+      .gem-stage-wrap {
         display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        padding: 6px 12px 8px;
-        border-bottom: 1px solid rgba(255,255,255,0.08);
-        flex-shrink: 0;
+        flex-direction: column;
+        gap: 8px;
+        flex: 1;
+        min-height: 230px;
       }
-      .pip-btn {
+      .gem-stage {
+        position: relative;
+        flex: 1;
+        min-height: 200px;
+        border-radius: 20px;
+        overflow: hidden;
+        background: #07090e;
+        border: 1.5px solid rgba(96, 165, 250, 0.42);
+        box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.18), 0 14px 34px rgba(0, 0, 0, 0.45);
+        cursor: crosshair;
+        touch-action: none;
+      }
+      .gem-stage-video {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        pointer-events: none;
+      }
+      .gem-stage-canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 2;
+      }
+      .gem-stage-hint {
+        position: absolute;
+        left: 50%;
+        bottom: 12px;
+        transform: translateX(-50%);
+        z-index: 3;
+        pointer-events: none;
         display: inline-flex;
         align-items: center;
-        justify-content: center;
-        border: 1px solid rgba(255,255,255,0.16);
-        background: #222c3e;
-        color: #eef2ff;
+        gap: 7px;
+        padding: 7px 14px;
         border-radius: 999px;
-        padding: 5px 10px;
-        font-size: 11.5px;
+        background: rgba(13, 16, 23, 0.84);
+        backdrop-filter: blur(10px);
+        border: 1px solid rgba(147, 197, 253, 0.38);
+        color: #f8fafc;
+        font-size: 12.5px;
         font-weight: 600;
+        white-space: nowrap;
+        box-shadow: 0 6px 20px rgba(0,0,0,0.4);
+      }
+      .gem-stage-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .gem-stage-tip {
+        font-size: 12px;
+        color: #94a3b8;
+      }
+      .gem-solve-full-btn {
+        border: 1px solid rgba(147, 197, 253, 0.35);
+        background: rgba(59, 130, 246, 0.18);
+        color: #dbeafe;
+        border-radius: 999px;
+        padding: 7px 14px;
+        font-size: 12.5px;
+        font-weight: 700;
         cursor: pointer;
         white-space: nowrap;
       }
-      .pip-btn:hover:not(:disabled) { background: #2c384f; }
-      .pip-btn-on { background: #25508f; border-color: #60a5fa; }
-      .pip-btn-stop { background: #5a2229; border-color: #f87171; }
-      .pip-btn:disabled { opacity: 0.55; cursor: wait; }
-      .pip-body {
-        flex: 1;
-        min-height: 0;
-        overflow-y: auto;
-        padding: 12px 13px;
-        font-size: 14px;
-        line-height: 1.55;
+      .gem-solve-full-btn:hover { background: rgba(59, 130, 246, 0.3); }
+
+      /* Compact Circled Area Chip (shown once answer sheet is visible) */
+      .gem-crop-chip-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 10px;
+        border-radius: 16px;
+        background: rgba(255,255,255,0.045);
+        border: 1px solid rgba(255,255,255,0.1);
+        flex-shrink: 0;
       }
-      .pip-body p { margin: 0 0 8px; }
-      .pip-body ul, .pip-body ol { margin: 4px 0 8px; padding-left: 18px; }
-      .pip-body li { margin-bottom: 4px; }
-      .ai-md-heading { font-weight: 700; margin: 10px 0 4px; color: #93c5fd; }
-      .ai-md-code { background: rgba(255,255,255,0.1); padding: 1px 5px; border-radius: 4px; font-family: monospace; font-size: 12.5px; }
-      .pip-muted { color: #9aa7bd; font-size: 13px; }
-      .pip-error { color: #fca5a5; font-size: 13px; }
-      .pip-ask-bar {
+      .gem-crop-meta {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+      .gem-crop-thumb {
+        width: 58px;
+        height: 38px;
+        object-fit: cover;
+        border-radius: 10px;
+        border: 1px solid rgba(147,197,253,0.35);
+        background: #07090e;
+        flex-shrink: 0;
+      }
+      .gem-crop-label {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: #e2e8f0;
+      }
+      .gem-crop-btns {
         display: flex;
         align-items: center;
         gap: 6px;
-        padding: 8px 10px;
-        background: #171e2c;
-        border-top: 1px solid rgba(255,255,255,0.1);
         flex-shrink: 0;
       }
-      .pip-ask-input {
+
+      /* Solving Banner with unmistakable Stop Solving button */
+      .gem-solving-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 14px;
+        border-radius: 16px;
+        background: linear-gradient(135deg, rgba(66,133,244,0.18), rgba(129,140,248,0.16));
+        border: 1px solid rgba(147, 197, 253, 0.35);
+        flex-shrink: 0;
+      }
+      .gem-solving-label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #dbeafe;
+      }
+      .gem-stop-solve-btn {
+        border: 1px solid rgba(248, 113, 113, 0.55);
+        background: rgba(220, 38, 38, 0.24);
+        color: #fecaca;
+        border-radius: 999px;
+        padding: 6px 14px;
+        font-size: 12.5px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .gem-stop-solve-btn:hover { background: rgba(220, 38, 38, 0.4); }
+
+      /* Answer Sheet */
+      .gem-body {
         flex: 1;
-        min-width: 0;
-        background: #0f141f;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 14px 16px;
+        border-radius: 20px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        font-size: 14.5px;
+        line-height: 1.62;
         color: #eef2ff;
-        border: 1px solid rgba(255,255,255,0.16);
+        user-select: text;
+      }
+      .gem-body p { margin: 0 0 10px; }
+      .gem-body ul, .gem-body ol { margin: 4px 0 10px; padding-left: 20px; }
+      .gem-body li { margin-bottom: 5px; }
+      .gem-answer-highlight {
+        background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(59, 130, 246, 0.14));
+        border: 1px solid rgba(52, 211, 153, 0.36);
+        border-radius: 13px;
+        padding: 9px 12px;
+        font-weight: 600;
+        color: #ecfdf5;
+        list-style-position: inside;
+      }
+      .gem-check-badge {
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      .gem-question-line {
+        color: #cbd5e1;
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      .ai-md-heading { font-weight: 700; margin: 12px 0 6px; color: #93c5fd; font-size: 14.5px; }
+      .ai-md-code { background: rgba(255,255,255,0.1); padding: 2px 6px; border-radius: 6px; font-family: ui-monospace, monospace; font-size: 13px; }
+      .gem-error-card {
+        padding: 12px 14px;
+        border-radius: 14px;
+        background: rgba(239, 68, 68, 0.14);
+        border: 1px solid rgba(248, 113, 113, 0.35);
+        color: #fecaca;
+        font-size: 13.5px;
+      }
+      .gem-shimmer-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 11px;
+        padding: 4px 0;
+      }
+      .gem-shimmer-line {
+        height: 14px;
+        border-radius: 999px;
+        background: linear-gradient(90deg, rgba(255,255,255,0.06), rgba(147,197,253,0.22), rgba(255,255,255,0.06));
+        background-size: 200% 100%;
+        animation: gemShimmer 1.4s ease-in-out infinite;
+      }
+      .w-90 { width: 92%; }
+      .w-84 { width: 84%; }
+      .w-72 { width: 72%; }
+      .w-56 { width: 56%; }
+
+      .gem-result-actions {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        flex-wrap: wrap;
+        flex-shrink: 0;
+      }
+
+      /* Floating Gemini / Circle-to-Search Bottom Pill Bar */
+      .gem-ask-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0 14px 14px;
+        padding: 7px 8px 7px 9px;
+        border-radius: 999px;
+        background: #161c29;
+        border: 1.5px solid rgba(147, 197, 253, 0.28);
+        box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42);
+        flex-shrink: 0;
+      }
+      .gem-ask-bar:focus-within {
+        border-color: #60a5fa;
+        box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2), 0 8px 26px rgba(0, 0, 0, 0.42);
+      }
+      .gem-circle-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        border: 1px solid rgba(147, 197, 253, 0.3);
+        background: rgba(59, 130, 246, 0.16);
+        color: #dbeafe;
         border-radius: 999px;
         padding: 7px 12px;
-        font-size: 12.5px;
-        outline: none;
-      }
-      .pip-ask-input:focus { border-color: #60a5fa; }
-      .pip-ask-input::placeholder { color: #64748b; }
-      .pip-ask-btn {
-        border: none;
-        background: #2563eb;
-        color: #ffffff;
-        border-radius: 999px;
-        padding: 7px 13px;
         font-size: 12px;
         font-weight: 700;
         cursor: pointer;
         flex-shrink: 0;
       }
-      .pip-ask-btn:disabled { opacity: 0.55; cursor: wait; }
+      .gem-circle-pill.is-active, .gem-circle-pill:hover {
+        background: rgba(59, 130, 246, 0.32);
+        border-color: #60a5fa;
+      }
+      .gem-ask-input {
+        flex: 1;
+        min-width: 0;
+        border: none;
+        background: transparent;
+        color: #f8fafc;
+        font-size: 13.5px;
+        outline: none;
+        padding: 4px 4px;
+      }
+      .gem-ask-input::placeholder { color: #64748b; }
+      .gem-pill-send {
+        border: none;
+        background: linear-gradient(135deg, #3b82f6, #6366f1);
+        color: #ffffff;
+        border-radius: 999px;
+        padding: 8px 16px;
+        font-size: 12.5px;
+        font-weight: 700;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      .gem-pill-send.is-stop {
+        background: linear-gradient(135deg, #dc2626, #ef4444);
+      }
+      .gem-pill-send:hover { filter: brightness(1.08); }
     `;
     doc.head.appendChild(style);
 
+    const shell = doc.createElement('div');
+    shell.id = 'gem-shell';
+    shell.className = 'gem-shell';
+
+    // Header
     const header = doc.createElement('div');
-    header.className = 'pip-header';
+    header.className = 'gem-header';
 
-    const titleWrap = doc.createElement('div');
-    titleWrap.className = 'pip-title-wrap';
-    const dot = doc.createElement('span');
-    dot.id = 'pip-dot';
-    dot.className = 'pip-dot';
-    const title = doc.createElement('span');
-    title.className = 'pip-title';
-    title.textContent = 'Gemini Live';
-    const pinBadge = doc.createElement('span');
-    pinBadge.className = 'pip-pin-badge';
-    pinBadge.textContent = 'On Top';
-    titleWrap.append(dot, title, pinBadge);
+    const brand = doc.createElement('div');
+    brand.className = 'gem-brand';
 
-    const headerBtns = doc.createElement('div');
-    headerBtns.className = 'pip-header-btns';
+    const sparkleWrap = doc.createElement('div');
+    sparkleWrap.className = 'gem-sparkle-wrap';
+    sparkleWrap.appendChild(createSparkleSvg(doc, 18, 'hdr'));
 
-    const minBtn = doc.createElement('button');
-    minBtn.id = 'pip-min';
-    minBtn.type = 'button';
-    minBtn.className = 'pip-btn';
-    minBtn.textContent = 'Mini';
-    minBtn.addEventListener('click', () => {
-      pipMinimized = !pipMinimized;
-      try {
-        pipWindow.resizeTo(PIP_WIDTH, pipMinimized ? PIP_MIN_HEIGHT : PIP_HEIGHT);
-      } catch {
-        // Some OS window managers ignore programmatic resize
-      }
-      syncPipWindow();
-    });
+    const titleCol = doc.createElement('div');
+    titleCol.className = 'gem-title-col';
 
-    const stopBtn = doc.createElement('button');
-    stopBtn.id = 'pip-stop';
-    stopBtn.type = 'button';
-    stopBtn.className = 'pip-btn pip-btn-stop';
-    stopBtn.textContent = 'Stop';
-    stopBtn.addEventListener('click', () => stop());
+    const titleRow = doc.createElement('div');
+    titleRow.className = 'gem-title-row';
+    const titleEl = doc.createElement('span');
+    titleEl.className = 'gem-title';
+    titleEl.textContent = 'Gemini';
+    const tagEl = doc.createElement('span');
+    tagEl.className = 'gem-tag';
+    tagEl.textContent = 'Circle to Search';
+    titleRow.append(titleEl, tagEl);
 
-    headerBtns.append(minBtn, stopBtn);
-    header.append(titleWrap, headerBtns);
+    const statusText = doc.createElement('div');
+    statusText.id = 'gem-status-text';
+    statusText.className = 'gem-status';
+    statusText.textContent = 'Stays on top of every tab & app';
 
-    const status = doc.createElement('div');
-    status.id = 'pip-status';
-    status.className = 'pip-status';
+    titleCol.append(titleRow, statusText);
+    brand.append(sparkleWrap, titleCol);
 
-    // Setup view (shown immediately when opened via Live Screen before screen is chosen)
-    const setupView = doc.createElement('div');
-    setupView.id = 'pip-setup-view';
-    setupView.className = 'pip-setup';
-
-    const setupBadge = doc.createElement('span');
-    setupBadge.className = 'pip-setup-badge';
-    setupBadge.textContent = 'Stays Above Every Screen';
-
-    const setupHeading = doc.createElement('h2');
-    setupHeading.textContent = 'Pick a tab, window, or screen to watch';
-
-    const setupDesc = doc.createElement('p');
-    setupDesc.textContent =
-      'This floating window stays on top of every browser tab and app on your laptop so you never have to switch back to DueToday.';
-
-    const pickBtn = doc.createElement('button');
-    pickBtn.type = 'button';
-    pickBtn.className = 'pip-primary-cta';
-    pickBtn.textContent = 'Choose Screen / Tab';
-    pickBtn.addEventListener('click', () => {
-      beginScreenCapture({ fromPip: true, keepFocusOnApp: false });
-    });
-
-    setupView.append(setupBadge, setupHeading, setupDesc, pickBtn);
-
-    // Active live view
-    const liveView = doc.createElement('div');
-    liveView.id = 'pip-live-view';
-    liveView.className = 'pip-live';
-
-    const actions = doc.createElement('div');
-    actions.className = 'pip-actions';
-
-    const autoBtn = doc.createElement('button');
-    autoBtn.id = 'pip-auto';
-    autoBtn.type = 'button';
-    autoBtn.className = 'pip-btn';
-    autoBtn.addEventListener('click', () => toggleAutoSolve());
-
-    const scanBtn = doc.createElement('button');
-    scanBtn.id = 'pip-scan';
-    scanBtn.type = 'button';
-    scanBtn.className = 'pip-btn';
-    scanBtn.addEventListener('click', () => scanNow());
+    const headerActions = doc.createElement('div');
+    headerActions.className = 'gem-header-actions';
 
     const switchBtn = doc.createElement('button');
+    switchBtn.id = 'gem-switch-btn';
     switchBtn.type = 'button';
-    switchBtn.className = 'pip-btn';
-    switchBtn.textContent = 'Switch Screen';
-    switchBtn.title = 'Share a different tab, window, or monitor';
+    switchBtn.className = 'gem-ghost-btn';
+    switchBtn.textContent = 'Switch';
+    switchBtn.title = 'Share a different tab, window, or screen';
     switchBtn.addEventListener('click', () => {
       beginScreenCapture({ fromPip: true, keepFocusOnApp: false });
     });
 
+    const endBtn = doc.createElement('button');
+    endBtn.id = 'gem-end-btn';
+    endBtn.type = 'button';
+    endBtn.className = 'gem-ghost-btn danger';
+    endBtn.textContent = 'End';
+    endBtn.title = 'Stop screen sharing';
+    endBtn.addEventListener('click', () => stop());
+
+    headerActions.append(switchBtn, endBtn);
+    header.append(brand, headerActions);
+
+    // Setup View
+    const setupView = doc.createElement('div');
+    setupView.id = 'gem-setup-view';
+    setupView.className = 'gem-setup';
+
+    const heroOrb = doc.createElement('div');
+    heroOrb.className = 'gem-hero-orb';
+    heroOrb.appendChild(createSparkleSvg(doc, 38, 'hero'));
+
+    const setupH2 = doc.createElement('h2');
+    setupH2.textContent = 'Circle anything on your screen';
+
+    const setupP = doc.createElement('p');
+    setupP.textContent =
+      'Pick a tab, window, or screen to share. This floating Gemini window stays on top of everything so you can circle any question or ask anything without switching back.';
+
+    const setupCta = doc.createElement('button');
+    setupCta.type = 'button';
+    setupCta.className = 'gem-setup-cta';
+    setupCta.textContent = 'Choose Screen or Tab';
+    setupCta.addEventListener('click', () => {
+      beginScreenCapture({ fromPip: true, keepFocusOnApp: false });
+    });
+
+    setupView.append(heroOrb, setupH2, setupP, setupCta);
+
+    // Live Workspace
+    const liveView = doc.createElement('div');
+    liveView.id = 'gem-live-view';
+    liveView.className = 'gem-live';
+
+    // Circle-to-Search Stage
+    const stageWrap = doc.createElement('div');
+    stageWrap.id = 'gem-stage-wrap';
+    stageWrap.className = 'gem-stage-wrap';
+
+    const stage = doc.createElement('div');
+    stage.className = 'gem-stage';
+
+    const stageVideo = doc.createElement('video');
+    stageVideo.className = 'gem-stage-video';
+    stageVideo.muted = true;
+    stageVideo.playsInline = true;
+    stageVideo.autoplay = true;
+    pipVideoEl = stageVideo;
+
+    const lassoCanvas = doc.createElement('canvas');
+    lassoCanvas.className = 'gem-stage-canvas';
+
+    const stageHint = doc.createElement('div');
+    stageHint.className = 'gem-stage-hint';
+    stageHint.textContent = '✦ Circle or drag over any question to solve';
+
+    stage.append(stageVideo, lassoCanvas, stageHint);
+
+    const stageBar = doc.createElement('div');
+    stageBar.className = 'gem-stage-bar';
+
+    const stageTip = doc.createElement('span');
+    stageTip.className = 'gem-stage-tip';
+    stageTip.textContent = 'Answers math, multiple-choice, writing, code & more';
+
+    const solveFullBtn = doc.createElement('button');
+    solveFullBtn.type = 'button';
+    solveFullBtn.className = 'gem-solve-full-btn';
+    solveFullBtn.textContent = 'Solve Full Screen';
+    solveFullBtn.addEventListener('click', () => {
+      scanNow({ fullScreen: true });
+    });
+
+    stageBar.append(stageTip, solveFullBtn);
+    stageWrap.append(stage, stageBar);
+
+    // Wire Circle-to-Search freehand lasso drawing right on the live video stage
+    let drawing = false;
+    let trailPoints = [];
+
+    const resizeLassoCanvas = () => {
+      const rect = stage.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const dpr = Math.min(2, pipWindow?.devicePixelRatio || 1);
+      lassoCanvas.width = Math.round(rect.width * dpr);
+      lassoCanvas.height = Math.round(rect.height * dpr);
+      const ctx = lassoCanvas.getContext('2d');
+      if (ctx) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+    };
+
+    const drawLassoOverlay = (points, finalBox = null) => {
+      const rect = stage.getBoundingClientRect();
+      const ctx = lassoCanvas.getContext('2d');
+      if (!ctx || !rect.width || !rect.height) return;
+      ctx.clearRect(0, 0, rect.width, rect.height);
+
+      if (finalBox) {
+        ctx.fillStyle = 'rgba(5, 8, 15, 0.56)';
+        ctx.fillRect(0, 0, rect.width, rect.height);
+        ctx.clearRect(finalBox.x, finalBox.y, finalBox.w, finalBox.h);
+
+        const grad = ctx.createLinearGradient(
+          finalBox.x,
+          finalBox.y,
+          finalBox.x + finalBox.w,
+          finalBox.y + finalBox.h
+        );
+        grad.addColorStop(0, '#60a5fa');
+        grad.addColorStop(0.5, '#818cf8');
+        grad.addColorStop(1, '#38bdf8');
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 3;
+        ctx.shadowColor = 'rgba(96, 165, 250, 0.8)';
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.roundRect(finalBox.x, finalBox.y, finalBox.w, finalBox.h, 12);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        return;
+      }
+
+      if (points.length < 2) return;
+      const grad = ctx.createLinearGradient(0, 0, rect.width, rect.height);
+      grad.addColorStop(0, '#60a5fa');
+      grad.addColorStop(0.5, '#a78bfa');
+      grad.addColorStop(1, '#38bdf8');
+
+      // Outer Gemini glow
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 7;
+      ctx.shadowColor = 'rgba(96, 165, 250, 0.9)';
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i += 1) {
+        ctx.lineTo(points[i].x, points[i].y);
+      }
+      ctx.stroke();
+
+      // Bright luminous inner core
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    stage.addEventListener('pointerdown', (e) => {
+      if (!current.active) return;
+      resizeLassoCanvas();
+      const rect = stage.getBoundingClientRect();
+      drawing = true;
+      trailPoints = [{ x: e.clientX - rect.left, y: e.clientY - rect.top }];
+      stageHint.style.opacity = '0';
+      try {
+        stage.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore pointer capture errors
+      }
+    });
+
+    stage.addEventListener('pointermove', (e) => {
+      if (!drawing) return;
+      const rect = stage.getBoundingClientRect();
+      const px = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+      const py = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+      trailPoints.push({ x: px, y: py });
+      drawLassoOverlay(trailPoints);
+    });
+
+    const finishLasso = () => {
+      if (!drawing) return;
+      drawing = false;
+      stageHint.style.opacity = '1';
+      const rect = stage.getBoundingClientRect();
+      if (trailPoints.length < 3 || !rect.width || !rect.height) {
+        drawLassoOverlay([]);
+        return;
+      }
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const p of trailPoints) {
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+
+      const vw = videoEl?.videoWidth || rect.width;
+      const vh = videoEl?.videoHeight || rect.height;
+      const fitted = computeContainedRect(rect.width, rect.height, vw, vh);
+
+      // Map drawn bounding box onto the actual contained video area with a slight breathing margin
+      const padX = fitted.w * 0.02;
+      const padY = fitted.h * 0.02;
+      const bx1 = Math.max(fitted.x, minX - padX);
+      const by1 = Math.max(fitted.y, minY - padY);
+      const bx2 = Math.min(fitted.x + fitted.w, maxX + padX);
+      const by2 = Math.min(fitted.y + fitted.h, maxY + padY);
+
+      const norm = normalizeCropRect({
+        x: (bx1 - fitted.x) / fitted.w,
+        y: (by1 - fitted.y) / fitted.h,
+        w: (bx2 - bx1) / fitted.w,
+        h: (by2 - by1) / fitted.h
+      });
+
+      if (!norm) {
+        drawLassoOverlay([]);
+        return;
+      }
+
+      // Flash glowing Gemini lock-in frame briefly, then solve the circled region immediately
+      drawLassoOverlay([], { x: bx1, y: by1, w: bx2 - bx1, h: by2 - by1 });
+      setTimeout(() => {
+        drawLassoOverlay([]);
+        scanNow({ cropRect: norm });
+      }, 220);
+    };
+
+    stage.addEventListener('pointerup', finishLasso);
+    stage.addEventListener('pointercancel', () => {
+      drawing = false;
+      stageHint.style.opacity = '1';
+      drawLassoOverlay([]);
+    });
+
+    // Compact Circled Area Bar
+    const cropChipBar = doc.createElement('div');
+    cropChipBar.id = 'gem-crop-chip-bar';
+    cropChipBar.className = 'gem-crop-chip-bar';
+
+    const cropMeta = doc.createElement('div');
+    cropMeta.className = 'gem-crop-meta';
+    const cropThumb = doc.createElement('img');
+    cropThumb.id = 'gem-crop-thumb';
+    cropThumb.className = 'gem-crop-thumb';
+    cropThumb.alt = 'Captured screen area';
+    const cropLabel = doc.createElement('span');
+    cropLabel.id = 'gem-crop-label';
+    cropLabel.className = 'gem-crop-label';
+    cropMeta.append(cropThumb, cropLabel);
+
+    const cropBtns = doc.createElement('div');
+    cropBtns.className = 'gem-crop-btns';
+
+    const circleAgainBtn = doc.createElement('button');
+    circleAgainBtn.type = 'button';
+    circleAgainBtn.className = 'gem-solve-full-btn';
+    circleAgainBtn.textContent = 'Circle Area';
+    circleAgainBtn.addEventListener('click', () => {
+      pipCircleMode = true;
+      syncPipWindow();
+      setTimeout(resizeLassoCanvas, 30);
+    });
+
+    const fullAgainBtn = doc.createElement('button');
+    fullAgainBtn.type = 'button';
+    fullAgainBtn.className = 'gem-ghost-btn';
+    fullAgainBtn.textContent = 'Full Screen';
+    fullAgainBtn.addEventListener('click', () => {
+      scanNow({ fullScreen: true });
+    });
+
+    cropBtns.append(circleAgainBtn, fullAgainBtn);
+    cropChipBar.append(cropMeta, cropBtns);
+
+    // Solving Banner with Stop Solving button
+    const solvingBanner = doc.createElement('div');
+    solvingBanner.id = 'gem-solving-banner';
+    solvingBanner.className = 'gem-solving-banner';
+
+    const solvingLabel = doc.createElement('div');
+    solvingLabel.className = 'gem-solving-label';
+    solvingLabel.appendChild(createSparkleSvg(doc, 16, 'solve'));
+    const solvingSpan = doc.createElement('span');
+    solvingSpan.textContent = 'Gemini is solving…';
+    solvingLabel.appendChild(solvingSpan);
+
+    const stopSolveBtn = doc.createElement('button');
+    stopSolveBtn.type = 'button';
+    stopSolveBtn.className = 'gem-stop-solve-btn';
+    stopSolveBtn.textContent = '■ Stop Solving';
+    stopSolveBtn.addEventListener('click', () => cancelSolving());
+
+    solvingBanner.append(solvingLabel, stopSolveBtn);
+
+    // Answer Sheet Body — intercept copy so pasting into Docs/Canvas is pure unstyled plain text
+    const body = doc.createElement('div');
+    body.id = 'gem-body';
+    body.className = 'gem-body';
+    body.addEventListener('copy', (e) => {
+      const sel = pipWindow?.getSelection?.();
+      const rawSelected = sel ? sel.toString() : '';
+      if (!rawSelected || !e.clipboardData) return;
+      e.preventDefault();
+      e.clipboardData.setData('text/plain', toCleanPlainText(rawSelected));
+    });
+
+    // Result Actions Bar
+    const resultActions = doc.createElement('div');
+    resultActions.id = 'gem-result-actions';
+    resultActions.className = 'gem-result-actions';
+
+    const copyBtn = doc.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'gem-ghost-btn';
+    copyBtn.textContent = 'Copy';
+    copyBtn.addEventListener('click', async () => {
+      if (!current.answer) return;
+      try {
+        const plain = toCleanPlainText(current.answer);
+        await (pipWindow.navigator?.clipboard || navigator.clipboard).writeText(plain);
+        copyBtn.textContent = 'Copied ✓';
+        setTimeout(() => {
+          if (copyBtn.isConnected) copyBtn.textContent = 'Copy';
+        }, 1500);
+      } catch {
+        // Ignore clipboard errors
+      }
+    });
+
     const saveBtn = doc.createElement('button');
-    saveBtn.id = 'pip-save';
+    saveBtn.id = 'gem-save-btn';
     saveBtn.type = 'button';
-    saveBtn.className = 'pip-btn';
-    saveBtn.textContent = 'Save';
-    saveBtn.title = 'Save this answer to your Gemini chat';
+    saveBtn.className = 'gem-ghost-btn';
+    saveBtn.textContent = 'Save to Chat';
     saveBtn.addEventListener('click', () => {
       onSaveAnswerToChat?.();
       saveBtn.textContent = 'Saved ✓';
       setTimeout(() => {
-        if (saveBtn && saveBtn.isConnected) saveBtn.textContent = 'Save';
-      }, 1600);
+        if (saveBtn.isConnected) saveBtn.textContent = 'Save to Chat';
+      }, 1500);
     });
 
-    actions.append(autoBtn, scanBtn, switchBtn, saveBtn);
+    resultActions.append(copyBtn, saveBtn);
+    liveView.append(stageWrap, cropChipBar, solvingBanner, body, resultActions);
 
-    const body = doc.createElement('div');
-    body.id = 'pip-body';
-    body.className = 'pip-body';
-
+    // Bottom Floating Gemini / Circle-to-Search Pill Bar
     const askBar = doc.createElement('form');
-    askBar.id = 'pip-ask-bar';
-    askBar.className = 'pip-ask-bar';
+    askBar.id = 'gem-ask-bar';
+    askBar.className = 'gem-ask-bar';
+
+    const circleToggleBtn = doc.createElement('button');
+    circleToggleBtn.id = 'gem-circle-toggle-btn';
+    circleToggleBtn.type = 'button';
+    circleToggleBtn.className = 'gem-circle-pill';
+    circleToggleBtn.textContent = '◯ Circle';
+    circleToggleBtn.title = 'Circle any part of your screen to solve';
+    circleToggleBtn.addEventListener('click', () => {
+      pipCircleMode = !pipCircleMode;
+      syncPipWindow();
+      if (pipCircleMode) {
+        setTimeout(resizeLassoCanvas, 30);
+      }
+    });
 
     const askInput = doc.createElement('input');
-    askInput.id = 'pip-ask-input';
+    askInput.id = 'gem-ask-input';
     askInput.type = 'text';
-    askInput.className = 'pip-ask-input';
-    askInput.placeholder = 'Ask a follow-up about this screen…';
-    askInput.setAttribute('aria-label', 'Ask a follow-up about this screen');
+    askInput.className = 'gem-ask-input';
+    askInput.placeholder = 'Ask Gemini anything about this screen…';
+    askInput.setAttribute('aria-label', 'Ask Gemini anything about this screen');
+    askInput.addEventListener('input', () => {
+      if (!current.analyzing) {
+        primaryActionBtn.textContent = askInput.value.trim() ? 'Ask' : 'Solve';
+      }
+    });
 
-    const askBtn = doc.createElement('button');
-    askBtn.id = 'pip-ask-btn';
-    askBtn.type = 'submit';
-    askBtn.className = 'pip-ask-btn';
-    askBtn.textContent = 'Ask';
+    const primaryActionBtn = doc.createElement('button');
+    primaryActionBtn.id = 'gem-primary-action-btn';
+    primaryActionBtn.type = 'submit';
+    primaryActionBtn.className = 'gem-pill-send';
+    primaryActionBtn.textContent = 'Solve';
 
     askBar.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!current.active) return;
+      if (current.analyzing) {
+        cancelSolving();
+        return;
+      }
       const q = askInput.value.trim();
-      if (!q || current.analyzing || !current.active) return;
-      askInput.value = '';
-      scanNow({ customQuestion: q });
+      if (q) {
+        askInput.value = '';
+        scanNow({ customQuestion: q });
+      } else {
+        scanNow({ fullScreen: !current.cropRect });
+      }
     });
 
-    askBar.append(askInput, askBtn);
-    liveView.append(actions, body, askBar);
+    askBar.append(circleToggleBtn, askInput, primaryActionBtn);
 
-    doc.body.append(header, status, setupView, liveView);
+    shell.append(header, setupView, liveView, askBar);
+    doc.body.appendChild(shell);
 
+    pipWindow.addEventListener('resize', resizeLassoCanvas);
     pipWindow.addEventListener('pagehide', () => {
       pipWindow = null;
-      pipMinimized = false;
+      pipVideoEl = null;
+      pipCircleMode = true;
       lastPipBodySignature = '';
       if (current.pipOpen && current.pipMode === 'document') {
         current.pipOpen = false;
@@ -1130,7 +1873,9 @@ export function createScreenAssistController({
 
     current.pipOpen = true;
     current.pipMode = 'document';
+    attachStreamToPipVideo();
     emit();
+    setTimeout(resizeLassoCanvas, 60);
     return true;
   }
 
@@ -1147,15 +1892,7 @@ export function createScreenAssistController({
       await openVideoPipWindow();
       return;
     }
-    onToast?.('Your browser does not support always-on-top Picture-in-Picture windows. Try Chrome, Edge, or Safari desktop.');
-  }
-
-  function toggleAutoSolve() {
-    current.autoSolve = !current.autoSolve;
-    if (current.active && !current.analyzing) {
-      current.status = current.autoSolve ? 'Watching for changes…' : 'Auto paused — tap Scan Now';
-    }
-    emit();
+    onToast?.('Your browser does not support always-on-top Picture-in-Picture windows. Try Chrome, Chromebook, Edge, or Safari desktop.');
   }
 
   function stop() {
@@ -1163,6 +1900,7 @@ export function createScreenAssistController({
     teardownStreamOnly();
     current.active = false;
     current.analyzing = false;
+    current.cropRect = null;
     current.status = 'Idle';
     closeDocumentPipWindow();
     closeVideoPipWindow();
@@ -1174,8 +1912,10 @@ export function createScreenAssistController({
     start,
     stop,
     scanNow,
+    cancelSolving,
+    clearCropRect,
+    refreshFullFrameSnapshot,
     switchScreen: () => beginScreenCapture({ fromPip: false, keepFocusOnApp: !current.pipOpen }),
-    toggleAutoSolve,
     openFloatingWindow,
     isSupported: isScreenShareSupported,
     isPipSupported: isFloatingWindowSupported

@@ -291,17 +291,46 @@ class GeminiStudyAssistant(private val appContext: Context) {
 
     suspend fun analyzeScreenFrame(
         bitmap: Bitmap,
-        syncedWorkspaceContext: String = ""
+        syncedWorkspaceContext: String = "",
+        isCroppedRegion: Boolean = false
     ): String {
-        val screenPrompt = """
-            Look at this live screenshot of the student's screen.
-            Find every visible question, math problem, multiple-choice item, fill-in-the-blank, or study prompt shown on screen and provide all the answers clearly.
-            - Put ALL final answers at the very top first, each starting with ✅ (and numbered like ✅ 1. ..., ✅ 2. ... when there are multiple questions).
-            - Below the answers list, include concise, plain-language steps or brief explanations for each question.
-            - Follow all plain-number math rules (no LaTeX) and write like a real human (no AI buzzwords, no em dashes, no filler greetings).
-            - Ignore any small dark rectangle or DueToday floating bar on screen.
-            - If there are no visible questions, problems, or study prompts on this screen right now, reply briefly with: No questions detected on screen yet.
-        """.trimIndent()
+        val screenPrompt = if (isCroppedRegion) {
+            """
+                The user specifically circled or highlighted this cropped area of their screen using Circle to Search.
+                Solve, answer, or explain EVERYTHING inside this selected area directly, supporting all types of questions:
+                - Math, physics, chemistry, statistics, graphs, and word problems
+                - Multiple-choice, true/false, matching, ordering, dropdown, and fill-in-the-blank
+                - Short-answer, reading comprehension, history, English, and writing prompts
+                - Coding, debugging, error messages, foreign languages, diagrams, charts, or general knowledge
+
+                Rules (STRICT):
+                - NEVER put ✅ in front of a question, and NEVER restate or rephrase the question on the ✅ line.
+                - Put ✅ ONLY directly in front of the actual answer itself.
+                - For English, reading, history, or short-answer questions: put ONLY the clean, natural, ready-to-use answer on the ✅ line. If labeling multiple questions, put the short question label on its own plain line WITHOUT ✅, then put ✅ on the next line with ONLY the answer.
+                - For multiple-choice or matching, state the exact letter and option text directly after ✅.
+                - Below the answers, include concise, plain-language steps or brief explanations when helpful.
+                - Follow all plain-number math rules (no LaTeX) and write like a real human (no AI buzzwords, no em dashes, no filler greetings).
+            """.trimIndent()
+        } else {
+            """
+                Look at this live screenshot of the user's screen.
+                Answer EVERY visible question, problem, prompt, or task of ANY type clearly and accurately, including:
+                - Math, physics, chemistry, statistics, graphs, and word problems
+                - Multiple-choice, true/false, matching, ordering, dropdown, and fill-in-the-blank
+                - Short-answer, reading comprehension, history, English, and writing prompts
+                - Coding, debugging, error messages, foreign languages, diagrams, charts, or general knowledge
+
+                Rules (STRICT):
+                - NEVER put ✅ in front of a question, and NEVER restate or rephrase the question on the ✅ line.
+                - Put ✅ ONLY directly in front of the actual answer itself.
+                - For English, reading, history, or short-answer questions: put ONLY the clean, natural, ready-to-use answer on the ✅ line. If labeling multiple questions, put the short question label on its own plain line WITHOUT ✅, then put ✅ on the next line with ONLY the answer.
+                - For multiple-choice or matching, state the exact letter and option text directly after ✅.
+                - Below the answers list, include concise, plain-language steps or brief explanations when helpful.
+                - Follow all plain-number math rules (no LaTeX) and write like a real human (no AI buzzwords, no em dashes, no filler greetings).
+                - Ignore any small dark rectangle or DueToday floating bar on screen.
+                - If there is no explicit question visible, concisely explain or summarize the main content shown on screen.
+            """.trimIndent()
+        }
 
         val outgoingContent = content("user") {
             image(bitmap)

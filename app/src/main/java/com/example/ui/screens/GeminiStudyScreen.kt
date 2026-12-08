@@ -80,6 +80,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.ScreenShare
 import androidx.compose.material.icons.outlined.StopScreenShare
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
@@ -164,7 +165,8 @@ fun GeminiStudyScreen(
     onOpenConnect: () -> Unit,
     onToggleLiveScreen: () -> Unit = {},
     onScanLiveScreenNow: () -> Unit = {},
-    onToggleLiveScreenAuto: () -> Unit = {},
+    onCancelLiveScreenSolve: () -> Unit = {},
+    onCircleLiveScreenArea: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val digest = remember(
@@ -481,13 +483,13 @@ fun GeminiStudyScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Live Screen Solver",
+                                            text = "Gemini Circle to Search",
                                             style = MaterialTheme.typography.labelLarge,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
                                             text = screenAssistState.errorMessage
-                                                ?: screenAssistState.statusText.ifBlank { "Watching screen…" },
+                                                ?: screenAssistState.statusText.ifBlank { "Tap Circle or Solve Screen" },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = if (!screenAssistState.errorMessage.isNullOrBlank()) {
                                                 MaterialTheme.colorScheme.error
@@ -501,21 +503,34 @@ fun GeminiStudyScreen(
                                     if (screenAssistState.isRunning) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             SuggestionChip(
-                                                onClick = onToggleLiveScreenAuto,
+                                                onClick = onCircleLiveScreenArea,
                                                 label = {
                                                     Text(
-                                                        if (screenAssistState.autoSolve) "Auto: ON" else "Auto: OFF",
+                                                        "Circle",
                                                         style = MaterialTheme.typography.labelSmall
                                                     )
                                                 }
                                             )
                                             FilledTonalButton(
-                                                onClick = onScanLiveScreenNow,
-                                                enabled = !screenAssistState.isAnalyzing,
+                                                onClick = {
+                                                    if (screenAssistState.isAnalyzing) {
+                                                        onCancelLiveScreenSolve()
+                                                    } else {
+                                                        onScanLiveScreenNow()
+                                                    }
+                                                },
+                                                colors = if (screenAssistState.isAnalyzing) {
+                                                    ButtonDefaults.filledTonalButtonColors(
+                                                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                                    )
+                                                } else {
+                                                    ButtonDefaults.filledTonalButtonColors()
+                                                },
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                             ) {
                                                 Text(
-                                                    if (screenAssistState.isAnalyzing) "Solving…" else "Scan",
+                                                    if (screenAssistState.isAnalyzing) "Stop Solving" else "Solve",
                                                     style = MaterialTheme.typography.labelSmall
                                                 )
                                             }
