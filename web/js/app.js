@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=30';
+import { el, icon } from './dom.js?v=31';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -54,7 +54,7 @@ import {
   updateShowCompletedPref,
   withFirestoreTimeout
 } from './firebase.js?v=30';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=30';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=31';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
@@ -64,13 +64,13 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=30';
+} from './modals.js?v=31';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=30';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=30';
+} from './ai.js?v=31';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=31';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -81,7 +81,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=27';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=30';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=31';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -92,9 +92,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=30';
+} from './focus-tab.js?v=31';
 
-const WEB_APP_VERSION = 'v30';
+const WEB_APP_VERSION = 'v31';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -1148,10 +1148,18 @@ async function handleSendGeminiPrompt(promptText) {
   if (!cleanPrompt && !attachments.length) return;
 
   const priorMessages = [...state.geminiMessages];
+  const allImages = attachments.length > 0 && attachments.every((a) => Boolean(a?.previewUrl) || a?.kind === 'image');
+  const defaultAttachmentPrompt = allImages
+    ? attachments.length > 1
+      ? 'Please analyze these photos and help me with this work.'
+      : 'Please analyze this photo and help me with this work.'
+    : attachments.length > 1
+      ? 'Please analyze these attached files and help me with this work.'
+      : 'Please analyze this attached file and help me with this work.';
   const userMsg = {
     id: makeMsgId('user'),
     role: 'user',
-    text: cleanPrompt || 'Please analyze this photo and help me with this work.',
+    text: cleanPrompt || defaultAttachmentPrompt,
     attachments
   };
 
@@ -1767,7 +1775,7 @@ function renderWorkspaceShell(navAnim) {
         state.geminiDraft = val;
       },
       onAddAttachments: (added) => {
-        state.geminiAttachments = [...state.geminiAttachments, ...added].slice(0, 3);
+        state.geminiAttachments = [...state.geminiAttachments, ...added].slice(0, 5);
         render();
       },
       onRemoveAttachment: (id) => {

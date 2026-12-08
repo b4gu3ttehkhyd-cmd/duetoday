@@ -41,10 +41,13 @@ import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SyncProblem
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,8 +55,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -62,6 +67,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,9 +75,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
 import com.example.R
+import com.example.auth.currentUserHasPasswordLogin
+import com.example.auth.linkPasswordToCurrentAccount
+import com.example.auth.sendPasswordSetupEmail
 import com.example.data.repository.CloudSyncStatus
 import com.example.data.security.ConnectionMode
 import com.example.reminders.ClassReminderScheduler
@@ -104,8 +117,12 @@ fun AccountCoursesScreen(
     listState: LazyListState = rememberLazyListState()
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showDisconnectDialog by remember { mutableStateOf(false) }
     var showSignOutDialog by remember { mutableStateOf(false) }
+    var showLinkPasswordDialog by remember { mutableStateOf(false) }
+    var hasPasswordLogin by remember(uiState.signedInEmail) { mutableStateOf(currentUserHasPasswordLogin()) }
+    var passwordLinkNotice by remember { mutableStateOf<String?>(null) }
     var notifPermissionDenied by remember { mutableStateOf(false) }
     val now = remember(uiState.allItems.size, uiState.courses.size) { System.currentTimeMillis() }
     val courseStats = remember(uiState.allItems, uiState.courses, now) {
@@ -319,6 +336,65 @@ fun AccountCoursesScreen(
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (!hasPasswordLogin && uiState.signedInEmail.isNotBlank()) {
+                        FilledTonalButton(
+                            onClick = { showLinkPasswordDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("account_set_password_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.account_set_school_password),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else if (hasPasswordLogin) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.account_email_login_ready_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+
+                    if (!passwordLinkNotice.isNullOrBlank()) {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = passwordLinkNotice.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                             )
                         }
                     }
@@ -1263,6 +1339,140 @@ fun AccountCoursesScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSignOutDialog = false }) {
+                    Text(stringResource(R.string.courses_cancel))
+                }
+            }
+        )
+    }
+
+    if (showLinkPasswordDialog) {
+        var newPass by remember { mutableStateOf("") }
+        var confirmPass by remember { mutableStateOf("") }
+        var showPass by remember { mutableStateOf(false) }
+        var isLinking by remember { mutableStateOf(false) }
+        var dialogError by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isLinking) showLinkPasswordDialog = false },
+            title = { Text(stringResource(R.string.account_link_password_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.account_link_password_body, uiState.signedInEmail),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!dialogError.isNullOrBlank()) {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = dialogError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = newPass,
+                        onValueChange = { newPass = it },
+                        label = { Text(stringResource(R.string.auth_password_label)) },
+                        placeholder = { Text(stringResource(R.string.auth_password_placeholder)) },
+                        singleLine = true,
+                        enabled = !isLinking,
+                        visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { showPass = !showPass }) {
+                                Icon(
+                                    imageVector = if (showPass) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = stringResource(R.string.auth_toggle_password_cd)
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = confirmPass,
+                        onValueChange = { confirmPass = it },
+                        label = { Text(stringResource(R.string.account_link_password_confirm_label)) },
+                        singleLine = true,
+                        enabled = !isLinking,
+                        visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(
+                        onClick = {
+                            dialogError = null
+                            isLinking = true
+                            sendPasswordSetupEmail(
+                                context = context,
+                                email = uiState.signedInEmail,
+                                scope = scope,
+                                onSuccess = {
+                                    isLinking = false
+                                    showLinkPasswordDialog = false
+                                    passwordLinkNotice = context.getString(R.string.auth_email_reset_sent, uiState.signedInEmail)
+                                },
+                                onError = { msg ->
+                                    isLinking = false
+                                    dialogError = msg
+                                }
+                            )
+                        },
+                        enabled = !isLinking
+                    ) {
+                        Text(stringResource(R.string.account_link_password_email_fallback))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isLinking,
+                    onClick = {
+                        dialogError = null
+                        if (newPass.length < 6) {
+                            dialogError = "Password must be at least 6 characters."
+                            return@TextButton
+                        }
+                        if (newPass != confirmPass) {
+                            dialogError = "Passwords do not match."
+                            return@TextButton
+                        }
+                        isLinking = true
+                        linkPasswordToCurrentAccount(
+                            context = context,
+                            password = newPass,
+                            scope = scope,
+                            onSuccess = {
+                                isLinking = false
+                                hasPasswordLogin = true
+                                showLinkPasswordDialog = false
+                                passwordLinkNotice = context.getString(R.string.account_link_password_success)
+                            },
+                            onError = { msg ->
+                                isLinking = false
+                                dialogError = msg
+                            }
+                        )
+                    }
+                ) {
+                    Text(
+                        stringResource(
+                            if (isLinking) R.string.account_link_password_saving else R.string.account_link_password_save
+                        )
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isLinking,
+                    onClick = { showLinkPasswordDialog = false }
+                ) {
                     Text(stringResource(R.string.courses_cancel))
                 }
             }

@@ -2038,13 +2038,44 @@ a:hover {
 .ai-composer-card {
   flex-shrink: 0;
   background: var(--surface);
-  border: 1px solid var(--outline);
+  border: 1.5px solid var(--outline);
   border-radius: var(--radius-lg);
   padding: 10px 12px;
   box-shadow: var(--shadow-md);
   display: flex;
   flex-direction: column;
   gap: 8px;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ai-tab-shell.is-drop-active .ai-chat-feed {
+  opacity: 0.72;
+  transition: opacity 0.16s ease;
+}
+
+.ai-composer-card.is-drop-active {
+  border-color: var(--primary);
+  border-style: dashed;
+  background: color-mix(in srgb, var(--primary-container) 55%, var(--surface));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent), var(--shadow-md);
+}
+
+.ai-drop-hint {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.ai-composer-card.is-drop-active .ai-drop-hint {
+  display: flex;
 }
 
 .ai-composer-row {
@@ -2082,6 +2113,7 @@ a:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  align-items: center;
 }
 
 .ai-attach-thumb {
@@ -2091,6 +2123,7 @@ a:hover {
   border-radius: var(--radius-sm);
   overflow: hidden;
   border: 1px solid var(--outline);
+  flex-shrink: 0;
 }
 
 .ai-attach-thumb img {
@@ -2113,6 +2146,101 @@ a:hover {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+
+.ai-attach-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 240px;
+  padding: 6px 8px 6px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--outline);
+  background: var(--surface-variant);
+  color: var(--ink);
+}
+
+.ai-attach-file-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+}
+
+.ai-attach-file-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.ai-attach-file-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-attach-file-size {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ai-attach-file-remove {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ai-attach-file-remove:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+
+.ai-msg-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.ai-msg-file-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.22);
+  flex-shrink: 0;
+}
+
+.ai-msg-file-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 210px;
 }
 
 .scan-draft-list {

@@ -20,10 +20,13 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import com.google.firebase.auth.userProfileChangeRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -234,6 +237,214 @@ fun signOutGoogle(
             } finally {
                 Firebase.auth.signOut()
                 onSignOutComplete()
+            }
+        }
+    }
+}
+
+/**
+ * Signs in with an email (e.g. Gmail) and password credential so students on school networks
+ * blocking Google OAuth can still access their synced DueToday account.
+ */
+fun signInWithEmailCredential(
+    context: Context,
+    email: String,
+    password: String,
+    scope: CoroutineScope,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit
+) {
+    if (FirebaseApp.getApps(context).isEmpty()) {
+        onAuthError("Firebase configuration missing: add app/google-services.json before building.")
+        return
+    }
+    val cleanEmail = email.trim()
+    if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
+        onAuthError("Please enter a valid Gmail or email address.")
+        return
+    }
+    if (password.length < 6) {
+        onAuthError("Password must be at least 6 characters.")
+        return
+    }
+
+    scope.launch {
+        try {
+            val credential = EmailAuthProvider.getCredential(cleanEmail, password)
+            Firebase.auth.signInWithCredential(credential).await()
+            onAuthSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Email credential sign-in failed: ${e.message}", e)
+            onAuthError(friendlyEmailAuthError(e))
+        }
+    }
+}
+
+/**
+ * Creates a new Firebase Auth account with email (Gmail) and password.
+ */
+fun createAccountWithEmail(
+    context: Context,
+    email: String,
+    password: String,
+    displayName: String,
+    scope: CoroutineScope,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit
+) {
+    if (FirebaseApp.getApps(context).isEmpty()) {
+        onAuthError("Firebase configuration missing: add app/google-services.json before building.")
+        return
+    }
+    val cleanEmail = email.trim()
+    val cleanName = displayName.trim().take(120)
+    if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
+        onAuthError("Please enter a valid Gmail or email address.")
+        return
+    }
+    if (password.length < 6) {
+        onAuthError("Password must be at least 6 characters.")
+        return
+    }
+
+    scope.launch {
+        try {
+            val result = Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+            val user = result.user
+            if (cleanName.isNotEmpty() && user != null) {
+                runCatching {
+                    user.updateProfile(userProfileChangeRequest { this.displayName = cleanName }).await()
+                }
+            }
+            onAuthSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Email account creation failed: ${e.message}", e)
+            onAuthError(friendlyEmailAuthError(e))
+        }
+    }
+}
+
+/**
+ * Sends a Firebase password reset / setup link to the user's email address.
+ * For existing Google Sign-In users, completing this link adds a password to the exact same UID.
+ */
+fun sendPasswordSetupEmail(
+    context: Context,
+    email: String,
+    scope: CoroutineScope,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
+) {
+    if (FirebaseApp.getApps(context).isEmpty()) {
+        onError("Firebase configuration missing: add app/google-services.json before building.")
+        return
+    }
+    val cleanEmail = email.trim()
+    if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
+        onError("Enter your Gmail or email address first so we know where to send the link.")
+        return
+    }
+
+    scope.launch {
+        try {
+            Firebase.auth.sendPasswordResetEmail(cleanEmail).await()
+            onSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Password setup email failed: ${e.message}", e)
+            onError(friendlyEmailAuthError(e))
+        }
+    }
+}
+
+fun currentUserHasPasswordLogin(): Boolean {
+    val user = try {
+        Firebase.auth.currentUser
+    } catch (_: Exception) {
+        null
+    } ?: return false
+    return user.providerData.any { it.providerId == EmailAuthProvider.PROVIDER_ID }
+}
+
+/**
+ * Links an email/password credential onto the currently signed-in account so school login
+ * preserves the exact same UID and synced Firestore workspace.
+ */
+fun linkPasswordToCurrentAccount(
+    context: Context,
+    password: String,
+    scope: CoroutineScope,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
+) {
+    if (FirebaseApp.getApps(context).isEmpty()) {
+        onError("Firebase configuration missing.")
+        return
+    }
+    val user = Firebase.auth.currentUser
+    val email = user?.email?.trim().orEmpty()
+    if (user == null || email.isBlank()) {
+        onError("Sign in with an email address first.")
+        return
+    }
+    if (password.length < 6) {
+        onError("Password must be at least 6 characters.")
+        return
+    }
+
+    scope.launch {
+        try {
+            val credential = EmailAuthProvider.getCredential(email, password)
+            user.linkWithCredential(credential).await()
+            onSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Linking password failed: ${e.message}", e)
+            onError(friendlyEmailAuthError(e))
+        }
+    }
+}
+
+private fun friendlyEmailAuthError(error: Exception): String {
+    val code = (error as? FirebaseAuthException)?.errorCode.orEmpty().uppercase()
+    val projectId = try {
+        FirebaseApp.getInstance().options.projectId.orEmpty().ifBlank { "your Firebase project" }
+    } catch (_: Exception) {
+        "your Firebase project"
+    }
+    return when (code) {
+        "ERROR_OPERATION_NOT_ALLOWED" ->
+            "Email/Password sign-in isn't enabled yet. Open Firebase Console -> $projectId -> Authentication -> Sign-in method -> enable Email/Password."
+        "ERROR_INVALID_CREDENTIAL", "ERROR_WRONG_PASSWORD", "ERROR_USER_NOT_FOUND" ->
+            "Incorrect email or password. If you usually use Sign in with Google, tap \"Send Password Setup / Reset Link\" to add a password to your Gmail."
+        "ERROR_EMAIL_ALREADY_IN_USE" ->
+            "An account with this email already exists (including Google Sign-In). Switch to Sign In, or tap \"Send Password Setup / Reset Link\" to set a password for your Gmail."
+        "ERROR_INVALID_EMAIL" ->
+            "Please enter a valid email address (for example, yourname@gmail.com)."
+        "ERROR_WEAK_PASSWORD" ->
+            "Please choose a password with at least 6 characters."
+        "ERROR_TOO_MANY_REQUESTS" ->
+            "Too many attempts. Please wait a minute and try again."
+        "ERROR_PROVIDER_ALREADY_LINKED" ->
+            "A password is already set on this account."
+        "ERROR_REQUIRES_RECENT_LOGIN" ->
+            "For security, tap \"Send password setup email instead\" below (or sign out and back in) to finish setting your password."
+        else -> {
+            val msg = error.localizedMessage ?: error.message.orEmpty()
+            when {
+                msg.contains("CONFIGURATION_NOT_FOUND", ignoreCase = true) ||
+                    msg.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ->
+                    "Email/Password sign-in isn't enabled yet. Open Firebase Console -> $projectId -> Authentication -> Sign-in method -> enable Email/Password."
+                msg.contains("network", ignoreCase = true) ->
+                    "Network error while reaching Firebase Auth. Check your connection and try again."
+                msg.isNotBlank() -> msg
+                else -> "Authentication failed. Please try again."
             }
         }
     }

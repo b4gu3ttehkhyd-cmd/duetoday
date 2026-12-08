@@ -31,21 +31,32 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,11 +75,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
+import com.example.auth.createAccountWithEmail
 import com.example.auth.onGoogleSignInClicked
+import com.example.auth.sendPasswordSetupEmail
+import com.example.auth.signInWithEmailCredential
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.staggeredEntrance
@@ -84,8 +103,17 @@ fun AuthScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isSigningIn by remember { mutableStateOf(false) }
+    var isEmailBusy by remember { mutableStateOf(false) }
     var isCheckingAutoSignIn by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
+
+    var showEmailForm by remember { mutableStateOf(false) }
+    var isCreateMode by remember { mutableStateOf(false) }
+    var emailText by remember { mutableStateOf("") }
+    var passwordText by remember { mutableStateOf("") }
+    var displayNameText by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
 
     // Silent auto sign-in for returning users using single GetGoogleIdOption per request
     LaunchedEffect(Unit) {
@@ -264,11 +292,34 @@ fun AuthScreen(
                     }
                 }
 
-                // Primary Google / Gmail Sign-In CTA
+                // Info Banner (e.g. password setup email sent)
+                AnimatedVisibility(
+                    visible = !infoMessage.isNullOrBlank(),
+                    enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
+                    exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
+                ) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_info_banner")
+                    ) {
+                        Text(
+                            text = infoMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+
+                // Primary Google Sign-In CTA
                 val signInInteraction = remember { MutableInteractionSource() }
                 Button(
                     onClick = {
                         errorMessage = null
+                        infoMessage = null
                         isSigningIn = true
                         onGoogleSignInClicked(
                             context = context,
@@ -287,7 +338,7 @@ fun AuthScreen(
                             }
                         )
                     },
-                    enabled = !isSigningIn && !isCheckingAutoSignIn,
+                    enabled = !isSigningIn && !isEmailBusy && !isCheckingAutoSignIn,
                     interactionSource = signInInteraction,
                     shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.buttonColors(
@@ -345,6 +396,269 @@ fun AuthScreen(
                                     text = stringResource(R.string.auth_sign_in_google_cta),
                                     style = MaterialTheme.typography.titleMedium
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Divider for Gmail & Password Sign-In (School Wi-Fi Friendly)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    HorizontalDivider(
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    )
+                    Text(
+                        text = stringResource(R.string.auth_or_divider),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    )
+                }
+
+                // Toggle button for Gmail & Password
+                OutlinedButton(
+                    onClick = {
+                        showEmailForm = !showEmailForm
+                        errorMessage = null
+                        infoMessage = null
+                    },
+                    enabled = !isSigningIn && !isEmailBusy,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("auth_email_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Email,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.auth_email_toggle_cta),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                }
+
+                // Expandable Gmail & Password Sign-In / Create Account Card
+                AnimatedVisibility(
+                    visible = showEmailForm,
+                    enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
+                    exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
+                ) {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                FilterChip(
+                                    selected = !isCreateMode,
+                                    onClick = {
+                                        isCreateMode = false
+                                        errorMessage = null
+                                        infoMessage = null
+                                    },
+                                    label = { Text(stringResource(R.string.auth_email_mode_sign_in)) },
+                                    modifier = Modifier.testTag("auth_email_mode_sign_in")
+                                )
+                                FilterChip(
+                                    selected = isCreateMode,
+                                    onClick = {
+                                        isCreateMode = true
+                                        errorMessage = null
+                                        infoMessage = null
+                                    },
+                                    label = { Text(stringResource(R.string.auth_email_mode_sign_up)) },
+                                    modifier = Modifier.testTag("auth_email_mode_sign_up")
+                                )
+                            }
+
+                            Text(
+                                text = stringResource(R.string.auth_email_school_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            if (isCreateMode) {
+                                OutlinedTextField(
+                                    value = displayNameText,
+                                    onValueChange = { displayNameText = it },
+                                    label = { Text(stringResource(R.string.auth_email_name_label)) },
+                                    placeholder = { Text(stringResource(R.string.auth_email_name_placeholder)) },
+                                    singleLine = true,
+                                    enabled = !isEmailBusy,
+                                    keyboardOptions = KeyboardOptions(
+                                        capitalization = KeyboardCapitalization.Words,
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_name_input")
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = emailText,
+                                onValueChange = { emailText = it },
+                                label = { Text(stringResource(R.string.auth_email_label)) },
+                                placeholder = { Text(stringResource(R.string.auth_email_placeholder)) },
+                                singleLine = true,
+                                enabled = !isEmailBusy,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Email,
+                                    imeAction = ImeAction.Next
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("auth_email_input")
+                            )
+
+                            OutlinedTextField(
+                                value = passwordText,
+                                onValueChange = { passwordText = it },
+                                label = { Text(stringResource(R.string.auth_password_label)) },
+                                placeholder = { Text(stringResource(R.string.auth_password_placeholder)) },
+                                singleLine = true,
+                                enabled = !isEmailBusy,
+                                visualTransformation = if (passwordVisible) {
+                                    VisualTransformation.None
+                                } else {
+                                    PasswordVisualTransformation()
+                                },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Done
+                                ),
+                                trailingIcon = {
+                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                        Icon(
+                                            imageVector = if (passwordVisible) {
+                                                Icons.Outlined.VisibilityOff
+                                            } else {
+                                                Icons.Outlined.Visibility
+                                            },
+                                            contentDescription = stringResource(R.string.auth_toggle_password_cd)
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("auth_password_input")
+                            )
+
+                            FilledTonalButton(
+                                onClick = {
+                                    errorMessage = null
+                                    infoMessage = null
+                                    isEmailBusy = true
+                                    if (isCreateMode) {
+                                        createAccountWithEmail(
+                                            context = context,
+                                            email = emailText,
+                                            password = passwordText,
+                                            displayName = displayNameText,
+                                            scope = scope,
+                                            onAuthSuccess = {
+                                                isEmailBusy = false
+                                                onAuthSuccess()
+                                            },
+                                            onAuthError = { msg ->
+                                                isEmailBusy = false
+                                                errorMessage = msg
+                                            }
+                                        )
+                                    } else {
+                                        signInWithEmailCredential(
+                                            context = context,
+                                            email = emailText,
+                                            password = passwordText,
+                                            scope = scope,
+                                            onAuthSuccess = {
+                                                isEmailBusy = false
+                                                onAuthSuccess()
+                                            },
+                                            onAuthError = { msg ->
+                                                isEmailBusy = false
+                                                errorMessage = msg
+                                            }
+                                        )
+                                    }
+                                },
+                                enabled = !isEmailBusy && !isSigningIn,
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("auth_email_submit_button")
+                            ) {
+                                if (isEmailBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(stringResource(R.string.auth_email_working))
+                                } else {
+                                    Text(
+                                        text = stringResource(
+                                            if (isCreateMode) {
+                                                R.string.auth_email_submit_sign_up
+                                            } else {
+                                                R.string.auth_email_submit_sign_in
+                                            }
+                                        ),
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                }
+                            }
+
+                            TextButton(
+                                onClick = {
+                                    errorMessage = null
+                                    infoMessage = null
+                                    val targetEmail = emailText.trim()
+                                    if (targetEmail.isBlank() || !targetEmail.contains("@")) {
+                                        errorMessage = "Enter your Gmail or email address above first."
+                                        return@TextButton
+                                    }
+                                    isEmailBusy = true
+                                    sendPasswordSetupEmail(
+                                        context = context,
+                                        email = targetEmail,
+                                        scope = scope,
+                                        onSuccess = {
+                                            isEmailBusy = false
+                                            infoMessage = context.getString(R.string.auth_email_reset_sent, targetEmail)
+                                        },
+                                        onError = { msg ->
+                                            isEmailBusy = false
+                                            errorMessage = msg
+                                        }
+                                    )
+                                },
+                                enabled = !isEmailBusy && !isSigningIn,
+                                modifier = Modifier
+                                    .align(Alignment.Start)
+                                    .testTag("auth_email_reset_button")
+                            ) {
+                                Text(stringResource(R.string.auth_email_reset_cta))
                             }
                         }
                     }

@@ -1,4 +1,4 @@
-import { el } from './dom.js?v=30';
+import { el } from './dom.js?v=31';
 import { createGenerativeModel } from './firebase.js?v=30';
 import {
   currentIsoDayOfWeek,
@@ -376,8 +376,10 @@ export function resizeImageFileToAttachment(file, maxPx = 1600, quality = 0.82) 
         const base64 = dataUrl.split(',')[1] || '';
         resolve({
           id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          kind: 'image',
           name: file.name || 'image.jpg',
           mimeType: 'image/jpeg',
+          sizeBytes: file.size || 0,
           base64,
           previewUrl: dataUrl
         });
@@ -388,17 +390,152 @@ export function resizeImageFileToAttachment(file, maxPx = 1600, quality = 0.82) 
   });
 }
 
+const MAX_BINARY_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_TEXT_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_TEXT_CHARS = 120000;
+
+const TEXT_FILE_EXTENSIONS = new Set([
+  'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'xml', 'html', 'htm', 'css',
+  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'java', 'kt', 'kts', 'c', 'h',
+  'cpp', 'hpp', 'cc', 'cs', 'go', 'rs', 'rb', 'php', 'swift', 'sql', 'sh',
+  'bash', 'zsh', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'env', 'tex', 'rtf', 'log'
+]);
+
+const IMAGE_FILE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']);
+const AUDIO_FILE_EXTENSIONS = new Set(['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'webm']);
+
+function getFileExtension(name) {
+  const clean = String(name || '').trim().toLowerCase();
+  const dot = clean.lastIndexOf('.');
+  if (dot <= 0 || dot === clean.length - 1) return '';
+  return clean.slice(dot + 1);
+}
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Could not read "${file.name || 'file'}".`));
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function readFileAsText(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Could not read "${file.name || 'file'}".`));
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.readAsText(file);
+  });
+}
+
+/**
+ * Converts a dropped/selected/pasted File into a Gemini-ready attachment.
+ * Supports images, PDFs, text/code/CSV/Markdown files, and audio clips.
+ */
+export async function prepareChatFileAttachment(file) {
+  if (!file) {
+    throw new Error('No file provided.');
+  }
+  const name = file.name || 'attachment';
+  const mime = String(file.type || '').toLowerCase();
+  const ext = getFileExtension(name);
+
+  if (mime.startsWith('image/') || IMAGE_FILE_EXTENSIONS.has(ext)) {
+    return resizeImageFileToAttachment(file, 1920);
+  }
+
+  if (mime === 'application/pdf' || ext === 'pdf') {
+    if (file.size > MAX_BINARY_FILE_BYTES) {
+      throw new Error(`"${name}" is over 10 MB. Please use a smaller PDF.`);
+    }
+    const base64 = await readFileAsBase64(file);
+    return {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      kind: 'file',
+      name,
+      mimeType: 'application/pdf',
+      sizeBytes: file.size || 0,
+      badge: 'PDF',
+      base64
+    };
+  }
+
+  if (mime.startsWith('audio/') || AUDIO_FILE_EXTENSIONS.has(ext)) {
+    if (file.size > MAX_BINARY_FILE_BYTES) {
+      throw new Error(`"${name}" is over 10 MB. Please use a shorter audio file.`);
+    }
+    const base64 = await readFileAsBase64(file);
+    const inferredMime = mime || (ext === 'mp3' ? 'audio/mpeg' : ext === 'wav' ? 'audio/wav' : ext === 'ogg' ? 'audio/ogg' : 'audio/mp4');
+    return {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      kind: 'file',
+      name,
+      mimeType: inferredMime,
+      sizeBytes: file.size || 0,
+      badge: ext ? ext.toUpperCase() : 'AUDIO',
+      base64
+    };
+  }
+
+  const isTextLike =
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    mime === 'application/xml' ||
+    mime === 'application/javascript' ||
+    mime === 'application/x-javascript' ||
+    mime === 'application/rtf' ||
+    TEXT_FILE_EXTENSIONS.has(ext);
+
+  if (isTextLike) {
+    if (file.size > MAX_TEXT_FILE_BYTES) {
+      throw new Error(`"${name}" is over 5 MB. Please use a smaller text file.`);
+    }
+    const rawText = await readFileAsText(file);
+    const truncated = rawText.length > MAX_TEXT_CHARS
+      ? `${rawText.slice(0, MAX_TEXT_CHARS)}\n\n[Truncated after ${MAX_TEXT_CHARS.toLocaleString()} characters]`
+      : rawText;
+    return {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      kind: 'text',
+      name,
+      mimeType: mime || 'text/plain',
+      sizeBytes: file.size || 0,
+      badge: ext ? ext.toUpperCase().slice(0, 5) : 'TXT',
+      textContent: truncated
+    };
+  }
+
+  throw new Error(`"${name}" isn't supported yet. Drop images, PDFs, text/code/CSV/Markdown, or audio files.`);
+}
+
 function buildParts(text, attachments = []) {
   const parts = [];
   for (const att of attachments) {
-    if (att?.base64) {
+    if (att?.textContent != null) {
+      parts.push({
+        text: `[Attached file: ${att.name || 'document'}]\n\`\`\`\n${att.textContent}\n\`\`\``
+      });
+    } else if (att?.base64) {
       parts.push({ inlineData: { mimeType: att.mimeType || 'image/jpeg', data: att.base64 } });
     }
   }
   if (text && text.trim()) {
     parts.push({ text: text.trim() });
   } else if (attachments.length) {
-    parts.push({ text: 'Please analyze this photo and help me with this work.' });
+    const allImages = attachments.every((a) => Boolean(a?.previewUrl) || a?.kind === 'image');
+    const fallbackPrompt = allImages
+      ? attachments.length > 1
+        ? 'Please analyze these photos and help me with this work.'
+        : 'Please analyze this photo and help me with this work.'
+      : attachments.length > 1
+        ? 'Please analyze these attached files and help me with this work.'
+        : 'Please analyze this attached file and help me with this work.';
+    parts.push({ text: fallbackPrompt });
   }
   return parts;
 }

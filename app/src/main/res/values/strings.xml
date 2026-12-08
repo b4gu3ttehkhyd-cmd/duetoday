@@ -22,7 +22,33 @@
     <string name="auth_sign_in_google_cta">Continue with Google</string>
     <string name="auth_signing_in">Signing in with Google…</string>
     <string name="auth_checking_session">Checking your account…</string>
-    <string name="auth_privacy_note">Your schedule, notes, and grades are private to your Google account. Canvas access tokens remain encrypted locally on your device.</string>
+    <string name="auth_or_divider">or for school Wi-Fi</string>
+    <string name="auth_email_toggle_cta">Sign in with Gmail &amp; Password</string>
+    <string name="auth_email_mode_sign_in">Sign In</string>
+    <string name="auth_email_mode_sign_up">Create Account</string>
+    <string name="auth_email_school_hint">Works even when school networks block Google Sign-In. Already used Google before? Enter your same Gmail and tap \"Send Password Setup Link\" below to keep all your synced classes and notes.</string>
+    <string name="auth_email_name_label">Display Name (optional)</string>
+    <string name="auth_email_name_placeholder">Your name</string>
+    <string name="auth_email_label">Gmail / Email Address</string>
+    <string name="auth_email_placeholder">you@gmail.com</string>
+    <string name="auth_password_label">Password</string>
+    <string name="auth_password_placeholder">At least 6 characters</string>
+    <string name="auth_toggle_password_cd">Toggle password visibility</string>
+    <string name="auth_email_submit_sign_in">Sign In with Email</string>
+    <string name="auth_email_submit_sign_up">Create Account</string>
+    <string name="auth_email_working">Signing in…</string>
+    <string name="auth_email_reset_cta">Send Password Setup / Reset Link</string>
+    <string name="auth_email_reset_sent">Password setup link sent to %1$s. Open the email to set your password, then sign in here.</string>
+    <string name="auth_privacy_note">Your schedule, notes, and grades are private to your account. Canvas access tokens remain encrypted locally on your device.</string>
+    <string name="account_set_school_password">Set School Login Password</string>
+    <string name="account_email_login_ready_badge">Email Login Ready</string>
+    <string name="account_link_password_title">Set School Login Password</string>
+    <string name="account_link_password_body">Add a password to %1$s so you can sign in on school Wi-Fi when Google Sign-In is blocked. All your classes, Canvas grades, and notes stay in this exact account.</string>
+    <string name="account_link_password_confirm_label">Confirm Password</string>
+    <string name="account_link_password_save">Save Password</string>
+    <string name="account_link_password_saving">Saving…</string>
+    <string name="account_link_password_email_fallback">Send password setup email instead</string>
+    <string name="account_link_password_success">School login password saved! You can now sign in with Gmail &amp; password anytime.</string>
 
     <!-- Connect Screen -->
     <string name="connect_eyebrow">CANVAS LMS SYNC</string>

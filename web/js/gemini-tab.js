@@ -1,10 +1,15 @@
-import { el, icon } from './dom.js?v=30';
+import { el, icon } from './dom.js?v=31';
+import { formatFileSize } from './formatters.js?v=27';
 import {
   buildStudyDigest,
   buildSuggestedPrompts,
-  renderFormattedAiText,
-  resizeImageFileToAttachment
-} from './ai.js?v=30';
+  prepareChatFileAttachment,
+  renderFormattedAiText
+} from './ai.js?v=31';
+
+const MAX_CHAT_ATTACHMENTS = 5;
+const ACCEPTED_FILE_TYPES =
+  'image/*,.pdf,.txt,.md,.csv,.tsv,.json,.js,.ts,.jsx,.tsx,.py,.java,.kt,.c,.cpp,.h,.cs,.html,.css,.xml,.yaml,.yml,.sql,.tex,.rtf,.log,audio/*';
 
 const seenMessageIds = new Set();
 
@@ -20,6 +25,14 @@ export function updateStreamingMessageDom(messageId, text) {
     feed.scrollTop = feed.scrollHeight;
   }
   return true;
+}
+
+function hasDraggedFiles(event) {
+  const dt = event?.dataTransfer;
+  if (!dt) return false;
+  if (dt.types && Array.from(dt.types).includes('Files')) return true;
+  if (dt.items && Array.from(dt.items).some((item) => item.kind === 'file')) return true;
+  return false;
 }
 
 export function renderGeminiTab(container, {
@@ -129,7 +142,7 @@ export function renderGeminiTab(container, {
         el(
           'p',
           { className: 'muted', style: { margin: '0', fontSize: '14px', maxWidth: '520px' } },
-          'Ask Gemini to plan your study blocks around today’s classes, break down tough assignments, review drafts, or attach a photo of a homework problem.'
+          'Ask Gemini to plan study blocks around today’s classes, break down tough assignments, review drafts, or drag and drop photos, PDFs, or notes right into the message bar.'
         ),
         el(
           'div',
@@ -156,30 +169,45 @@ export function renderGeminiTab(container, {
     }
   }
 
-  // Hidden photo file picker
+  const handleIncomingFiles = async (rawFiles) => {
+    const files = Array.from(rawFiles || []).filter(Boolean);
+    if (!files.length) return;
+    if (isStreaming || !aiAvailable) {
+      onToast?.('Wait for Gemini to finish replying before attaching files.');
+      return;
+    }
+    const currentCount = (state.geminiAttachments || []).length;
+    const slotsLeft = Math.max(0, MAX_CHAT_ATTACHMENTS - currentCount);
+    if (slotsLeft === 0) {
+      onToast?.(`You can attach up to ${MAX_CHAT_ATTACHMENTS} files per message.`);
+      return;
+    }
+    if (files.length > slotsLeft) {
+      onToast?.(`Only adding the first ${slotsLeft} ${slotsLeft === 1 ? 'file' : 'files'} (max ${MAX_CHAT_ATTACHMENTS} per message).`);
+    }
+    const added = [];
+    for (const file of files.slice(0, slotsLeft)) {
+      try {
+        added.push(await prepareChatFileAttachment(file));
+      } catch (err) {
+        onToast?.(err?.message || `Could not attach ${file.name || 'file'}`);
+      }
+    }
+    if (added.length) {
+      onAddAttachments(added);
+    }
+  };
+
+  // Hidden file picker (images, PDFs, text/code/CSV/Markdown, audio)
   const fileInput = el('input', {
     type: 'file',
-    accept: 'image/*',
+    accept: ACCEPTED_FILE_TYPES,
     multiple: true,
     style: { display: 'none' },
     onChange: async (e) => {
       const files = Array.from(e.target.files || []);
       e.target.value = '';
-      if (!files.length) return;
-      const slotsLeft = Math.max(0, 3 - attachments.length);
-      if (slotsLeft === 0) {
-        onToast?.('You can attach up to 3 photos per message.');
-        return;
-      }
-      const added = [];
-      for (const file of files.slice(0, slotsLeft)) {
-        try {
-          added.push(await resizeImageFileToAttachment(file, 1920));
-        } catch (err) {
-          onToast?.(err?.message || 'Could not load image');
-        }
-      }
-      if (added.length) onAddAttachments(added);
+      await handleIncomingFiles(files);
     }
   });
 
@@ -187,35 +215,33 @@ export function renderGeminiTab(container, {
     ? el(
         'div',
         { className: 'ai-attach-strip' },
-        ...attachments.map((att) =>
-          el(
-            'div',
-            { className: 'ai-attach-thumb' },
-            el('img', { src: att.previewUrl, alt: att.name }),
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'ai-attach-remove',
-                'aria-label': `Remove ${att.name}`,
-                onClick: () => onRemoveAttachment(att.id)
-              },
-              icon('close', 13)
-            )
-          )
-        )
+        ...attachments.map((att) => renderComposerAttachment(att, onRemoveAttachment))
       )
     : null;
+
+  const dropHint = el(
+    'div',
+    { className: 'ai-drop-hint', 'aria-hidden': 'true' },
+    icon('upload', 16),
+    el('span', {}, 'Drop files here to attach (images, PDFs, notes, code, audio)')
+  );
 
   const textarea = el('textarea', {
     className: 'ai-composer-input',
     rows: '2',
-    placeholder: 'Ask about assignments, grades, study plans, or attach a homework photo…',
+    placeholder: 'Ask about assignments, grades, study plans, or drop files here…',
     'aria-label': 'Message Gemini Study Helper',
     value: state.geminiDraft || '',
     disabled: isStreaming || !aiAvailable,
     onInput: (e) => {
       onDraftChange(e.target.value);
+    },
+    onPaste: async (e) => {
+      const clipFiles = Array.from(e.clipboardData?.files || []);
+      if (clipFiles.length) {
+        e.preventDefault();
+        await handleIncomingFiles(clipFiles);
+      }
     },
     onKeydown: (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {
@@ -231,6 +257,7 @@ export function renderGeminiTab(container, {
   const composer = el(
     'div',
     { className: 'ai-composer-card' },
+    dropHint,
     attachmentStrip,
     el(
       'div',
@@ -241,12 +268,12 @@ export function renderGeminiTab(container, {
         {
           type: 'button',
           className: 'icon-btn',
-          'aria-label': 'Attach homework photo',
-          title: 'Attach photo (up to 3)',
-          disabled: isStreaming || !aiAvailable || attachments.length >= 3,
+          'aria-label': 'Attach files or photos',
+          title: `Attach files or photos (up to ${MAX_CHAT_ATTACHMENTS})`,
+          disabled: isStreaming || !aiAvailable || attachments.length >= MAX_CHAT_ATTACHMENTS,
           onClick: () => fileInput.click()
         },
-        icon('image', 20)
+        icon('paperclip', 20)
       ),
       textarea,
       el(
@@ -269,11 +296,105 @@ export function renderGeminiTab(container, {
   );
 
   const shell = el('div', { className: 'ai-tab-shell' }, header, contextStrip, feed, composer);
+
+  // Drag-and-drop file support across the entire Gemini view & talking bar
+  let shellDragDepth = 0;
+  const setDropActive = (active) => {
+    shell.classList.toggle('is-drop-active', active);
+    composer.classList.toggle('is-drop-active', active);
+  };
+
+  shell.addEventListener('dragenter', (e) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    shellDragDepth += 1;
+    setDropActive(true);
+  });
+
+  shell.addEventListener('dragover', (e) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
+    setDropActive(true);
+  });
+
+  shell.addEventListener('dragleave', (e) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    shellDragDepth = Math.max(0, shellDragDepth - 1);
+    if (shellDragDepth === 0) {
+      setDropActive(false);
+    }
+  });
+
+  shell.addEventListener('drop', async (e) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    shellDragDepth = 0;
+    setDropActive(false);
+    const droppedFiles = e.dataTransfer?.files;
+    if (droppedFiles && droppedFiles.length) {
+      await handleIncomingFiles(droppedFiles);
+      textarea.focus();
+    }
+  });
+
   container.appendChild(shell);
 
   requestAnimationFrame(() => {
     feed.scrollTop = feed.scrollHeight;
   });
+}
+
+function renderComposerAttachment(att, onRemoveAttachment) {
+  if (att.previewUrl) {
+    return el(
+      'div',
+      { className: 'ai-attach-thumb', title: att.name || 'Image' },
+      el('img', { src: att.previewUrl, alt: att.name || 'Attached image' }),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'ai-attach-remove',
+          'aria-label': `Remove ${att.name || 'image'}`,
+          onClick: () => onRemoveAttachment(att.id)
+        },
+        icon('close', 13)
+      )
+    );
+  }
+
+  const sizeLabel = att.sizeBytes ? formatFileSize(att.sizeBytes) : '';
+  return el(
+    'div',
+    { className: 'ai-attach-file', title: att.name || 'Attached file' },
+    el(
+      'div',
+      { className: 'ai-attach-file-badge' },
+      icon('file', 16),
+      el('span', {}, att.badge || 'FILE')
+    ),
+    el(
+      'div',
+      { className: 'ai-attach-file-meta' },
+      el('span', { className: 'ai-attach-file-name' }, att.name || 'Attached file'),
+      sizeLabel ? el('span', { className: 'ai-attach-file-size' }, sizeLabel) : null
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'ai-attach-file-remove',
+        'aria-label': `Remove ${att.name || 'file'}`,
+        onClick: () => onRemoveAttachment(att.id)
+      },
+      icon('close', 13)
+    )
+  );
 }
 
 function renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry }) {
@@ -304,12 +425,20 @@ function renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry }) {
     bodyNode.appendChild(renderFormattedAiText(msg.text));
   }
 
-  const imageRow = msg.attachments?.length
+  const attachmentsRow = msg.attachments?.length
     ? el(
         'div',
         { className: 'ai-msg-images' },
         ...msg.attachments.map((att) =>
-          el('img', { src: att.previewUrl, alt: att.name || 'Attached image', className: 'ai-msg-img' })
+          att.previewUrl
+            ? el('img', { src: att.previewUrl, alt: att.name || 'Attached image', className: 'ai-msg-img' })
+            : el(
+                'div',
+                { className: 'ai-msg-file-chip', title: att.name || 'Attached file' },
+                icon('file', 15),
+                el('span', { className: 'ai-msg-file-badge' }, att.badge || 'FILE'),
+                el('span', { className: 'ai-msg-file-name' }, att.name || 'Attached file')
+              )
         )
       )
     : null;
@@ -359,7 +488,7 @@ function renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry }) {
             el('span', {}, msg.isError ? 'Gemini Error' : 'Gemini Study Helper')
           )
         : null,
-      imageRow,
+      attachmentsRow,
       bodyNode,
       actions.length ? el('div', { className: 'ai-msg-actions' }, ...actions) : null
     )
