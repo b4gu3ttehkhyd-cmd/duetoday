@@ -217,7 +217,9 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
             msg.contains("quota") ||
             msg.contains("try again later") ||
             msg.contains("empty response") ||
-            msg.contains("timed out")
+            msg.contains("timed out") ||
+            msg.contains("parse") ||
+            msg.contains("stream")
     }
 
     /**

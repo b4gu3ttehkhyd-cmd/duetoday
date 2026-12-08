@@ -12,7 +12,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=27';
-import { resizeImageFileToAttachment } from './ai.js?v=28';
+import { resizeImageFileToAttachment } from './ai.js?v=29';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -756,7 +756,7 @@ export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
       const slots = Math.max(0, 3 - attachments.length);
       for (const file of files.slice(0, slots)) {
         try {
-          attachments.push(await resizeImageFileToAttachment(file, 2200));
+          attachments.push(await resizeImageFileToAttachment(file, 1536, 0.82));
         } catch (err) {
           showError(err?.message || 'Could not read image.');
         }

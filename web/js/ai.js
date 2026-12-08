@@ -21,8 +21,8 @@ const PRIMARY_SCAN_MODEL = 'gemini-3.5-flash-lite';
 const FALLBACK_SCAN_MODEL = 'gemini-4-hydrogen';
 const PRIMARY_TIMEOUT_MS = 25000;
 const FALLBACK_TIMEOUT_MS = 35000;
-const SCAN_PRIMARY_TIMEOUT_MS = 20000;
-const SCAN_FALLBACK_TIMEOUT_MS = 35000;
+const SCAN_PRIMARY_TIMEOUT_MS = 25000;
+const SCAN_FALLBACK_TIMEOUT_MS = 40000;
 
 const STUDY_SYSTEM_INSTRUCTION = `You are DueToday Study Helper, a calm, sharp, supportive academic tutor built directly inside the student's DueToday planner app.
 You receive a real-time [LIVE SYNCED STUDENT WORKSPACE] block containing the student's current courses, live Canvas grades, overdue/missing assignments, due-today and upcoming work, assignment descriptions, recurring weekly class schedule, and personal notes/reminders.
@@ -72,12 +72,24 @@ const SCHEDULE_RESPONSE_SCHEMA = {
   required: ['classes']
 };
 
+function isStreamParseError(err) {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    code.includes('parse-failed') ||
+    msg.includes('parse-failed') ||
+    msg.includes('failed to parse stream') ||
+    msg.includes('error parsing stream')
+  );
+}
+
 function isTransientAiError(err) {
   const msg = String(err?.message || err || '').toLowerCase();
   if (msg.includes('app check') || /\b(?:400|401|403)\b/.test(msg)) {
     return false;
   }
   return (
+    isStreamParseError(err) ||
     msg.includes('timed out') ||
     msg.includes('timeout') ||
     /\b(?:429|503|504)\b/.test(msg) ||
@@ -89,8 +101,28 @@ function isTransientAiError(err) {
     msg.includes('quota') ||
     msg.includes('rate limit') ||
     msg.includes('too many requests') ||
-    msg.includes('deadline exceeded')
+    msg.includes('deadline exceeded') ||
+    msg.includes('load failed') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('empty response')
   );
+}
+
+function extractTextFromResponse(response) {
+  if (!response) return '';
+  try {
+    const direct = response.text?.();
+    if (direct && String(direct).trim()) return String(direct);
+  } catch {
+    // Fall back to reading non-thought candidate parts directly
+  }
+  const candidates = response.candidates || [];
+  const parts = candidates[0]?.content?.parts || [];
+  return parts
+    .filter((part) => typeof part?.text === 'string' && !part?.thought)
+    .map((part) => part.text)
+    .join('');
 }
 
 function withTimeoutPromise(promiseFactory, timeoutMs, label) {
@@ -315,7 +347,7 @@ export function buildWorkspaceSnapshot(state, nowMs = Date.now()) {
   return lines.join('\n').trim();
 }
 
-export function resizeImageFileToAttachment(file, maxPx = 1920) {
+export function resizeImageFileToAttachment(file, maxPx = 1600, quality = 0.82) {
   return new Promise((resolve, reject) => {
     if (!file || !file.type?.startsWith('image/')) {
       reject(new Error('Please select an image file (PNG, JPG, or WebP).'));
@@ -340,7 +372,7 @@ export function resizeImageFileToAttachment(file, maxPx = 1920) {
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
         const base64 = dataUrl.split(',')[1] || '';
         resolve({
           id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -408,28 +440,39 @@ export async function streamStudyReply({ state, priorMessages, userPrompt, attac
     return withTimeoutPromise(
       async () => {
         const chat = model.startChat({ history });
-        const result = await chat.sendMessageStream(outgoingParts);
         let accumulated = '';
-        for await (const chunk of result.stream) {
-          let delta = '';
-          try {
-            delta = chunk.text() || '';
-          } catch {
-            delta = '';
+        try {
+          const result = await chat.sendMessageStream(outgoingParts);
+          for await (const chunk of result.stream) {
+            let delta = '';
+            try {
+              delta = chunk.text() || '';
+            } catch {
+              delta = '';
+            }
+            if (delta) {
+              accumulated += delta;
+              onStreamingText?.(accumulated);
+            }
           }
-          if (delta) {
-            accumulated += delta;
-            onStreamingText?.(accumulated);
+          if (!accumulated) {
+            try {
+              const finalResp = await result.response;
+              accumulated = extractTextFromResponse(finalResp);
+              if (accumulated) onStreamingText?.(accumulated);
+            } catch {
+              // Keep empty check below
+            }
           }
-        }
-        if (!accumulated) {
-          try {
-            const finalResp = await result.response;
-            accumulated = finalResp?.text?.() || '';
-            if (accumulated) onStreamingText?.(accumulated);
-          } catch {
-            // Keep empty check below
+        } catch (streamErr) {
+          if (!isStreamParseError(streamErr) || accumulated) {
+            throw streamErr;
           }
+          // iOS Safari / WebKit can drop SSE chunk boundaries; fall back cleanly to unary sendMessage.
+          const unaryChat = model.startChat({ history });
+          const unaryResult = await unaryChat.sendMessage(outgoingParts);
+          accumulated = extractTextFromResponse(unaryResult?.response);
+          if (accumulated) onStreamingText?.(accumulated);
         }
         return accumulated;
       },
@@ -470,19 +513,11 @@ export async function extractScheduleFromAttachments(attachments) {
     });
     return withTimeoutPromise(
       async () => {
-        const result = await model.generateContentStream(parts);
-        let jsonText = '';
-        for await (const chunk of result.stream) {
-          try {
-            jsonText += chunk.text() || '';
-          } catch {
-            // Ignore non-text thought chunks
-          }
-        }
-        if (!jsonText.trim()) {
-          const finalResp = await result.response;
-          jsonText = finalResp?.text?.() || '';
-        }
+        // Use standard non-streaming generateContent() for structured JSON extraction.
+        // Schedule scanning waits for full JSON anyway, and unary responses avoid WebKit/iOS Safari
+        // SSE stream parser failures (AI/parse-failed) on large multi-image uploads.
+        const result = await model.generateContent(parts);
+        const jsonText = extractTextFromResponse(result?.response);
         if (!jsonText.trim()) {
           throw new Error('Schedule scan returned an empty response. Please try again.');
         }
@@ -506,7 +541,16 @@ export async function extractScheduleFromAttachments(attachments) {
 }
 
 function parseExtractedScheduleJson(rawJson) {
-  const root = JSON.parse(rawJson);
+  let cleaned = String(rawJson || '').trim();
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  }
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+  }
+  const root = JSON.parse(cleaned);
   const sourceHint = String(root.sourceHint || '').trim();
   const notes = String(root.notes || '').trim();
   const classesArr = Array.isArray(root.classes) ? root.classes : [];

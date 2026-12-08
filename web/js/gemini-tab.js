@@ -4,7 +4,7 @@ import {
   buildSuggestedPrompts,
   renderFormattedAiText,
   resizeImageFileToAttachment
-} from './ai.js?v=28';
+} from './ai.js?v=29';
 
 const seenMessageIds = new Set();
 
