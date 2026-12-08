@@ -54,7 +54,7 @@ import {
   updateShowCompletedPref,
   withFirestoreTimeout
 } from './firebase.js?v=30';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=31';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=32';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
@@ -64,13 +64,13 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=31';
+} from './modals.js?v=32';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=31';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=31';
+} from './ai.js?v=32';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=32';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -94,7 +94,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=31';
 
-const WEB_APP_VERSION = 'v31';
+const WEB_APP_VERSION = 'v32';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -1549,8 +1549,7 @@ function render() {
           state.showLanding = false;
           render();
         },
-        onOpenIosGuide: () => openModal({ type: 'ios' }),
-        onCopySha: (sha) => copyText(sha, 'Copied APK SHA-256 checksum')
+        onOpenIosGuide: () => openModal({ type: 'ios' })
       })
     );
     return;

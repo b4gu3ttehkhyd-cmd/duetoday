@@ -437,16 +437,38 @@ fun DueTodayApp(
 
     // Zero-permission Android Photo Picker for attaching homework/worksheet images to Gemini
     val geminiPhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 3)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
     ) { uris ->
         if (uris.isNotEmpty()) {
-            viewModel.attachGeminiImages(uris)
+            viewModel.attachGeminiFiles(uris)
         }
     }
 
     val launchGeminiPhotoPicker: () -> Unit = {
         geminiPhotoPicker.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    // Zero-permission Storage Access Framework picker for PDFs, notes, code, and audio files
+    val geminiFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.attachGeminiFiles(uris)
+        }
+    }
+
+    val launchGeminiFilePicker: () -> Unit = {
+        geminiFilePicker.launch(
+            arrayOf(
+                "application/pdf",
+                "text/*",
+                "image/*",
+                "audio/*",
+                "application/json",
+                "application/xml"
+            )
         )
     }
 
@@ -919,7 +941,9 @@ fun DueTodayApp(
             onDismiss = { viewModel.closeGeminiHelper() },
             onSendPrompt = { viewModel.sendGeminiMessage(it) },
             onPickImages = launchGeminiPhotoPicker,
-            onRemovePendingImage = { viewModel.removeGeminiPendingImage(it) },
+            onPickFiles = launchGeminiFilePicker,
+            onDropUris = { uris, onFinished -> viewModel.attachGeminiFiles(uris, onFinished) },
+            onRemovePendingAttachment = { viewModel.removeGeminiPendingAttachment(it) },
             onRetryLast = { viewModel.retryLastGeminiMessage() },
             onClearChat = { viewModel.clearGeminiChat() },
             onSaveReplyAsNote = { viewModel.saveGeminiReplyAsNote(it) },

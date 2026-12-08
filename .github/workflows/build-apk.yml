@@ -184,13 +184,24 @@ jobs:
           rm -rf pages-dist
           mkdir -p pages-dist/downloads
           cp -r web/. pages-dist/
+          SHORT_SHA="${COMMIT_SHA:0:7}"
           cp app/build/outputs/apk/release/app-release.apk pages-dist/downloads/DueToday.apk
+          if [ -n "$SHORT_SHA" ]; then
+            cp app/build/outputs/apk/release/app-release.apk "pages-dist/downloads/DueToday-${SHORT_SHA}.apk"
+          fi
           touch pages-dist/.nojekyll
 
           python3 - <<'PY'
           import datetime, hashlib, json, os, re, xml.etree.ElementTree as ET
 
-          apk_path = 'pages-dist/downloads/DueToday.apk'
+          commit_sha = (os.environ.get('COMMIT_SHA') or '').strip()
+          short_sha = commit_sha[:7]
+          versioned_name = f'DueToday-{short_sha}.apk' if short_sha else 'DueToday.apk'
+          apk_path = f'pages-dist/downloads/{versioned_name}'
+          if not os.path.exists(apk_path):
+              apk_path = 'pages-dist/downloads/DueToday.apk'
+              versioned_name = 'DueToday.apk'
+
           sha256 = hashlib.sha256()
           with open(apk_path, 'rb') as f:
               for chunk in iter(lambda: f.read(65536), b''):
@@ -212,13 +223,14 @@ jobs:
           ).isoformat().replace('+00:00', 'Z')
 
           build_info = {
-              'apkUrl': './downloads/DueToday.apk',
+              'apkUrl': f'./downloads/{versioned_name}',
+              'apkFilename': versioned_name,
               'versionName': version_name,
               'sizeBytes': os.path.getsize(apk_path),
               'sha256': sha256.hexdigest(),
               'builtAtIso': built_at_iso,
               'builtAtMs': built_at_ms,
-              'commitSha': os.environ.get('COMMIT_SHA', '')
+              'commitSha': commit_sha
           }
           with open('pages-dist/downloads/build-info.json', 'w', encoding='utf-8') as f:
               json.dump(build_info, f, indent=2)

@@ -10,8 +10,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.ChatRole
 import com.example.ai.ExtractedClassDraft
+import com.example.ai.GeminiAttachment
 import com.example.ai.GeminiChatMessage
 import com.example.ai.GeminiStudyAssistant
+import com.example.ai.MAX_GEMINI_ATTACHMENTS
 import com.example.ai.ScheduleScreenshotExtractor
 import com.example.ai.StudyContextBuilder
 import com.example.auth.GoogleWorkspaceAuthHelper
@@ -83,7 +85,7 @@ data class GeminiStudyUiState(
     val isOpen: Boolean = false,
     val isStreaming: Boolean = false,
     val messages: List<GeminiChatMessage> = emptyList(),
-    val pendingImages: List<Bitmap> = emptyList()
+    val pendingAttachments: List<GeminiAttachment> = emptyList()
 )
 
 @Immutable
@@ -1825,32 +1827,60 @@ class MainViewModel(
             it.copy(
                 isStreaming = false,
                 messages = emptyList(),
-                pendingImages = emptyList()
+                pendingAttachments = emptyList()
             )
         }
     }
 
-    fun attachGeminiImages(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        viewModelScope.launch {
-            val decoded = studyAssistant.decodeImages(uris)
-            if (decoded.isEmpty()) {
-                controls.update {
-                    it.copy(snackbarMessage = "Couldn't read the selected photo. Try a PNG or JPG image.")
-                }
-                return@launch
+    fun attachGeminiFiles(uris: List<Uri>, onComplete: () -> Unit = {}) {
+        if (uris.isEmpty()) {
+            onComplete()
+            return
+        }
+        val currentCount = _geminiState.value.pendingAttachments.size
+        val slotsLeft = (MAX_GEMINI_ATTACHMENTS - currentCount).coerceAtLeast(0)
+        if (slotsLeft == 0) {
+            onComplete()
+            controls.update {
+                it.copy(snackbarMessage = "You can attach up to $MAX_GEMINI_ATTACHMENTS files per message.")
             }
-            _geminiState.update { state ->
-                state.copy(pendingImages = (state.pendingImages + decoded).take(3))
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val result = studyAssistant.decodeAttachments(uris, maxCount = slotsLeft)
+                if (result.attachments.isNotEmpty()) {
+                    _geminiState.update { state ->
+                        state.copy(
+                            pendingAttachments = (state.pendingAttachments + result.attachments)
+                                .take(MAX_GEMINI_ATTACHMENTS)
+                        )
+                    }
+                }
+                if (result.rejectedReasons.isNotEmpty()) {
+                    controls.update {
+                        it.copy(snackbarMessage = result.rejectedReasons.first())
+                    }
+                } else if (uris.size > slotsLeft) {
+                    controls.update {
+                        it.copy(snackbarMessage = "Added the first $slotsLeft files (max $MAX_GEMINI_ATTACHMENTS per message).")
+                    }
+                } else if (result.attachments.isEmpty()) {
+                    controls.update {
+                        it.copy(snackbarMessage = "Couldn't read the selected file. Try an image, PDF, text/code file, or audio.")
+                    }
+                }
+            } finally {
+                onComplete()
             }
         }
     }
 
-    fun removeGeminiPendingImage(index: Int) {
+    fun removeGeminiPendingAttachment(index: Int) {
         _geminiState.update { state ->
-            if (index in state.pendingImages.indices) {
-                val updated = state.pendingImages.toMutableList().apply { removeAt(index) }
-                state.copy(pendingImages = updated)
+            if (index in state.pendingAttachments.indices) {
+                val updated = state.pendingAttachments.toMutableList().apply { removeAt(index) }
+                state.copy(pendingAttachments = updated)
             } else {
                 state
             }
@@ -1860,14 +1890,14 @@ class MainViewModel(
     fun sendGeminiMessage(rawPrompt: String) {
         val prompt = rawPrompt.trim()
         val currentState = _geminiState.value
-        val attachedImages = currentState.pendingImages
-        if ((prompt.isEmpty() && attachedImages.isEmpty()) || currentState.isStreaming) return
+        val attachedFiles = currentState.pendingAttachments
+        if ((prompt.isEmpty() && attachedFiles.isEmpty()) || currentState.isStreaming) return
 
         val priorHistory = currentState.messages
         val userMessage = GeminiChatMessage(
             role = ChatRole.USER,
             text = prompt,
-            images = attachedImages
+            attachments = attachedFiles
         )
         val assistantPlaceholderId = UUID.randomUUID().toString()
         val assistantPlaceholder = GeminiChatMessage(
@@ -1881,7 +1911,7 @@ class MainViewModel(
             it.copy(
                 isOpen = true,
                 isStreaming = true,
-                pendingImages = emptyList(),
+                pendingAttachments = emptyList(),
                 messages = priorHistory + userMessage + assistantPlaceholder
             )
         }
@@ -1889,7 +1919,7 @@ class MainViewModel(
         launchGeminiStream(
             priorHistory = priorHistory,
             userPrompt = prompt,
-            attachedImages = attachedImages,
+            attachedFiles = attachedFiles,
             assistantMessageId = assistantPlaceholderId
         )
     }
@@ -1920,7 +1950,7 @@ class MainViewModel(
         launchGeminiStream(
             priorHistory = priorHistory,
             userPrompt = lastUserMsg.text,
-            attachedImages = lastUserMsg.images,
+            attachedFiles = lastUserMsg.attachments,
             assistantMessageId = assistantPlaceholderId
         )
     }
@@ -1928,7 +1958,7 @@ class MainViewModel(
     private fun launchGeminiStream(
         priorHistory: List<GeminiChatMessage>,
         userPrompt: String,
-        attachedImages: List<Bitmap>,
+        attachedFiles: List<GeminiAttachment>,
         assistantMessageId: String
     ) {
         geminiStreamJob?.cancel()
@@ -1940,7 +1970,7 @@ class MainViewModel(
                     syncedWorkspaceContext = snapshotContext,
                     priorMessages = priorHistory,
                     userPrompt = userPrompt,
-                    attachedImages = attachedImages,
+                    attachedFiles = attachedFiles,
                     onStreamingText = { partialText ->
                         _geminiState.update { state ->
                             state.copy(

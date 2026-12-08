@@ -332,8 +332,8 @@
     <string name="gemini_synced_status">Synced with %1$d tasks • %2$d courses • %3$d notes</string>
     <string name="gemini_synced_empty">Ready • Link Canvas or add classes to sync work</string>
     <string name="gemini_welcome_title">I know what work you have</string>
-    <string name="gemini_welcome_body">Your Canvas assignments, live grades, weekly classes, and personal notes are automatically synced here. Ask for a study plan, help starting an assignment, or attach a photo of a problem.</string>
-    <string name="gemini_input_placeholder">Ask about a deadline, grade, or homework…</string>
+    <string name="gemini_welcome_body">Your Canvas assignments, live grades, weekly classes, and personal notes are automatically synced here. Ask for a study plan, help with math or essays, or attach / drag &amp; drop photos, PDFs, and notes.</string>
+    <string name="gemini_input_placeholder">Ask about work or drop files &amp; photos…</string>
     <string name="gemini_thinking">Reviewing your synced work…</string>
     <string name="gemini_save_note">Save to Notes</string>
     <string name="gemini_saved_note">Saved to Notes</string>
@@ -341,7 +341,9 @@
     <string name="gemini_copied">Copied</string>
     <string name="gemini_retry">Retry</string>
     <string name="gemini_new_chat">New chat</string>
-    <string name="gemini_attach_photo">Attach homework photo</string>
+    <string name="gemini_attach_photo">Attach photo</string>
+    <string name="gemini_attach_file">Attach file (PDF, notes, code, audio)</string>
+    <string name="gemini_drop_hint">Drop photos or files here to attach</string>
     <string name="gemini_send">Send message</string>
     <string name="gemini_close">Close Gemini helper</string>
     <string name="gemini_refresh_sync">Refresh Canvas work</string>

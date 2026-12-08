@@ -3,9 +3,13 @@ import { formatFileSize } from './formatters.js?v=27';
 
 function resolveApkDownload(buildInfo) {
   const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';
+  const apkFilename = buildInfo?.apkFilename || (shortSha ? `DueToday-${shortSha}.apk` : 'DueToday.apk');
   const baseUrl = buildInfo?.apkUrl || './downloads/DueToday.apk';
-  const apkUrl = shortSha ? `${baseUrl}?v=${encodeURIComponent(shortSha)}` : baseUrl;
-  const apkFilename = shortSha ? `DueToday-${shortSha}.apk` : 'DueToday.apk';
+  const params = [];
+  if (shortSha) params.push(`v=${encodeURIComponent(shortSha)}`);
+  if (buildInfo?.builtAtMs) params.push(`t=${encodeURIComponent(String(buildInfo.builtAtMs))}`);
+  const sep = baseUrl.includes('?') ? '&' : '?';
+  const apkUrl = params.length ? `${baseUrl}${sep}${params.join('&')}` : baseUrl;
   return { apkUrl, apkFilename, shortSha };
 }
 
@@ -22,7 +26,6 @@ export function renderLandingHub({
   onSignInEmail,
   onOpenWorkspace,
   onOpenIosGuide,
-  onCopySha,
   animateEnter = false
 }) {
   const { apkUrl, apkFilename, shortSha } = resolveApkDownload(buildInfo);
@@ -252,7 +255,7 @@ export function renderLandingHub({
         el(
           'div',
           { className: 'platform-grid' },
-          renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo, onCopySha }),
+          renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo }),
           renderIosCard({ platform, onOpenIosGuide }),
           renderWebCard({ platform, user, firebaseReady, authBusy, onSignIn, onSignInEmail, onOpenWorkspace })
         )
@@ -281,7 +284,7 @@ function heroPreviewRow(title, subtitle) {
   );
 }
 
-function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo, onCopySha }) {
+function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo }) {
   const metaItems = [versionLabel];
   if (sizeLabel) metaItems.push(sizeLabel);
   if (builtDate) metaItems.push(`Built ${builtDate}`);
@@ -309,22 +312,10 @@ function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLa
       icon('download', 18),
       `Download ${apkFilename}`
     ),
-    buildInfo?.sha256
-      ? el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-ghost btn-sm',
-            style: { alignSelf: 'flex-start', paddingLeft: '0' },
-            onClick: () => onCopySha(buildInfo.sha256)
-          },
-          `SHA-256: ${buildInfo.sha256.slice(0, 12)}… (Copy)`
-        )
-      : null,
     el(
       'ol',
       { className: 'step-list' },
-      el('li', {}, 'Tap "Download DueToday.apk" on your Android phone.'),
+      el('li', {}, `Tap "Download ${apkFilename}" on your Android phone.`),
       el('li', {}, 'Open the downloaded file from your browser or Files app.'),
       el('li', {}, 'Allow "Install unknown apps" for your browser if prompted, then tap Install.')
     )

@@ -29,10 +29,19 @@ You receive a real-time [LIVE SYNCED STUDENT WORKSPACE] block containing the stu
 
 Rules:
 1. Always ground your answers in the synced workspace data (exact assignment titles, course names, due times, points, grades, free blocks between classes, and notes).
-2. Never invent assignments, grades, or due dates that are not in the synced workspace. If Canvas is not connected or an assignment has no description yet, say so clearly and ask the student to paste details or attach a photo/screenshot of the prompt.
+2. Never invent assignments, grades, or due dates that are not in the synced workspace. If Canvas is not connected or an assignment has no description yet, say so clearly and ask the student to paste details or attach a photo/file of the prompt.
 3. Be genuinely helpful and actionable: prioritize by urgency/points/grade impact, propose realistic time-blocked study plans fitting around their actual class schedule, break essays/projects into concrete steps, explain concepts clearly, and quiz or review drafts when asked.
 4. Keep responses crisp, well-structured, and easy to scan using short headings or bullet lists.
-5. Support academic integrity: teach, outline, scaffold, and give feedback rather than encouraging dishonesty.`;
+5. MATH FORMATTING (STRICT):
+   - NEVER use LaTeX or TeX markup of any kind (no $...$, $$...$$, \\(...\\), \\[...\\], \\frac, \\sqrt, \\pm, \\times, \\cdot, etc.).
+   - Always write math in plain, human-readable text using real numbers and simple symbols like +, -, ×, ÷, /, =, ±, √, ≤, ≥, ≠, π, and Unicode superscripts (x², x³) — for example: x = (-b ± √(b² - 4ac)) / (2a), 3/4, or 2 × 5 = 10.
+   - Always evaluate numerical problems down to actual numbers (and simplified fractions/decimals when helpful).
+   - ANSWERS FIRST, THEN STEPS: For every math question, ALWAYS show the final answer FIRST with a ✅ in front of it, and then put the step-by-step work below.
+   - MULTIPLE QUESTIONS: If there are multiple math questions (such as a worksheet or photo with several numbered problems), list ALL the final answers at the very top first with each question number and a ✅ in front (for example:
+     ✅ 1. 42
+     ✅ 2. x = 5
+     ✅ 3. 3/4
+     ), and THEN show the step-by-step solutions for each question underneath.`;
 
 const SCHEDULE_EXTRACTION_PROMPT = `You are extracting a student's recurring school class schedule from screenshot(s) taken on a phone, iPad, tablet, or computer — commonly from Alma (getalma.com / HKAA) or another school student portal.
 
@@ -589,14 +598,14 @@ export async function streamStudyReply({ state, priorMessages, userPrompt, attac
             }
             if (delta) {
               accumulated += delta;
-              onStreamingText?.(accumulated);
+              onStreamingText?.(formatReadableMath(accumulated));
             }
           }
           if (!accumulated) {
             try {
               const finalResp = await result.response;
               accumulated = extractTextFromResponse(finalResp);
-              if (accumulated) onStreamingText?.(accumulated);
+              if (accumulated) onStreamingText?.(formatReadableMath(accumulated));
             } catch {
               // Keep empty check below
             }
@@ -609,9 +618,9 @@ export async function streamStudyReply({ state, priorMessages, userPrompt, attac
           const unaryChat = model.startChat({ history });
           const unaryResult = await unaryChat.sendMessage(outgoingParts);
           accumulated = extractTextFromResponse(unaryResult?.response);
-          if (accumulated) onStreamingText?.(accumulated);
+          if (accumulated) onStreamingText?.(formatReadableMath(accumulated));
         }
-        return accumulated;
+        return formatReadableMath(accumulated);
       },
       timeoutMs,
       'Gemini Study Helper'
@@ -750,12 +759,212 @@ function parseExtractedScheduleJson(rawJson) {
   return { sourceHint, notes, classes: drafts };
 }
 
+const SUPERSCRIPT_CHARS = {
+  '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
+  '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
+  '+': '⁺', '-': '⁻', n: 'ⁿ', i: 'ⁱ'
+};
+
+const LATEX_SYMBOLS = [
+  [/\\left\s*/g, ''],
+  [/\\right\s*/g, ''],
+  [/\\(?:quad|qquad)\b/g, ' '],
+  [/\\[,;:!]/g, ' '],
+  [/\\pm\b/g, '±'],
+  [/\\mp\b/g, '∓'],
+  [/\\times\b/g, '×'],
+  [/\\cdot\b/g, '·'],
+  [/\\div\b/g, '÷'],
+  [/\\leq\b|\\le\b/g, '≤'],
+  [/\\geq\b|\\ge\b/g, '≥'],
+  [/\\neq\b|\\ne\b/g, '≠'],
+  [/\\approx\b/g, '≈'],
+  [/\\equiv\b/g, '≡'],
+  [/\\sim\b/g, '~'],
+  [/\\infty\b/g, '∞'],
+  [/\\pi\b/g, 'π'],
+  [/\\theta\b/g, 'θ'],
+  [/\\alpha\b/g, 'α'],
+  [/\\beta\b/g, 'β'],
+  [/\\gamma\b/g, 'γ'],
+  [/\\delta\b/g, 'δ'],
+  [/\\Delta\b/g, 'Δ'],
+  [/\\sigma\b/g, 'σ'],
+  [/\\Sigma\b/g, 'Σ'],
+  [/\\mu\b/g, 'μ'],
+  [/\\lambda\b/g, 'λ'],
+  [/\\omega\b/g, 'ω'],
+  [/\\Rightarrow\b/g, '⇒'],
+  [/\\Leftrightarrow\b/g, '⇔'],
+  [/\\rightarrow\b|\\to\b/g, '→'],
+  [/\\leftarrow\b/g, '←'],
+  [/\^\s*\\circ\b|\\circ\b|\\degree\b/g, '°'],
+  [/\\%/g, '%']
+];
+
+function isSimpleMathAtom(expr) {
+  return expr.length > 0 && expr.length <= 6 && /^[a-zA-Z0-9.]+$/.test(expr);
+}
+
+function skipMathSpaces(s, start) {
+  let i = start;
+  while (i < s.length && /\s/.test(s[i])) i += 1;
+  return i;
+}
+
+function findMatchingBrace(s, openIndex) {
+  let depth = 0;
+  for (let i = openIndex; i < s.length; i += 1) {
+    if (s[i] === '{') depth += 1;
+    else if (s[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function unwrapLatexCommands(input, commands) {
+  let s = input;
+  for (const cmd of commands) {
+    let idx = s.indexOf(cmd);
+    let guard = 0;
+    while (idx >= 0 && guard < 20) {
+      const braceStart = skipMathSpaces(s, idx + cmd.length);
+      if (braceStart < s.length && s[braceStart] === '{') {
+        const braceEnd = findMatchingBrace(s, braceStart);
+        if (braceEnd > braceStart) {
+          const inner = s.slice(braceStart + 1, braceEnd);
+          s = s.slice(0, idx) + inner + s.slice(braceEnd + 1);
+          idx = s.indexOf(cmd, idx + inner.length);
+          guard += 1;
+          continue;
+        }
+      }
+      idx = s.indexOf(cmd, idx + cmd.length);
+      guard += 1;
+    }
+  }
+  return s;
+}
+
+function replaceLatexSqrt(input) {
+  let s = input;
+  const token = '\\sqrt';
+  let idx = s.indexOf(token);
+  let guard = 0;
+  while (idx >= 0 && guard < 20) {
+    let pos = skipMathSpaces(s, idx + token.length);
+    let prefix = '√';
+    if (pos < s.length && s[pos] === '[') {
+      const closeBracket = s.indexOf(']', pos + 1);
+      if (closeBracket > pos) {
+        const deg = s.slice(pos + 1, closeBracket).trim();
+        prefix = deg === '3' ? '∛' : deg === '4' ? '∜' : `${deg}√`;
+        pos = skipMathSpaces(s, closeBracket + 1);
+      }
+    }
+    if (pos < s.length && s[pos] === '{') {
+      const end = findMatchingBrace(s, pos);
+      if (end > pos) {
+        const inner = s.slice(pos + 1, end).trim();
+        const formatted = isSimpleMathAtom(inner) ? `${prefix}${inner}` : `${prefix}(${inner})`;
+        s = s.slice(0, idx) + formatted + s.slice(end + 1);
+        idx = s.indexOf(token, idx + formatted.length);
+        guard += 1;
+        continue;
+      }
+    }
+    idx = s.indexOf(token, idx + token.length);
+    guard += 1;
+  }
+  return s;
+}
+
+function replaceLatexFrac(input) {
+  let s = input;
+  for (const cmd of ['\\dfrac', '\\tfrac', '\\frac']) {
+    let idx = s.indexOf(cmd);
+    let guard = 0;
+    while (idx >= 0 && guard < 20) {
+      const numStart = skipMathSpaces(s, idx + cmd.length);
+      if (numStart < s.length && s[numStart] === '{') {
+        const numEnd = findMatchingBrace(s, numStart);
+        if (numEnd > numStart) {
+          const denStart = skipMathSpaces(s, numEnd + 1);
+          if (denStart < s.length && s[denStart] === '{') {
+            const denEnd = findMatchingBrace(s, denStart);
+            if (denEnd > denStart) {
+              const num = s.slice(numStart + 1, numEnd).trim();
+              const den = s.slice(denStart + 1, denEnd).trim();
+              const numOut = isSimpleMathAtom(num) ? num : `(${num})`;
+              const denOut = isSimpleMathAtom(den) ? den : `(${den})`;
+              const formatted = isSimpleMathAtom(num) && isSimpleMathAtom(den)
+                ? `${numOut}/${denOut}`
+                : `${numOut} / ${denOut}`;
+              s = s.slice(0, idx) + formatted + s.slice(denEnd + 1);
+              idx = s.indexOf(cmd, idx + formatted.length);
+              guard += 1;
+              continue;
+            }
+          }
+        }
+      }
+      idx = s.indexOf(cmd, idx + cmd.length);
+      guard += 1;
+    }
+  }
+  return s;
+}
+
+function convertLatexFragment(fragment) {
+  let s = unwrapLatexCommands(fragment, ['\\text', '\\mathrm', '\\mathbf', '\\mathit', '\\mathsf', '\\boxed']);
+  for (let i = 0; i < 12; i += 1) {
+    const before = s;
+    s = replaceLatexSqrt(s);
+    s = replaceLatexFrac(s);
+    if (s === before) break;
+  }
+  for (const [re, rep] of LATEX_SYMBOLS) {
+    s = s.replace(re, rep);
+  }
+  s = s.replace(/\^\{([0-9+\-ni]+)\}/g, (_, exp) =>
+    Array.from(exp).map((ch) => SUPERSCRIPT_CHARS[ch] || ch).join('')
+  );
+  s = s.replace(/\^([0-9n])(?![0-9])/g, (_, ch) => SUPERSCRIPT_CHARS[ch] || ch);
+  s = s.replace(/_\{([^{}]+)\}/g, '_$1');
+  s = s.replace(/[ \t]{2,}/g, ' ');
+  return s.trim();
+}
+
+export function formatReadableMath(raw) {
+  const text = String(raw || '');
+  if (!text || (!text.includes('$') && !text.includes('\\') && !text.includes('^'))) {
+    return text;
+  }
+  const mathSignal = /[\\=^_+*/<>±×÷√∑∫]|^[a-zA-Z]$/;
+  let out = text
+    .replace(/\$\$([\s\S]*?)\$\$/g, (_, inner) => convertLatexFragment(inner.trim()))
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_, inner) => convertLatexFragment(inner.trim()))
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_, inner) => convertLatexFragment(inner.trim()))
+    .replace(/(?<!\\)\$([^$\n]+?)(?<!\\)\$/g, (full, inner) => {
+      const trimmed = inner.trim();
+      if (!trimmed) return full;
+      if (/^\d/.test(trimmed) && !mathSignal.test(trimmed)) return full;
+      return mathSignal.test(trimmed) ? convertLatexFragment(trimmed) : full;
+    });
+  if (out.includes('\\')) {
+    out = convertLatexFragment(out);
+  }
+  return out;
+}
+
 /**
  * Safe plain-DOM formatter for Gemini markdown replies (no innerHTML).
  */
 export function renderFormattedAiText(text) {
   const frag = document.createDocumentFragment();
-  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  const lines = formatReadableMath(text).replace(/\r\n/g, '\n').split('\n');
   let listEl = null;
 
   const flushList = () => {

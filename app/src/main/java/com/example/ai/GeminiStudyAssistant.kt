@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -25,6 +26,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.io.ByteArrayOutputStream
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -35,6 +38,10 @@ private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val MAX_CHAT_IMAGE_PX = 1920
+private const val MAX_BINARY_FILE_BYTES = 10 * 1024 * 1024
+private const val MAX_TEXT_FILE_BYTES = 5 * 1024 * 1024
+private const val MAX_TEXT_CHARS = 120_000
+const val MAX_GEMINI_ATTACHMENTS = 5
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -50,16 +57,52 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
+private val TEXT_FILE_EXTENSIONS = setOf(
+    "txt", "md", "markdown", "csv", "tsv", "json", "xml", "html", "htm", "css",
+    "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "java", "kt", "kts", "c", "h",
+    "cpp", "hpp", "cc", "cs", "go", "rs", "rb", "php", "swift", "sql", "sh",
+    "bash", "zsh", "yaml", "yml", "toml", "ini", "cfg", "env", "tex", "rtf", "log"
+)
+
+private val IMAGE_FILE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif")
+private val AUDIO_FILE_EXTENSIONS = setOf("mp3", "wav", "m4a", "aac", "ogg", "flac", "webm")
+
 enum class ChatRole {
     USER,
     ASSISTANT
 }
 
+data class GeminiAttachment(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val mimeType: String,
+    val sizeBytes: Long = 0L,
+    val badge: String,
+    val previewBitmap: Bitmap? = null,
+    val inlineBytes: ByteArray? = null,
+    val textContent: String? = null
+) {
+    val isImage: Boolean get() = previewBitmap != null
+
+    val formattedSize: String
+        get() = when {
+            sizeBytes <= 0L -> ""
+            sizeBytes < 1024L -> "$sizeBytes B"
+            sizeBytes < 1024L * 1024L -> "${(sizeBytes / 1024.0).roundToInt()} KB"
+            else -> String.format(Locale.US, "%.1f MB", sizeBytes / (1024.0 * 1024.0))
+        }
+}
+
+data class AttachmentDecodeResult(
+    val attachments: List<GeminiAttachment>,
+    val rejectedReasons: List<String> = emptyList()
+)
+
 data class GeminiChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: ChatRole,
     val text: String,
-    val images: List<Bitmap> = emptyList(),
+    val attachments: List<GeminiAttachment> = emptyList(),
     val isStreaming: Boolean = false,
     val isError: Boolean = false,
     val savedAsNote: Boolean = false
@@ -76,10 +119,19 @@ class GeminiStudyAssistant(private val appContext: Context) {
 
                 Rules:
                 1. Always ground your answers in the synced workspace data (exact assignment titles, course names, due times, points, grades, free blocks between classes, and notes).
-                2. Never invent assignments, grades, or due dates that are not in the synced workspace. If Canvas is not connected or an assignment has no description yet, say so clearly and ask the student to paste details or attach a photo/screenshot of the prompt.
+                2. Never invent assignments, grades, or due dates that are not in the synced workspace. If Canvas is not connected or an assignment has no description yet, say so clearly and ask the student to paste details or attach a photo/file of the prompt.
                 3. Be genuinely helpful and actionable: prioritize by urgency/points/grade impact, propose realistic time-blocked study plans fitting around their actual class schedule, break essays/projects into concrete steps, explain concepts clearly, and quiz or review drafts when asked.
                 4. Keep responses crisp, well-structured, and easy to scan on a phone screen using short headings or bullet lists.
-                5. Support academic integrity: teach, outline, scaffold, and give feedback rather than encouraging dishonesty.
+                5. MATH FORMATTING (STRICT):
+                   - NEVER use LaTeX or TeX markup of any kind (no ${'$'}...${'$'}, ${'$'}${'$'}...${'$'}${'$'}, \(...\), \[...\], \frac, \sqrt, \pm, \times, \cdot, etc.).
+                   - Always write math in plain, human-readable text using real numbers and simple symbols like +, -, ×, ÷, /, =, ±, √, ≤, ≥, ≠, π, and Unicode superscripts (x², x³) — for example: x = (-b ± √(b² - 4ac)) / (2a), 3/4, or 2 × 5 = 10.
+                   - Always evaluate numerical problems down to actual numbers (and simplified fractions/decimals when helpful).
+                   - ANSWERS FIRST, THEN STEPS: For every math question, ALWAYS show the final answer FIRST with a ✅ in front of it, and then put the step-by-step work below.
+                   - MULTIPLE QUESTIONS: If there are multiple math questions (such as a worksheet or photo with several numbered problems), list ALL the final answers at the very top first with each question number and a ✅ in front (for example:
+                     ✅ 1. 42
+                     ✅ 2. x = 5
+                     ✅ 3. 3/4
+                     ), and THEN show the step-by-step solutions for each question underneath.
                 """.trimIndent()
             )
         }
@@ -141,11 +193,21 @@ class GeminiStudyAssistant(private val appContext: Context) {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
+    private fun Content.Builder.appendAttachments(attachments: List<GeminiAttachment>) {
+        attachments.forEach { att ->
+            when {
+                att.previewBitmap != null -> image(att.previewBitmap)
+                att.textContent != null -> text("[Attached file: ${att.name}]\n```\n${att.textContent}\n```")
+                att.inlineBytes != null -> inlineData(att.inlineBytes, att.mimeType)
+            }
+        }
+    }
+
     suspend fun streamReply(
         syncedWorkspaceContext: String,
         priorMessages: List<GeminiChatMessage>,
         userPrompt: String,
-        attachedImages: List<Bitmap>,
+        attachedFiles: List<GeminiAttachment>,
         onStreamingText: (String) -> Unit
     ): String {
         val history = buildList {
@@ -160,13 +222,13 @@ class GeminiStudyAssistant(private val appContext: Context) {
                 }
             )
             priorMessages
-                .filter { !it.isError && !it.isStreaming && (it.text.isNotBlank() || it.images.isNotEmpty()) }
+                .filter { !it.isError && !it.isStreaming && (it.text.isNotBlank() || it.attachments.isNotEmpty()) }
                 .takeLast(16)
                 .forEach { msg ->
                     val roleName = if (msg.role == ChatRole.USER) "user" else "model"
                     add(
                         content(roleName) {
-                            msg.images.forEach { bmp -> image(bmp) }
+                            appendAttachments(msg.attachments)
                             if (msg.text.isNotBlank()) {
                                 text(msg.text)
                             }
@@ -176,11 +238,19 @@ class GeminiStudyAssistant(private val appContext: Context) {
         }
 
         val outgoingContent = content("user") {
-            attachedImages.forEach { bmp -> image(bmp) }
+            appendAttachments(attachedFiles)
             if (userPrompt.isNotBlank()) {
                 text(userPrompt)
-            } else if (attachedImages.isNotEmpty()) {
-                text("Please analyze this photo and help me with this work.")
+            } else if (attachedFiles.isNotEmpty()) {
+                val allImages = attachedFiles.all { it.isImage }
+                text(
+                    when {
+                        allImages && attachedFiles.size > 1 -> "Please analyze these photos and help me with this work."
+                        allImages -> "Please analyze this photo and help me with this work."
+                        attachedFiles.size > 1 -> "Please analyze these attached files and help me with this work."
+                        else -> "Please analyze this attached file and help me with this work."
+                    }
+                )
             }
         }
 
@@ -191,15 +261,170 @@ class GeminiStudyAssistant(private val appContext: Context) {
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     accumulated.append(delta)
-                    onStreamingText(accumulated.toString())
+                    onStreamingText(MathTextFormatter.cleanReadableMath(accumulated.toString()))
                 }
             }
-            accumulated.toString()
+            MathTextFormatter.cleanReadableMath(accumulated.toString())
         }
     }
 
-    suspend fun decodeImages(uris: List<Uri>): List<Bitmap> = withContext(Dispatchers.IO) {
-        uris.take(3).mapNotNull { uri -> decodeScaledBitmap(uri) }
+    suspend fun decodeAttachments(
+        uris: List<Uri>,
+        maxCount: Int = MAX_GEMINI_ATTACHMENTS
+    ): AttachmentDecodeResult = withContext(Dispatchers.IO) {
+        val decoded = mutableListOf<GeminiAttachment>()
+        val rejected = mutableListOf<String>()
+
+        for (uri in uris.take(maxCount)) {
+            val (displayName, queriedSize) = queryUriMetadata(uri)
+            val mime = appContext.contentResolver.getType(uri).orEmpty().lowercase(Locale.US)
+            val ext = displayName.substringAfterLast('.', "").lowercase(Locale.US)
+
+            when {
+                mime.startsWith("image/") || ext in IMAGE_FILE_EXTENSIONS -> {
+                    val bmp = decodeScaledBitmap(uri)
+                    if (bmp != null) {
+                        decoded += GeminiAttachment(
+                            name = displayName.ifBlank { "photo.jpg" },
+                            mimeType = "image/jpeg",
+                            sizeBytes = queriedSize,
+                            badge = "IMG",
+                            previewBitmap = bmp
+                        )
+                    } else {
+                        rejected += "Couldn't read image \"$displayName\"."
+                    }
+                }
+
+                mime == "application/pdf" || ext == "pdf" -> {
+                    val bytes = readBoundedBytes(uri, MAX_BINARY_FILE_BYTES)
+                    if (bytes == null) {
+                        rejected += "\"$displayName\" is over 10 MB or couldn't be read."
+                    } else {
+                        decoded += GeminiAttachment(
+                            name = displayName.ifBlank { "document.pdf" },
+                            mimeType = "application/pdf",
+                            sizeBytes = bytes.size.toLong(),
+                            badge = "PDF",
+                            inlineBytes = bytes
+                        )
+                    }
+                }
+
+                mime.startsWith("audio/") || ext in AUDIO_FILE_EXTENSIONS -> {
+                    val bytes = readBoundedBytes(uri, MAX_BINARY_FILE_BYTES)
+                    if (bytes == null) {
+                        rejected += "\"$displayName\" is over 10 MB or couldn't be read."
+                    } else {
+                        val inferredMime = mime.ifBlank {
+                            when (ext) {
+                                "mp3" -> "audio/mpeg"
+                                "wav" -> "audio/wav"
+                                "ogg" -> "audio/ogg"
+                                else -> "audio/mp4"
+                            }
+                        }
+                        decoded += GeminiAttachment(
+                            name = displayName.ifBlank { "audio.$ext" },
+                            mimeType = inferredMime,
+                            sizeBytes = bytes.size.toLong(),
+                            badge = ext.uppercase(Locale.US).ifBlank { "AUDIO" }.take(5),
+                            inlineBytes = bytes
+                        )
+                    }
+                }
+
+                mime.startsWith("text/") ||
+                    mime == "application/json" ||
+                    mime == "application/xml" ||
+                    mime == "application/javascript" ||
+                    mime == "application/rtf" ||
+                    ext in TEXT_FILE_EXTENSIONS -> {
+                    val bytes = readBoundedBytes(uri, MAX_TEXT_FILE_BYTES)
+                    if (bytes == null) {
+                        rejected += "\"$displayName\" is over 5 MB or couldn't be read."
+                    } else {
+                        val rawText = bytes.toString(Charsets.UTF_8)
+                        val safeText = if (rawText.length > MAX_TEXT_CHARS) {
+                            rawText.take(MAX_TEXT_CHARS) + "\n\n[Truncated after $MAX_TEXT_CHARS characters]"
+                        } else {
+                            rawText
+                        }
+                        decoded += GeminiAttachment(
+                            name = displayName.ifBlank { "notes.txt" },
+                            mimeType = mime.ifBlank { "text/plain" },
+                            sizeBytes = bytes.size.toLong(),
+                            badge = ext.uppercase(Locale.US).ifBlank { "TXT" }.take(5),
+                            textContent = safeText
+                        )
+                    }
+                }
+
+                else -> {
+                    // Last-chance attempt: try decoding as bitmap if MIME was generic (e.g. application/octet-stream)
+                    val fallbackBmp = decodeScaledBitmap(uri)
+                    if (fallbackBmp != null) {
+                        decoded += GeminiAttachment(
+                            name = displayName.ifBlank { "photo.jpg" },
+                            mimeType = "image/jpeg",
+                            sizeBytes = queriedSize,
+                            badge = "IMG",
+                            previewBitmap = fallbackBmp
+                        )
+                    } else {
+                        rejected += "\"${displayName.ifBlank { "This file" }}\" isn't supported yet. Use images, PDFs, text/code/CSV/Markdown, or audio."
+                    }
+                }
+            }
+        }
+
+        AttachmentDecodeResult(attachments = decoded, rejectedReasons = rejected)
+    }
+
+    private fun queryUriMetadata(uri: Uri): Pair<String, Long> {
+        var name = ""
+        var size = 0L
+        runCatching {
+            appContext.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) name = cursor.getString(nameIdx).orEmpty()
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+                }
+            }
+        }
+        if (name.isBlank()) {
+            name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':').orEmpty()
+        }
+        return name to size
+    }
+
+    private fun readBoundedBytes(uri: Uri, maxBytes: Int): ByteArray? {
+        return try {
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) return null
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read attachment bytes: $uri", e)
+            null
+        }
     }
 
     private fun decodeScaledBitmap(uri: Uri): Bitmap? {

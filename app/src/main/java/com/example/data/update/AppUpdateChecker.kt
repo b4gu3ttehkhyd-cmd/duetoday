@@ -94,7 +94,8 @@ class AppUpdateChecker(
         val rawApkUrl = json.optString("apkUrl", "").trim()
         val resolvedApkUrl = resolveTrustedDownloadUrl(
             rawPathOrUrl = rawApkUrl,
-            cacheToken = shortSha.ifBlank { builtAtMs.takeIf { it > 0L }?.toString().orEmpty() }
+            shortSha = shortSha,
+            builtAtMs = builtAtMs
         )
 
         val updateAvailable = computeIsUpdateAvailable(
@@ -155,7 +156,8 @@ class AppUpdateChecker(
 
     private fun resolveTrustedDownloadUrl(
         rawPathOrUrl: String,
-        cacheToken: String
+        shortSha: String,
+        builtAtMs: Long
     ): String {
         val baseUri = URI(PAGES_BASE_URL)
         val candidate = if (rawPathOrUrl.isBlank()) {
@@ -169,9 +171,13 @@ class AppUpdateChecker(
             candidate.path.orEmpty().startsWith("/duetoday/")
 
         val safeUrl = if (isTrusted) candidate.toString() else DEFAULT_APK_URL
-        if (cacheToken.isBlank()) return safeUrl
+        val params = buildList {
+            if (shortSha.isNotBlank()) add("v=$shortSha")
+            if (builtAtMs > 0L) add("t=$builtAtMs")
+        }
+        if (params.isEmpty()) return safeUrl
         val separator = if ('?' in safeUrl) '&' else '?'
-        return "$safeUrl${separator}v=$cacheToken"
+        return "$safeUrl$separator${params.joinToString("&")}"
     }
 
     private fun parseIsoUtcMillis(iso: String): Long {

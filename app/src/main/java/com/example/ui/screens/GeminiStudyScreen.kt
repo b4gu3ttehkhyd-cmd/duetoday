@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
@@ -14,9 +19,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,13 +62,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.EventAvailable
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
@@ -83,16 +93,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -104,7 +120,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ai.ChatRole
+import com.example.ai.GeminiAttachment
 import com.example.ai.GeminiChatMessage
+import com.example.ai.MAX_GEMINI_ATTACHMENTS
+import com.example.ai.MathTextFormatter
 import com.example.ai.StudyContextBuilder
 import com.example.ai.StudySyncDigest
 import com.example.ui.GeminiStudyUiState
@@ -115,7 +134,7 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.tickerContentTransform
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun GeminiStudyScreen(
     mainUiState: MainUiState,
@@ -123,7 +142,9 @@ fun GeminiStudyScreen(
     onDismiss: () -> Unit,
     onSendPrompt: (String) -> Unit,
     onPickImages: () -> Unit,
-    onRemovePendingImage: (Int) -> Unit,
+    onPickFiles: () -> Unit,
+    onDropUris: (List<Uri>, () -> Unit) -> Unit,
+    onRemovePendingAttachment: (Int) -> Unit,
     onRetryLast: () -> Unit,
     onClearChat: () -> Unit,
     onSaveReplyAsNote: (GeminiChatMessage) -> Unit,
@@ -152,9 +173,68 @@ fun GeminiStudyScreen(
     }
 
     var inputText by rememberSaveable { mutableStateOf("") }
+    var isDropTargetActive by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val latestOnDropUris by rememberUpdatedState(onDropUris)
+    val latestIsStreaming by rememberUpdatedState(geminiState.isStreaming)
     var copiedMessageId by remember { mutableStateOf<String?>(null) }
+
+    val dragAndDropTarget = remember(context) {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) {
+                isDropTargetActive = true
+            }
+
+            override fun onExited(event: DragAndDropEvent) {
+                isDropTargetActive = false
+            }
+
+            override fun onEnded(event: DragAndDropEvent) {
+                isDropTargetActive = false
+            }
+
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                isDropTargetActive = false
+                if (latestIsStreaming) return false
+                val androidEvent = event.toAndroidDragEvent()
+                val clipData = androidEvent.clipData ?: return false
+                val droppedUris = mutableListOf<Uri>()
+                val droppedTexts = mutableListOf<String>()
+                for (i in 0 until clipData.itemCount) {
+                    val item = clipData.getItemAt(i)
+                    val uri = item.uri
+                    if (uri != null) {
+                        droppedUris += uri
+                    } else {
+                        val text = item.text?.toString()?.trim()
+                        if (!text.isNullOrEmpty()) {
+                            droppedTexts += text
+                        }
+                    }
+                }
+                if (droppedUris.isNotEmpty()) {
+                    val activity = context.findHostActivity()
+                    val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        activity?.requestDragAndDropPermissions(androidEvent)
+                    } else {
+                        null
+                    }
+                    latestOnDropUris(droppedUris) {
+                        runCatching { permissions?.release() }
+                    }
+                    return true
+                }
+                if (droppedTexts.isNotEmpty()) {
+                    val joined = droppedTexts.joinToString("\n")
+                    inputText = if (inputText.isBlank()) joined else "$inputText\n$joined"
+                    return true
+                }
+                return false
+            }
+        }
+    }
 
     LaunchedEffect(geminiState.messages.size) {
         if (geminiState.messages.isNotEmpty()) {
@@ -170,14 +250,31 @@ fun GeminiStudyScreen(
 
     val submitCurrentInput = {
         val trimmed = inputText.trim()
-        if ((trimmed.isNotEmpty() || geminiState.pendingImages.isNotEmpty()) && !geminiState.isStreaming) {
+        if ((trimmed.isNotEmpty() || geminiState.pendingAttachments.isNotEmpty()) && !geminiState.isStreaming) {
             onSendPrompt(trimmed)
             inputText = ""
         }
     }
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .dragAndDropTarget(
+                shouldStartDragAndDrop = { event ->
+                    val mimes = event.mimeTypes()
+                    mimes.isEmpty() || mimes.any { mime ->
+                        mime.startsWith("image/") ||
+                            mime == "application/pdf" ||
+                            mime.startsWith("text/") ||
+                            mime.startsWith("audio/") ||
+                            mime == "application/json" ||
+                            mime == "application/xml" ||
+                            mime == "*/*" ||
+                            mime == "application/octet-stream"
+                    }
+                },
+                target = dragAndDropTarget
+            ),
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
@@ -296,7 +393,16 @@ fun GeminiStudyScreen(
         },
         bottomBar = {
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = if (isDropTargetActive) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = if (isDropTargetActive) {
+                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                } else {
+                    null
+                },
                 tonalElevation = 3.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -308,11 +414,46 @@ fun GeminiStudyScreen(
                                 .union(WindowInsets.ime)
                                 .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
                         )
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     AnimatedVisibility(
-                        visible = geminiState.pendingImages.isNotEmpty(),
+                        visible = isDropTargetActive,
+                        enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
+                        exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
+                    ) {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gemini_drop_hint_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.FileUpload,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.gemini_drop_hint),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = geminiState.pendingAttachments.isNotEmpty(),
                         enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
                         exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
                     ) {
@@ -320,25 +461,37 @@ fun GeminiStudyScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            geminiState.pendingImages.forEachIndexed { index, bitmap ->
-                                PendingImageThumbnail(
-                                    bitmap = bitmap,
-                                    onRemove = { onRemovePendingImage(index) }
-                                )
+                            geminiState.pendingAttachments.forEachIndexed { index, attachment ->
+                                val bmp = attachment.previewBitmap
+                                if (bmp != null) {
+                                    PendingImageThumbnail(
+                                        bitmap = bmp,
+                                        onRemove = { onRemovePendingAttachment(index) }
+                                    )
+                                } else {
+                                    PendingFileChip(
+                                        attachment = attachment,
+                                        onRemove = { onRemovePendingAttachment(index) }
+                                    )
+                                }
                             }
                         }
                     }
 
+                    val canAttachMore = !geminiState.isStreaming &&
+                        geminiState.pendingAttachments.size < MAX_GEMINI_ATTACHMENTS
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         IconButton(
                             onClick = onPickImages,
-                            enabled = !geminiState.isStreaming,
+                            enabled = canAttachMore,
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("gemini_attach_photo_button")
@@ -346,7 +499,29 @@ fun GeminiStudyScreen(
                             Icon(
                                 imageVector = Icons.Outlined.AddPhotoAlternate,
                                 contentDescription = stringResource(R.string.gemini_attach_photo),
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = if (canAttachMore) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                }
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onPickFiles,
+                            enabled = canAttachMore,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("gemini_attach_file_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AttachFile,
+                                contentDescription = stringResource(R.string.gemini_attach_file),
+                                tint = if (canAttachMore) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                }
                             )
                         }
 
@@ -372,7 +547,7 @@ fun GeminiStudyScreen(
                         FilledIconButton(
                             onClick = submitCurrentInput,
                             enabled = !geminiState.isStreaming &&
-                                (inputText.isNotBlank() || geminiState.pendingImages.isNotEmpty()),
+                                (inputText.isNotBlank() || geminiState.pendingAttachments.isNotEmpty()),
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("gemini_send_button")
@@ -718,6 +893,85 @@ private fun PendingImageThumbnail(
 }
 
 @Composable
+private fun PendingFileChip(
+    attachment: GeminiAttachment,
+    onRemove: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+        modifier = Modifier.widthIn(max = 220.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Description,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = attachment.badge,
+                        style = MonoBadgeStyle,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f, fill = false)) {
+                Text(
+                    text = attachment.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (attachment.formattedSize.isNotBlank()) {
+                    Text(
+                        text = attachment.formattedSize,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = stringResource(R.string.cd_remove_extracted_class),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
+}
+
+@Composable
 private fun UserChatBubble(
     message: GeminiChatMessage,
     modifier: Modifier = Modifier
@@ -735,17 +989,61 @@ private fun UserChatBubble(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (message.images.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        message.images.forEach { bmp ->
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = stringResource(R.string.cd_screenshot_preview),
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(72.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                            )
+                if (message.attachments.isNotEmpty()) {
+                    val imageAttachments = message.attachments.filter { it.previewBitmap != null }
+                    val fileAttachments = message.attachments.filter { it.previewBitmap == null }
+                    if (imageAttachments.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            imageAttachments.forEach { att ->
+                                att.previewBitmap?.let { bmp ->
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = att.name.ifBlank { stringResource(R.string.cd_screenshot_preview) },
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(72.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (fileAttachments.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            fileAttachments.forEach { att ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Description,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = att.badge,
+                                            style = MonoBadgeStyle,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = att.name,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -949,7 +1247,7 @@ private fun FormattedGeminiText(text: String) {
     val primaryColor = MaterialTheme.colorScheme.primary
 
     val parsedLines = remember(text) {
-        text.lines().map { rawLine ->
+        MathTextFormatter.cleanReadableMath(text).lines().map { rawLine ->
             val trimmed = rawLine.trim()
             when {
                 trimmed.isEmpty() -> ParsedGeminiLine.Blank
