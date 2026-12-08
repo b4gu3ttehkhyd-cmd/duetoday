@@ -401,6 +401,7 @@ export function resizeImageFileToAttachment(file, maxPx = 1600, quality = 0.82) 
 
 const MAX_BINARY_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_MHTML_FILE_BYTES = 15 * 1024 * 1024;
 const MAX_TEXT_CHARS = 120000;
 
 const TEXT_FILE_EXTENSIONS = new Set([
@@ -410,6 +411,12 @@ const TEXT_FILE_EXTENSIONS = new Set([
   'bash', 'zsh', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'env', 'tex', 'rtf', 'log'
 ]);
 
+const MHTML_FILE_EXTENSIONS = new Set(['mhtml', 'mht']);
+const MHTML_MIME_TYPES = new Set([
+  'multipart/related',
+  'message/rfc822',
+  'application/x-mimearchive'
+]);
 const IMAGE_FILE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']);
 const AUDIO_FILE_EXTENSIONS = new Set(['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'webm']);
 
@@ -442,9 +449,164 @@ function readFileAsText(file) {
   });
 }
 
+function readFileAsArrayBuffer(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Could not read "${file.name || 'file'}".`));
+    reader.onload = () => resolve(reader.result);
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function findHeaderBodySplit(text) {
+  const crlf = text.indexOf('\r\n\r\n');
+  const lf = text.indexOf('\n\n');
+  if (crlf >= 0 && lf >= 0) return Math.min(crlf, lf);
+  return crlf >= 0 ? crlf : lf;
+}
+
+function extractMimeHeader(headers, name) {
+  const unfolded = headers.replace(/\r?\n[ \t]+/g, ' ');
+  const re = new RegExp(`^${name}\\s*:\\s*(.+)$`, 'im');
+  const match = unfolded.match(re);
+  return match ? match[1].trim() : '';
+}
+
+function decodeQuotedPrintableUtf8(str) {
+  const joined = str.replace(/=\r\n/g, '').replace(/=\n/g, '');
+  const bytes = [];
+  for (let i = 0; i < joined.length; i += 1) {
+    if (joined[i] === '=' && i + 2 < joined.length) {
+      const hex = joined.slice(i + 1, i + 3);
+      if (/^[0-9A-Fa-f]{2}$/.test(hex)) {
+        bytes.push(parseInt(hex, 16));
+        i += 2;
+        continue;
+      }
+    }
+    bytes.push(joined.charCodeAt(i) & 0xff);
+  }
+  return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes));
+}
+
+function decodeBase64Utf8(str) {
+  try {
+    const bin = atob(str.replace(/\s+/g, ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch {
+    return str;
+  }
+}
+
+function decodeMimeWordHeader(value) {
+  return String(value || '').replace(/=\?UTF-8\?([QB])\?([^?]+)\?=/gi, (full, enc, payload) => {
+    try {
+      return enc.toUpperCase() === 'B'
+        ? decodeBase64Utf8(payload)
+        : decodeQuotedPrintableUtf8(payload.replace(/_/g, ' '));
+    } catch {
+      return full;
+    }
+  });
+}
+
+function htmlToReadablePageText(html) {
+  const cleaned = String(html || '')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+  if (typeof DOMParser !== 'undefined') {
+    try {
+      const doc = new DOMParser().parseFromString(cleaned, 'text/html');
+      doc.querySelectorAll('script, style, noscript, svg, template').forEach((n) => n.remove());
+      doc.querySelectorAll('br').forEach((n) => n.replaceWith('\n'));
+      doc.querySelectorAll('p, div, section, article, li, tr, h1, h2, h3, h4, h5, h6, blockquote, pre').forEach((elNode) => {
+        elNode.append('\n');
+      });
+      const text = doc.body?.textContent || doc.documentElement?.textContent || '';
+      return text
+        .replace(/\u00A0/g, ' ')
+        .replace(/\r\n/g, '\n')
+        .split('\n')
+        .map((line) => line.trim())
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    } catch {
+      // Fallback below
+    }
+  }
+  return cleaned
+    .replace(/<\/?(?:p|div|section|article|h[1-6]|li|tr|br|hr)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+export function extractReadableTextFromMhtmlBuffer(arrayBuffer, fileName = 'page.mhtml') {
+  const rawBytes = new Uint8Array(arrayBuffer);
+  const latin1 = new TextDecoder('iso-8859-1').decode(rawBytes);
+  const headerSplit = findHeaderBodySplit(latin1);
+  const topHeaders = headerSplit >= 0 ? latin1.slice(0, headerSplit) : latin1.slice(0, 4096);
+  const subject = decodeMimeWordHeader(extractMimeHeader(topHeaders, 'Subject'));
+  const location =
+    extractMimeHeader(topHeaders, 'Snapshot-Content-Location') ||
+    extractMimeHeader(topHeaders, 'Content-Location');
+  const boundaryMatch = topHeaders.match(/boundary\s*=\s*(?:"([^"]+)"|([^\s;]+))/i);
+  const boundary = (boundaryMatch?.[1] || boundaryMatch?.[2] || '').trim();
+
+  const sections = [];
+  if (boundary) {
+    const parts = latin1.split(`--${boundary}`);
+    for (const part of parts.slice(1)) {
+      const trimmedStart = part.replace(/^[\r\n]+/, '');
+      if (trimmedStart.startsWith('--')) break;
+      const splitIdx = findHeaderBodySplit(trimmedStart);
+      if (splitIdx < 0) continue;
+      const partHeaders = trimmedStart.slice(0, splitIdx);
+      const bodyOffset = trimmedStart.startsWith('\r\n\r\n', splitIdx) ? splitIdx + 4 : splitIdx + 2;
+      const partBody = trimmedStart.slice(bodyOffset).trimEnd();
+      const contentType = extractMimeHeader(partHeaders, 'Content-Type').toLowerCase();
+      if (!contentType.startsWith('text/html') && !contentType.startsWith('text/plain')) {
+        continue;
+      }
+      const encoding = extractMimeHeader(partHeaders, 'Content-Transfer-Encoding').toLowerCase();
+      let decoded;
+      if (encoding.includes('quoted-printable')) {
+        decoded = decodeQuotedPrintableUtf8(partBody);
+      } else if (encoding.includes('base64')) {
+        decoded = decodeBase64Utf8(partBody);
+      } else {
+        const bytes = new Uint8Array(partBody.length);
+        for (let i = 0; i < partBody.length; i += 1) bytes[i] = partBody.charCodeAt(i) & 0xff;
+        decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+      }
+      const readable = contentType.startsWith('text/html') ? htmlToReadablePageText(decoded) : decoded.trim();
+      if (readable) sections.push(readable);
+    }
+  }
+
+  if (!sections.length) {
+    const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(rawBytes);
+    const fallback = htmlToReadablePageText(utf8);
+    if (fallback) sections.push(fallback);
+  }
+
+  const headerLines = [`[Saved Web Page (MHTML): ${fileName}]`];
+  if (subject) headerLines.push(`Page Title: ${subject}`);
+  if (location) headerLines.push(`Source URL: ${location}`);
+  const combined = `${headerLines.join('\n')}\n\n${sections.join('\n\n---\n\n')}`.trim();
+  return combined.length > MAX_TEXT_CHARS
+    ? `${combined.slice(0, MAX_TEXT_CHARS)}\n\n[Truncated after ${MAX_TEXT_CHARS.toLocaleString()} characters]`
+    : combined;
+}
+
 /**
  * Converts a dropped/selected/pasted File into a Gemini-ready attachment.
- * Supports images, PDFs, text/code/CSV/Markdown files, and audio clips.
+ * Supports images, PDFs, MHTML web pages, text/code/CSV/Markdown files, and audio clips.
  */
 export async function prepareChatFileAttachment(file) {
   if (!file) {
@@ -471,6 +633,26 @@ export async function prepareChatFileAttachment(file) {
       sizeBytes: file.size || 0,
       badge: 'PDF',
       base64
+    };
+  }
+
+  if (MHTML_MIME_TYPES.has(mime) || MHTML_FILE_EXTENSIONS.has(ext)) {
+    if (file.size > MAX_MHTML_FILE_BYTES) {
+      throw new Error(`"${name}" is over 15 MB. Please use a smaller saved web page.`);
+    }
+    const buffer = await readFileAsArrayBuffer(file);
+    const extracted = extractReadableTextFromMhtmlBuffer(buffer, name);
+    if (!extracted) {
+      throw new Error(`Could not extract readable text from "${name}".`);
+    }
+    return {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      kind: 'text',
+      name,
+      mimeType: 'text/plain',
+      sizeBytes: file.size || 0,
+      badge: 'MHTML',
+      textContent: extracted
     };
   }
 
@@ -519,7 +701,7 @@ export async function prepareChatFileAttachment(file) {
     };
   }
 
-  throw new Error(`"${name}" isn't supported yet. Drop images, PDFs, text/code/CSV/Markdown, or audio files.`);
+  throw new Error(`"${name}" isn't supported yet. Drop images, PDFs, MHTML web pages, text/code/CSV/Markdown, or audio files.`);
 }
 
 function buildParts(text, attachments = []) {

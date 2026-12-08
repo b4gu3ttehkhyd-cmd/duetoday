@@ -1,9 +1,17 @@
-import { el, icon } from './dom.js?v=31';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=31';
 import {
   normalizeCanvasHost,
   normalizeProxyUrl,
   parseCanvasIcsText
 } from './canvas.js?v=27';
+
+const DEFAULT_CANVAS_HOST = 'hkaa.instructure.com';
+
+function buildCanvasSettingsUrl(rawHost) {
+  const host = normalizeCanvasHost(rawHost || DEFAULT_CANVAS_HOST) || DEFAULT_CANVAS_HOST;
+  const candidate = `https://${host}/profile/settings`;
+  return isSafeExternalUrl(candidate) ? candidate : `https://${DEFAULT_CANVAS_HOST}/profile/settings`;
+}
 
 export function renderCanvasConnectModal({
   connection,
@@ -27,11 +35,13 @@ export function renderCanvasConnectModal({
     errorBox.style.display = 'none';
   };
 
+  const initialHost = (connection?.schoolHost || '').trim() || DEFAULT_CANVAS_HOST;
+
   const hostInput = el('input', {
     className: 'input',
     type: 'text',
-    placeholder: 'e.g. school.instructure.com',
-    value: connection?.schoolHost || ''
+    placeholder: DEFAULT_CANVAS_HOST,
+    value: initialHost
   });
 
   const tokenInput = el('input', {
@@ -41,10 +51,27 @@ export function renderCanvasConnectModal({
     value: connection?.accessToken || ''
   });
 
+  const openCanvasSettingsLink = el(
+    'a',
+    {
+      className: 'btn btn-tonal btn-sm',
+      href: buildCanvasSettingsUrl(initialHost),
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      style: { width: '100%', justifyContent: 'center' }
+    },
+    icon('external', 15),
+    'Open Canvas Settings to Create Token'
+  );
+
+  hostInput.addEventListener('input', () => {
+    openCanvasSettingsLink.href = buildCanvasSettingsUrl(hostInput.value);
+  });
+
   const icsUrlInput = el('input', {
     className: 'input',
     type: 'url',
-    placeholder: 'https://school.instructure.com/feeds/calendars/user_....ics',
+    placeholder: `https://${DEFAULT_CANVAS_HOST}/feeds/calendars/user_....ics`,
     value: connection?.icsFeedUrl || ''
   });
 
@@ -102,7 +129,7 @@ export function renderCanvasConnectModal({
         }
 
         if (activeMode === 'token') {
-          const host = normalizeCanvasHost(hostInput.value);
+          const host = normalizeCanvasHost(hostInput.value.trim() || DEFAULT_CANVAS_HOST);
           const token = tokenInput.value.trim();
           if (!host) {
             showError('Enter your school Canvas URL (for example: hkaa.instructure.com).');
@@ -205,10 +232,11 @@ export function renderCanvasConnectModal({
           { className: 'field' },
           el('label', { className: 'field-label' }, 'Canvas Access Token'),
           tokenInput,
+          openCanvasSettingsLink,
           el(
             'span',
             { className: 'muted', style: { fontSize: '12px' } },
-            'In Canvas: open Account → Settings → Approved Integrations → "+ New Access Token", copy it, and paste here. Saved privately to your Google account so it stays connected across updates & log-ins.'
+            'Tap "Open Canvas Settings to Create Token", scroll to Approved Integrations → "+ New Access Token", copy it, and paste here. Saved privately to your account across devices.'
           )
         )
       );

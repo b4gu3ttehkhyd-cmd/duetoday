@@ -265,6 +265,9 @@ fun GeminiStudyScreen(
                     mimes.isEmpty() || mimes.any { mime ->
                         mime.startsWith("image/") ||
                             mime == "application/pdf" ||
+                            mime == "multipart/related" ||
+                            mime == "message/rfc822" ||
+                            mime == "application/x-mimearchive" ||
                             mime.startsWith("text/") ||
                             mime.startsWith("audio/") ||
                             mime == "application/json" ||

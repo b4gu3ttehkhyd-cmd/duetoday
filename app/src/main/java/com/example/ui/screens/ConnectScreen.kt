@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -40,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -52,6 +55,7 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +77,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -82,10 +87,21 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.security.UrlSecurityValidator
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.directionalSlideTransition
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.staggeredEntrance
+
+private const val DEFAULT_CANVAS_HOST = "hkaa.instructure.com"
+
+private fun buildCanvasSettingsUrl(rawDomain: String): String {
+    val candidate = rawDomain.trim().ifBlank { DEFAULT_CANVAS_HOST }
+    val baseUrl = UrlSecurityValidator.normalizeAndValidateCanvasBaseUrl(candidate)
+        .getOrNull()
+        ?: "https://$DEFAULT_CANVAS_HOST/"
+    return "${baseUrl}profile/settings"
+}
 
 @Composable
 fun ConnectScreen(
@@ -102,8 +118,11 @@ fun ConnectScreen(
         BackHandler(onBack = onDismiss)
     }
 
+    val context = LocalContext.current
     var selectedMethod by remember { mutableIntStateOf(0) } // 0 = Access Token, 1 = ICS Feed
-    var schoolDomain by remember(initialSchoolHost) { mutableStateOf(initialSchoolHost) }
+    var schoolDomain by remember(initialSchoolHost) {
+        mutableStateOf(initialSchoolHost.trim().ifBlank { DEFAULT_CANVAS_HOST })
+    }
     var accessToken by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
     var icsUrl by remember { mutableStateOf("") }
@@ -334,6 +353,33 @@ fun ConnectScreen(
                                         .fillMaxWidth()
                                         .testTag("canvas_token_input")
                                 )
+
+                                FilledTonalButton(
+                                    onClick = {
+                                        val settingsUrl = buildCanvasSettingsUrl(schoolDomain)
+                                        if (UrlSecurityValidator.isSafeExternalWebUrl(settingsUrl)) {
+                                            runCatching {
+                                                val intent = Intent(
+                                                    Intent.ACTION_VIEW,
+                                                    Uri.parse(settingsUrl)
+                                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                context.startActivity(intent)
+                                            }
+                                        }
+                                    },
+                                    enabled = !isSyncing,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("open_canvas_settings_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.connect_open_canvas_settings))
+                                }
                             }
                         } else {
                             OutlinedTextField(
@@ -381,7 +427,10 @@ fun ConnectScreen(
                     Button(
                         onClick = {
                             if (selectedMethod == 0) {
-                                onConnectToken(schoolDomain, accessToken)
+                                onConnectToken(
+                                    schoolDomain.trim().ifBlank { DEFAULT_CANVAS_HOST },
+                                    accessToken
+                                )
                             } else {
                                 onConnectIcs(icsUrl)
                             }

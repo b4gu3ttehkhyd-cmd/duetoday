@@ -463,11 +463,15 @@ fun DueTodayApp(
         geminiFilePicker.launch(
             arrayOf(
                 "application/pdf",
+                "multipart/related",
+                "message/rfc822",
+                "application/x-mimearchive",
                 "text/*",
                 "image/*",
                 "audio/*",
                 "application/json",
-                "application/xml"
+                "application/xml",
+                "application/octet-stream"
             )
         )
     }

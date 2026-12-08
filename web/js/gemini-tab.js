@@ -5,11 +5,11 @@ import {
   buildSuggestedPrompts,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=32';
+} from './ai.js?v=33';
 
 const MAX_CHAT_ATTACHMENTS = 5;
 const ACCEPTED_FILE_TYPES =
-  'image/*,.pdf,.txt,.md,.csv,.tsv,.json,.js,.ts,.jsx,.tsx,.py,.java,.kt,.c,.cpp,.h,.cs,.html,.css,.xml,.yaml,.yml,.sql,.tex,.rtf,.log,audio/*';
+  'image/*,.pdf,.mhtml,.mht,.txt,.md,.csv,.tsv,.json,.js,.ts,.jsx,.tsx,.py,.java,.kt,.c,.cpp,.h,.cs,.html,.css,.xml,.yaml,.yml,.sql,.tex,.rtf,.log,audio/*';
 
 const seenMessageIds = new Set();
 
@@ -223,7 +223,7 @@ export function renderGeminiTab(container, {
     'div',
     { className: 'ai-drop-hint', 'aria-hidden': 'true' },
     icon('upload', 16),
-    el('span', {}, 'Drop files here to attach (images, PDFs, notes, code, audio)')
+    el('span', {}, 'Drop files here to attach (images, PDFs, MHTML pages, notes, code, audio)')
   );
 
   const textarea = el('textarea', {

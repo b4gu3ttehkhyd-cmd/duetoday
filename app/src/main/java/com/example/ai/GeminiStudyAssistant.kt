@@ -40,6 +40,7 @@ private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val MAX_CHAT_IMAGE_PX = 1920
 private const val MAX_BINARY_FILE_BYTES = 10 * 1024 * 1024
 private const val MAX_TEXT_FILE_BYTES = 5 * 1024 * 1024
+private const val MAX_MHTML_FILE_BYTES = 15 * 1024 * 1024
 private const val MAX_TEXT_CHARS = 120_000
 const val MAX_GEMINI_ATTACHMENTS = 5
 
@@ -64,6 +65,12 @@ private val TEXT_FILE_EXTENSIONS = setOf(
     "bash", "zsh", "yaml", "yml", "toml", "ini", "cfg", "env", "tex", "rtf", "log"
 )
 
+private val MHTML_FILE_EXTENSIONS = setOf("mhtml", "mht")
+private val MHTML_MIME_TYPES = setOf(
+    "multipart/related",
+    "message/rfc822",
+    "application/x-mimearchive"
+)
 private val IMAGE_FILE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif")
 private val AUDIO_FILE_EXTENSIONS = setOf("mp3", "wav", "m4a", "aac", "ogg", "flac", "webm")
 
@@ -334,6 +341,30 @@ class GeminiStudyAssistant(private val appContext: Context) {
                     }
                 }
 
+                mime in MHTML_MIME_TYPES || ext in MHTML_FILE_EXTENSIONS -> {
+                    val bytes = readBoundedBytes(uri, MAX_MHTML_FILE_BYTES)
+                    if (bytes == null) {
+                        rejected += "\"$displayName\" is over 15 MB or couldn't be read."
+                    } else {
+                        val extracted = MhtmlTextExtractor.extractReadableText(
+                            rawBytes = bytes,
+                            fileName = displayName.ifBlank { "page.mhtml" },
+                            maxChars = MAX_TEXT_CHARS
+                        )
+                        if (extracted.isBlank()) {
+                            rejected += "Couldn't extract readable text from \"$displayName\"."
+                        } else {
+                            decoded += GeminiAttachment(
+                                name = displayName.ifBlank { "page.mhtml" },
+                                mimeType = "text/plain",
+                                sizeBytes = bytes.size.toLong(),
+                                badge = "MHTML",
+                                textContent = extracted
+                            )
+                        }
+                    }
+                }
+
                 mime.startsWith("text/") ||
                     mime == "application/json" ||
                     mime == "application/xml" ||
@@ -372,7 +403,7 @@ class GeminiStudyAssistant(private val appContext: Context) {
                             previewBitmap = fallbackBmp
                         )
                     } else {
-                        rejected += "\"${displayName.ifBlank { "This file" }}\" isn't supported yet. Use images, PDFs, text/code/CSV/Markdown, or audio."
+                        rejected += "\"${displayName.ifBlank { "This file" }}\" isn't supported yet. Use images, PDFs, MHTML web pages, text/code/CSV/Markdown, or audio."
                     }
                 }
             }

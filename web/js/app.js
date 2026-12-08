@@ -64,13 +64,13 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=32';
+} from './modals.js?v=33';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=32';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=32';
+} from './ai.js?v=33';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=33';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -81,7 +81,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=27';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=31';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=34';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -94,7 +94,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=31';
 
-const WEB_APP_VERSION = 'v32';
+const WEB_APP_VERSION = 'v33';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
