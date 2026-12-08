@@ -65,6 +65,7 @@ import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -72,7 +73,9 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.ScreenShare
@@ -123,6 +126,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ai.ChatRole
 import com.example.ai.GeminiAttachment
+import com.example.ai.GeminiChatCodec
 import com.example.ai.GeminiChatMessage
 import com.example.ai.MAX_GEMINI_ATTACHMENTS
 import com.example.ai.MathTextFormatter
@@ -151,6 +155,9 @@ fun GeminiStudyScreen(
     onRemovePendingAttachment: (Int) -> Unit,
     onRetryLast: () -> Unit,
     onClearChat: () -> Unit,
+    onSelectSavedChat: (String) -> Unit = {},
+    onRenameSavedChat: (String, String) -> Unit = { _, _ -> },
+    onDeleteSavedChat: (String) -> Unit = {},
     onSaveReplyAsNote: (GeminiChatMessage) -> Unit,
     onRefreshSync: () -> Unit,
     onSyncWorkspace: () -> Unit,
@@ -181,6 +188,7 @@ fun GeminiStudyScreen(
 
     var inputText by rememberSaveable { mutableStateOf("") }
     var isDropTargetActive by remember { mutableStateOf(false) }
+    var showChatsHistorySheet by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -305,27 +313,28 @@ fun GeminiStudyScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
+                        IconButton(
+                            onClick = { showChatsHistorySheet = true },
+                            modifier = Modifier.testTag("gemini_chats_history_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                imageVector = Icons.Outlined.Menu,
+                                contentDescription = stringResource(R.string.gemini_chats_history_cd),
+                                tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 6.dp)
+                        ) {
                             Text(
-                                text = stringResource(R.string.gemini_screen_title),
+                                text = geminiState.activeChatTitle.ifBlank {
+                                    stringResource(R.string.gemini_screen_title)
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -790,6 +799,107 @@ fun GeminiStudyScreen(
                             }
                         }
                     }
+
+                    if (geminiState.savedChats.isNotEmpty()) {
+                        item(key = "gemini_recent_chats_header") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.gemini_chats_recent_heading),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (geminiState.savedChats.size > 4) {
+                                    TextButton(onClick = { showChatsHistorySheet = true }) {
+                                        Text(text = "See all (${geminiState.savedChats.size})")
+                                    }
+                                }
+                            }
+                        }
+
+                        items(
+                            items = geminiState.savedChats.take(4),
+                            key = { "welcome_recent_${it.chatId}" }
+                        ) { chat ->
+                            val relTime = remember(chat.updatedAtMillis) {
+                                GeminiChatCodec.formatRelativeTime(chat.updatedAtMillis)
+                            }
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .clickable { onSelectSavedChat(chat.chatId) }
+                                    .testTag("gemini_welcome_recent_${chat.chatId}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = chat.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (relTime.isNotBlank()) {
+                                                Text(
+                                                    text = relTime,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        if (chat.preview.isNotBlank()) {
+                                            Text(
+                                                text = chat.preview,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
@@ -843,6 +953,18 @@ fun GeminiStudyScreen(
                 }
             }
         }
+    }
+
+    if (showChatsHistorySheet) {
+        GeminiChatsHistorySheet(
+            savedChats = geminiState.savedChats,
+            activeChatId = geminiState.activeChatId,
+            onDismiss = { showChatsHistorySheet = false },
+            onNewChat = onClearChat,
+            onSelectChat = onSelectSavedChat,
+            onRenameChat = onRenameSavedChat,
+            onDeleteChat = onDeleteSavedChat
+        )
     }
 }
 

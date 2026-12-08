@@ -3,6 +3,7 @@ package com.example.data.cloud
 import android.content.Context
 import android.util.Log
 import com.example.R
+import com.example.ai.SavedGeminiChat
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.ClassSessionEntity
 import com.example.data.local.CourseEntity
@@ -462,6 +463,7 @@ class CloudSyncRepository(
     private fun classesCollection(userId: String) = userDocRef(userId).collection("class_sessions")
     private fun notesCollection(userId: String) = userDocRef(userId).collection("personal_notes")
     private fun academicItemsCollection(userId: String) = userDocRef(userId).collection("academic_items")
+    private fun geminiChatsCollection(userId: String) = userDocRef(userId).collection("gemini_chats")
     private fun canvasIntegrationDocRef(userId: String) =
         userDocRef(userId).collection("integrations").document("canvas")
 
@@ -627,6 +629,33 @@ class CloudSyncRepository(
                         handleFirestoreError(exceptionToLog, OperationType.GET, path)
                     }
                     emit(null)
+                }
+        )
+    }
+
+    fun observeGeminiChats(userId: String): Flow<CloudListSnapshot<CloudGeminiChat>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/gemini_chats"
+        emitAll(
+            geminiChatsCollection(uid)
+                .snapshots(MetadataChanges.INCLUDE)
+                .map { snapshot ->
+                    CloudListSnapshot(
+                        items = snapshot.toObjects(
+                            CloudGeminiChat::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ),
+                        isFromCache = snapshot.metadata.isFromCache
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = unwrapFirestoreException(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
                 }
         )
     }
@@ -1283,6 +1312,60 @@ class CloudSyncRepository(
             val uid = requireUserId(userId)
             withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
                 canvasIntegrationDocRef(uid).delete().await()
+            }
+            Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    // --- Saved Gemini Chats Sync ---
+
+    suspend fun upsertGeminiChat(userId: String, chat: SavedGeminiChat): Result<Unit> {
+        val docId = chat.chatId.trim()
+        if (docId.isEmpty() || docId.length > 128) {
+            return Result.failure(IllegalArgumentException("Invalid Gemini chat ID"))
+        }
+        val path = "users/$userId/gemini_chats/$docId"
+        return try {
+            val uid = requireUserId(userId)
+            val ref = geminiChatsCollection(uid).document(docId)
+            val exists = docExistsResilient(ref)
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                if (exists) {
+                    ref.update(CloudPayloadMappers.geminiChatUpdateMap(chat)).await()
+                } else {
+                    ref.set(CloudPayloadMappers.geminiChatCreateMap(uid, chat)).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    suspend fun deleteGeminiChat(userId: String, chatId: String): Result<Unit> {
+        val docId = chatId.trim()
+        if (docId.isEmpty() || docId.length > 128) {
+            return Result.failure(IllegalArgumentException("Invalid Gemini chat ID"))
+        }
+        val path = "users/$userId/gemini_chats/$docId"
+        return try {
+            val uid = requireUserId(userId)
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                geminiChatsCollection(uid).document(docId).delete().await()
             }
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {

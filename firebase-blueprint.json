@@ -451,6 +451,67 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CloudGeminiChat": {
+      "title": "Saved Gemini Study Chat",
+      "description": "A saved Gemini Study Helper conversation synced across the user's Android and Web devices so they can revisit and continue past chats.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "chatId": {
+          "type": "string",
+          "description": "Unique conversation identifier matching the Firestore document ID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short conversation title auto-generated from the first prompt or renamed by the user."
+        },
+        "preview": {
+          "type": "string",
+          "description": "Short preview snippet of the latest message in the conversation."
+        },
+        "messagesJson": {
+          "type": "string",
+          "description": "JSON-serialized array of messages and lightweight attachment metadata."
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Total number of saved messages in this chat thread."
+        },
+        "createdAtMillis": {
+          "type": "integer",
+          "description": "Client creation epoch millis."
+        },
+        "updatedAtMillis": {
+          "type": "integer",
+          "description": "Client last-updated epoch millis used to sort chats newest-first."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "chatId",
+        "title",
+        "preview",
+        "messagesJson",
+        "messageCount",
+        "createdAtMillis",
+        "updatedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -477,6 +538,10 @@
     "/users/{userId}/integrations/{integrationId}": {
       "schema": { "$ref": "#/entities/CloudCanvasIntegration" },
       "description": "Owner-private Canvas connection credentials for seamless persistence across logouts, iOS PWA updates, and devices."
+    },
+    "/users/{userId}/gemini_chats/{chatId}": {
+      "schema": { "$ref": "#/entities/CloudGeminiChat" },
+      "description": "Saved Gemini Study Helper conversations synced across the signed-in student's devices."
     }
   }
 }

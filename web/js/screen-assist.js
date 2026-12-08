@@ -1,5 +1,5 @@
-import { el, icon } from './dom.js?v=36';
-import { renderFormattedAiText } from './ai.js?v=36';
+import { el, icon } from './dom.js?v=37';
+import { renderFormattedAiText } from './ai.js?v=37';
 
 const WATCH_INTERVAL_MS = 2500;
 const MIN_AUTO_SCAN_COOLDOWN_MS = 4500;

@@ -137,6 +137,9 @@ test("Unauthenticated user: denied across all collections", async () => {
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("academic_items").get()
   );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("gemini_chats").get()
+  );
 });
 
 // --- USER PROFILE & PII ISOLATION ---
@@ -537,5 +540,127 @@ test("CanvasIntegration: owner CRUD succeeds on doc 'canvas'; list, invalid payl
   // Owner delete succeeds
   await assertSucceeds(canvasRef.delete());
 });
+
+// --- SAVED GEMINI CHATS ---
+
+test("GeminiChats: owner CRUD & list queries succeed; immutables, bounds, and cross-user denied", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+  const createdMs = Date.now() - 10000;
+  const chatId = "chat_1700000000000_abc123";
+
+  const chatRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("gemini_chats")
+    .doc(chatId);
+
+  const validChat = {
+    userId: ALICE_UID,
+    chatId,
+    title: "Biology Lab #4 Help",
+    preview: "Start with your hypothesis and variables.",
+    messagesJson: JSON.stringify([
+      { id: "u1", role: "user", text: "Help me outline Biology Lab #4" },
+      { id: "a1", role: "assistant", text: "Start with your hypothesis and variables." },
+    ]),
+    messageCount: 2,
+    createdAtMillis: createdMs,
+    updatedAtMillis: createdMs,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Unauthenticated denied
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("gemini_chats").doc(chatId).set(validChat)
+  );
+
+  // Empty collection list succeeds for owner
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("gemini_chats").get()
+  );
+
+  // Owner create & get succeed
+  await assertSucceeds(chatRef.set(validChat));
+  await assertSucceeds(chatRef.get());
+
+  // Owner update (append message / rename) succeeds
+  await assertSucceeds(
+    chatRef.update({
+      title: "Biology Lab #4 Outline",
+      preview: "Great, here are the three steps.",
+      messagesJson: JSON.stringify([
+        { id: "u1", role: "user", text: "Help me outline Biology Lab #4" },
+        { id: "a1", role: "assistant", text: "Start with your hypothesis and variables." },
+        { id: "u2", role: "user", text: "Give me the 3 steps" },
+        { id: "a2", role: "assistant", text: "Great, here are the three steps." },
+      ]),
+      messageCount: 4,
+      updatedAtMillis: Date.now() - 500,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject mismatched chatId on create
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("gemini_chats")
+      .doc("chat_mismatch_1")
+      .set({
+        ...validChat,
+        chatId: "chat_different",
+      })
+  );
+
+  // Reject immutable createdAtMillis mutation
+  await assertFails(
+    chatRef.update({
+      createdAtMillis: Date.now(),
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Reject oversized title (> 160 chars)
+  await assertFails(
+    chatRef.update({
+      title: "a".repeat(161),
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Reject ghost key
+  await assertFails(
+    chatRef.update({
+      extraField: true,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Reject cross-user list, get, update, delete
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("gemini_chats").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("gemini_chats").doc(chatId).get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("gemini_chats").doc(chatId).update({
+      title: "Hijacked",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("gemini_chats").doc(chatId).delete()
+  );
+
+  // Owner delete succeeds
+  await assertSucceeds(chatRef.delete());
+});
+
 
 

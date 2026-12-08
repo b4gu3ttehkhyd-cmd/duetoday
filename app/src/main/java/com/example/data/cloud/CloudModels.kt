@@ -1,6 +1,8 @@
 package com.example.data.cloud
 
 import androidx.annotation.Keep
+import com.example.ai.GeminiChatCodec
+import com.example.ai.SavedGeminiChat
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.ClassSessionEntity
 import com.example.data.local.CourseEntity
@@ -179,6 +181,37 @@ data class CloudCanvasIntegration(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class CloudGeminiChat(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val chatId: String = "",
+    val title: String = "",
+    val preview: String = "",
+    val messagesJson: String = "[]",
+    val messageCount: Long = 0L,
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toSavedChat(): SavedGeminiChat {
+        val resolvedId = chatId.ifBlank { id }
+        val decoded = GeminiChatCodec.decodeMessagesJson(messagesJson)
+        val resolvedTitle = title.trim().ifBlank { GeminiChatCodec.generateTitle(decoded) }
+        val resolvedPreview = preview.trim().ifBlank { GeminiChatCodec.generatePreview(decoded) }
+        return SavedGeminiChat(
+            chatId = resolvedId,
+            title = resolvedTitle,
+            preview = resolvedPreview,
+            messages = decoded,
+            createdAtMillis = createdAtMillis.coerceAtLeast(0L),
+            updatedAtMillis = updatedAtMillis.coerceAtLeast(createdAtMillis).coerceAtLeast(0L)
+        )
+    }
+}
 
 internal val ALLOWED_ITEM_TYPES = setOf("ASSIGNMENT", "QUIZ", "DISCUSSION", "EVENT", "TODO")
 
@@ -388,6 +421,41 @@ object CloudPayloadMappers {
             "studentName" to studentName.trim().take(160),
             "lastSyncMillis" to lastSyncMillis.coerceAtLeast(0L),
             "autoSyncEnabled" to true,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    fun geminiChatCreateMap(userId: String, chat: SavedGeminiChat): Map<String, Any> {
+        val (encodedJson, count) = GeminiChatCodec.encodeMessagesJson(chat.messages)
+        val safeTitle = chat.title.trim().ifBlank { GeminiChatCodec.generateTitle(chat.messages) }.take(160)
+        val safePreview = chat.preview.trim().ifBlank { GeminiChatCodec.generatePreview(chat.messages) }.take(300)
+        val safeCreated = chat.createdAtMillis.coerceAtLeast(0L)
+        val safeUpdated = chat.updatedAtMillis.coerceAtLeast(safeCreated).coerceAtLeast(0L)
+        return mapOf(
+            "userId" to userId,
+            "chatId" to chat.chatId.trim().take(128),
+            "title" to safeTitle,
+            "preview" to safePreview,
+            "messagesJson" to encodedJson,
+            "messageCount" to count.coerceIn(0, 500).toLong(),
+            "createdAtMillis" to safeCreated,
+            "updatedAtMillis" to safeUpdated,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    fun geminiChatUpdateMap(chat: SavedGeminiChat): Map<String, Any> {
+        val (encodedJson, count) = GeminiChatCodec.encodeMessagesJson(chat.messages)
+        val safeTitle = chat.title.trim().ifBlank { GeminiChatCodec.generateTitle(chat.messages) }.take(160)
+        val safePreview = chat.preview.trim().ifBlank { GeminiChatCodec.generatePreview(chat.messages) }.take(300)
+        val safeUpdated = chat.updatedAtMillis.coerceAtLeast(0L)
+        return mapOf(
+            "title" to safeTitle,
+            "preview" to safePreview,
+            "messagesJson" to encodedJson,
+            "messageCount" to count.coerceIn(0, 500).toLong(),
+            "updatedAtMillis" to safeUpdated,
             "updatedAt" to FieldValue.serverTimestamp()
         )
     }

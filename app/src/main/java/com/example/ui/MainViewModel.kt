@@ -11,9 +11,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.ai.ChatRole
 import com.example.ai.ExtractedClassDraft
 import com.example.ai.GeminiAttachment
+import com.example.ai.GeminiChatCodec
 import com.example.ai.GeminiChatMessage
 import com.example.ai.GeminiStudyAssistant
 import com.example.ai.MAX_GEMINI_ATTACHMENTS
+import com.example.ai.SavedGeminiChat
 import com.example.ai.ScheduleScreenshotExtractor
 import com.example.ai.StudyContextBuilder
 import com.example.auth.GoogleWorkspaceAuthHelper
@@ -84,6 +86,9 @@ sealed interface ScreenshotImportUiState {
 data class GeminiStudyUiState(
     val isOpen: Boolean = false,
     val isStreaming: Boolean = false,
+    val activeChatId: String? = null,
+    val activeChatTitle: String = "",
+    val savedChats: List<SavedGeminiChat> = emptyList(),
     val messages: List<GeminiChatMessage> = emptyList(),
     val pendingAttachments: List<GeminiAttachment> = emptyList()
 )
@@ -437,6 +442,19 @@ class MainViewModel(
                 syncCanvas(silentOnSuccess = true)
             } else if (credentialsStore.metadata.value.workspaceSyncEnabled) {
                 scheduleWorkspaceAutoSync(delayMillis = 1_200L)
+            }
+        }
+        viewModelScope.launch {
+            repository.geminiChats.collect { chats ->
+                _geminiState.update { current ->
+                    val matchingActive = current.activeChatId?.let { id ->
+                        chats.firstOrNull { it.chatId == id }
+                    }
+                    current.copy(
+                        savedChats = chats,
+                        activeChatTitle = matchingActive?.title ?: current.activeChatTitle
+                    )
+                }
             }
         }
     }
@@ -1476,7 +1494,17 @@ class MainViewModel(
         val matchingCourse = uiState.value.courses.firstOrNull { it.id == item.courseId }
         val prompt = StudyContextBuilder.buildAssignmentHelpPrompt(item, matchingCourse)
         controls.update { it.copy(selectedItemIdForDetail = null) }
-        _geminiState.update { it.copy(isOpen = true) }
+        geminiStreamJob?.cancel()
+        _geminiState.update {
+            it.copy(
+                isOpen = true,
+                isStreaming = false,
+                activeChatId = null,
+                activeChatTitle = item.title.trim().take(64),
+                messages = emptyList(),
+                pendingAttachments = emptyList()
+            )
+        }
         sendGeminiMessage(prompt)
     }
 
@@ -1826,9 +1854,83 @@ class MainViewModel(
         _geminiState.update {
             it.copy(
                 isStreaming = false,
+                activeChatId = null,
+                activeChatTitle = "",
                 messages = emptyList(),
                 pendingAttachments = emptyList()
             )
+        }
+    }
+
+    fun openSavedGeminiChat(chatId: String) {
+        val target = _geminiState.value.savedChats.firstOrNull { it.chatId == chatId } ?: return
+        geminiStreamJob?.cancel()
+        _geminiState.update {
+            it.copy(
+                isOpen = true,
+                isStreaming = false,
+                activeChatId = target.chatId,
+                activeChatTitle = target.title,
+                messages = target.messages,
+                pendingAttachments = emptyList()
+            )
+        }
+    }
+
+    fun renameSavedGeminiChat(chatId: String, newTitle: String) {
+        val cleanTitle = newTitle.trim().take(160)
+        if (cleanTitle.isEmpty()) return
+        val existing = _geminiState.value.savedChats.firstOrNull { it.chatId == chatId } ?: return
+        val updated = existing.copy(
+            title = cleanTitle,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        if (_geminiState.value.activeChatId == chatId) {
+            _geminiState.update { it.copy(activeChatTitle = cleanTitle) }
+        }
+        viewModelScope.launch {
+            repository.saveGeminiChat(updated)
+        }
+    }
+
+    fun deleteSavedGeminiChat(chatId: String) {
+        val wasActive = _geminiState.value.activeChatId == chatId
+        if (wasActive) {
+            clearGeminiChat()
+        }
+        viewModelScope.launch {
+            val res = repository.deleteGeminiChat(chatId)
+            res.onSuccess {
+                controls.update { it.copy(snackbarMessage = "Deleted chat") }
+            }.onFailure { err ->
+                controls.update { it.copy(snackbarMessage = err.message ?: "Could not delete chat") }
+            }
+        }
+    }
+
+    private fun persistActiveGeminiChat(chatId: String, messagesSnapshot: List<GeminiChatMessage>, preferredTitle: String = "") {
+        val savable = messagesSnapshot.filter {
+            !it.isStreaming && !it.isError && (it.text.isNotBlank() || it.attachments.isNotEmpty())
+        }
+        if (savable.isEmpty()) return
+        val existing = _geminiState.value.savedChats.firstOrNull { it.chatId == chatId }
+        val now = System.currentTimeMillis()
+        val resolvedTitle = existing?.title?.takeIf { it.isNotBlank() }
+            ?: preferredTitle.trim().takeIf { it.isNotBlank() }
+            ?: GeminiChatCodec.generateTitle(savable)
+        val savedChat = SavedGeminiChat(
+            chatId = chatId,
+            title = resolvedTitle.take(160),
+            preview = GeminiChatCodec.generatePreview(savable),
+            messages = savable,
+            createdAtMillis = existing?.createdAtMillis ?: now,
+            updatedAtMillis = now
+        )
+        if (_geminiState.value.activeChatId == chatId && _geminiState.value.activeChatTitle.isBlank()) {
+            _geminiState.update { it.copy(activeChatTitle = savedChat.title) }
+        }
+        viewModelScope.launch {
+            repository.saveGeminiChat(savedChat)
         }
     }
 
@@ -1894,11 +1996,15 @@ class MainViewModel(
         if ((prompt.isEmpty() && attachedFiles.isEmpty()) || currentState.isStreaming) return
 
         val priorHistory = currentState.messages
+        val targetChatId = currentState.activeChatId ?: GeminiChatCodec.newChatId()
         val userMessage = GeminiChatMessage(
             role = ChatRole.USER,
             text = prompt,
             attachments = attachedFiles
         )
+        val resolvedTitle = currentState.activeChatTitle.ifBlank {
+            GeminiChatCodec.generateTitle(priorHistory + userMessage)
+        }
         val assistantPlaceholderId = UUID.randomUUID().toString()
         val assistantPlaceholder = GeminiChatMessage(
             id = assistantPlaceholderId,
@@ -1911,12 +2017,16 @@ class MainViewModel(
             it.copy(
                 isOpen = true,
                 isStreaming = true,
+                activeChatId = targetChatId,
+                activeChatTitle = resolvedTitle,
                 pendingAttachments = emptyList(),
                 messages = priorHistory + userMessage + assistantPlaceholder
             )
         }
 
         launchGeminiStream(
+            chatId = targetChatId,
+            preferredTitle = resolvedTitle,
             priorHistory = priorHistory,
             userPrompt = prompt,
             attachedFiles = attachedFiles,
@@ -1932,6 +2042,10 @@ class MainViewModel(
 
         val lastUserMsg = currentState.messages[lastUserIdx]
         val priorHistory = currentState.messages.take(lastUserIdx)
+        val targetChatId = currentState.activeChatId ?: GeminiChatCodec.newChatId()
+        val resolvedTitle = currentState.activeChatTitle.ifBlank {
+            GeminiChatCodec.generateTitle(priorHistory + lastUserMsg)
+        }
         val assistantPlaceholderId = UUID.randomUUID().toString()
         val assistantPlaceholder = GeminiChatMessage(
             id = assistantPlaceholderId,
@@ -1943,11 +2057,15 @@ class MainViewModel(
         _geminiState.update {
             it.copy(
                 isStreaming = true,
+                activeChatId = targetChatId,
+                activeChatTitle = resolvedTitle,
                 messages = priorHistory + lastUserMsg + assistantPlaceholder
             )
         }
 
         launchGeminiStream(
+            chatId = targetChatId,
+            preferredTitle = resolvedTitle,
             priorHistory = priorHistory,
             userPrompt = lastUserMsg.text,
             attachedFiles = lastUserMsg.attachments,
@@ -1956,6 +2074,8 @@ class MainViewModel(
     }
 
     private fun launchGeminiStream(
+        chatId: String,
+        preferredTitle: String,
         priorHistory: List<GeminiChatMessage>,
         userPrompt: String,
         attachedFiles: List<GeminiAttachment>,
@@ -1986,26 +2106,30 @@ class MainViewModel(
                     }
                 )
 
+                var settledMessages: List<GeminiChatMessage> = emptyList()
                 _geminiState.update { state ->
+                    val nextMsgs = state.messages.map { msg ->
+                        if (msg.id == assistantMessageId) {
+                            if (finalReply.isNotBlank()) {
+                                msg.copy(text = finalReply, isStreaming = false, isError = false)
+                            } else {
+                                msg.copy(
+                                    text = "Gemini returned an empty response. Please try again.",
+                                    isStreaming = false,
+                                    isError = true
+                                )
+                            }
+                        } else {
+                            msg
+                        }
+                    }
+                    settledMessages = nextMsgs
                     state.copy(
                         isStreaming = false,
-                        messages = state.messages.map { msg ->
-                            if (msg.id == assistantMessageId) {
-                                if (finalReply.isNotBlank()) {
-                                    msg.copy(text = finalReply, isStreaming = false, isError = false)
-                                } else {
-                                    msg.copy(
-                                        text = "Gemini returned an empty response. Please try again.",
-                                        isStreaming = false,
-                                        isError = true
-                                    )
-                                }
-                            } else {
-                                msg
-                            }
-                        }
+                        messages = nextMsgs
                     )
                 }
+                persistActiveGeminiChat(chatId, settledMessages, preferredTitle)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Gemini Study Helper timed out", e)
                 updateAssistantError(
@@ -2062,12 +2186,20 @@ class MainViewModel(
                 isPinned = true,
                 colorIndex = 0
             )
+            var updatedMessages: List<GeminiChatMessage> = emptyList()
+            var currentChatId: String? = null
+            var currentTitle = ""
             _geminiState.update { state ->
-                state.copy(
-                    messages = state.messages.map { msg ->
-                        if (msg.id == message.id) msg.copy(savedAsNote = true) else msg
-                    }
-                )
+                val next = state.messages.map { msg ->
+                    if (msg.id == message.id) msg.copy(savedAsNote = true) else msg
+                }
+                updatedMessages = next
+                currentChatId = state.activeChatId
+                currentTitle = state.activeChatTitle
+                state.copy(messages = next)
+            }
+            currentChatId?.let { id ->
+                persistActiveGeminiChat(id, updatedMessages, currentTitle)
             }
             controls.update { it.copy(snackbarMessage = "Saved Gemini plan to Notes") }
             scheduleWorkspaceAutoSync()

@@ -1,17 +1,32 @@
-import { el, icon } from './dom.js?v=36';
+import { el, icon } from './dom.js?v=37';
 import { formatFileSize } from './formatters.js?v=27';
 import {
   buildStudyDigest,
   buildSuggestedPrompts,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=36';
+} from './ai.js?v=37';
 
 const MAX_CHAT_ATTACHMENTS = 5;
 const ACCEPTED_FILE_TYPES =
   'image/*,.pdf,.mhtml,.mht,.txt,.md,.csv,.tsv,.json,.js,.ts,.jsx,.tsx,.py,.java,.kt,.c,.cpp,.h,.cs,.html,.css,.xml,.yaml,.yml,.sql,.tex,.rtf,.log,audio/*';
 
 const seenMessageIds = new Set();
+
+function formatChatRelativeTime(ms) {
+  const ts = Number(ms) || 0;
+  if (!ts) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
 
 /**
  * Updates an active streaming assistant message in-place so typing & scrolling stay smooth.
@@ -103,6 +118,137 @@ function fillScreenAssistAnswerBody(bodyEl, screenState) {
   }
 }
 
+function renderHistoryChatItem(chat, { isActive, isStreaming, onSelectChat, onRenameChat, onDeleteChat }) {
+  const chatId = chat.chatId || chat.docId;
+  const titleText = (chat.title || '').trim() || 'New Chat';
+  const previewText = (chat.preview || '').trim() || `${chat.messageCount || 0} messages`;
+  const timeText = formatChatRelativeTime(chat.updatedAtMillis || chat.createdAtMillis);
+
+  const itemEl = el('div', {
+    className: `ai-history-item${isActive ? ' is-active' : ''}`,
+    dataset: { chatId }
+  });
+
+  const renderNormalRow = () => {
+    const mainBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'ai-history-item-main',
+        disabled: isStreaming,
+        title: titleText,
+        onClick: () => onSelectChat?.(chatId)
+      },
+      el(
+        'div',
+        { className: 'ai-history-item-top' },
+        el('span', { className: 'ai-history-item-title' }, titleText),
+        timeText ? el('span', { className: 'ai-history-item-time' }, timeText) : null
+      ),
+      el('span', { className: 'ai-history-item-preview' }, previewText)
+    );
+
+    const actions = el(
+      'div',
+      { className: 'ai-history-item-actions' },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'icon-btn ai-history-action-btn',
+          'aria-label': `Rename ${titleText}`,
+          title: 'Rename chat',
+          disabled: isStreaming,
+          onClick: (e) => {
+            e.stopPropagation();
+            renderRenameRow();
+          }
+        },
+        icon('edit', 15)
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'icon-btn ai-history-action-btn danger',
+          'aria-label': `Delete ${titleText}`,
+          title: 'Delete chat',
+          disabled: isStreaming,
+          onClick: (e) => {
+            e.stopPropagation();
+            onDeleteChat?.(chatId);
+          }
+        },
+        icon('trash', 15)
+      )
+    );
+
+    itemEl.replaceChildren(mainBtn, actions);
+  };
+
+  const renderRenameRow = () => {
+    const input = el('input', {
+      type: 'text',
+      className: 'ai-history-rename-input',
+      value: titleText,
+      maxlength: '160',
+      'aria-label': 'Rename chat title',
+      onKeydown: (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          renderNormalRow();
+        }
+      }
+    });
+
+    const commitRename = (e) => {
+      e.preventDefault();
+      const cleaned = input.value.trim();
+      if (!cleaned || cleaned === titleText) {
+        renderNormalRow();
+        return;
+      }
+      onRenameChat?.(chatId, cleaned);
+    };
+
+    const form = el(
+      'form',
+      { className: 'ai-history-rename-form', onSubmit: commitRename },
+      input,
+      el(
+        'button',
+        {
+          type: 'submit',
+          className: 'icon-btn ai-history-action-btn',
+          'aria-label': 'Save chat title',
+          title: 'Save'
+        },
+        icon('check', 16)
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'icon-btn ai-history-action-btn',
+          'aria-label': 'Cancel rename',
+          title: 'Cancel',
+          onClick: () => renderNormalRow()
+        },
+        icon('close', 16)
+      )
+    );
+
+    itemEl.replaceChildren(form);
+    requestAnimationFrame(() => {
+      input.focus();
+      input.select();
+    });
+  };
+
+  renderNormalRow();
+  return itemEl;
+}
+
 export function renderGeminiTab(container, {
   state,
   aiAvailable,
@@ -122,21 +268,29 @@ export function renderGeminiTab(container, {
   onToggleScreenAuto,
   onOpenScreenPip,
   onSendScreenAnswerToChat,
+  onToggleHistory,
+  onSelectChat,
+  onRenameChat,
+  onDeleteChat,
   onToast
 }) {
   const digest = buildStudyDigest(state);
   const suggestions = buildSuggestedPrompts(state);
   const messages = state.geminiMessages || [];
   const attachments = state.geminiAttachments || [];
+  const savedChats = state.geminiChats || [];
+  const activeChatId = state.activeGeminiChatId || null;
+  const activeChatTitle = (state.activeGeminiChatTitle || '').trim();
+  const historyOpen = Boolean(state.geminiHistoryOpen);
   const isStreaming = Boolean(state.geminiStreaming);
   const screenActive = Boolean(screenAssist?.active);
 
   const header = el(
     'div',
-    { className: 'row-between' },
+    { className: 'row-between ai-header-row' },
     el(
       'div',
-      { className: 'row-gap', style: { gap: '8px', minWidth: '0' } },
+      { className: 'row-gap ai-header-left', style: { gap: '6px', minWidth: '0' } },
       onBack
         ? el(
             'button',
@@ -144,21 +298,45 @@ export function renderGeminiTab(container, {
               type: 'button',
               className: 'icon-btn',
               'aria-label': 'Close Gemini helper',
+              title: 'Back to planner',
               onClick: onBack
             },
             icon('back', 22)
           )
         : null,
       el(
+        'button',
+        {
+          type: 'button',
+          className: `icon-btn ai-history-toggle-btn${historyOpen ? ' is-open' : ''}`,
+          'aria-label': historyOpen ? 'Hide saved chats' : 'Show saved chats',
+          'aria-expanded': String(historyOpen),
+          title: historyOpen ? 'Hide saved chats' : `Saved chats (${savedChats.length})`,
+          onClick: () => onToggleHistory?.(!historyOpen)
+        },
+        icon('menu', 21),
+        !historyOpen && savedChats.length > 0
+          ? el('span', { className: 'ai-history-count-dot' }, savedChats.length > 99 ? '99+' : String(savedChats.length))
+          : null
+      ),
+      el(
         'div',
         { className: 'stack-sm', style: { gap: '2px', minWidth: '0' } },
         el('span', { className: 'eyebrow' }, 'GEMINI STUDY HELPER'),
-        el('h1', { className: 'heading-lg', style: { fontSize: onBack ? '22px' : '26px' } }, 'Study AI')
+        el(
+          'h1',
+          {
+            className: 'heading-lg ai-header-title',
+            style: { fontSize: onBack ? '20px' : '24px' },
+            title: activeChatTitle || 'Study AI'
+          },
+          activeChatTitle || 'Study AI'
+        )
       )
     ),
     el(
       'div',
-      { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' } },
+      { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: '0' } },
       onToggleScreenAssist
         ? el(
             'button',
@@ -184,7 +362,7 @@ export function renderGeminiTab(container, {
               disabled: isStreaming,
               onClick: onClearChat
             },
-            icon('refresh', 15),
+            icon('plus', 15),
             'New Chat'
           )
         : el(
@@ -260,6 +438,62 @@ export function renderGeminiTab(container, {
         )
       )
     );
+
+    if (savedChats.length > 0) {
+      const recentSlice = savedChats.slice(0, 4);
+      feed.appendChild(
+        el(
+          'div',
+          { className: 'ai-recent-chats-card' },
+          el(
+            'div',
+            { className: 'row-between', style: { gap: '8px' } },
+            el(
+              'div',
+              { className: 'row-gap', style: { gap: '7px' } },
+              icon('history', 16),
+              el('strong', { style: { fontSize: '14px' } }, 'Continue a recent chat')
+            ),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-ghost btn-sm',
+                onClick: () => onToggleHistory?.(true)
+              },
+              savedChats.length > 4 ? `All ${savedChats.length} chats` : 'Manage chats'
+            )
+          ),
+          el(
+            'div',
+            { className: 'ai-recent-chats-grid' },
+            ...recentSlice.map((chat) => {
+              const cid = chat.chatId || chat.docId;
+              const titleText = (chat.title || '').trim() || 'New Chat';
+              const previewText = (chat.preview || '').trim() || `${chat.messageCount || 0} messages`;
+              const timeText = formatChatRelativeTime(chat.updatedAtMillis || chat.createdAtMillis);
+              return el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'ai-recent-chat-btn',
+                  disabled: isStreaming,
+                  onClick: () => onSelectChat?.(cid)
+                },
+                el(
+                  'div',
+                  { className: 'ai-recent-chat-top' },
+                  icon('chat', 15),
+                  el('span', { className: 'ai-recent-chat-title' }, titleText),
+                  timeText ? el('span', { className: 'ai-recent-chat-time' }, timeText) : null
+                ),
+                el('span', { className: 'ai-recent-chat-preview' }, previewText)
+              );
+            })
+          )
+        )
+      );
+    }
   } else {
     for (const msg of messages) {
       feed.appendChild(renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry }));
@@ -489,6 +723,86 @@ export function renderGeminiTab(container, {
     );
   }
 
+  // Gemini-app-style Saved Chats sidebar (desktop) / slide-over drawer (mobile)
+  const historyListNode = savedChats.length
+    ? el(
+        'div',
+        { className: 'ai-history-list' },
+        ...savedChats.map((chat) =>
+          renderHistoryChatItem(chat, {
+            isActive: (chat.chatId || chat.docId) === activeChatId,
+            isStreaming,
+            onSelectChat,
+            onRenameChat,
+            onDeleteChat
+          })
+        )
+      )
+    : el(
+        'div',
+        { className: 'ai-history-empty' },
+        el('div', { className: 'ai-history-empty-icon' }, icon('history', 22)),
+        el('strong', { style: { fontSize: '13.5px' } }, 'No saved chats yet'),
+        el(
+          'p',
+          { className: 'muted', style: { margin: '0', fontSize: '12.5px', lineHeight: '1.45' } },
+          'Your conversations with Gemini save here automatically and sync across your devices.'
+        )
+      );
+
+  const historyPanel = el(
+    'aside',
+    {
+      className: `ai-history-panel${historyOpen ? ' is-open' : ''}`,
+      'aria-label': 'Saved Gemini chats'
+    },
+    el(
+      'div',
+      { className: 'ai-history-panel-header' },
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '7px' } },
+        icon('history', 18),
+        el('strong', { style: { fontSize: '15px' } }, 'Chats'),
+        savedChats.length > 0
+          ? el('span', { className: 'badge badge-neutral' }, String(savedChats.length))
+          : null
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'icon-btn',
+          'aria-label': 'Close saved chats panel',
+          title: 'Collapse sidebar',
+          onClick: () => onToggleHistory?.(false)
+        },
+        icon('close', 18)
+      )
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-tonal ai-history-new-btn',
+        disabled: isStreaming,
+        onClick: onClearChat
+      },
+      icon('plus', 17),
+      'New chat'
+    ),
+    el('div', { className: 'ai-history-section-label' }, 'Recent'),
+    historyListNode
+  );
+
+  const historyBackdrop = historyOpen
+    ? el('div', {
+        className: 'ai-history-backdrop',
+        'aria-hidden': 'true',
+        onClick: () => onToggleHistory?.(false)
+      })
+    : null;
+
   const shell = el('div', { className: 'ai-tab-shell' }, header, contextStrip, screenPanel, feed, composer);
 
   // Drag-and-drop file support across the entire Gemini view & talking bar
@@ -536,7 +850,15 @@ export function renderGeminiTab(container, {
     }
   });
 
-  container.appendChild(shell);
+  const layout = el(
+    'div',
+    { className: `ai-workspace-layout${historyOpen ? ' history-open' : ''}` },
+    historyBackdrop,
+    historyPanel,
+    shell
+  );
+
+  container.appendChild(layout);
 
   requestAnimationFrame(() => {
     feed.scrollTop = feed.scrollHeight;

@@ -138,6 +138,21 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidGeminiChat(data, userId, chatId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.chatId == chatId &&
+        data.chatId is string && data.chatId.size() >= 1 && data.chatId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.preview is string && data.preview.size() <= 300 &&
+        data.messagesJson is string && data.messagesJson.size() <= 200000 &&
+        data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 500 &&
+        data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+        data.updatedAtMillis is int && data.updatedAtMillis >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- Collection Rules ---
 
     // Owner-private User Profile & Preferences (isolates PII like email)
@@ -356,6 +371,40 @@ service cloud.firestore {
           ]);
 
         allow delete: if isOwner(userId) && integrationId == 'canvas';
+      }
+
+      // Saved Gemini Study Helper Conversations
+      match /gemini_chats/{chatId} {
+        allow get: if isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(chatId) &&
+          incoming().keys().hasAll([
+            'userId', 'chatId', 'title', 'preview', 'messagesJson',
+            'messageCount', 'createdAtMillis', 'updatedAtMillis',
+            'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'chatId', 'title', 'preview', 'messagesJson',
+            'messageCount', 'createdAtMillis', 'updatedAtMillis',
+            'createdAt', 'updatedAt'
+          ]) &&
+          isValidGeminiChat(incoming(), userId, chatId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(chatId) &&
+          isValidGeminiChat(incoming(), userId, chatId) &&
+          incoming().userId == existing().userId &&
+          incoming().chatId == existing().chatId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().createdAtMillis == existing().createdAtMillis &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'preview', 'messagesJson', 'messageCount',
+            'updatedAtMillis', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(chatId);
       }
     }
   }

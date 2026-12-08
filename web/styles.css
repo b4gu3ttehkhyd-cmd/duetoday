@@ -1769,7 +1769,7 @@ a:hover {
 
 .gemini-overlay-inner {
   width: 100%;
-  max-width: 880px;
+  max-width: 1180px;
   margin: 0 auto;
   flex: 1 1 auto;
   min-height: 0;
@@ -1787,7 +1787,7 @@ a:hover {
   }
 
   .gemini-overlay-inner {
-    padding: 24px 32px 24px;
+    padding: 20px 26px 20px;
   }
 }
 
@@ -2648,6 +2648,395 @@ a:hover {
   overflow-y: auto;
   font-size: 14px;
   line-height: 1.5;
+}
+
+/* ---------- SAVED GEMINI CHATS SIDEBAR & DRAWER ---------- */
+
+.ai-workspace-layout {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.ai-workspace-layout > .ai-tab-shell {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+}
+
+.ai-header-left {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ai-header-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-history-toggle-btn {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.ai-history-toggle-btn.is-open {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.ai-history-count-dot {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* Mobile / narrow screens: slide-over drawer */
+.ai-history-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(2px);
+}
+
+.ai-history-panel {
+  position: fixed;
+  top: var(--vvt, 0px);
+  bottom: 0;
+  left: 0;
+  z-index: 45;
+  width: min(304px, 86vw);
+  background: var(--surface);
+  border-right: 1px solid var(--outline);
+  box-shadow: var(--shadow-lg);
+  padding: calc(16px + var(--safe-top)) 14px calc(16px + var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transform: translateX(-106%);
+  transition: transform 0.22s var(--ease-expo);
+  pointer-events: none;
+}
+
+.ai-history-panel.is-open {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+/* Desktop wide screens: inline collapsible sidebar inside the overlay */
+@media (min-width: 980px) {
+  .ai-workspace-layout.history-open {
+    gap: 18px;
+  }
+
+  .ai-history-backdrop {
+    display: none;
+  }
+
+  .ai-history-panel {
+    position: static;
+    top: auto;
+    bottom: auto;
+    left: auto;
+    z-index: auto;
+    width: 0;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-lg);
+    box-shadow: none;
+    transform: none;
+    opacity: 0;
+    overflow: hidden;
+    flex-shrink: 0;
+    transition: width 0.2s var(--ease-standard), opacity 0.16s ease;
+  }
+
+  .ai-history-panel.is-open {
+    width: 276px;
+    padding: 14px 12px;
+    border: 1px solid var(--outline);
+    box-shadow: var(--shadow-sm);
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.ai-history-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.ai-history-new-btn {
+  width: 100%;
+  justify-content: center;
+  border-radius: 999px;
+}
+
+.ai-history-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  padding: 4px 6px 0;
+}
+
+.ai-history-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
+}
+
+.ai-history-empty {
+  margin-top: 12px;
+  padding: 20px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-variant);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.ai-history-empty-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ai-history-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  padding: 4px 4px 4px 8px;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.ai-history-item:hover {
+  background: var(--surface-variant);
+}
+
+.ai-history-item.is-active {
+  background: var(--primary-container);
+  border-color: color-mix(in srgb, var(--primary) 30%, transparent);
+}
+
+.ai-history-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  padding: 6px 2px;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ai-history-item-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ai-history-item-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-history-item.is-active .ai-history-item-title {
+  color: var(--on-primary-container);
+  font-weight: 700;
+}
+
+.ai-history-item-time {
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.ai-history-item-preview {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-history-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.ai-history-action-btn {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 8px;
+  opacity: 0.72;
+}
+
+.ai-history-action-btn:hover,
+.ai-history-action-btn:focus-visible {
+  opacity: 1;
+}
+
+.ai-history-action-btn.danger:hover {
+  color: var(--error);
+  background: var(--error-container);
+}
+
+@media (hover: hover) {
+  .ai-history-item-actions {
+    opacity: 0.35;
+    transition: opacity 0.14s ease;
+  }
+
+  .ai-history-item:hover .ai-history-item-actions,
+  .ai-history-item.is-active .ai-history-item-actions,
+  .ai-history-item:focus-within .ai-history-item-actions {
+    opacity: 1;
+  }
+}
+
+.ai-history-rename-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 2px 0;
+}
+
+.ai-history-rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--primary);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13.5px;
+  padding: 0 8px;
+}
+
+/* Quick-resume recent chats card on empty welcome screen */
+.ai-recent-chats-card {
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow-sm);
+}
+
+.ai-recent-chats-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 620px) {
+  .ai-recent-chats-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.ai-recent-chat-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--outline);
+  background: var(--surface-variant);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.ai-recent-chat-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.ai-recent-chat-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ai-recent-chat-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-recent-chat-time {
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.ai-recent-chat-preview {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (prefers-reduced-motion: reduce) {

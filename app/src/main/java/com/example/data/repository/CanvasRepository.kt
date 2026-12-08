@@ -6,6 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.compose.runtime.Immutable
+import com.example.ai.SavedGeminiChat
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.ClassSessionEntity
@@ -102,6 +103,9 @@ class CanvasRepository(
     private val _cloudSyncStatus = MutableStateFlow<CloudSyncStatus>(CloudSyncStatus.Syncing)
     val cloudSyncStatus: StateFlow<CloudSyncStatus> = _cloudSyncStatus.asStateFlow()
 
+    private val _geminiChats = MutableStateFlow<List<SavedGeminiChat>>(emptyList())
+    val geminiChats: StateFlow<List<SavedGeminiChat>> = _geminiChats.asStateFlow()
+
     private var cloudSyncJob: Job? = null
     private var cloudMirrorJob: Job? = null
     private var cloudSyncScopeRef: CoroutineScope? = null
@@ -133,6 +137,7 @@ class CanvasRepository(
                 canvasDao.clearAll()
                 classScheduleDao.deleteAllSessions()
                 personalNoteDao.deleteAllNotes()
+                _geminiChats.value = emptyList()
                 credentialsStore.resetForAccountSwitch(newOwnerUid = uid)
                 FocusTimerStore(appContext).clearForAccountSwitch()
                 rescheduleRemindersInternal()
@@ -156,6 +161,7 @@ class CanvasRepository(
             canvasDao.clearAll()
             classScheduleDao.deleteAllSessions()
             personalNoteDao.deleteAllNotes()
+            _geminiChats.value = emptyList()
             credentialsStore.resetForAccountSwitch(newOwnerUid = null)
             FocusTimerStore(appContext).clearForAccountSwitch()
             rescheduleRemindersInternal()
@@ -326,6 +332,27 @@ class CanvasRepository(
                     _cloudSyncStatus.value = CloudSyncStatus.Error(
                         syncRepo.friendlyCloudError(e).message ?: "Cloud deadlines sync paused"
                     )
+                }
+            }
+
+            launch {
+                try {
+                    syncRepo.observeGeminiChats(uid).collect { snapshot ->
+                        val incoming = snapshot.items
+                            .map { it.toSavedChat() }
+                            .filter { it.chatId.isNotBlank() }
+                            .sortedByDescending { it.updatedAtMillis }
+                        if (snapshot.isFromCache && incoming.isEmpty() && _geminiChats.value.isNotEmpty()) {
+                            return@collect
+                        }
+                        _geminiChats.value = incoming
+                    }
+                } catch (e: CancellationException) {
+                    val firestoreErr = unwrapFirestoreException(e)
+                    if (firestoreErr == null) throw e
+                    Log.w(TAG, "Gemini chat sync listener warning: ${firestoreErr.message}")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Gemini chat sync listener warning: ${e.message}")
                 }
             }
 
@@ -1703,6 +1730,22 @@ class CanvasRepository(
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
             .create(CanvasApiService::class.java)
+    }
+
+    suspend fun saveGeminiChat(chat: SavedGeminiChat): Result<Unit> {
+        // Optimistic immediate in-memory update so switching chats feels instant
+        _geminiChats.value = (_geminiChats.value.filterNot { it.chatId == chat.chatId } + chat)
+            .sortedByDescending { it.updatedAtMillis }
+        val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
+        val syncRepo = cloudSync ?: return Result.success(Unit)
+        return syncRepo.upsertGeminiChat(uid, chat)
+    }
+
+    suspend fun deleteGeminiChat(chatId: String): Result<Unit> {
+        _geminiChats.value = _geminiChats.value.filterNot { it.chatId == chatId }
+        val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
+        val syncRepo = cloudSync ?: return Result.success(Unit)
+        return syncRepo.deleteGeminiChat(uid, chatId)
     }
 
     private fun startOfDayMillis(nowMillis: Long): Long {

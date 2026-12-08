@@ -345,16 +345,25 @@ function sortAcademicItems(list) {
   });
 }
 
+function sortGeminiChats(list) {
+  return [...list].sort((a, b) => {
+    const aTime = Number(a.updatedAtMillis || a.createdAtMillis || 0);
+    const bTime = Number(b.updatedAtMillis || b.createdAtMillis || 0);
+    return bTime - aTime;
+  });
+}
+
 async function fetchWorkspaceViaRest(uid, handlers) {
   if (!uid || !loadedProjectId || activeWorkspaceUid !== uid) return false;
   const headers = await getAuthHeaders();
-  const [profile, courses, classes, notes, items, canvasDoc] = await Promise.all([
+  const [profile, courses, classes, notes, items, canvasDoc, geminiChats] = await Promise.all([
     restGetDoc(`users/${uid}`, headers),
     restListCollection(`users/${uid}/courses`, headers),
     restListCollection(`users/${uid}/class_sessions`, headers),
     restListCollection(`users/${uid}/personal_notes`, headers),
     restListCollection(`users/${uid}/academic_items`, headers),
-    restGetDoc(`users/${uid}/integrations/canvas`, headers).catch(() => null)
+    restGetDoc(`users/${uid}/integrations/canvas`, headers).catch(() => null),
+    restListCollection(`users/${uid}/gemini_chats`, headers).catch(() => [])
   ]);
 
   if (activeWorkspaceUid !== uid) return false;
@@ -365,6 +374,7 @@ async function fetchWorkspaceViaRest(uid, handlers) {
   handlers?.onNotes?.(sortNotes(notes), { fromCache: false, empty: notes.length === 0 });
   handlers?.onItems?.(sortAcademicItems(items), { fromCache: false, empty: items.length === 0 });
   handlers?.onCanvasIntegration?.(canvasDoc, { fromCache: false });
+  handlers?.onGeminiChats?.(sortGeminiChats(geminiChats), { fromCache: false, empty: geminiChats.length === 0 });
   return true;
 }
 
@@ -1186,6 +1196,28 @@ export function subscribeUserWorkspace(uid, handlers) {
     )
   );
 
+  unsubs.push(
+    fsMod.onSnapshot(
+      fsMod.collection(userRef, 'gemini_chats'),
+      (snap) => {
+        if (activeWorkspaceUid !== uid) return;
+        const list = sortGeminiChats(snap.docs.map((d) => ({ docId: d.id, ...d.data() })));
+        handlers.onGeminiChats?.(list, {
+          fromCache: Boolean(snap.metadata?.fromCache),
+          empty: snap.empty
+        });
+      },
+      (err) => {
+        if (activeWorkspaceUid !== uid) return;
+        if (isInternalAssertionError(err)) {
+          activateRestWorkspaceFallback();
+          return;
+        }
+        console.warn('Gemini chats listener warning:', err?.code || err?.message || err);
+      }
+    )
+  );
+
   const sdkTeardown = () => {
     unsubs.forEach((fn) => {
       try {
@@ -1800,6 +1832,123 @@ export async function deletePersonalNoteCloud(uid, docId) {
     },
     async () => {
       await restDeleteDoc(`users/${uid}/personal_notes/${docId}`);
+      if (activeWorkspaceHandlers && activeWorkspaceUid === uid) {
+        fetchWorkspaceViaRest(uid, activeWorkspaceHandlers).catch(() => {});
+      }
+    }
+  );
+}
+
+export async function saveGeminiChatCloud(uid, chat) {
+  if (!uid || !chat) return;
+  const cleanChatId = String(chat.chatId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  if (!cleanChatId) return;
+
+  const nowMs = Date.now();
+  const title = (String(chat.title || '').trim() || 'New Chat').slice(0, 160);
+  const preview = String(chat.preview || '').trim().slice(0, 300);
+  const messagesJson = String(chat.messagesJson || '[]').slice(0, 195000);
+  const messageCount = Math.max(0, Math.min(500, Math.round(Number(chat.messageCount) || 0)));
+  const createdAtMillis = Math.max(0, Math.round(Number(chat.createdAtMillis) || nowMs));
+  const updatedAtMillis = Math.max(0, Math.round(Number(chat.updatedAtMillis) || nowMs));
+
+  const mutableFields = {
+    title,
+    preview,
+    messagesJson,
+    messageCount,
+    updatedAtMillis
+  };
+
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      const ref = fsMod.doc(dbInstance, 'users', uid, 'gemini_chats', cleanChatId);
+      const existingSnap = await withFirestoreTimeout(fsMod.getDoc(ref), 8000, 'Gemini chat lookup');
+      if (existingSnap.exists()) {
+        await commitWriteWithTimeout(
+          fsMod.updateDoc(ref, {
+            ...mutableFields,
+            updatedAt: fsMod.serverTimestamp()
+          }),
+          8000,
+          'Gemini chat update'
+        );
+      } else {
+        await commitWriteWithTimeout(
+          fsMod.setDoc(ref, {
+            userId: uid,
+            chatId: cleanChatId,
+            ...mutableFields,
+            createdAtMillis,
+            createdAt: fsMod.serverTimestamp(),
+            updatedAt: fsMod.serverTimestamp()
+          }),
+          8000,
+          'Gemini chat create'
+        );
+      }
+    },
+    async () => {
+      const headers = await getAuthHeaders();
+      const relPath = `users/${uid}/gemini_chats/${cleanChatId}`;
+      const existing = await restGetDoc(relPath, headers).catch(() => null);
+      if (existing) {
+        await restCommitWrites(
+          [
+            buildRestWrite({
+              relPath,
+              fields: {
+                ...mutableFields,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL
+              },
+              exists: true,
+              updateOnlyFields: Object.keys(mutableFields)
+            })
+          ],
+          headers
+        );
+      } else {
+        await restCommitWrites(
+          [
+            buildRestWrite({
+              relPath,
+              fields: {
+                userId: uid,
+                chatId: cleanChatId,
+                ...mutableFields,
+                createdAtMillis,
+                createdAt: SERVER_TIMESTAMP_SENTINEL,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL
+              },
+              exists: false
+            })
+          ],
+          headers
+        );
+      }
+      if (activeWorkspaceHandlers && activeWorkspaceUid === uid) {
+        fetchWorkspaceViaRest(uid, activeWorkspaceHandlers).catch(() => {});
+      }
+    }
+  );
+}
+
+export async function deleteGeminiChatCloud(uid, chatId) {
+  if (!uid || !chatId) return;
+  const cleanChatId = String(chatId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  if (!cleanChatId) return;
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      await commitWriteWithTimeout(
+        fsMod.deleteDoc(fsMod.doc(dbInstance, 'users', uid, 'gemini_chats', cleanChatId)),
+        8000,
+        'Gemini chat delete'
+      );
+    },
+    async () => {
+      await restDeleteDoc(`users/${uid}/gemini_chats/${cleanChatId}`);
       if (activeWorkspaceHandlers && activeWorkspaceUid === uid) {
         fetchWorkspaceViaRest(uid, activeWorkspaceHandlers).catch(() => {});
       }

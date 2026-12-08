@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=36';
+import { el, icon } from './dom.js?v=37';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -28,6 +28,7 @@ import {
   currentUserHasPasswordProvider,
   deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
+  deleteGeminiChatCloud,
   deletePersonalNoteCloud,
   ensureUserProfile,
   friendlyCloudError,
@@ -42,6 +43,7 @@ import {
   saveCanvasIntegrationCloud,
   saveClassSessionsCloud,
   saveExtractedClassesBatchCloud,
+  saveGeminiChatCloud,
   savePersonalNoteCloud,
   sendPasswordResetForEmail,
   signInWithEmailAccount,
@@ -53,7 +55,7 @@ import {
   updateAcademicItemStatus,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=30';
+} from './firebase.js?v=37';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=36';
 import {
   renderAssignmentDetailModal,
@@ -64,19 +66,19 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=36';
+} from './modals.js?v=37';
 import {
   analyzeScreenSnapshot,
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=36';
+} from './ai.js?v=37';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=36';
-import { createScreenAssistController } from './screen-assist.js?v=36';
+} from './gemini-tab.js?v=37';
+import { createScreenAssistController } from './screen-assist.js?v=37';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -100,7 +102,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=36';
 
-const WEB_APP_VERSION = 'v36';
+const WEB_APP_VERSION = 'v37';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -150,6 +152,10 @@ const state = {
   geminiDraft: '',
   geminiAttachments: [],
   geminiStreaming: false,
+  geminiChats: [],
+  activeGeminiChatId: null,
+  activeGeminiChatTitle: '',
+  geminiHistoryOpen: false,
 
   // Automatic Canvas LMS sync state
   canvasConn: null,
@@ -452,6 +458,8 @@ function selectClassDay(dayIso) {
   render();
 }
 
+let geminiHistoryToggledByUser = false;
+
 function openGeminiOverlay() {
   if (pendingGeminiCloseTimer) {
     clearTimeout(pendingGeminiCloseTimer);
@@ -459,6 +467,9 @@ function openGeminiOverlay() {
   }
   if (!state.geminiOpen) {
     pendingNavAnim = 'gemini-in';
+    if (!geminiHistoryToggledByUser && window.innerWidth >= 980 && state.geminiChats.length > 0) {
+      state.geminiHistoryOpen = true;
+    }
   }
   state.geminiOpen = true;
   render();
@@ -489,6 +500,9 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (state.modal) {
       closeModal();
+    } else if (state.geminiOpen && state.geminiHistoryOpen && window.innerWidth < 980) {
+      state.geminiHistoryOpen = false;
+      render();
     } else if (state.geminiOpen) {
       closeGeminiOverlay();
     }
@@ -541,6 +555,11 @@ function resetWorkspaceStateForAccountSwitch() {
   state.geminiDraft = '';
   state.geminiAttachments = [];
   state.geminiStreaming = false;
+  state.geminiChats = [];
+  state.activeGeminiChatId = null;
+  state.activeGeminiChatTitle = '';
+  state.geminiHistoryOpen = false;
+  geminiHistoryToggledByUser = false;
   state.canvasConn = null;
   state.cloudCanvasLoaded = false;
   state.canvasSyncing = false;
@@ -809,6 +828,21 @@ function attachWorkspaceSubscription(user) {
           state.cloudCanvasLoaded = true;
         }
       }
+    },
+    onGeminiChats: (chats, meta) => {
+      if (state.user?.uid !== user.uid) return;
+      if (meta?.fromCache && chats.length === 0 && state.geminiChats.length > 0) {
+        return;
+      }
+      state.geminiChats = chats;
+      saveCachedGeminiChats(user.uid, chats);
+      if (state.activeGeminiChatId) {
+        const active = chats.find((c) => (c.chatId || c.docId) === state.activeGeminiChatId);
+        if (active && active.title) {
+          state.activeGeminiChatTitle = active.title;
+        }
+      }
+      render();
     },
     onError: (msg) => {
       if (state.user?.uid !== user.uid) return;
@@ -1126,6 +1160,249 @@ function makeMsgId(prefix) {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function geminiChatsCacheKey(uid) {
+  return `duetoday_gemini_chats_v1_${uid || 'anon'}`;
+}
+
+function loadCachedGeminiChats(uid) {
+  if (!uid) return [];
+  try {
+    const raw = localStorage.getItem(geminiChatsCacheKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedGeminiChats(uid, chats) {
+  if (!uid) return;
+  try {
+    localStorage.setItem(geminiChatsCacheKey(uid), JSON.stringify((chats || []).slice(0, 60)));
+  } catch {
+    // Ignore storage quota warnings
+  }
+}
+
+function makeGeminiChatId() {
+  return `chat_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function generateGeminiChatTitle(messages, fallback = 'New Chat') {
+  const firstUser = (messages || []).find((m) => m.role === 'user' && (m.text || '').trim());
+  const source = (firstUser?.text || (messages || []).find((m) => (m.text || '').trim())?.text || fallback || 'New Chat')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/^[#\-*•>\s]+/, '')
+    .replace(/[*_`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!source) return 'New Chat';
+  return source.length > 56 ? `${source.slice(0, 55).trim()}…` : source;
+}
+
+function generateGeminiChatPreview(messages) {
+  const candidates = (messages || []).filter((m) => !m.isStreaming && !m.isError && (m.text || '').trim());
+  const last = candidates[candidates.length - 1];
+  if (!last) return '';
+  const cleaned = String(last.text || '')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/[*_`#]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > 140 ? `${cleaned.slice(0, 139).trim()}…` : cleaned;
+}
+
+function encodeGeminiMessagesJson(messages) {
+  const persistable = (messages || [])
+    .filter((m) => !m.isStreaming && !m.isError && ((m.text || '').trim() || (m.attachments && m.attachments.length)))
+    .slice(-200)
+    .map((m) => {
+      const entry = {
+        id: String(m.id || makeMsgId(m.role === 'user' ? 'user' : 'ai')),
+        role: m.role === 'user' ? 'user' : 'assistant',
+        text: String(m.text || '')
+      };
+      if (m.savedAsNote) entry.savedAsNote = true;
+      if (Array.isArray(m.attachments) && m.attachments.length) {
+        entry.attachments = m.attachments.slice(0, 5).map((att) => ({
+          name: String(att.name || 'Attachment').slice(0, 120),
+          badge: String(att.badge || (att.previewUrl || att.kind === 'image' ? 'IMG' : 'FILE')).slice(0, 12),
+          mimeType: String(att.mimeType || '').slice(0, 80)
+        }));
+      }
+      return entry;
+    });
+
+  let working = persistable;
+  let json = JSON.stringify(working);
+  while (json.length > 190000 && working.length > 1) {
+    working = working.slice(1);
+    json = JSON.stringify(working);
+  }
+  if (json.length > 190000 && working.length === 1) {
+    working = [{ ...working[0], text: working[0].text.slice(0, 180000) }];
+    json = JSON.stringify(working);
+  }
+  return { messagesJson: json, messageCount: working.length };
+}
+
+function decodeGeminiMessagesJson(rawJson) {
+  if (!rawJson || typeof rawJson !== 'string') return [];
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((m) => m && typeof m === 'object')
+      .map((m, idx) => ({
+        id: String(m.id || `msg_${idx}_${Date.now()}`),
+        role: m.role === 'user' ? 'user' : 'assistant',
+        text: String(m.text || ''),
+        isStreaming: false,
+        isError: false,
+        savedAsNote: Boolean(m.savedAsNote),
+        attachments: Array.isArray(m.attachments)
+          ? m.attachments.map((att, aIdx) => ({
+              id: `att_${idx}_${aIdx}`,
+              name: String(att.name || 'Attachment'),
+              badge: String(att.badge || 'FILE'),
+              mimeType: String(att.mimeType || '')
+            }))
+          : []
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function persistActiveGeminiChat({ titleOverride = '' } = {}) {
+  const uid = state.user?.uid;
+  const { messagesJson, messageCount } = encodeGeminiMessagesJson(state.geminiMessages);
+  if (messageCount === 0) return;
+
+  const nowMs = Date.now();
+  const chatId = state.activeGeminiChatId || makeGeminiChatId();
+  const existing = state.geminiChats.find((c) => (c.chatId || c.docId) === chatId);
+  const resolvedTitle = (
+    String(titleOverride || '').trim() ||
+    existing?.title?.trim() ||
+    String(state.activeGeminiChatTitle || '').trim() ||
+    generateGeminiChatTitle(state.geminiMessages)
+  ).slice(0, 160);
+
+  const record = {
+    docId: chatId,
+    chatId,
+    userId: uid || '',
+    title: resolvedTitle || 'New Chat',
+    preview: generateGeminiChatPreview(state.geminiMessages),
+    messagesJson,
+    messageCount,
+    createdAtMillis: Number(existing?.createdAtMillis || nowMs),
+    updatedAtMillis: nowMs
+  };
+
+  state.activeGeminiChatId = chatId;
+  state.activeGeminiChatTitle = record.title;
+  state.geminiChats = [
+    record,
+    ...state.geminiChats.filter((c) => (c.chatId || c.docId) !== chatId)
+  ].sort((a, b) => Number(b.updatedAtMillis || 0) - Number(a.updatedAtMillis || 0));
+
+  if (uid) {
+    saveCachedGeminiChats(uid, state.geminiChats);
+    saveGeminiChatCloud(uid, record).catch((err) => {
+      console.warn('Could not sync Gemini chat to cloud:', err?.message || err);
+    });
+  }
+}
+
+function handleNewGeminiChat() {
+  if (state.geminiStreaming) return;
+  state.activeGeminiChatId = null;
+  state.activeGeminiChatTitle = '';
+  state.geminiMessages = [];
+  state.geminiDraft = '';
+  state.geminiAttachments = [];
+  if (window.innerWidth < 980) {
+    state.geminiHistoryOpen = false;
+  }
+  render();
+}
+
+function handleSelectSavedGeminiChat(chatId) {
+  if (state.geminiStreaming || !chatId) return;
+  const target = state.geminiChats.find((c) => (c.chatId || c.docId) === chatId);
+  if (!target) return;
+  state.activeGeminiChatId = target.chatId || target.docId;
+  state.activeGeminiChatTitle = (target.title || '').trim() || 'New Chat';
+  state.geminiMessages = decodeGeminiMessagesJson(target.messagesJson);
+  state.geminiDraft = '';
+  state.geminiAttachments = [];
+  if (window.innerWidth < 980) {
+    state.geminiHistoryOpen = false;
+  }
+  render();
+}
+
+async function handleRenameSavedGeminiChat(chatId, nextTitle) {
+  if (!chatId) return;
+  const cleanTitle = String(nextTitle || '').trim().slice(0, 160);
+  if (!cleanTitle) return;
+  const target = state.geminiChats.find((c) => (c.chatId || c.docId) === chatId);
+  if (!target) return;
+
+  const updated = {
+    ...target,
+    title: cleanTitle,
+    updatedAtMillis: Date.now()
+  };
+
+  state.geminiChats = [
+    updated,
+    ...state.geminiChats.filter((c) => (c.chatId || c.docId) !== chatId)
+  ].sort((a, b) => Number(b.updatedAtMillis || 0) - Number(a.updatedAtMillis || 0));
+
+  if (state.activeGeminiChatId === chatId) {
+    state.activeGeminiChatTitle = cleanTitle;
+  }
+
+  const uid = state.user?.uid;
+  if (uid) {
+    saveCachedGeminiChats(uid, state.geminiChats);
+    try {
+      await saveGeminiChatCloud(uid, updated);
+    } catch (err) {
+      console.warn('Could not rename Gemini chat in cloud:', err?.message || err);
+    }
+  }
+  showToast('Chat renamed');
+  render();
+}
+
+async function handleDeleteSavedGeminiChat(chatId) {
+  if (!chatId || state.geminiStreaming) return;
+  state.geminiChats = state.geminiChats.filter((c) => (c.chatId || c.docId) !== chatId);
+  if (state.activeGeminiChatId === chatId) {
+    state.activeGeminiChatId = null;
+    state.activeGeminiChatTitle = '';
+    state.geminiMessages = [];
+    state.geminiDraft = '';
+    state.geminiAttachments = [];
+  }
+  const uid = state.user?.uid;
+  if (uid) {
+    saveCachedGeminiChats(uid, state.geminiChats);
+    try {
+      await deleteGeminiChatCloud(uid, chatId);
+    } catch (err) {
+      console.warn('Could not delete Gemini chat from cloud:', err?.message || err);
+    }
+  }
+  showToast('Chat deleted');
+  render();
+}
+
 async function runGeminiTurn(priorMessages, userPrompt, attachments) {
   const assistantId = makeMsgId('ai');
   const assistantPlaceholder = {
@@ -1172,6 +1449,7 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
         isError: true
       };
     });
+    persistActiveGeminiChat();
     render();
   } catch (err) {
     state.geminiStreaming = false;
@@ -1181,6 +1459,7 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
         ? { ...m, text: rawMsg, isStreaming: false, isError: true }
         : m
     );
+    persistActiveGeminiChat();
     render();
   }
 }
@@ -1210,6 +1489,7 @@ async function handleSendGeminiPrompt(promptText) {
   state.geminiDraft = '';
   state.geminiAttachments = [];
   state.geminiMessages = [...priorMessages, userMsg];
+  persistActiveGeminiChat();
   await runGeminiTurn(priorMessages, userMsg.text, attachments);
 }
 
@@ -1245,6 +1525,7 @@ async function handleSaveGeminiAsNote(msg) {
     state.geminiMessages = state.geminiMessages.map((m) =>
       m.id === msg.id ? { ...m, savedAsNote: true } : m
     );
+    persistActiveGeminiChat();
     showToast('Saved Gemini plan to Notes');
     render();
   } catch (err) {
@@ -1253,7 +1534,13 @@ async function handleSaveGeminiAsNote(msg) {
 }
 
 function handleAskGeminiAboutItem(item, course) {
+  if (state.geminiStreaming) return;
   const prompt = buildAssignmentHelpPrompt(item, course);
+  state.activeGeminiChatId = null;
+  state.activeGeminiChatTitle = item?.title ? String(item.title).trim().slice(0, 80) : '';
+  state.geminiMessages = [];
+  state.geminiDraft = '';
+  state.geminiAttachments = [];
   openGeminiOverlay();
   handleSendGeminiPrompt(prompt);
 }
@@ -1810,12 +2097,15 @@ function renderWorkspaceShell(navAnim) {
       onBack: closeGeminiOverlay,
       onSendPrompt: handleSendGeminiPrompt,
       onRetry: handleRetryGemini,
-      onClearChat: () => {
-        state.geminiMessages = [];
-        state.geminiDraft = '';
-        state.geminiAttachments = [];
+      onClearChat: handleNewGeminiChat,
+      onToggleHistory: (open) => {
+        geminiHistoryToggledByUser = true;
+        state.geminiHistoryOpen = Boolean(open);
         render();
       },
+      onSelectChat: handleSelectSavedGeminiChat,
+      onRenameChat: handleRenameSavedGeminiChat,
+      onDeleteChat: handleDeleteSavedGeminiChat,
       onSaveAsNote: handleSaveGeminiAsNote,
       onDraftChange: (val) => {
         state.geminiDraft = val;
@@ -1847,7 +2137,7 @@ function renderWorkspaceShell(navAnim) {
             role: 'user',
             text: 'Live Screen capture',
             attachments: screenAssistState.previewDataUrl
-              ? [{ id: `sc_${Date.now()}`, name: 'screen.jpg', previewUrl: screenAssistState.previewDataUrl }]
+              ? [{ id: `sc_${Date.now()}`, name: 'screen.jpg', badge: 'IMG', previewUrl: screenAssistState.previewDataUrl }]
               : []
           },
           {
@@ -1859,6 +2149,7 @@ function renderWorkspaceShell(navAnim) {
             savedAsNote: false
           }
         ];
+        persistActiveGeminiChat();
         showToast('Added live screen answers to chat');
         render();
       },
@@ -3513,6 +3804,10 @@ async function bootstrap() {
       if (cachedData) {
         if (cachedData.courses.length) state.courses = cachedData.courses;
         if (cachedData.items.length) state.items = dedupeAcademicItems(cachedData.items);
+      }
+      const cachedChats = loadCachedGeminiChats(user.uid);
+      if (cachedChats.length) {
+        state.geminiChats = cachedChats;
       }
       reconcileFocusTimer();
       attachWorkspaceSubscription(user);

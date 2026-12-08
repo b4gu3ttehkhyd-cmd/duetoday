@@ -361,6 +361,18 @@
     <string name="gemini_live_screen_overlay_body">To show answers floating over other apps while Gemini watches your screen, turn on "Display over other apps" for DueToday. You can also continue without floating overlay and view answers in notifications or inside DueToday.</string>
     <string name="gemini_live_screen_overlay_settings">Open Settings</string>
     <string name="gemini_live_screen_overlay_continue">Continue Anyway</string>
+    <string name="gemini_chats_history_cd">Open saved chats</string>
+    <string name="gemini_chats_sheet_title">Recent chats</string>
+    <string name="gemini_chats_new_chat">New chat</string>
+    <string name="gemini_chats_empty_title">No saved chats yet</string>
+    <string name="gemini_chats_empty_body">Your Gemini conversations save automatically and sync across your devices so you can pick up anytime.</string>
+    <string name="gemini_chats_recent_heading">Continue a recent chat</string>
+    <string name="gemini_chats_rename_title">Rename chat</string>
+    <string name="gemini_chats_rename_hint">Chat title</string>
+    <string name="gemini_chats_rename_cd">Rename chat</string>
+    <string name="gemini_chats_delete_cd">Delete chat</string>
+    <string name="gemini_chats_save">Save</string>
+    <string name="gemini_chats_cancel">Cancel</string>
 
     <!-- Google Calendar & Google Tasks Sync (Gemini App Connectors) -->
     <string name="workspace_sync_title">Gemini App Connector Sync</string>
