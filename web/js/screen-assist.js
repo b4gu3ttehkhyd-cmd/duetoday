@@ -1,4 +1,4 @@
-import { renderFormattedAiText } from './ai.js?v=40';
+import { renderFormattedAiText } from './ai.js?v=41';
 
 const MAX_CAPTURE_WIDTH = 1600;
 const PIP_WIDTH = 500;
@@ -138,12 +138,14 @@ export function createScreenAssistController({
   let captureCanvas = null;
   let captureCtx = null;
   let lastCapturedFrame = null;
+  let stagedCropFrame = null;
   let solveGeneration = 0;
 
   // Document PiP state (Chrome / Edge / Chromebook / Brave / Arc)
   let pipWindow = null;
   let pipVideoEl = null;
   let pipCircleMode = true;
+  let pipClearLassoFn = null;
   let lastPipBodySignature = '';
 
   // Canvas-to-Video PiP fallback state (Safari / Firefox)
@@ -158,6 +160,7 @@ export function createScreenAssistController({
     pipOpen: false,
     pipMode: 'none', // 'none' | 'document' | 'video'
     cropRect: null, // null (full screen) | { x, y, w, h } normalized 0..1
+    pendingAsk: false, // true after circling an area, waiting for user to optionally type a question & press Ask
     status: 'Idle',
     answer: '',
     error: '',
@@ -228,6 +231,27 @@ export function createScreenAssistController({
     emit();
   }
 
+  function selectCropRegion(cropRect) {
+    if (!current.active) return false;
+    const norm = normalizeCropRect(cropRect);
+    if (!norm) return false;
+    const frame = captureJpegFrame({ cropRect: norm });
+    const fullSnap = captureJpegFrame({ cropRect: null });
+    if (fullSnap?.dataUrl) {
+      current.fullFrameDataUrl = fullSnap.dataUrl;
+    }
+    stagedCropFrame = frame || null;
+    if (frame?.dataUrl) {
+      current.previewDataUrl = frame.dataUrl;
+    }
+    current.cropRect = norm;
+    current.pendingAsk = true;
+    current.error = '';
+    current.status = 'Area circled — add a question (optional) & press Ask';
+    emit();
+    return true;
+  }
+
   async function scanNow({
     silentIfBusy = false,
     customQuestion = '',
@@ -244,12 +268,27 @@ export function createScreenAssistController({
 
     if (fullScreen) {
       current.cropRect = null;
+      stagedCropFrame = null;
     } else if (cropRect !== undefined) {
-      current.cropRect = normalizeCropRect(cropRect);
+      const nextNorm = normalizeCropRect(cropRect);
+      if (
+        !current.cropRect ||
+        !nextNorm ||
+        Math.abs(current.cropRect.x - nextNorm.x) > 0.002 ||
+        Math.abs(current.cropRect.y - nextNorm.y) > 0.002 ||
+        Math.abs(current.cropRect.w - nextNorm.w) > 0.002 ||
+        Math.abs(current.cropRect.h - nextNorm.h) > 0.002
+      ) {
+        stagedCropFrame = null;
+      }
+      current.cropRect = nextNorm;
     }
 
     const activeCrop = current.cropRect;
-    const frame = captureJpegFrame({ cropRect: activeCrop }) || lastCapturedFrame;
+    const frame =
+      (activeCrop && stagedCropFrame) ||
+      captureJpegFrame({ cropRect: activeCrop }) ||
+      lastCapturedFrame;
     if (!frame) {
       if (!silentIfBusy) onToast?.('Waiting for screen video to be ready…');
       return;
@@ -260,6 +299,9 @@ export function createScreenAssistController({
       current.fullFrameDataUrl = fullSnap.dataUrl;
     }
     lastCapturedFrame = frame;
+    stagedCropFrame = null;
+    current.pendingAsk = false;
+    pipClearLassoFn?.();
 
     const myGen = ++solveGeneration;
     const question = String(customQuestion || '').trim();
@@ -304,6 +346,9 @@ export function createScreenAssistController({
 
   function clearCropRect() {
     current.cropRect = null;
+    current.pendingAsk = false;
+    stagedCropFrame = null;
+    pipClearLassoFn?.();
     if (current.active && !current.analyzing) {
       current.status = 'Full screen selected — circle any area or tap Solve Screen';
     }
@@ -347,6 +392,7 @@ export function createScreenAssistController({
       pipVideoEl.srcObject = null;
     }
     lastCapturedFrame = null;
+    stagedCropFrame = null;
   }
 
   async function beginScreenCapture({ fromPip = false, keepFocusOnApp = false } = {}) {
@@ -422,11 +468,13 @@ export function createScreenAssistController({
     current.active = true;
     current.analyzing = false;
     current.cropRect = null;
+    current.pendingAsk = false;
+    stagedCropFrame = null;
     current.error = '';
     current.answer = '';
     current.previewDataUrl = '';
     current.fullFrameDataUrl = '';
-    current.status = 'Circle any question on screen, or tap Solve Screen';
+    current.status = 'Circle any question on screen, then press Ask';
     pipCircleMode = true;
     registerAutoPipActionHandler(true);
 
@@ -835,8 +883,25 @@ export function createScreenAssistController({
     if (cropLabel) {
       cropLabel.textContent = current.cropRect ? 'Circled area' : 'Full screen';
     }
+    const stageHintEl = doc.getElementById('gem-stage-hint');
+    const clearCropBtn = doc.getElementById('gem-clear-crop-btn');
+    const isPendingCircle = Boolean(current.pendingAsk && current.cropRect);
+
+    if (stageHintEl) {
+      stageHintEl.textContent = isPendingCircle
+        ? '✦ Area circled — type a question below (optional) & press Ask'
+        : '✦ Circle or drag over any question, then press Ask';
+    }
+    if (clearCropBtn) {
+      clearCropBtn.style.display = isPendingCircle ? 'inline-flex' : 'none';
+    }
+    if (askInput) {
+      askInput.placeholder = isPendingCircle
+        ? 'Add a question for this area (optional), or press Ask…'
+        : 'Ask Gemini anything about this screen…';
+    }
     if (statusText) {
-      statusText.textContent = current.status || 'Ready — circle anything to solve';
+      statusText.textContent = current.status || 'Ready — circle anything, then press Ask';
     }
     if (stopSolveBanner) {
       stopSolveBanner.style.display = current.analyzing ? 'flex' : 'none';
@@ -852,9 +917,14 @@ export function createScreenAssistController({
         primaryActionBtn.title = 'Stop solving';
       } else {
         const hasText = Boolean(askInput && askInput.value.trim());
-        primaryActionBtn.textContent = hasText ? 'Ask' : 'Solve';
-        primaryActionBtn.className = 'gem-pill-send';
-        primaryActionBtn.title = hasText ? 'Ask Gemini about this screen' : 'Solve full screen now';
+        const showAsk = hasText || isPendingCircle;
+        primaryActionBtn.textContent = showAsk ? 'Ask' : 'Solve';
+        primaryActionBtn.className = isPendingCircle ? 'gem-pill-send is-ready' : 'gem-pill-send';
+        primaryActionBtn.title = isPendingCircle
+          ? 'Ask Gemini about your circled area'
+          : hasText
+            ? 'Ask Gemini about this screen'
+            : 'Solve full screen now';
       }
     }
 
@@ -1390,6 +1460,10 @@ export function createScreenAssistController({
         cursor: pointer;
         flex-shrink: 0;
       }
+      .gem-pill-send.is-ready {
+        background: linear-gradient(135deg, #2563eb, #6366f1 55%, #0ea5e9);
+        box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.3), 0 6px 18px rgba(59, 130, 246, 0.45);
+      }
       .gem-pill-send.is-stop {
         background: linear-gradient(135deg, #dc2626, #ef4444);
       }
@@ -1507,8 +1581,9 @@ export function createScreenAssistController({
     lassoCanvas.className = 'gem-stage-canvas';
 
     const stageHint = doc.createElement('div');
+    stageHint.id = 'gem-stage-hint';
     stageHint.className = 'gem-stage-hint';
-    stageHint.textContent = '✦ Circle or drag over any question to solve';
+    stageHint.textContent = '✦ Circle or drag over any question, then press Ask';
 
     stage.append(stageVideo, lassoCanvas, stageHint);
 
@@ -1517,7 +1592,20 @@ export function createScreenAssistController({
 
     const stageTip = doc.createElement('span');
     stageTip.className = 'gem-stage-tip';
-    stageTip.textContent = 'Answers math, multiple-choice, writing, code & more';
+    stageTip.textContent = 'Circle an area, add an optional question, then press Ask';
+
+    const stageBarBtns = doc.createElement('div');
+    stageBarBtns.className = 'gem-crop-btns';
+
+    const clearCropBtn = doc.createElement('button');
+    clearCropBtn.id = 'gem-clear-crop-btn';
+    clearCropBtn.type = 'button';
+    clearCropBtn.className = 'gem-ghost-btn';
+    clearCropBtn.textContent = 'Clear';
+    clearCropBtn.style.display = 'none';
+    clearCropBtn.addEventListener('click', () => {
+      clearCropRect();
+    });
 
     const solveFullBtn = doc.createElement('button');
     solveFullBtn.type = 'button';
@@ -1527,7 +1615,8 @@ export function createScreenAssistController({
       scanNow({ fullScreen: true });
     });
 
-    stageBar.append(stageTip, solveFullBtn);
+    stageBarBtns.append(clearCropBtn, solveFullBtn);
+    stageBar.append(stageTip, stageBarBtns);
     stageWrap.append(stage, stageBar);
 
     // Wire Circle-to-Search freehand lasso drawing right on the live video stage
@@ -1674,13 +1763,19 @@ export function createScreenAssistController({
         return;
       }
 
-      // Flash glowing Gemini lock-in frame briefly, then solve the circled region immediately
+      // Keep the glowing Gemini lock-in frame highlighted and wait until the student presses Ask
       drawLassoOverlay([], { x: bx1, y: by1, w: bx2 - bx1, h: by2 - by1 });
-      setTimeout(() => {
-        drawLassoOverlay([]);
-        scanNow({ cropRect: norm });
-      }, 220);
+      selectCropRegion(norm);
+      requestAnimationFrame(() => {
+        try {
+          askInput.focus();
+        } catch {
+          // Ignore focus errors
+        }
+      });
     };
+
+    pipClearLassoFn = () => drawLassoOverlay([]);
 
     stage.addEventListener('pointerup', finishLasso);
     stage.addEventListener('pointercancel', () => {
@@ -1827,7 +1922,8 @@ export function createScreenAssistController({
     askInput.setAttribute('aria-label', 'Ask Gemini anything about this screen');
     askInput.addEventListener('input', () => {
       if (!current.analyzing) {
-        primaryActionBtn.textContent = askInput.value.trim() ? 'Ask' : 'Solve';
+        const showAsk = Boolean(askInput.value.trim()) || Boolean(current.pendingAsk && current.cropRect);
+        primaryActionBtn.textContent = showAsk ? 'Ask' : 'Solve';
       }
     });
 
@@ -1845,12 +1941,11 @@ export function createScreenAssistController({
         return;
       }
       const q = askInput.value.trim();
-      if (q) {
-        askInput.value = '';
-        scanNow({ customQuestion: q });
-      } else {
-        scanNow({ fullScreen: !current.cropRect });
-      }
+      askInput.value = '';
+      scanNow({
+        customQuestion: q,
+        fullScreen: !current.cropRect
+      });
     });
 
     askBar.append(circleToggleBtn, askInput, primaryActionBtn);
@@ -1863,6 +1958,7 @@ export function createScreenAssistController({
       pipWindow = null;
       pipVideoEl = null;
       pipCircleMode = true;
+      pipClearLassoFn = null;
       lastPipBodySignature = '';
       if (current.pipOpen && current.pipMode === 'document') {
         current.pipOpen = false;
@@ -1901,6 +1997,8 @@ export function createScreenAssistController({
     current.active = false;
     current.analyzing = false;
     current.cropRect = null;
+    current.pendingAsk = false;
+    stagedCropFrame = null;
     current.status = 'Idle';
     closeDocumentPipWindow();
     closeVideoPipWindow();
@@ -1912,6 +2010,7 @@ export function createScreenAssistController({
     start,
     stop,
     scanNow,
+    selectCropRegion,
     cancelSolving,
     clearCropRect,
     refreshFullFrameSnapshot,

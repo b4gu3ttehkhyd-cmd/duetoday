@@ -292,10 +292,24 @@ class GeminiStudyAssistant(private val appContext: Context) {
     suspend fun analyzeScreenFrame(
         bitmap: Bitmap,
         syncedWorkspaceContext: String = "",
-        isCroppedRegion: Boolean = false
+        isCroppedRegion: Boolean = false,
+        customQuestion: String = ""
     ): String {
-        val screenPrompt = if (isCroppedRegion) {
-            """
+        val trimmedQuestion = customQuestion.trim()
+        val screenPrompt = when {
+            trimmedQuestion.isNotEmpty() -> """
+                Look at this ${if (isCroppedRegion) "circled/selected area of the user's screen" else "live screenshot of the user's screen"}.
+                Answer the user's question directly and clearly:
+                "$trimmedQuestion"
+
+                Rules (STRICT):
+                - NEVER put ✅ in front of a question, and NEVER restate or rephrase the question on the ✅ line.
+                - Put ✅ ONLY directly in front of the actual answer itself.
+                - For English, reading, history, or short-answer questions: put ONLY the clean, natural, ready-to-use answer on the ✅ line. If labeling multiple questions, put the short question label on its own plain line WITHOUT ✅, then put ✅ on the next line with ONLY the answer.
+                - Follow all plain-number math rules (no LaTeX) and write like a real human (no AI buzzwords, no em dashes, no filler greetings).
+            """.trimIndent()
+
+            isCroppedRegion -> """
                 The user specifically circled or highlighted this cropped area of their screen using Circle to Search.
                 Solve, answer, or explain EVERYTHING inside this selected area directly, supporting all types of questions:
                 - Math, physics, chemistry, statistics, graphs, and word problems
@@ -311,8 +325,8 @@ class GeminiStudyAssistant(private val appContext: Context) {
                 - Below the answers, include concise, plain-language steps or brief explanations when helpful.
                 - Follow all plain-number math rules (no LaTeX) and write like a real human (no AI buzzwords, no em dashes, no filler greetings).
             """.trimIndent()
-        } else {
-            """
+
+            else -> """
                 Look at this live screenshot of the user's screen.
                 Answer EVERY visible question, problem, prompt, or task of ANY type clearly and accurately, including:
                 - Math, physics, chemistry, statistics, graphs, and word problems

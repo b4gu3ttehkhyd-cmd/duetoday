@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=40';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=41';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -12,7 +12,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=27';
-import { resizeImageFileToAttachment } from './ai.js?v=40';
+import { resizeImageFileToAttachment } from './ai.js?v=41';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(

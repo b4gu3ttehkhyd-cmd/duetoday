@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=40';
+import { el, icon } from './dom.js?v=41';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -57,8 +57,8 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=40';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=40';
+} from './firebase.js?v=41';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=41';
 import {
   formatRelativePostedTime,
   renderAllAnnouncementsModal,
@@ -71,20 +71,20 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=40';
+} from './modals.js?v=41';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=40';
+} from './ai.js?v=41';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=40';
-import { createScreenAssistController } from './screen-assist.js?v=40';
+} from './gemini-tab.js?v=41';
+import { createScreenAssistController } from './screen-assist.js?v=41';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -94,8 +94,8 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=40';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=40';
+} from './canvas.js?v=41';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=41';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -106,9 +106,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=40';
+} from './focus-tab.js?v=41';
 
-const WEB_APP_VERSION = 'v40';
+const WEB_APP_VERSION = 'v41';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -198,6 +198,7 @@ let screenAssistState = {
   pipOpen: false,
   pipMode: 'none',
   cropRect: null,
+  pendingAsk: false,
   status: 'Idle',
   answer: '',
   error: '',
@@ -2306,7 +2307,9 @@ function renderWorkspaceShell(navAnim) {
       },
       onScanScreenNow: () => screenAssist.scanNow({ fullScreen: true }),
       onCancelScreenSolve: () => screenAssist.cancelSolving(),
-      onSolveScreenRegion: (cropRect) => screenAssist.scanNow({ cropRect }),
+      onSelectScreenRegion: (cropRect) => screenAssist.selectCropRegion(cropRect),
+      onSolveScreenRegion: (cropRect, customQuestion = '') =>
+        screenAssist.scanNow({ cropRect, customQuestion }),
       onRefreshScreenSnapshot: () => screenAssist.refreshFullFrameSnapshot(),
       onSwitchScreen: () => screenAssist.switchScreen(),
       onOpenScreenPip: () => screenAssist.openFloatingWindow(),

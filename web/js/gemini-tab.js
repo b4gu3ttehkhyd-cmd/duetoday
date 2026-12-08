@@ -1,11 +1,11 @@
-import { el, icon } from './dom.js?v=40';
+import { el, icon } from './dom.js?v=41';
 import { formatFileSize } from './formatters.js?v=27';
 import {
   buildStudyDigest,
   buildSuggestedPrompts,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=40';
+} from './ai.js?v=41';
 
 const MAX_CHAT_ATTACHMENTS = 5;
 const ACCEPTED_FILE_TYPES =
@@ -266,6 +266,7 @@ export function renderGeminiTab(container, {
   onToggleScreenAssist,
   onScanScreenNow,
   onCancelScreenSolve,
+  onSelectScreenRegion,
   onSolveScreenRegion,
   onRefreshScreenSnapshot,
   onSwitchScreen,
@@ -659,6 +660,7 @@ export function renderGeminiTab(container, {
 
     // Interactive in-tab Circle-to-Search picker (for Safari/Firefox or when PiP is closed)
     let pickerOpen = false;
+    let stagedRegion = null;
     const circleImg = el('img', {
       className: 'ai-circle-img',
       alt: 'Shared screen snapshot for Circle to Search',
@@ -666,17 +668,78 @@ export function renderGeminiTab(container, {
       dataset: { screenCircleImg: '1' }
     });
     const circleCanvas = el('canvas', { className: 'ai-circle-canvas' });
+    const circleHint = el(
+      'div',
+      { className: 'ai-circle-hint' },
+      '✦ Circle or drag over any part of the screen, then press Ask'
+    );
     const circleStage = el(
       'div',
       { className: 'ai-circle-stage' },
       circleImg,
       circleCanvas,
-      el('div', { className: 'ai-circle-hint' }, '✦ Circle or drag over any part of the screen to solve')
+      circleHint
     );
+
+    const circleAskInput = el('input', {
+      type: 'text',
+      className: 'input',
+      style: { flex: '1', minWidth: '0', padding: '8px 12px', fontSize: '13px' },
+      placeholder: 'Add a question for this circled area (optional), or press Ask…',
+      'aria-label': 'Optional question for circled screen area'
+    });
+    const circleAskForm = el(
+      'form',
+      {
+        className: 'row-gap',
+        style: { display: 'none', gap: '8px', alignItems: 'center' },
+        onSubmit: (e) => {
+          e.preventDefault();
+          if (!stagedRegion) return;
+          const regionToSolve = stagedRegion;
+          const question = (circleAskInput.value || '').trim();
+          stagedRegion = null;
+          circleAskInput.value = '';
+          circleAskForm.style.display = 'none';
+          circleHint.textContent = '✦ Circle or drag over any part of the screen, then press Ask';
+          drawInTabTrail([]);
+          pickerOpen = false;
+          circlePickerWrap.style.display = 'none';
+          onSolveScreenRegion?.(regionToSolve, question);
+        }
+      },
+      circleAskInput,
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-ghost btn-sm',
+          onClick: () => {
+            stagedRegion = null;
+            circleAskInput.value = '';
+            circleAskForm.style.display = 'none';
+            circleHint.textContent = '✦ Circle or drag over any part of the screen, then press Ask';
+            drawInTabTrail([]);
+          }
+        },
+        'Clear'
+      ),
+      el(
+        'button',
+        {
+          type: 'submit',
+          className: 'btn btn-primary btn-sm'
+        },
+        icon('sparkle', 14),
+        'Ask'
+      )
+    );
+
     const circlePickerWrap = el(
       'div',
       { className: 'ai-circle-picker', style: { display: 'none' } },
       circleStage,
+      circleAskForm,
       el(
         'div',
         { className: 'row-between', style: { gap: '8px' } },
@@ -688,6 +751,10 @@ export function renderGeminiTab(container, {
             onClick: () => {
               const fresh = onRefreshScreenSnapshot?.();
               if (fresh) circleImg.src = fresh;
+              stagedRegion = null;
+              circleAskForm.style.display = 'none';
+              circleHint.textContent = '✦ Circle or drag over any part of the screen, then press Ask';
+              drawInTabTrail([]);
             }
           },
           icon('refresh', 14),
@@ -700,6 +767,9 @@ export function renderGeminiTab(container, {
             className: 'btn btn-ghost btn-sm',
             onClick: () => {
               pickerOpen = false;
+              stagedRegion = null;
+              circleAskForm.style.display = 'none';
+              drawInTabTrail([]);
               circlePickerWrap.style.display = 'none';
             }
           },
@@ -719,11 +789,34 @@ export function renderGeminiTab(container, {
       const ctx = circleCanvas.getContext('2d');
       if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
-    const drawInTabTrail = (pts) => {
+    const drawInTabTrail = (pts, finalBox = null) => {
       const r = circleStage.getBoundingClientRect();
       const ctx = circleCanvas.getContext('2d');
       if (!ctx || !r.width || !r.height) return;
       ctx.clearRect(0, 0, r.width, r.height);
+      if (finalBox) {
+        ctx.fillStyle = 'rgba(5, 8, 15, 0.54)';
+        ctx.fillRect(0, 0, r.width, r.height);
+        ctx.clearRect(finalBox.x, finalBox.y, finalBox.w, finalBox.h);
+        const grad = ctx.createLinearGradient(
+          finalBox.x,
+          finalBox.y,
+          finalBox.x + finalBox.w,
+          finalBox.y + finalBox.h
+        );
+        grad.addColorStop(0, '#60a5fa');
+        grad.addColorStop(0.5, '#818cf8');
+        grad.addColorStop(1, '#38bdf8');
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 3;
+        ctx.shadowColor = 'rgba(96, 165, 250, 0.8)';
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.roundRect(finalBox.x, finalBox.y, finalBox.w, finalBox.h, 10);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        return;
+      }
       if (pts.length < 2) return;
       const grad = ctx.createLinearGradient(0, 0, r.width, r.height);
       grad.addColorStop(0, '#60a5fa');
@@ -770,8 +863,10 @@ export function renderGeminiTab(container, {
       if (!inTabDrawing) return;
       inTabDrawing = false;
       const r = circleStage.getBoundingClientRect();
-      drawInTabTrail([]);
-      if (inTabPts.length < 3 || !r.width || !r.height) return;
+      if (inTabPts.length < 3 || !r.width || !r.height) {
+        drawInTabTrail([]);
+        return;
+      }
       let minX = Infinity;
       let minY = Infinity;
       let maxX = -Infinity;
@@ -805,15 +900,21 @@ export function renderGeminiTab(container, {
       const by2 = Math.min(fy + fh, maxY + padY);
       const wNorm = (bx2 - bx1) / fw;
       const hNorm = (by2 - by1) / fh;
-      if (wNorm < 0.02 || hNorm < 0.02) return;
-      pickerOpen = false;
-      circlePickerWrap.style.display = 'none';
-      onSolveScreenRegion?.({
+      if (wNorm < 0.02 || hNorm < 0.02) {
+        drawInTabTrail([]);
+        return;
+      }
+      stagedRegion = {
         x: (bx1 - fx) / fw,
         y: (by1 - fy) / fh,
         w: wNorm,
         h: hNorm
-      });
+      };
+      drawInTabTrail([], { x: bx1, y: by1, w: bx2 - bx1, h: by2 - by1 });
+      circleHint.textContent = '✦ Area circled — type a question below (optional) & press Ask';
+      circleAskForm.style.display = 'flex';
+      onSelectScreenRegion?.(stagedRegion);
+      requestAnimationFrame(() => circleAskInput.focus());
     };
     circleStage.addEventListener('pointerup', finishInTabLasso);
     circleStage.addEventListener('pointercancel', () => {
