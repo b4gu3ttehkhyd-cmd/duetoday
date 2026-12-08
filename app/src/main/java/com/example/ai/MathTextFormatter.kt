@@ -67,36 +67,55 @@ object MathTextFormatter {
         Regex("""\\%""") to "%"
     )
 
+    private val DIGIT_DASH_RANGE_REGEX = Regex("""(\d)\s*[—–]\s*(\d)""")
+    private val PROSE_EM_DASH_LOWER_REGEX = Regex("""([A-Za-z0-9)])\s*—\s*([a-z])""")
+    private val REMAINING_EM_EN_DASH_REGEX = Regex("""\s*[—–]\s*""")
+
     fun cleanReadableMath(raw: String): String {
         if (raw.isEmpty()) return raw
-        if ('$' !in raw && '\\' !in raw && '^' !in raw) return raw
 
         var out = raw
 
-        // 1. Unwrap explicit display/inline LaTeX delimiters
-        out = DISPLAY_DOLLAR_REGEX.replace(out) { m -> convertLatexFragment(m.groupValues[1].trim()) }
-        out = BRACKET_MATH_REGEX.replace(out) { m -> convertLatexFragment(m.groupValues[1].trim()) }
-        out = PAREN_MATH_REGEX.replace(out) { m -> convertLatexFragment(m.groupValues[1].trim()) }
+        if ('$' in out || '\\' in out || '^' in out) {
+            // 1. Unwrap explicit display/inline LaTeX delimiters
+            out = DISPLAY_DOLLAR_REGEX.replace(out) { m -> convertLatexFragment(m.groupValues[1].trim()) }
+            out = BRACKET_MATH_REGEX.replace(out) { m -> convertLatexFragment(m.groupValues[1].trim()) }
+            out = PAREN_MATH_REGEX.replace(out) { m -> convertLatexFragment(m.groupValues[1].trim()) }
 
-        // 2. Unwrap $...$ only when the contents look like math (never currency like "$5 to $10")
-        out = INLINE_DOLLAR_REGEX.replace(out) { m ->
-            val inner = m.groupValues[1]
-            val trimmed = inner.trim()
-            val startsWithDigitCurrency = trimmed.isNotEmpty() &&
-                trimmed[0].isDigit() &&
-                !MATH_SIGNAL_REGEX.containsMatchIn(trimmed)
-            if (trimmed.isEmpty() || startsWithDigitCurrency) {
-                m.value
-            } else if (MATH_SIGNAL_REGEX.containsMatchIn(trimmed)) {
-                convertLatexFragment(trimmed)
-            } else {
-                m.value
+            // 2. Unwrap $...$ only when the contents look like math (never currency like "$5 to $10")
+            out = INLINE_DOLLAR_REGEX.replace(out) { m ->
+                val inner = m.groupValues[1]
+                val trimmed = inner.trim()
+                val startsWithDigitCurrency = trimmed.isNotEmpty() &&
+                    trimmed[0].isDigit() &&
+                    !MATH_SIGNAL_REGEX.containsMatchIn(trimmed)
+                if (trimmed.isEmpty() || startsWithDigitCurrency) {
+                    m.value
+                } else if (MATH_SIGNAL_REGEX.containsMatchIn(trimmed)) {
+                    convertLatexFragment(trimmed)
+                } else {
+                    m.value
+                }
+            }
+
+            // 3. Also clean any bare LaTeX commands left outside delimiters (e.g. \frac, \sqrt, \pm)
+            if ('\\' in out) {
+                out = convertLatexFragment(out)
             }
         }
 
-        // 3. Also clean any bare LaTeX commands left outside delimiters (e.g. \frac, \sqrt, \pm)
-        if ('\\' in out) {
-            out = convertLatexFragment(out)
+        // 4. Normalize mechanical AI typography tells (curly quotes and em/en dashes)
+        if ('\u201C' in out || '\u201D' in out || '\u2018' in out || '\u2019' in out) {
+            out = out
+                .replace('\u201C', '"')
+                .replace('\u201D', '"')
+                .replace('\u2018', '\'')
+                .replace('\u2019', '\'')
+        }
+        if ('—' in out || '–' in out) {
+            out = DIGIT_DASH_RANGE_REGEX.replace(out, "$1-$2")
+            out = PROSE_EM_DASH_LOWER_REGEX.replace(out, "$1, $2")
+            out = REMAINING_EM_EN_DASH_REGEX.replace(out, " - ")
         }
 
         return out

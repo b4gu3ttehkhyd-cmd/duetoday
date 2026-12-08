@@ -64,13 +64,13 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=33';
+} from './modals.js?v=35';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=33';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=33';
+} from './ai.js?v=35';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=35';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,

@@ -5,7 +5,7 @@ import {
   buildSuggestedPrompts,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=33';
+} from './ai.js?v=35';
 
 const MAX_CHAT_ATTACHMENTS = 5;
 const ACCEPTED_FILE_TYPES =
