@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=27';
+import { el, icon } from './dom.js?v=30';
 import { formatFileSize } from './formatters.js?v=27';
 
 function resolveApkDownload(buildInfo) {
@@ -19,6 +19,7 @@ export function renderLandingHub({
   theme,
   onToggleTheme,
   onSignIn,
+  onSignInEmail,
   onOpenWorkspace,
   onOpenIosGuide,
   onCopySha,
@@ -60,33 +61,51 @@ export function renderLandingHub({
       ),
       el(
         'button',
-        { type: 'button', className: 'btn hero-btn-light', disabled: authBusy || !firebaseReady, onClick: onSignIn },
+        { type: 'button', className: 'btn hero-btn-light', disabled: authBusy || !firebaseReady, onClick: onSignInEmail },
+        icon('mail', 18),
+        'Sign In with Gmail / Email'
+      ),
+      el(
+        'button',
+        { type: 'button', className: 'btn hero-btn-ghost', disabled: authBusy || !firebaseReady, onClick: onSignIn },
         icon('globe', 18),
-        authBusy ? 'Signing in…' : 'Open Web App'
+        authBusy ? 'Signing in…' : 'Sign In with Google'
       )
     );
   } else if (platform.isIOS) {
     heroCtas.push(
       el(
         'button',
-        { type: 'button', className: 'btn hero-btn-accent', onClick: onOpenIosGuide },
-        icon('apple', 18),
-        platform.isStandalone ? 'Installed on iOS' : 'Install on iPhone / iPad'
+        { type: 'button', className: 'btn hero-btn-light', disabled: authBusy || !firebaseReady, onClick: onSignInEmail },
+        icon('mail', 18),
+        'Sign In with Gmail / Email'
       ),
       el(
         'button',
-        { type: 'button', className: 'btn hero-btn-light', disabled: authBusy || !firebaseReady, onClick: onSignIn },
+        { type: 'button', className: 'btn hero-btn-ghost', disabled: authBusy || !firebaseReady, onClick: onSignIn },
         icon('globe', 18),
         authBusy ? 'Signing in…' : 'Sign In with Google'
+      ),
+      el(
+        'button',
+        { type: 'button', className: 'btn hero-btn-accent', onClick: onOpenIosGuide },
+        icon('apple', 18),
+        platform.isStandalone ? 'Installed on iOS' : 'Install on iPhone / iPad'
       )
     );
   } else {
     heroCtas.push(
       el(
         'button',
-        { type: 'button', className: 'btn hero-btn-light', disabled: authBusy || !firebaseReady, onClick: onSignIn },
+        { type: 'button', className: 'btn hero-btn-light', disabled: authBusy || !firebaseReady, onClick: onSignInEmail },
+        icon('mail', 18),
+        'Sign In with Gmail / Email'
+      ),
+      el(
+        'button',
+        { type: 'button', className: 'btn hero-btn-ghost', disabled: authBusy || !firebaseReady, onClick: onSignIn },
         icon('globe', 18),
-        authBusy ? 'Signing in…' : 'Launch Web App'
+        authBusy ? 'Signing in…' : 'Sign In with Google'
       ),
       el(
         'a',
@@ -127,8 +146,14 @@ export function renderLandingHub({
     navActions.push(
       el(
         'button',
+        { type: 'button', className: 'btn btn-outline btn-sm', disabled: authBusy || !firebaseReady, onClick: onSignInEmail },
+        icon('mail', 15),
+        'Email'
+      ),
+      el(
+        'button',
         { type: 'button', className: 'btn btn-primary btn-sm', disabled: authBusy || !firebaseReady, onClick: onSignIn },
-        authBusy ? 'Signing in…' : 'Sign In'
+        authBusy ? 'Signing in…' : 'Google'
       )
     );
   }
@@ -229,7 +254,7 @@ export function renderLandingHub({
           { className: 'platform-grid' },
           renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo, onCopySha }),
           renderIosCard({ platform, onOpenIosGuide }),
-          renderWebCard({ platform, user, firebaseReady, authBusy, onSignIn, onOpenWorkspace })
+          renderWebCard({ platform, user, firebaseReady, authBusy, onSignIn, onSignInEmail, onOpenWorkspace })
         )
       ),
       el(
@@ -346,7 +371,7 @@ function renderIosCard({ platform, onOpenIosGuide }) {
   );
 }
 
-function renderWebCard({ platform, user, firebaseReady, authBusy, onSignIn, onOpenWorkspace }) {
+function renderWebCard({ platform, user, firebaseReady, authBusy, onSignIn, onSignInEmail, onOpenWorkspace }) {
   return el(
     'article',
     { className: `platform-card${platform.isDesktop ? ' recommended' : ''}` },
@@ -360,13 +385,13 @@ function renderWebCard({ platform, user, firebaseReady, authBusy, onSignIn, onOp
       'div',
       { className: 'stack-sm', style: { gap: '6px' } },
       el('h3', { className: 'heading-md' }, 'Web App (Any Browser)'),
-      el('p', { className: 'muted', style: { margin: '0', fontSize: '14px' } }, 'Sign in with the same Google account you use on Android to view and edit your schedule, check off Canvas work, and manage personal notes from any laptop or tablet.')
+      el('p', { className: 'muted', style: { margin: '0', fontSize: '14px' } }, 'Sign in with your Gmail & password (works even on school Wi-Fi that blocks Google popups) or with Google to sync your schedule, Canvas deadlines, and notes.')
     ),
     el(
       'div',
       { className: 'meta-strip' },
       el('span', { className: 'badge badge-neutral' }, 'Real-Time Sync'),
-      el('span', { className: 'badge badge-neutral' }, 'Desktop & Mobile')
+      el('span', { className: 'badge badge-neutral' }, 'School Wi-Fi Friendly')
     ),
     user
       ? el(
@@ -376,20 +401,35 @@ function renderWebCard({ platform, user, firebaseReady, authBusy, onSignIn, onOp
           'Open My Planner'
         )
       : el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-tonal btn-block',
-            disabled: authBusy || !firebaseReady,
-            onClick: onSignIn
-          },
-          icon('cloud', 18),
-          authBusy ? 'Signing in…' : 'Sign In with Google'
+          'div',
+          { className: 'stack-sm' },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary btn-block',
+              disabled: authBusy || !firebaseReady,
+              onClick: onSignInEmail
+            },
+            icon('mail', 18),
+            'Sign In with Gmail / Email'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-tonal btn-block',
+              disabled: authBusy || !firebaseReady,
+              onClick: onSignIn
+            },
+            icon('cloud', 18),
+            authBusy ? 'Signing in…' : 'Sign In with Google'
+          )
         ),
     el(
       'p',
       { className: 'muted', style: { margin: '0', fontSize: '13px' } },
-      'Tip: Connect your Canvas token once in the Android app so your courses, assignments, and grades stay synced across all devices.'
+      'Already signed in with Google before? Use your same Gmail and tap "Send Password Setup Link" to keep all your synced classes and notes.'
     )
   );
 }

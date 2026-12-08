@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=27';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=30';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -12,7 +12,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=27';
-import { resizeImageFileToAttachment } from './ai.js?v=29';
+import { resizeImageFileToAttachment } from './ai.js?v=30';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -995,4 +995,383 @@ export function renderConfirmDialogModal({
   return backdrop;
 }
 
+export function renderEmailAuthModal({
+  onClose,
+  onEmailSignIn,
+  onEmailSignUp,
+  onSendPasswordReset,
+  onGoogleFallback
+}) {
+  let mode = 'signin'; // 'signin' | 'signup'
+  let busy = false;
 
+  const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
+  const successBox = el('div', { className: 'info-callout', style: { display: 'none' } });
+
+  const showError = (msg) => {
+    successBox.style.display = 'none';
+    errorBox.replaceChildren(el('span', {}, msg));
+    errorBox.style.display = 'flex';
+  };
+  const showSuccess = (msg) => {
+    errorBox.style.display = 'none';
+    successBox.replaceChildren(el('span', {}, msg));
+    successBox.style.display = 'flex';
+  };
+  const clearBanners = () => {
+    errorBox.style.display = 'none';
+    successBox.style.display = 'none';
+  };
+
+  const nameInput = el('input', {
+    type: 'text',
+    className: 'input',
+    placeholder: 'Your name (optional)',
+    autocomplete: 'name',
+    maxlength: '120'
+  });
+  const nameField = el(
+    'label',
+    { className: 'field', style: { display: 'none' } },
+    el('span', { className: 'field-label' }, 'Display Name'),
+    nameInput
+  );
+
+  const emailInput = el('input', {
+    type: 'email',
+    className: 'input',
+    placeholder: 'you@gmail.com',
+    autocomplete: 'email',
+    inputmode: 'email',
+    autocapitalize: 'none',
+    spellcheck: 'false'
+  });
+
+  const passwordInput = el('input', {
+    type: 'password',
+    className: 'input',
+    placeholder: 'At least 6 characters',
+    autocomplete: 'current-password'
+  });
+
+  const signInTabBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'chip active',
+      onClick: () => setMode('signin')
+    },
+    'Sign In'
+  );
+  const signUpTabBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'chip',
+      onClick: () => setMode('signup')
+    },
+    'Create Account'
+  );
+
+  const submitBtn = el(
+    'button',
+    {
+      type: 'submit',
+      className: 'btn btn-primary btn-sm'
+    },
+    icon('mail', 16),
+    'Sign In'
+  );
+
+  const resetBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-ghost btn-sm',
+      style: { paddingLeft: '0', alignSelf: 'flex-start' },
+      onClick: async () => {
+        if (busy) return;
+        clearBanners();
+        const email = emailInput.value.trim();
+        if (!email || !email.includes('@')) {
+          showError('Enter your Gmail or email address above first.');
+          emailInput.focus();
+          return;
+        }
+        busy = true;
+        syncDisabled();
+        try {
+          await onSendPasswordReset(email);
+          showSuccess(`Password setup/reset link sent to ${email}. Check your inbox (and spam folder), set your password, then sign in here.`);
+        } catch (err) {
+          showError(err?.message || 'Could not send password setup link.');
+        } finally {
+          busy = false;
+          syncDisabled();
+        }
+      }
+    },
+    'Send Password Setup / Reset Link'
+  );
+
+  function setMode(nextMode) {
+    mode = nextMode;
+    clearBanners();
+    signInTabBtn.classList.toggle('active', mode === 'signin');
+    signUpTabBtn.classList.toggle('active', mode === 'signup');
+    nameField.style.display = mode === 'signup' ? 'flex' : 'none';
+    passwordInput.setAttribute('autocomplete', mode === 'signup' ? 'new-password' : 'current-password');
+    syncDisabled();
+  }
+
+  function syncDisabled() {
+    submitBtn.disabled = busy;
+    resetBtn.disabled = busy;
+    submitBtn.replaceChildren(
+      icon('mail', 16),
+      busy
+        ? mode === 'signup'
+          ? 'Creating…'
+          : 'Signing in…'
+        : mode === 'signup'
+          ? 'Create Account'
+          : 'Sign In'
+    );
+  }
+
+  const form = el(
+    'form',
+    {
+      className: 'stack-md',
+      onSubmit: async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        clearBanners();
+        const email = emailInput.value.trim();
+        const password = passwordInput.value;
+        const displayName = nameInput.value.trim();
+        if (!email || !email.includes('@')) {
+          showError('Please enter a valid Gmail or email address.');
+          emailInput.focus();
+          return;
+        }
+        if (password.length < 6) {
+          showError('Password must be at least 6 characters.');
+          passwordInput.focus();
+          return;
+        }
+        busy = true;
+        syncDisabled();
+        try {
+          if (mode === 'signup') {
+            await onEmailSignUp({ email, password, displayName });
+          } else {
+            await onEmailSignIn({ email, password });
+          }
+          onClose();
+        } catch (err) {
+          showError(err?.message || 'Sign-in failed. Please try again.');
+        } finally {
+          busy = false;
+          syncDisabled();
+        }
+      }
+    },
+    el('div', { className: 'chip-row' }, signInTabBtn, signUpTabBtn),
+    errorBox,
+    successBox,
+    el(
+      'div',
+      { className: 'info-callout' },
+      el('strong', {}, 'Works on school Wi-Fi without Google popups'),
+      el(
+        'span',
+        { className: 'muted' },
+        'Already use Sign in with Google on Android or at home? Enter your same Gmail and tap "Send Password Setup / Reset Link" below so all your classes, Canvas grades, and notes stay synced.'
+      )
+    ),
+    nameField,
+    el(
+      'label',
+      { className: 'field' },
+      el('span', { className: 'field-label' }, 'Gmail / Email Address'),
+      emailInput
+    ),
+    el(
+      'label',
+      { className: 'field' },
+      el('span', { className: 'field-label' }, 'Password'),
+      passwordInput
+    ),
+    resetBtn,
+    el(
+      'div',
+      { className: 'row-between', style: { marginTop: '4px', flexWrap: 'wrap', gap: '8px' } },
+      onGoogleFallback
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-ghost btn-sm',
+              onClick: () => {
+                onClose();
+                onGoogleFallback();
+              }
+            },
+            'Use Google Popup Instead'
+          )
+        : el('span', {}),
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px' } },
+        el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
+        submitBtn
+      )
+    )
+  );
+
+  requestAnimationFrame(() => emailInput.focus());
+
+  return createModalShell('Sign In with Gmail / Email', onClose, [form], []);
+}
+
+export function renderLinkPasswordModal({ email, onClose, onLinkPassword, onSendPasswordReset }) {
+  let busy = false;
+
+  const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
+  const successBox = el('div', { className: 'info-callout', style: { display: 'none' } });
+
+  const showError = (msg) => {
+    successBox.style.display = 'none';
+    errorBox.replaceChildren(el('span', {}, msg));
+    errorBox.style.display = 'flex';
+  };
+  const showSuccess = (msg) => {
+    errorBox.style.display = 'none';
+    successBox.replaceChildren(el('span', {}, msg));
+    successBox.style.display = 'flex';
+  };
+
+  const pass1 = el('input', {
+    type: 'password',
+    className: 'input',
+    placeholder: 'At least 6 characters',
+    autocomplete: 'new-password'
+  });
+  const pass2 = el('input', {
+    type: 'password',
+    className: 'input',
+    placeholder: 'Re-enter password',
+    autocomplete: 'new-password'
+  });
+
+  const saveBtn = el(
+    'button',
+    { type: 'submit', className: 'btn btn-primary btn-sm' },
+    icon('lock', 16),
+    'Save Password'
+  );
+
+  const emailLinkBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-ghost btn-sm',
+      style: { paddingLeft: '0', alignSelf: 'flex-start' },
+      onClick: async () => {
+        if (busy || !email) return;
+        busy = true;
+        saveBtn.disabled = true;
+        emailLinkBtn.disabled = true;
+        try {
+          await onSendPasswordReset(email);
+          showSuccess(`Sent a password setup link to ${email}. Open the email to set your school login password.`);
+        } catch (err) {
+          showError(err?.message || 'Could not send password setup email.');
+        } finally {
+          busy = false;
+          saveBtn.disabled = false;
+          emailLinkBtn.disabled = false;
+        }
+      }
+    },
+    'Or send password setup email instead'
+  );
+
+  const form = el(
+    'form',
+    {
+      className: 'stack-md',
+      onSubmit: async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        errorBox.style.display = 'none';
+        successBox.style.display = 'none';
+        if (pass1.value.length < 6) {
+          showError('Password must be at least 6 characters.');
+          pass1.focus();
+          return;
+        }
+        if (pass1.value !== pass2.value) {
+          showError('Passwords do not match.');
+          pass2.focus();
+          return;
+        }
+        busy = true;
+        saveBtn.disabled = true;
+        saveBtn.replaceChildren(icon('lock', 16), 'Saving…');
+        try {
+          await onLinkPassword(pass1.value);
+          onClose();
+        } catch (err) {
+          showError(err?.message || 'Could not save password.');
+        } finally {
+          busy = false;
+          saveBtn.disabled = false;
+          saveBtn.replaceChildren(icon('lock', 16), 'Save Password');
+        }
+      }
+    },
+    errorBox,
+    successBox,
+    el(
+      'div',
+      { className: 'info-callout' },
+      el('strong', {}, 'Sign in at school without Google popups'),
+      el(
+        'span',
+        { className: 'muted' },
+        `Set a password for ${email || 'your account'} so you can log in with Gmail + password on school networks that block Sign in with Google. All your classes, Canvas data, and notes stay in this exact account.`
+      )
+    ),
+    el(
+      'label',
+      { className: 'field' },
+      el('span', { className: 'field-label' }, 'Account Email'),
+      el('input', { type: 'email', className: 'input', value: email || '', disabled: true })
+    ),
+    el(
+      'label',
+      { className: 'field' },
+      el('span', { className: 'field-label' }, 'New Password'),
+      pass1
+    ),
+    el(
+      'label',
+      { className: 'field' },
+      el('span', { className: 'field-label' }, 'Confirm Password'),
+      pass2
+    ),
+    emailLinkBtn,
+    el(
+      'div',
+      { className: 'row-wrap', style: { justifyContent: 'flex-end', marginTop: '4px' } },
+      el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
+      saveBtn
+    )
+  );
+
+  requestAnimationFrame(() => pass1.focus());
+
+  return createModalShell('Set School Login Password', onClose, [form], []);
+}

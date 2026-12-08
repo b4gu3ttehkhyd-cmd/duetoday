@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=27';
+import { el, icon } from './dom.js?v=30';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -24,6 +24,8 @@ import {
   detectPlatform
 } from './formatters.js?v=27';
 import {
+  createEmailAccount,
+  currentUserHasPasswordProvider,
   deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
   deletePersonalNoteCloud,
@@ -33,6 +35,7 @@ import {
   initFirebase,
   isAiAvailable,
   isOfflineFirestoreError,
+  linkPasswordToCurrentUser,
   onAuthChanged,
   purgeStaleFirestoreIndexedDb,
   reconnectCloudSync,
@@ -40,6 +43,8 @@ import {
   saveClassSessionsCloud,
   saveExtractedClassesBatchCloud,
   savePersonalNoteCloud,
+  sendPasswordResetForEmail,
+  signInWithEmailAccount,
   signInWithGoogleAccount,
   signOutAccount,
   subscribeUserWorkspace,
@@ -48,22 +53,24 @@ import {
   updateAcademicItemStatus,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=27';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=27';
+} from './firebase.js?v=30';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=30';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
   renderConfirmDialogModal,
+  renderEmailAuthModal,
   renderIosInstallModal,
+  renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=29';
+} from './modals.js?v=30';
 import {
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=29';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=29';
+} from './ai.js?v=30';
+import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=30';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -74,7 +81,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=27';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=27';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=30';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -85,9 +92,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=27';
+} from './focus-tab.js?v=30';
 
-const WEB_APP_VERSION = 'v29';
+const WEB_APP_VERSION = 'v30';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -1525,6 +1532,10 @@ function render() {
         animateEnter,
         onToggleTheme: toggleTheme,
         onSignIn: handleSignIn,
+        onSignInEmail: () => {
+          state.authError = null;
+          openModal({ type: 'emailAuth' });
+        },
         onOpenWorkspace: () => {
           pendingNavAnim = 'tab-fade';
           state.showLanding = false;
@@ -2821,6 +2832,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
   const email = state.profile?.email || state.user?.email || '';
   const initial = (displayName.trim()[0] || 'D').toUpperCase();
   const showCompleted = state.profile?.showCompletedInToday !== false;
+  const hasPasswordLogin = currentUserHasPasswordProvider();
 
   let sIdx = 0;
   appendNodes(
@@ -2857,6 +2869,9 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
             'div',
             { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' } },
             el('span', { className: 'badge', title: 'Web app version' }, `Web ${WEB_APP_VERSION}`),
+            hasPasswordLogin
+              ? el('span', { className: 'badge badge-primary', title: 'You can sign in with Gmail & password on school Wi-Fi' }, 'Email Login Ready')
+              : null,
             el(
               'span',
               { className: state.syncError ? 'badge badge-warn' : 'badge badge-tertiary' },
@@ -2878,6 +2893,18 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
             icon('refresh', 16),
             state.cloudSyncing ? 'Syncing Cloud...' : 'Sync Cloud'
           ),
+          !hasPasswordLogin && email
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-tonal btn-sm',
+                  onClick: () => openModal({ type: 'linkPassword' })
+                },
+                icon('lock', 16),
+                'Set School Login Password'
+              )
+            : null,
           el(
             'button',
             {
@@ -3171,6 +3198,39 @@ function renderModal() {
         onConnectAndSync: handleConnectAndSyncCanvas,
         onImportIcsSnapshot: handleImportIcsSnapshot,
         onDisconnect: handleDisconnectCanvas
+      })
+    );
+  } else if (state.modal.type === 'emailAuth') {
+    modalRoot.appendChild(
+      renderEmailAuthModal({
+        onClose: closeModal,
+        onEmailSignIn: async ({ email, password }) => {
+          await signInWithEmailAccount(email, password);
+          showToast('Signed in with Gmail / Email');
+        },
+        onEmailSignUp: async ({ email, password, displayName }) => {
+          await createEmailAccount(email, password, displayName);
+          showToast('Account created and signed in');
+        },
+        onSendPasswordReset: async (email) => {
+          await sendPasswordResetForEmail(email);
+        },
+        onGoogleFallback: handleSignIn
+      })
+    );
+  } else if (state.modal.type === 'linkPassword') {
+    modalRoot.appendChild(
+      renderLinkPasswordModal({
+        email: state.user?.email || state.profile?.email || '',
+        onClose: closeModal,
+        onLinkPassword: async (password) => {
+          await linkPasswordToCurrentUser(password);
+          showToast('School login password saved — you can now sign in with Gmail & password!');
+          render();
+        },
+        onSendPasswordReset: async (email) => {
+          await sendPasswordResetForEmail(email);
+        }
       })
     );
   }

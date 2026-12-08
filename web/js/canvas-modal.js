@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=27';
+import { el, icon } from './dom.js?v=30';
 import {
   normalizeCanvasHost,
   normalizeProxyUrl,

@@ -836,6 +836,140 @@ export async function signInWithGoogleAccount() {
   }
 }
 
+export function friendlyAuthError(err) {
+  const code = String(err?.code || '').toLowerCase();
+  if (code === 'auth/operation-not-allowed') {
+    const pid = loadedProjectId || 'your Firebase project';
+    return `Email/Password sign-in isn't enabled yet. Open Firebase Console → ${pid} → Authentication → Sign-in method → enable Email/Password.`;
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return 'Incorrect email or password. If you usually sign in with Google, tap "Send Password Setup Link" to add a password to your Gmail.';
+  }
+  if (code === 'auth/email-already-in-use') {
+    return 'An account with this email already exists (including Google Sign-In). Switch to Sign In, or tap "Send Password Setup Link" to set a password for your Gmail.';
+  }
+  if (code === 'auth/invalid-email') {
+    return 'Please enter a valid email address (for example, yourname@gmail.com).';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Please choose a password with at least 6 characters.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Too many sign-in attempts. Please wait a minute and try again.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error while reaching Firebase Auth. Check your connection and try again.';
+  }
+  if (code === 'auth/provider-already-linked') {
+    return 'A password is already set on this account.';
+  }
+  if (code === 'auth/requires-recent-login') {
+    return 'For security, tap "Send Password Setup Email" below (or sign out and back in) to finish setting your password.';
+  }
+  return err?.message || 'Authentication failed. Please try again.';
+}
+
+export async function signInWithEmailAccount(email, password) {
+  if (!authInstance || !firebaseModules) {
+    throw new Error('Firebase cloud sync is not configured for this preview.');
+  }
+  const cleanEmail = String(email || '').trim();
+  const cleanPassword = String(password || '');
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Please enter a valid Gmail or email address.');
+  }
+  if (cleanPassword.length < 6) {
+    throw new Error('Password must be at least 6 characters.');
+  }
+  try {
+    await firebaseModules.authMod.signInWithEmailAndPassword(authInstance, cleanEmail, cleanPassword);
+  } catch (err) {
+    const wrapped = new Error(friendlyAuthError(err));
+    wrapped.code = err?.code || '';
+    throw wrapped;
+  }
+}
+
+export async function createEmailAccount(email, password, displayName = '') {
+  if (!authInstance || !firebaseModules) {
+    throw new Error('Firebase cloud sync is not configured for this preview.');
+  }
+  const cleanEmail = String(email || '').trim();
+  const cleanPassword = String(password || '');
+  const cleanName = String(displayName || '').trim().slice(0, 120);
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Please enter a valid Gmail or email address.');
+  }
+  if (cleanPassword.length < 6) {
+    throw new Error('Password must be at least 6 characters.');
+  }
+  try {
+    const cred = await firebaseModules.authMod.createUserWithEmailAndPassword(
+      authInstance,
+      cleanEmail,
+      cleanPassword
+    );
+    if (cleanName && cred?.user && firebaseModules.authMod.updateProfile) {
+      await firebaseModules.authMod.updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+    }
+    return cred?.user || null;
+  } catch (err) {
+    const wrapped = new Error(friendlyAuthError(err));
+    wrapped.code = err?.code || '';
+    throw wrapped;
+  }
+}
+
+export async function sendPasswordResetForEmail(email) {
+  if (!authInstance || !firebaseModules) {
+    throw new Error('Firebase cloud sync is not configured for this preview.');
+  }
+  const cleanEmail = String(email || '').trim();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Enter your Gmail or email address first so we know where to send the link.');
+  }
+  try {
+    await firebaseModules.authMod.sendPasswordResetEmail(authInstance, cleanEmail);
+  } catch (err) {
+    const wrapped = new Error(friendlyAuthError(err));
+    wrapped.code = err?.code || '';
+    throw wrapped;
+  }
+}
+
+export function currentUserHasPasswordProvider() {
+  const user = authInstance?.currentUser;
+  if (!user || !Array.isArray(user.providerData)) return false;
+  return user.providerData.some((p) => p?.providerId === 'password');
+}
+
+export async function linkPasswordToCurrentUser(password) {
+  if (!authInstance || !firebaseModules) {
+    throw new Error('Firebase cloud sync is not configured for this preview.');
+  }
+  const user = authInstance.currentUser;
+  if (!user || !user.email) {
+    throw new Error('You must be signed in with an email address first.');
+  }
+  const cleanPassword = String(password || '');
+  if (cleanPassword.length < 6) {
+    throw new Error('Password must be at least 6 characters.');
+  }
+  const { authMod } = firebaseModules;
+  const credential = authMod.EmailAuthProvider.credential(user.email, cleanPassword);
+  try {
+    await authMod.linkWithCredential(user, credential);
+  } catch (err) {
+    const wrapped = new Error(friendlyAuthError(err));
+    wrapped.code = err?.code || '';
+    throw wrapped;
+  }
+}
+
 export async function signOutAccount() {
   if (!authInstance || !firebaseModules) return;
   await firebaseModules.authMod.signOut(authInstance);
