@@ -1,11 +1,11 @@
-import { el, icon } from './dom.js?v=38';
+import { el, icon } from './dom.js?v=39';
 import { formatFileSize } from './formatters.js?v=27';
 import {
   buildStudyDigest,
   buildSuggestedPrompts,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=38';
+} from './ai.js?v=39';
 
 const MAX_CHAT_ATTACHMENTS = 5;
 const ACCEPTED_FILE_TYPES =
@@ -112,7 +112,7 @@ function fillScreenAssistAnswerBody(bodyEl, screenState) {
       el(
         'p',
         { className: 'muted', style: { margin: '0', fontSize: '13px' } },
-        'Share a tab, window, or screen with questions on it. Gemini automatically detects changes and displays all answers here (or in the floating Pop Out window).'
+        'Share a tab, window, or screen with questions on it. Gemini automatically detects changes and floats answers on top of every tab and app.'
       )
     );
   }
@@ -265,6 +265,7 @@ export function renderGeminiTab(container, {
   onRemoveAttachment,
   onToggleScreenAssist,
   onScanScreenNow,
+  onSwitchScreen,
   onToggleScreenAuto,
   onOpenScreenPip,
   onSendScreenAnswerToChat,
@@ -342,15 +343,15 @@ export function renderGeminiTab(container, {
             'button',
             {
               type: 'button',
-              className: `btn btn-sm ${screenActive ? 'btn-primary' : 'btn-tonal'}`,
+              className: `btn btn-sm ${screenActive || screenAssist?.pipOpen ? 'btn-primary' : 'btn-tonal'}`,
               disabled: !aiAvailable,
               title: screenAssistSupported
-                ? 'Share a screen or tab so Gemini reads questions and shows answers automatically'
+                ? 'Open an always-on-top floating Gemini Live window that watches any screen or tab'
                 : 'Live screen sharing requires a desktop browser or the Android app',
               onClick: onToggleScreenAssist
             },
-            screenActive ? el('span', { className: 'ai-screen-dot' }) : icon('screen', 15),
-            screenActive ? 'Stop Screen' : 'Live Screen'
+            screenActive || screenAssist?.pipOpen ? el('span', { className: 'ai-screen-dot' }) : icon('screen', 15),
+            screenActive ? 'Stop Screen' : screenAssist?.pipOpen ? 'Pick Screen' : 'Live Screen'
           )
         : null,
       messages.length
@@ -699,11 +700,23 @@ export function renderGeminiTab(container, {
               'button',
               {
                 type: 'button',
-                className: 'btn btn-outline btn-sm',
+                className: `btn btn-sm ${screenAssist.pipOpen ? 'btn-outline' : 'btn-primary'}`,
                 onClick: onOpenScreenPip
               },
               icon('popout', 14),
-              screenAssist.pipOpen ? 'Focus Floating Window' : 'Pop Out Answers'
+              screenAssist.pipOpen ? 'Floating on Top' : 'Float on Top'
+            )
+          : null,
+        onSwitchScreen
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-outline btn-sm',
+                onClick: onSwitchScreen
+              },
+              icon('screen', 14),
+              'Switch Screen'
             )
           : null,
         el(

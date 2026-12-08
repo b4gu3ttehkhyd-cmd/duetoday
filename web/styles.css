@@ -2650,6 +2650,54 @@ a:hover {
   line-height: 1.5;
 }
 
+.ai-screen-dock {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 36;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: min(440px, calc(100vw - 32px));
+  padding: 10px 12px 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--primary) 38%, var(--outline));
+  box-shadow: var(--shadow-lg);
+}
+
+.ai-screen-dock-meta {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.ai-screen-dock-status {
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 170px;
+}
+
+.ai-screen-dock-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 859px) {
+  .ai-screen-dock {
+    left: 14px;
+    right: 14px;
+    bottom: calc(82px + var(--safe-bottom));
+    max-width: none;
+  }
+}
+
 /* ---------- SAVED GEMINI CHATS SIDEBAR & DRAWER ---------- */
 
 .ai-workspace-layout {

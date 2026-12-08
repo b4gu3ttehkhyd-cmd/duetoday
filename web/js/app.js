@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=38';
+import { el, icon } from './dom.js?v=39';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -57,8 +57,8 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=38';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=38';
+} from './firebase.js?v=39';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=39';
 import {
   formatRelativePostedTime,
   renderAllAnnouncementsModal,
@@ -71,20 +71,20 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=38';
+} from './modals.js?v=39';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=38';
+} from './ai.js?v=39';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=38';
-import { createScreenAssistController } from './screen-assist.js?v=38';
+} from './gemini-tab.js?v=39';
+import { createScreenAssistController } from './screen-assist.js?v=39';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -94,8 +94,8 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=38';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=38';
+} from './canvas.js?v=39';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=39';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -106,9 +106,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=38';
+} from './focus-tab.js?v=39';
 
-const WEB_APP_VERSION = 'v38';
+const WEB_APP_VERSION = 'v39';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -197,12 +197,56 @@ let screenAssistState = {
   autoSolve: true,
   analyzing: false,
   pipOpen: false,
+  pipMode: 'none',
   status: 'Idle',
   answer: '',
   error: '',
   previewDataUrl: '',
   updatedAt: 0
 };
+
+function saveScreenAssistAnswerToChat() {
+  if (!screenAssistState.answer) return;
+  state.geminiMessages = [
+    ...state.geminiMessages,
+    {
+      id: `screen_user_${Date.now()}`,
+      role: 'user',
+      text: 'Live Screen capture',
+      attachments: screenAssistState.previewDataUrl
+        ? [{ id: `sc_${Date.now()}`, name: 'screen.jpg', badge: 'IMG', previewUrl: screenAssistState.previewDataUrl }]
+        : []
+    },
+    {
+      id: `screen_ai_${Date.now() + 1}`,
+      role: 'assistant',
+      text: screenAssistState.answer,
+      isStreaming: false,
+      isError: false,
+      savedAsNote: false
+    }
+  ];
+  persistActiveGeminiChat();
+  showToast('Added live screen answers to chat');
+  if (state.geminiOpen) {
+    render();
+  }
+}
+
+function updateScreenAssistDockDom(nextState) {
+  const dockStatus = document.querySelector('[data-screen-dock-status]');
+  const dockFloatBtn = document.querySelector('[data-screen-dock-float]');
+  if (!dockStatus) return false;
+  dockStatus.textContent = nextState.status || 'Watching screen…';
+  if (dockFloatBtn) {
+    dockFloatBtn.replaceChildren(
+      icon('popout', 14),
+      nextState.pipOpen ? 'Floating on Top' : 'Float on Top'
+    );
+    dockFloatBtn.className = `btn btn-sm ${nextState.pipOpen ? 'btn-tonal' : 'btn-primary'}`;
+  }
+  return true;
+}
 
 const screenAssist = createScreenAssistController({
   onStateChange: (nextState) => {
@@ -215,11 +259,16 @@ const screenAssist = createScreenAssistController({
       } else if (!updateScreenAssistDom(nextState)) {
         render();
       }
+    } else if (wasActive !== nextState.active || wasPip !== nextState.pipOpen) {
+      render();
+    } else if (nextState.active) {
+      updateScreenAssistDockDom(nextState);
     }
   },
-  onAnalyzeFrame: ({ base64, mimeType }) =>
-    analyzeScreenSnapshot({ base64, mimeType, state }),
-  onToast: (msg) => showToast(msg)
+  onAnalyzeFrame: ({ base64, mimeType, customQuestion }) =>
+    analyzeScreenSnapshot({ base64, mimeType, state, customQuestion }),
+  onSaveAnswerToChat: saveScreenAssistAnswerToChat,
+  onToast: (msg, opts) => showToast(msg, opts)
 });
 
 const CANVAS_AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
@@ -2079,7 +2128,10 @@ function renderWorkspaceShell(navAnim) {
             onClick: openGeminiOverlay
           },
           icon('sparkle', 20),
-          'Ask Gemini'
+          el('span', { style: { flex: '1' } }, 'Ask Gemini'),
+          screenAssistState.active || screenAssistState.pipOpen
+            ? el('span', { className: 'rail-dot', 'aria-label': 'Gemini Live active' })
+            : null
         )
       )
     ),
@@ -2247,33 +2299,10 @@ function renderWorkspaceShell(navAnim) {
         }
       },
       onScanScreenNow: () => screenAssist.scanNow(),
+      onSwitchScreen: () => screenAssist.switchScreen(),
       onToggleScreenAuto: () => screenAssist.toggleAutoSolve(),
       onOpenScreenPip: () => screenAssist.openFloatingWindow(),
-      onSendScreenAnswerToChat: () => {
-        if (!screenAssistState.answer) return;
-        state.geminiMessages = [
-          ...state.geminiMessages,
-          {
-            id: `screen_user_${Date.now()}`,
-            role: 'user',
-            text: 'Live Screen capture',
-            attachments: screenAssistState.previewDataUrl
-              ? [{ id: `sc_${Date.now()}`, name: 'screen.jpg', badge: 'IMG', previewUrl: screenAssistState.previewDataUrl }]
-              : []
-          },
-          {
-            id: `screen_ai_${Date.now() + 1}`,
-            role: 'assistant',
-            text: screenAssistState.answer,
-            isStreaming: false,
-            isError: false,
-            savedAsNote: false
-          }
-        ];
-        persistActiveGeminiChat();
-        showToast('Added live screen answers to chat');
-        render();
-      },
+      onSendScreenAnswerToChat: saveScreenAssistAnswerToChat,
       onToast: showToast
     });
     geminiOverlay = el(
@@ -2287,7 +2316,67 @@ function renderWorkspaceShell(navAnim) {
     );
   }
 
-  return el('div', { className: 'workspace-shell' }, desktopRail, main, fab, mobileNav, geminiOverlay);
+  let screenDock = null;
+  if (!state.geminiOpen && screenAssistState.active) {
+    screenDock = el(
+      'div',
+      { className: 'ai-screen-dock', role: 'status', 'aria-live': 'polite' },
+      el(
+        'div',
+        { className: 'ai-screen-dock-meta' },
+        el('span', { className: 'ai-screen-dot' }),
+        el(
+          'div',
+          { className: 'stack-sm', style: { gap: '1px', minWidth: '0' } },
+          el('strong', { style: { fontSize: '12.5px' } }, 'Gemini Live'),
+          el(
+            'span',
+            { className: 'muted ai-screen-dock-status', dataset: { screenDockStatus: '1' } },
+            screenAssistState.status || 'Watching screen…'
+          )
+        )
+      ),
+      el(
+        'div',
+        { className: 'ai-screen-dock-actions' },
+        screenAssist.isPipSupported()
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: `btn btn-sm ${screenAssistState.pipOpen ? 'btn-tonal' : 'btn-primary'}`,
+                dataset: { screenDockFloat: '1' },
+                onClick: () => screenAssist.openFloatingWindow()
+              },
+              icon('popout', 14),
+              screenAssistState.pipOpen ? 'Floating on Top' : 'Float on Top'
+            )
+          : null,
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-tonal btn-sm',
+            onClick: openGeminiOverlay
+          },
+          'Open'
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'icon-btn',
+            'aria-label': 'Stop Live Screen',
+            title: 'Stop Live Screen',
+            onClick: () => screenAssist.stop()
+          },
+          icon('close', 16)
+        )
+      )
+    );
+  }
+
+  return el('div', { className: 'workspace-shell' }, desktopRail, main, fab, screenDock, mobileNav, geminiOverlay);
 }
 
 function renderMobileFab() {

@@ -1,5 +1,5 @@
-import { el } from './dom.js?v=38';
-import { createGenerativeModel } from './firebase.js?v=38';
+import { el } from './dom.js?v=39';
+import { createGenerativeModel } from './firebase.js?v=39';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -879,17 +879,25 @@ Find every visible question, math problem, multiple-choice item, fill-in-the-bla
 - Follow all plain-number math rules (no LaTeX) and write like a real human (no AI buzzwords, no em dashes, no filler greetings).
 - If there are no visible questions, problems, or study prompts on this screen right now, reply briefly with: No questions detected on screen yet.`;
 
-export async function analyzeScreenSnapshot({ base64, mimeType = 'image/jpeg', state }) {
+export async function analyzeScreenSnapshot({ base64, mimeType = 'image/jpeg', state, customQuestion = '' }) {
   if (!base64) {
     throw new Error('Could not capture a screen frame.');
   }
   const snapshot = state ? buildWorkspaceSnapshot(state) : '';
+  const trimmedQuestion = String(customQuestion || '').trim();
+  const promptBody = trimmedQuestion
+    ? `Look at this live screenshot of the student's screen and answer their specific question clearly and directly:
+"${trimmedQuestion}"
+- Put the direct answer at the top first (starting with ✅ when applicable), followed by brief, clear steps or explanation.
+- Follow all plain-number math rules (no LaTeX) and write like a real human (no AI buzzwords, no em dashes, no filler greetings).`
+    : SCREEN_ASSIST_PROMPT;
+
   const parts = [
     { inlineData: { mimeType, data: base64 } },
     {
       text: snapshot
-        ? `[LIVE SYNCED STUDENT WORKSPACE]\n${snapshot}\n\n${SCREEN_ASSIST_PROMPT}`
-        : SCREEN_ASSIST_PROMPT
+        ? `[LIVE SYNCED STUDENT WORKSPACE]\n${snapshot}\n\n${promptBody}`
+        : promptBody
     }
   ];
 
