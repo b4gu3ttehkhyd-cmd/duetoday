@@ -1,9 +1,12 @@
 package com.example
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -106,6 +109,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.GeminiStudyAssistant
 import com.example.ai.ScheduleScreenshotExtractor
+import com.example.ai.ScreenAssistService
+import com.example.ai.ScreenAssistStateHolder
+import com.example.ai.StudyContextBuilder
 import com.example.ai.configureAppCheck
 import com.example.auth.GoogleWorkspaceAuthHelper
 import com.example.auth.authStateFlow
@@ -474,6 +480,50 @@ fun DueTodayApp(
                 "application/octet-stream"
             )
         )
+    }
+
+    val screenAssistState by ScreenAssistStateHolder.state.collectAsStateWithLifecycle()
+    var showOverlayPermissionDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(
+        uiState.courses,
+        uiState.allItems,
+        uiState.allClassSessions,
+        uiState.activeNotesCount
+    ) {
+        ScreenAssistStateHolder.latestWorkspaceContext =
+            StudyContextBuilder.buildWorkspaceSnapshot(uiState)
+    }
+
+    val mediaProjectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            ScreenAssistService.start(context, result.resultCode, data)
+        }
+    }
+
+    val launchMediaProjectionRequest: () -> Unit = {
+        val manager =
+            context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        mediaProjectionLauncher.launch(manager.createScreenCaptureIntent())
+    }
+
+    val overlaySettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        launchMediaProjectionRequest()
+    }
+
+    val toggleLiveScreenAssist: () -> Unit = {
+        if (screenAssistState.isRunning) {
+            ScreenAssistService.stop(context)
+        } else if (!Settings.canDrawOverlays(context)) {
+            showOverlayPermissionDialog = true
+        } else {
+            launchMediaProjectionRequest()
+        }
     }
 
     var pendingMarkDoneConfirm by remember { mutableStateOf<PendingMarkDoneTarget?>(null) }
@@ -942,6 +992,7 @@ fun DueTodayApp(
         GeminiStudyScreen(
             mainUiState = uiState,
             geminiState = geminiState,
+            screenAssistState = screenAssistState,
             onDismiss = { viewModel.closeGeminiHelper() },
             onSendPrompt = { viewModel.sendGeminiMessage(it) },
             onPickImages = launchGeminiPhotoPicker,
@@ -956,6 +1007,41 @@ fun DueTodayApp(
             onOpenConnect = {
                 viewModel.closeGeminiHelper()
                 viewModel.openConnectScreen()
+            },
+            onToggleLiveScreen = toggleLiveScreenAssist,
+            onScanLiveScreenNow = { ScreenAssistService.scanNow(context) },
+            onToggleLiveScreenAuto = { ScreenAssistService.toggleAuto(context) }
+        )
+    }
+
+    if (showOverlayPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = { showOverlayPermissionDialog = false },
+            title = { Text(stringResource(R.string.gemini_live_screen_overlay_title)) },
+            text = { Text(stringResource(R.string.gemini_live_screen_overlay_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showOverlayPermissionDialog = false
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        overlaySettingsLauncher.launch(intent)
+                    }
+                ) {
+                    Text(stringResource(R.string.gemini_live_screen_overlay_settings))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showOverlayPermissionDialog = false
+                        launchMediaProjectionRequest()
+                    }
+                ) {
+                    Text(stringResource(R.string.gemini_live_screen_overlay_continue))
+                }
             }
         )
     }

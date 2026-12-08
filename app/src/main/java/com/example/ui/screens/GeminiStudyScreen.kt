@@ -75,6 +75,8 @@ import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.ScreenShare
+import androidx.compose.material.icons.outlined.StopScreenShare
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
@@ -124,6 +126,7 @@ import com.example.ai.GeminiAttachment
 import com.example.ai.GeminiChatMessage
 import com.example.ai.MAX_GEMINI_ATTACHMENTS
 import com.example.ai.MathTextFormatter
+import com.example.ai.ScreenAssistUiState
 import com.example.ai.StudyContextBuilder
 import com.example.ai.StudySyncDigest
 import com.example.ui.GeminiStudyUiState
@@ -139,6 +142,7 @@ import com.example.ui.theme.tickerContentTransform
 fun GeminiStudyScreen(
     mainUiState: MainUiState,
     geminiState: GeminiStudyUiState,
+    screenAssistState: ScreenAssistUiState = ScreenAssistUiState(),
     onDismiss: () -> Unit,
     onSendPrompt: (String) -> Unit,
     onPickImages: () -> Unit,
@@ -151,6 +155,9 @@ fun GeminiStudyScreen(
     onRefreshSync: () -> Unit,
     onSyncWorkspace: () -> Unit,
     onOpenConnect: () -> Unit,
+    onToggleLiveScreen: () -> Unit = {},
+    onScanLiveScreenNow: () -> Unit = {},
+    onToggleLiveScreenAuto: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val digest = remember(
@@ -341,6 +348,53 @@ fun GeminiStudyScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Surface(
+                            onClick = onToggleLiveScreen,
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (screenAssistState.isRunning) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            },
+                            modifier = Modifier
+                                .padding(end = 2.dp)
+                                .testTag("gemini_live_screen_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (screenAssistState.isRunning) {
+                                        Icons.Outlined.StopScreenShare
+                                    } else {
+                                        Icons.Outlined.ScreenShare
+                                    },
+                                    contentDescription = stringResource(R.string.gemini_live_screen_cd),
+                                    tint = if (screenAssistState.isRunning) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (screenAssistState.isRunning) {
+                                        stringResource(R.string.gemini_live_screen_stop)
+                                    } else {
+                                        stringResource(R.string.gemini_live_screen)
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (screenAssistState.isRunning) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                        }
                         if (mainUiState.account.isConnected) {
                             IconButton(
                                 onClick = onRefreshSync,
@@ -390,6 +444,88 @@ fun GeminiStudyScreen(
                         onOpenConnect = onOpenConnect,
                         onSyncWorkspace = onSyncWorkspace
                     )
+
+                    AnimatedVisibility(
+                        visible = screenAssistState.isRunning || !screenAssistState.errorMessage.isNullOrBlank(),
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Live Screen Solver",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = screenAssistState.errorMessage
+                                                ?: screenAssistState.statusText.ifBlank { "Watching screen…" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (!screenAssistState.errorMessage.isNullOrBlank()) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (screenAssistState.isRunning) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            SuggestionChip(
+                                                onClick = onToggleLiveScreenAuto,
+                                                label = {
+                                                    Text(
+                                                        if (screenAssistState.autoSolve) "Auto: ON" else "Auto: OFF",
+                                                        style = MaterialTheme.typography.labelSmall
+                                                    )
+                                                }
+                                            )
+                                            FilledTonalButton(
+                                                onClick = onScanLiveScreenNow,
+                                                enabled = !screenAssistState.isAnalyzing,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    if (screenAssistState.isAnalyzing) "Solving…" else "Scan",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (screenAssistState.latestAnswer.isNotBlank()) {
+                                    Text(
+                                        text = screenAssistState.latestAnswer,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 6,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                 }
             }

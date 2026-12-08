@@ -289,6 +289,39 @@ class GeminiStudyAssistant(private val appContext: Context) {
         }
     }
 
+    suspend fun analyzeScreenFrame(
+        bitmap: Bitmap,
+        syncedWorkspaceContext: String = ""
+    ): String {
+        val screenPrompt = """
+            Look at this live screenshot of the student's screen.
+            Find every visible question, math problem, multiple-choice item, fill-in-the-blank, or study prompt shown on screen and provide all the answers clearly.
+            - Put ALL final answers at the very top first, each starting with ✅ (and numbered like ✅ 1. ..., ✅ 2. ... when there are multiple questions).
+            - Below the answers list, include concise, plain-language steps or brief explanations for each question.
+            - Follow all plain-number math rules (no LaTeX) and write like a real human (no AI buzzwords, no em dashes, no filler greetings).
+            - Ignore any small dark rectangle or DueToday floating bar on screen.
+            - If there are no visible questions, problems, or study prompts on this screen right now, reply briefly with: No questions detected on screen yet.
+        """.trimIndent()
+
+        val outgoingContent = content("user") {
+            image(bitmap)
+            if (syncedWorkspaceContext.isNotBlank()) {
+                text("[LIVE SYNCED STUDENT WORKSPACE]\n$syncedWorkspaceContext\n\n$screenPrompt")
+            } else {
+                text(screenPrompt)
+            }
+        }
+
+        return runWithFallback { model ->
+            val response = model.generateContent(outgoingContent)
+            val raw = response.text?.trim().orEmpty()
+            if (raw.isEmpty()) {
+                throw IllegalStateException("Gemini returned an empty screen analysis.")
+            }
+            MathTextFormatter.cleanReadableMath(raw)
+        }
+    }
+
     suspend fun decodeAttachments(
         uris: List<Uri>,
         maxCount: Int = MAX_GEMINI_ATTACHMENTS

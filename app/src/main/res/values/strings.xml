@@ -354,6 +354,13 @@
     <string name="gemini_chip_classes_today">%1$d classes today</string>
     <string name="gemini_chip_notes">%1$d notes</string>
     <string name="detail_ask_gemini">Ask Gemini for Help</string>
+    <string name="gemini_live_screen">Live</string>
+    <string name="gemini_live_screen_stop">Stop Live</string>
+    <string name="gemini_live_screen_cd">Toggle live screen solver</string>
+    <string name="gemini_live_screen_overlay_title">Allow Floating Answers</string>
+    <string name="gemini_live_screen_overlay_body">To show answers floating over other apps while Gemini watches your screen, turn on "Display over other apps" for DueToday. You can also continue without floating overlay and view answers in notifications or inside DueToday.</string>
+    <string name="gemini_live_screen_overlay_settings">Open Settings</string>
+    <string name="gemini_live_screen_overlay_continue">Continue Anyway</string>
 
     <!-- Google Calendar & Google Tasks Sync (Gemini App Connectors) -->
     <string name="workspace_sync_title">Gemini App Connector Sync</string>

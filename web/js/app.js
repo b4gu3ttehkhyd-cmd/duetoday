@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=31';
+import { el, icon } from './dom.js?v=36';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -54,7 +54,7 @@ import {
   updateShowCompletedPref,
   withFirestoreTimeout
 } from './firebase.js?v=30';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=32';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=36';
 import {
   renderAssignmentDetailModal,
   renderClassModal,
@@ -64,13 +64,19 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=35';
+} from './modals.js?v=36';
 import {
+  analyzeScreenSnapshot,
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=35';
-import { renderGeminiTab, updateStreamingMessageDom } from './gemini-tab.js?v=35';
+} from './ai.js?v=36';
+import {
+  renderGeminiTab,
+  updateScreenAssistDom,
+  updateStreamingMessageDom
+} from './gemini-tab.js?v=36';
+import { createScreenAssistController } from './screen-assist.js?v=36';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -81,7 +87,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=27';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=34';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=36';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -92,9 +98,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=31';
+} from './focus-tab.js?v=36';
 
-const WEB_APP_VERSION = 'v33';
+const WEB_APP_VERSION = 'v36';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -172,6 +178,36 @@ let pendingModalCloseTimer = null;
 let pendingGeminiCloseTimer = null;
 let lastProgressPct = null;
 let landingAnimDone = false;
+
+let screenAssistState = {
+  active: false,
+  autoSolve: true,
+  analyzing: false,
+  pipOpen: false,
+  status: 'Idle',
+  answer: '',
+  error: '',
+  previewDataUrl: '',
+  updatedAt: 0
+};
+
+const screenAssist = createScreenAssistController({
+  onStateChange: (nextState) => {
+    const wasActive = screenAssistState.active;
+    const wasPip = screenAssistState.pipOpen;
+    screenAssistState = nextState;
+    if (state.geminiOpen) {
+      if (wasActive !== nextState.active || wasPip !== nextState.pipOpen) {
+        render();
+      } else if (!updateScreenAssistDom(nextState)) {
+        render();
+      }
+    }
+  },
+  onAnalyzeFrame: ({ base64, mimeType }) =>
+    analyzeScreenSnapshot({ base64, mimeType, state }),
+  onToast: (msg) => showToast(msg)
+});
 
 const CANVAS_AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 const CANVAS_BOOT_STALE_MS = 2 * 60 * 1000;
@@ -368,12 +404,12 @@ function openModal(modalDescriptor) {
 }
 
 function closeModal() {
-  if (!state.modal) return;
+  const backdrop = modalRoot?.querySelector('.modal-backdrop');
+  if (!state.modal && !backdrop && (!modalRoot || !modalRoot.childNodes.length)) return;
   if (pendingModalCloseTimer) {
     clearTimeout(pendingModalCloseTimer);
     pendingModalCloseTimer = null;
   }
-  const backdrop = modalRoot?.querySelector('.modal-backdrop');
   if (backdrop) {
     backdrop.classList.add('closing');
     pendingModalCloseTimer = setTimeout(() => {
@@ -482,6 +518,9 @@ async function handleSignIn() {
 function resetWorkspaceStateForAccountSwitch() {
   stopCanvasAutoSyncLoop();
   stopFocusTicker();
+  if (screenAssistState.active) {
+    screenAssist.stop();
+  }
   pendingCloudCanvasMirror = null;
   cloudMirrorInFlight = false;
   if (unsubWorkspace) {
@@ -507,7 +546,12 @@ function resetWorkspaceStateForAccountSwitch() {
   state.canvasSyncing = false;
   state.canvasSyncError = null;
   state.focus = defaultFocusState();
+  if (pendingModalCloseTimer) {
+    clearTimeout(pendingModalCloseTimer);
+    pendingModalCloseTimer = null;
+  }
   state.modal = null;
+  renderModal();
 }
 
 async function handleSignOut() {
@@ -1760,6 +1804,9 @@ function renderWorkspaceShell(navAnim) {
     renderGeminiTab(inner, {
       state,
       aiAvailable: isAiAvailable(),
+      screenAssist: screenAssistState,
+      screenAssistSupported: screenAssist.isSupported(),
+      screenPipSupported: screenAssist.isPipSupported(),
       onBack: closeGeminiOverlay,
       onSendPrompt: handleSendGeminiPrompt,
       onRetry: handleRetryGemini,
@@ -1779,6 +1826,40 @@ function renderWorkspaceShell(navAnim) {
       },
       onRemoveAttachment: (id) => {
         state.geminiAttachments = state.geminiAttachments.filter((a) => a.id !== id);
+        render();
+      },
+      onToggleScreenAssist: () => {
+        if (screenAssistState.active) {
+          screenAssist.stop();
+        } else {
+          screenAssist.start();
+        }
+      },
+      onScanScreenNow: () => screenAssist.scanNow(),
+      onToggleScreenAuto: () => screenAssist.toggleAutoSolve(),
+      onOpenScreenPip: () => screenAssist.openFloatingWindow(),
+      onSendScreenAnswerToChat: () => {
+        if (!screenAssistState.answer) return;
+        state.geminiMessages = [
+          ...state.geminiMessages,
+          {
+            id: `screen_user_${Date.now()}`,
+            role: 'user',
+            text: 'Live Screen capture',
+            attachments: screenAssistState.previewDataUrl
+              ? [{ id: `sc_${Date.now()}`, name: 'screen.jpg', previewUrl: screenAssistState.previewDataUrl }]
+              : []
+          },
+          {
+            id: `screen_ai_${Date.now() + 1}`,
+            role: 'assistant',
+            text: screenAssistState.answer,
+            isStreaming: false,
+            isError: false,
+            savedAsNote: false
+          }
+        ];
+        showToast('Added live screen answers to chat');
         render();
       },
       onToast: showToast

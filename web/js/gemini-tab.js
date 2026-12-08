@@ -1,11 +1,11 @@
-import { el, icon } from './dom.js?v=31';
+import { el, icon } from './dom.js?v=36';
 import { formatFileSize } from './formatters.js?v=27';
 import {
   buildStudyDigest,
   buildSuggestedPrompts,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=35';
+} from './ai.js?v=36';
 
 const MAX_CHAT_ATTACHMENTS = 5;
 const ACCEPTED_FILE_TYPES =
@@ -35,9 +35,80 @@ function hasDraggedFiles(event) {
   return false;
 }
 
+export function updateScreenAssistDom(screenState) {
+  const statusEl = document.querySelector('[data-screen-assist-status]');
+  const bodyEl = document.querySelector('[data-screen-assist-body]');
+  const autoBtn = document.querySelector('[data-screen-assist-auto]');
+  const scanBtn = document.querySelector('[data-screen-assist-scan]');
+  const sendBtn = document.querySelector('[data-screen-assist-send]');
+  const thumbEl = document.querySelector('[data-screen-assist-thumb]');
+  if (!bodyEl) return false;
+
+  if (statusEl) {
+    statusEl.textContent = screenState.status || 'Watching screen…';
+  }
+  if (autoBtn) {
+    autoBtn.textContent = screenState.autoSolve ? 'Auto: ON' : 'Auto: OFF';
+    autoBtn.classList.toggle('selected', Boolean(screenState.autoSolve));
+  }
+  if (scanBtn) {
+    scanBtn.disabled = Boolean(screenState.analyzing);
+    scanBtn.replaceChildren(
+      icon('refresh', 14),
+      screenState.analyzing ? 'Solving…' : 'Scan Now'
+    );
+  }
+  if (sendBtn) {
+    sendBtn.style.display = screenState.answer ? 'inline-flex' : 'none';
+  }
+  if (thumbEl) {
+    if (screenState.previewDataUrl) {
+      thumbEl.src = screenState.previewDataUrl;
+      thumbEl.style.display = 'block';
+    } else {
+      thumbEl.style.display = 'none';
+    }
+  }
+  fillScreenAssistAnswerBody(bodyEl, screenState);
+  return true;
+}
+
+function fillScreenAssistAnswerBody(bodyEl, screenState) {
+  bodyEl.replaceChildren();
+  if (screenState.error) {
+    bodyEl.appendChild(
+      el('div', { className: 'info-callout error', style: { margin: '0' } }, el('span', {}, screenState.error))
+    );
+  } else if (screenState.answer) {
+    bodyEl.appendChild(renderFormattedAiText(screenState.answer));
+  } else if (screenState.analyzing) {
+    bodyEl.appendChild(
+      el(
+        'div',
+        { className: 'ai-typing-row' },
+        el('span', { className: 'ai-dot' }),
+        el('span', { className: 'ai-dot' }),
+        el('span', { className: 'ai-dot' }),
+        el('span', { className: 'muted', style: { fontSize: '13px', marginLeft: '4px' } }, 'Reading your screen and solving…')
+      )
+    );
+  } else {
+    bodyEl.appendChild(
+      el(
+        'p',
+        { className: 'muted', style: { margin: '0', fontSize: '13px' } },
+        'Share a tab, window, or screen with questions on it. Gemini automatically detects changes and displays all answers here (or in the floating Pop Out window).'
+      )
+    );
+  }
+}
+
 export function renderGeminiTab(container, {
   state,
   aiAvailable,
+  screenAssist,
+  screenAssistSupported,
+  screenPipSupported,
   onBack,
   onSendPrompt,
   onRetry,
@@ -46,6 +117,11 @@ export function renderGeminiTab(container, {
   onDraftChange,
   onAddAttachments,
   onRemoveAttachment,
+  onToggleScreenAssist,
+  onScanScreenNow,
+  onToggleScreenAuto,
+  onOpenScreenPip,
+  onSendScreenAnswerToChat,
   onToast
 }) {
   const digest = buildStudyDigest(state);
@@ -53,6 +129,7 @@ export function renderGeminiTab(container, {
   const messages = state.geminiMessages || [];
   const attachments = state.geminiAttachments || [];
   const isStreaming = Boolean(state.geminiStreaming);
+  const screenActive = Boolean(screenAssist?.active);
 
   const header = el(
     'div',
@@ -79,24 +156,44 @@ export function renderGeminiTab(container, {
         el('h1', { className: 'heading-lg', style: { fontSize: onBack ? '22px' : '26px' } }, 'Study AI')
       )
     ),
-    messages.length
-      ? el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-outline btn-sm',
-            disabled: isStreaming,
-            onClick: onClearChat
-          },
-          icon('refresh', 15),
-          'New Chat'
-        )
-      : el(
-          'span',
-          { className: 'badge badge-primary' },
-          icon('sparkle', 14),
-          'Gemini'
-        )
+    el(
+      'div',
+      { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' } },
+      onToggleScreenAssist
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: `btn btn-sm ${screenActive ? 'btn-primary' : 'btn-tonal'}`,
+              disabled: !aiAvailable,
+              title: screenAssistSupported
+                ? 'Share a screen or tab so Gemini reads questions and shows answers automatically'
+                : 'Live screen sharing requires a desktop browser or the Android app',
+              onClick: onToggleScreenAssist
+            },
+            screenActive ? el('span', { className: 'ai-screen-dot' }) : icon('screen', 15),
+            screenActive ? 'Stop Screen' : 'Live Screen'
+          )
+        : null,
+      messages.length
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm',
+              disabled: isStreaming,
+              onClick: onClearChat
+            },
+            icon('refresh', 15),
+            'New Chat'
+          )
+        : el(
+            'span',
+            { className: 'badge badge-primary' },
+            icon('sparkle', 14),
+            'Gemini'
+          )
+    )
   );
 
   // Live synced context strip
@@ -295,7 +392,104 @@ export function renderGeminiTab(container, {
     )
   );
 
-  const shell = el('div', { className: 'ai-tab-shell' }, header, contextStrip, feed, composer);
+  let screenPanel = null;
+  if (screenActive && screenAssist) {
+    const answerBody = el('div', {
+      className: 'ai-screen-body',
+      dataset: { screenAssistBody: '1' }
+    });
+    fillScreenAssistAnswerBody(answerBody, screenAssist);
+
+    const previewImg = el('img', {
+      className: 'ai-screen-thumb',
+      alt: 'Last scanned screen frame',
+      src: screenAssist.previewDataUrl || '',
+      style: { display: screenAssist.previewDataUrl ? 'block' : 'none' },
+      dataset: { screenAssistThumb: '1' }
+    });
+
+    screenPanel = el(
+      'div',
+      { className: 'ai-screen-panel' },
+      el(
+        'div',
+        { className: 'ai-screen-header' },
+        el(
+          'div',
+          { className: 'row-gap', style: { gap: '8px', minWidth: '0' } },
+          el('span', { className: 'ai-screen-dot' }),
+          el(
+            'div',
+            { className: 'stack-sm', style: { gap: '1px', minWidth: '0' } },
+            el('strong', { style: { fontSize: '13.5px' } }, 'Live Screen Solver'),
+            el(
+              'span',
+              {
+                className: 'muted',
+                style: { fontSize: '12px' },
+                dataset: { screenAssistStatus: '1' }
+              },
+              screenAssist.status || 'Watching screen…'
+            )
+          )
+        ),
+        previewImg
+      ),
+      el(
+        'div',
+        { className: 'ai-screen-controls' },
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `chip${screenAssist.autoSolve ? ' selected' : ''}`,
+            dataset: { screenAssistAuto: '1' },
+            onClick: onToggleScreenAuto
+          },
+          screenAssist.autoSolve ? 'Auto: ON' : 'Auto: OFF'
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-tonal btn-sm',
+            disabled: Boolean(screenAssist.analyzing),
+            dataset: { screenAssistScan: '1' },
+            onClick: onScanScreenNow
+          },
+          icon('refresh', 14),
+          screenAssist.analyzing ? 'Solving…' : 'Scan Now'
+        ),
+        screenPipSupported
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-outline btn-sm',
+                onClick: onOpenScreenPip
+              },
+              icon('popout', 14),
+              screenAssist.pipOpen ? 'Focus Floating Window' : 'Pop Out Answers'
+            )
+          : null,
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-ghost btn-sm',
+            style: { display: screenAssist.answer ? 'inline-flex' : 'none' },
+            dataset: { screenAssistSend: '1' },
+            onClick: onSendScreenAnswerToChat
+          },
+          icon('bookmark', 14),
+          'Save to Chat'
+        )
+      ),
+      answerBody
+    );
+  }
+
+  const shell = el('div', { className: 'ai-tab-shell' }, header, contextStrip, screenPanel, feed, composer);
 
   // Drag-and-drop file support across the entire Gemini view & talking bar
   let shellDragDepth = 0;

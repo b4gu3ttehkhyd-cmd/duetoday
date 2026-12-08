@@ -1,4 +1,4 @@
-import { el } from './dom.js?v=31';
+import { el } from './dom.js?v=36';
 import { createGenerativeModel } from './firebase.js?v=30';
 import {
   currentIsoDayOfWeek,
@@ -830,6 +830,61 @@ export async function streamStudyReply({ state, priorMessages, userPrompt, attac
       throw err;
     }
     return runOnModel(FALLBACK_CHAT_MODEL, 'MINIMAL', FALLBACK_TIMEOUT_MS);
+  }
+}
+
+const SCREEN_ASSIST_PROMPT = `Look at this live screenshot of the student's screen.
+Find every visible question, math problem, multiple-choice item, fill-in-the-blank, or study task shown on screen and provide all the answers clearly.
+- Put ALL final answers at the very top first, each starting with ✅ (and numbered like ✅ 1. ..., ✅ 2. ... when there are multiple questions).
+- Below the answers list, include concise, plain-language steps or brief explanations for each question.
+- Follow all plain-number math rules (no LaTeX) and write like a real human (no AI buzzwords, no em dashes, no filler greetings).
+- If there are no visible questions, problems, or study prompts on this screen right now, reply briefly with: No questions detected on screen yet.`;
+
+export async function analyzeScreenSnapshot({ base64, mimeType = 'image/jpeg', state }) {
+  if (!base64) {
+    throw new Error('Could not capture a screen frame.');
+  }
+  const snapshot = state ? buildWorkspaceSnapshot(state) : '';
+  const parts = [
+    { inlineData: { mimeType, data: base64 } },
+    {
+      text: snapshot
+        ? `[LIVE SYNCED STUDENT WORKSPACE]\n${snapshot}\n\n${SCREEN_ASSIST_PROMPT}`
+        : SCREEN_ASSIST_PROMPT
+    }
+  ];
+
+  const runAnalyze = async (modelName, thinkingLevel, timeoutMs) => {
+    const model = createGenerativeModel({
+      model: modelName,
+      systemInstruction: STUDY_SYSTEM_INSTRUCTION,
+      generationConfig: {
+        temperature: 0.25,
+        maxOutputTokens: 2048,
+        thinkingConfig: { thinkingLevel }
+      }
+    });
+    return withTimeoutPromise(
+      async () => {
+        const result = await model.generateContent(parts);
+        const text = extractTextFromResponse(result?.response);
+        if (!text.trim()) {
+          throw new Error('No response from Gemini for this screen.');
+        }
+        return formatReadableMath(text.trim());
+      },
+      timeoutMs,
+      'Live Screen Helper'
+    );
+  };
+
+  try {
+    return await runAnalyze(PRIMARY_CHAT_MODEL, 'LOW', PRIMARY_TIMEOUT_MS);
+  } catch (err) {
+    if (!isTransientAiError(err)) {
+      throw err;
+    }
+    return runAnalyze(FALLBACK_CHAT_MODEL, 'MINIMAL', FALLBACK_TIMEOUT_MS);
   }
 }
 

@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=31';
+import { el, icon } from './dom.js?v=36';
 import { formatFileSize } from './formatters.js?v=27';
 
 function resolveApkDownload(buildInfo) {
