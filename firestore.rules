@@ -198,10 +198,11 @@ service cloud.firestore {
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         data.email is string && data.email.size() <= 200 &&
         data.displayName is string && data.displayName.size() <= 120 &&
-        data.requestedPlan in ['FLASH_38', 'HYDROGEN'] &&
+        data.requestedPlan in ['FLASH_38', 'HYDROGEN', 'TOPUP_100'] &&
         data.amountHkd is int &&
         ((data.requestedPlan == 'FLASH_38' && data.amountHkd == 8) ||
-         (data.requestedPlan == 'HYDROGEN' && data.amountHkd == 15)) &&
+         (data.requestedPlan == 'HYDROGEN' && data.amountHkd == 15) ||
+         (data.requestedPlan == 'TOPUP_100' && data.amountHkd == 5)) &&
         data.alipayNote is string && data.alipayNote.size() <= 160 &&
         data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
         data.adminNote is string && data.adminNote.size() <= 200 &&

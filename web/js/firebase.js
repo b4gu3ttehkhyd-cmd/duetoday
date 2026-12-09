@@ -687,8 +687,18 @@ async function commitWriteWithTimeout(promise, ms = 8000, label = 'Cloud save') 
 export const ADMIN_EMAILS = ['jeffreythepie@gmail.com', 'jeffrey.ho@hkaa.edu.hk'];
 export const ADMIN_EMAIL = ADMIN_EMAILS[0];
 export const DEFAULT_MONTHLY_AI_LIMIT = 100;
+export const TOPUP_REQUESTS_AMOUNT = 100;
+export const TOPUP_PRICE_HKD = 5;
 
 export const AI_PLAN_CATALOG = {
+  TOPUP_100: {
+    id: 'TOPUP_100',
+    name: '+100 Requests Top-Up',
+    priceHkd: 5,
+    bonusRequests: 100,
+    subtitle: '+100 extra requests · Resets in 30 days',
+    summary: 'Adds +100 requests to your active Flash 3.8 or Hydrogen Pro plan.'
+  },
   FLASH_38: {
     id: 'FLASH_38',
     name: 'Flash 3.8',
@@ -736,7 +746,8 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
       monthlyLimit: Infinity,
       remaining: Infinity,
       expiresAtMillis: 0,
-      reason: 'admin'
+      reason: 'admin',
+      canRequestTopUp: false
     };
   }
 
@@ -760,7 +771,8 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
       monthlyLimit: DEFAULT_MONTHLY_AI_LIMIT,
       remaining: 0,
       expiresAtMillis: 0,
-      reason: 'no_plan'
+      reason: 'no_plan',
+      canRequestTopUp: false
     };
   }
 
@@ -775,7 +787,8 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
       monthlyLimit,
       remaining: 0,
       expiresAtMillis,
-      reason: 'expired'
+      reason: 'expired',
+      canRequestTopUp: false
     };
   }
 
@@ -790,7 +803,8 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
       monthlyLimit,
       remaining: 0,
       expiresAtMillis,
-      reason: 'quota_reached'
+      reason: 'quota_reached',
+      canRequestTopUp: true
     };
   }
 
@@ -804,7 +818,8 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
     monthlyLimit,
     remaining,
     expiresAtMillis,
-    reason: 'active'
+    reason: 'active',
+    canRequestTopUp: true
   };
 }
 
@@ -857,8 +872,10 @@ export async function consumeAiRequestQuotaCloud(uid, currentSubscription) {
 
 export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayNote = '' }) {
   if (!user?.uid) throw new Error('Sign in required before requesting Gemini access.');
-  const plan = requestedPlan === 'FLASH_38' ? 'FLASH_38' : 'HYDROGEN';
-  const amountHkd = plan === 'HYDROGEN' ? 15 : 8;
+  const rawPlan = String(requestedPlan || '').trim().toUpperCase();
+  const plan =
+    rawPlan === 'TOPUP_100' ? 'TOPUP_100' : rawPlan === 'FLASH_38' ? 'FLASH_38' : 'HYDROGEN';
+  const amountHkd = plan === 'TOPUP_100' ? TOPUP_PRICE_HKD : plan === 'HYDROGEN' ? 15 : 8;
   const cleanNote = String(alipayNote || '').trim().slice(0, 160);
   if (!cleanNote) {
     throw new Error('Please enter your AlipayHK name before requesting access.');
@@ -969,9 +986,63 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
   );
 }
 
+async function ensureVerifiedAdminSession() {
+  const user = authInstance?.currentUser;
+  if (!user) throw new Error('Sign in required.');
+  if (!isAdminUser(user)) throw new Error('Admin account required.');
+  if (!user.emailVerified) {
+    try {
+      await user.reload();
+      await user.getIdToken(true);
+    } catch {
+      // ignore refresh errors
+    }
+  }
+  if (!authInstance?.currentUser?.emailVerified) {
+    const err = new Error(
+      'Admin access requires a verified email. Sign in with Google, or click Send Verification Email below and open the link in your inbox.'
+    );
+    err.code = 'ADMIN_EMAIL_UNVERIFIED';
+    throw err;
+  }
+}
+
+export async function sendAdminVerificationEmailCloud() {
+  const user = authInstance?.currentUser;
+  if (!user) throw new Error('Sign in required.');
+  if (user.emailVerified) return;
+  const { authMod } = firebaseModules || (await loadFirebaseSdk());
+  await authMod.sendEmailVerification(user);
+}
+
 export async function fetchAllAiPaymentRequestsAdmin() {
-  const headers = await getAuthHeaders();
-  const requests = await restListCollection('ai_payment_requests', headers);
+  await ensureVerifiedAdminSession();
+  let headers = await getAuthHeaders();
+  let requests;
+  try {
+    requests = await restListCollection('ai_payment_requests', headers);
+  } catch (err) {
+    const msg = String(err?.message || '');
+    if (msg.includes('PERMISSION_DENIED') || msg.includes('403')) {
+      try {
+        await authInstance?.currentUser?.reload();
+        await authInstance?.currentUser?.getIdToken(true);
+      } catch {
+        // ignore
+      }
+      if (!authInstance?.currentUser?.emailVerified) {
+        const verifyErr = new Error(
+          'Admin access requires a verified email. Sign in with Google, or click Send Verification Email below and open the link in your inbox.'
+        );
+        verifyErr.code = 'ADMIN_EMAIL_UNVERIFIED';
+        throw verifyErr;
+      }
+      headers = await getAuthHeaders();
+      requests = await restListCollection('ai_payment_requests', headers);
+    } else {
+      throw err;
+    }
+  }
   const enriched = await Promise.all(
     requests.map(async (req) => {
       const studentUid = req.userId || req.docId || req.id;
@@ -1081,6 +1152,170 @@ export async function approveAiAccessAdmin({
           status: 'APPROVED',
           requestedPlan: safePlan,
           amountHkd,
+          adminNote: cleanNote,
+          updatedAtMillis: nowMs,
+          updatedAt: SERVER_TIMESTAMP_SENTINEL
+        },
+        exists: true,
+        updateOnlyFields: ['status', 'requestedPlan', 'amountHkd', 'adminNote', 'updatedAtMillis']
+      })
+    );
+  }
+
+  await restCommitWrites(writes, headers);
+}
+
+export async function approveAiTopUpAdmin({
+  studentUid,
+  email = '',
+  displayName = '',
+  bonusRequests = TOPUP_REQUESTS_AMOUNT,
+  durationDays = 30,
+  adminNote = 'Approved +100 requests (HK$5 · resets in 30 days)'
+}) {
+  if (!studentUid) throw new Error('Missing student user ID.');
+  await ensureVerifiedAdminSession();
+  const nowMs = Date.now();
+  const cycleKey = currentCycleKey(nowMs);
+  const headers = await getAuthHeaders();
+  const [existingSub, existingReq] = await Promise.all([
+    restGetDoc(`users/${studentUid}/ai_access/subscription`, headers).catch(() => null),
+    restGetDoc(`ai_payment_requests/${studentUid}`, headers).catch(() => null)
+  ]);
+
+  const existingPlan = String(existingSub?.plan || 'NONE').toUpperCase();
+  if (!existingSub || (existingPlan !== 'FLASH_38' && existingPlan !== 'HYDROGEN')) {
+    throw new Error('Student needs an active Flash 3.8 or Hydrogen Pro plan before topping up.');
+  }
+
+  const existingExpiry = Number(existingSub.expiresAtMillis || 0);
+  const isActiveWindow = existingExpiry > nowMs;
+  const isSameCycle = isActiveWindow && String(existingSub.cycleKey || '') === cycleKey;
+  const baseLimit = isSameCycle
+    ? Math.max(DEFAULT_MONTHLY_AI_LIMIT, Number(existingSub.monthlyLimit || DEFAULT_MONTHLY_AI_LIMIT))
+    : DEFAULT_MONTHLY_AI_LIMIT;
+  const nextLimit = Math.max(1, Math.min(10000, Math.round(baseLimit + Math.max(1, Number(bonusRequests) || TOPUP_REQUESTS_AMOUNT))));
+  const nextRequestsUsed = isSameCycle
+    ? Math.max(0, Math.min(nextLimit, Number(existingSub.requestsUsed || 0)))
+    : 0;
+  const thirtyDaysFromNow = nowMs + Math.max(1, Number(durationDays) || 30) * 86400000;
+  const newExpiry = Math.max(existingExpiry, thirtyDaysFromNow);
+  const cleanEmail = String(email || existingSub.email || '').trim().slice(0, 200);
+  const cleanName = String(displayName || existingSub.displayName || '').trim().slice(0, 120);
+  const cleanNote = String(adminNote || 'Approved +100 requests (HK$5 · resets in 30 days)').trim().slice(0, 200);
+
+  const writes = [
+    buildRestWrite({
+      relPath: `users/${studentUid}/ai_access/subscription`,
+      fields: {
+        email: cleanEmail,
+        displayName: cleanName,
+        plan: existingPlan,
+        monthlyLimit: nextLimit,
+        requestsUsed: nextRequestsUsed,
+        cycleKey,
+        expiresAtMillis: newExpiry,
+        approvedBy: currentActorEmail(),
+        updatedAt: SERVER_TIMESTAMP_SENTINEL
+      },
+      exists: true,
+      updateOnlyFields: [
+        'email', 'displayName', 'plan', 'monthlyLimit',
+        'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy'
+      ]
+    })
+  ];
+
+  if (existingReq) {
+    writes.push(
+      buildRestWrite({
+        relPath: `ai_payment_requests/${studentUid}`,
+        fields: {
+          status: 'APPROVED',
+          requestedPlan: 'TOPUP_100',
+          amountHkd: TOPUP_PRICE_HKD,
+          adminNote: cleanNote,
+          updatedAtMillis: nowMs,
+          updatedAt: SERVER_TIMESTAMP_SENTINEL
+        },
+        exists: true,
+        updateOnlyFields: ['status', 'requestedPlan', 'amountHkd', 'adminNote', 'updatedAtMillis']
+      })
+    );
+  }
+
+  await restCommitWrites(writes, headers);
+}
+
+export async function approveAiTopUpAdmin({
+  studentUid,
+  email = '',
+  displayName = '',
+  bonusRequests = TOPUP_REQUESTS_AMOUNT,
+  durationDays = 30,
+  adminNote = 'Approved +100 requests (HK$5 · resets in 30 days)'
+}) {
+  if (!studentUid) throw new Error('Missing student user ID.');
+  await ensureVerifiedAdminSession();
+  const nowMs = Date.now();
+  const cycleKey = currentCycleKey(nowMs);
+  const headers = await getAuthHeaders();
+  const [existingSub, existingReq] = await Promise.all([
+    restGetDoc(`users/${studentUid}/ai_access/subscription`, headers).catch(() => null),
+    restGetDoc(`ai_payment_requests/${studentUid}`, headers).catch(() => null)
+  ]);
+
+  const existingPlan = String(existingSub?.plan || 'NONE').toUpperCase();
+  if (!existingSub || (existingPlan !== 'FLASH_38' && existingPlan !== 'HYDROGEN')) {
+    throw new Error('Student needs an active Flash 3.8 or Hydrogen Pro plan before topping up.');
+  }
+
+  const existingExpiry = Number(existingSub.expiresAtMillis || 0);
+  const isActiveWindow = existingExpiry > nowMs;
+  const isSameCycle = isActiveWindow && String(existingSub.cycleKey || '') === cycleKey;
+  const baseLimit = isSameCycle
+    ? Math.max(DEFAULT_MONTHLY_AI_LIMIT, Number(existingSub.monthlyLimit || DEFAULT_MONTHLY_AI_LIMIT))
+    : DEFAULT_MONTHLY_AI_LIMIT;
+  const nextLimit = Math.max(1, Math.min(10000, Math.round(baseLimit + Math.max(1, Number(bonusRequests) || TOPUP_REQUESTS_AMOUNT))));
+  const nextRequestsUsed = isSameCycle
+    ? Math.max(0, Math.min(nextLimit, Number(existingSub.requestsUsed || 0)))
+    : 0;
+  const thirtyDaysFromNow = nowMs + Math.max(1, Number(durationDays) || 30) * 86400000;
+  const newExpiry = Math.max(existingExpiry, thirtyDaysFromNow);
+  const cleanEmail = String(email || existingSub.email || '').trim().slice(0, 200);
+  const cleanName = String(displayName || existingSub.displayName || '').trim().slice(0, 120);
+  const cleanNote = String(adminNote || 'Approved +100 requests (HK$5 · resets in 30 days)').trim().slice(0, 200);
+
+  const writes = [
+    buildRestWrite({
+      relPath: `users/${studentUid}/ai_access/subscription`,
+      fields: {
+        email: cleanEmail,
+        displayName: cleanName,
+        plan: existingPlan,
+        monthlyLimit: nextLimit,
+        requestsUsed: nextRequestsUsed,
+        cycleKey,
+        expiresAtMillis: newExpiry,
+        approvedBy: currentActorEmail(),
+        updatedAt: SERVER_TIMESTAMP_SENTINEL
+      },
+      exists: true,
+      updateOnlyFields: [
+        'email', 'displayName', 'plan', 'monthlyLimit',
+        'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy'
+      ]
+    })
+  ];
+
+  if (existingReq) {
+    writes.push(
+      buildRestWrite({
+        relPath: `ai_payment_requests/${studentUid}`,
+        fields: {
+          status: 'APPROVED',
+          requestedPlan: 'TOPUP_100',
+          amountHkd: TOPUP_PRICE_HKD,
           adminNote: cleanNote,
           updatedAtMillis: nowMs,
           updatedAt: SERVER_TIMESTAMP_SENTINEL

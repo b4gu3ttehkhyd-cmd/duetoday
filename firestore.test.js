@@ -1037,4 +1037,67 @@ test("AiPaymentRequests: student submits PENDING request; only admin lists and a
       updatedAt: new Date(Date.now() - 200),
     })
   );
+
+  // Student cannot submit TOPUP_100 with mismatched HKD price
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "TOPUP_100",
+      amountHkd: 1,
+      alipayNote: "Alice W.",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 150,
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+
+  // Student submits valid HK$5 +100 requests top-up
+  await assertSucceeds(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "TOPUP_100",
+      amountHkd: 5,
+      alipayNote: "Alice W. top-up HK$5",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 100,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Admin grants +100 requests top-up (monthlyLimit 100 -> 200, 30-day window) and marks approved
+  const cycle = new Date().toISOString().slice(0, 7);
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set({
+      userId: ALICE_UID,
+      email: "alice@gmail.com",
+      displayName: "Alice Student",
+      plan: "FLASH_38",
+      monthlyLimit: 200,
+      requestsUsed: 100,
+      cycleKey: cycle,
+      expiresAtMillis: Date.now() + 30 * 86400 * 1000,
+      approvedBy: "jeffreythepie@gmail.com",
+      createdAt: created,
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      status: "APPROVED",
+      requestedPlan: "TOPUP_100",
+      amountHkd: 5,
+      adminNote: "Approved +100 requests (HK$5 · resets in 30 days)",
+      updatedAtMillis: Date.now() - 50,
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+
+  // Student can now consume request #101 under the new 200 limit
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 101,
+      cycleKey: cycle,
+      updatedAt: new Date(Date.now() - 10),
+    })
+  );
 });

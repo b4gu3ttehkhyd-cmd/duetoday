@@ -1049,7 +1049,8 @@ fun DueTodayApp(
             onScanLiveScreenNow = { ScreenAssistService.scanNow(context) },
             onCancelLiveScreenSolve = { ScreenAssistService.cancelSolve(context) },
             onCircleLiveScreenArea = { ScreenAssistService.openCirclePicker(context) },
-            onSubmitAiPaymentRequest = { plan, note -> viewModel.submitAiPaymentRequest(plan, note) },
+            onSubmitAiPaymentRequest = { option, note -> viewModel.submitAiPaymentRequest(option, note) },
+            onConsumeOpenToTopUp = { viewModel.consumeGeminiTopUpFlag() },
             onOpenAdminAiDialog = { viewModel.openAdminAiDialog() },
             onSelectModel = { viewModel.selectAiModel(it) }
         )
@@ -1061,8 +1062,13 @@ fun DueTodayApp(
             isLoading = geminiState.adminAiLoading,
             busyStudentUid = geminiState.adminAiBusyUid,
             errorMessage = geminiState.adminAiError,
+            needsEmailVerification = geminiState.adminNeedsEmailVerification,
+            verificationEmailSent = geminiState.adminVerificationEmailSent,
+            isSendingVerificationEmail = geminiState.adminSendingVerificationEmail,
+            onSendVerificationEmail = { viewModel.sendAdminVerificationEmail() },
             onRefresh = { viewModel.refreshAdminAiRequests(silent = false) },
             onApprovePlan = { item, plan -> viewModel.approveStudentAiAccess(item, plan) },
+            onApproveTopUp = { item -> viewModel.approveStudentAiTopUp(item) },
             onResetUsage = { item -> viewModel.resetStudentAiUsage(item) },
             onRevokeAccess = { item -> viewModel.revokeStudentAiAccess(item) },
             onDismiss = { viewModel.closeAdminAiDialog() }
@@ -1241,6 +1247,7 @@ private fun MainTabContent(
                     viewModel.setAssignmentReminderSettings(enabled, leadHours)
                 },
                 onOpenGeminiHelper = { viewModel.openGeminiHelper() },
+                onOpenTopUp = { viewModel.openGeminiHelper(openTopUp = true) },
                 onOpenAdminAiDialog = { viewModel.openAdminAiDialog() },
                 listState = accountListState
             )

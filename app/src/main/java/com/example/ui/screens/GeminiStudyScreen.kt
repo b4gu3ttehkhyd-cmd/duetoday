@@ -135,7 +135,7 @@ import com.example.ai.ScreenAssistUiState
 import com.example.ai.StudyContextBuilder
 import com.example.ai.StudySyncDigest
 import com.example.data.cloud.AiModelChoice
-import com.example.data.cloud.AiPlanTier
+import com.example.data.cloud.AiPaymentOption
 import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
 import com.example.ui.WorkspaceSyncStatus
@@ -172,12 +172,26 @@ fun GeminiStudyScreen(
     onScanLiveScreenNow: () -> Unit = {},
     onCancelLiveScreenSolve: () -> Unit = {},
     onCircleLiveScreenArea: () -> Unit = {},
-    onSubmitAiPaymentRequest: (AiPlanTier, String) -> Unit = { _, _ -> },
+    onSubmitAiPaymentRequest: (AiPaymentOption, String) -> Unit = { _, _ -> },
+    onConsumeOpenToTopUp: () -> Unit = {},
     onOpenAdminAiDialog: () -> Unit = {},
     onSelectModel: (AiModelChoice) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val hasAiAccess = geminiState.aiAccessStatus.allowed
+    var showTopUpPaywall by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(geminiState.openToTopUp) {
+        if (geminiState.openToTopUp) {
+            showTopUpPaywall = true
+            onConsumeOpenToTopUp()
+        }
+    }
+    LaunchedEffect(hasAiAccess) {
+        if (!hasAiAccess) {
+            showTopUpPaywall = false
+        }
+    }
+    val showingPaywall = !hasAiAccess || showTopUpPaywall
     val digest = remember(
         mainUiState.courses,
         mainUiState.allItems,
@@ -462,10 +476,11 @@ fun GeminiStudyScreen(
                     AiPlanStatusRow(
                         accessStatus = geminiState.aiAccessStatus,
                         pendingAdminCount = geminiState.pendingAdminRequestsCount,
-                        onOpenAdminDialog = onOpenAdminAiDialog
+                        onOpenAdminDialog = onOpenAdminAiDialog,
+                        onOpenTopUp = { showTopUpPaywall = true }
                     )
 
-                    if (hasAiAccess) {
+                    if (!showingPaywall) {
                         AiModelSelectorRow(
                             selectedModel = geminiState.selectedAiModel,
                             accessStatus = geminiState.aiAccessStatus,
@@ -580,7 +595,7 @@ fun GeminiStudyScreen(
             }
         },
         bottomBar = {
-            if (!hasAiAccess) return@Scaffold
+            if (showingPaywall) return@Scaffold
             Surface(
                 color = if (isDropTargetActive) {
                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
@@ -773,12 +788,18 @@ fun GeminiStudyScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
             contentAlignment = Alignment.TopCenter
         ) {
-            if (!hasAiAccess) {
+            if (showingPaywall) {
                 AiPaywallContent(
                     accessStatus = geminiState.aiAccessStatus,
                     paymentRequest = geminiState.aiPaymentRequest,
                     isSubmitting = geminiState.isSubmittingPaymentRequest,
-                    onSubmitPaymentRequest = onSubmitAiPaymentRequest
+                    onSubmitPaymentRequest = onSubmitAiPaymentRequest,
+                    initialOption = if (showTopUpPaywall) AiPaymentOption.TOPUP_100 else null,
+                    onBackToChat = if (hasAiAccess && showTopUpPaywall) {
+                        { showTopUpPaywall = false }
+                    } else {
+                        null
+                    }
                 )
             } else if (geminiState.messages.isEmpty()) {
                 LazyColumn(

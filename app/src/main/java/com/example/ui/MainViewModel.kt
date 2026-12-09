@@ -22,11 +22,14 @@ import com.example.ai.ScreenAssistStateHolder
 import com.example.ai.StudyContextBuilder
 import com.example.auth.GoogleWorkspaceAuthHelper
 import com.example.data.cloud.AdminAiRequestItem
+import com.example.data.cloud.AdminEmailUnverifiedException
 import com.example.data.cloud.AiAccessStatus
 import com.example.data.cloud.AiModelChoice
+import com.example.data.cloud.AiPaymentOption
 import com.example.data.cloud.AiPlanTier
 import com.example.data.cloud.CloudAiPaymentRequest
 import com.example.data.cloud.CloudAiSubscription
+import com.example.data.cloud.TOPUP_REQUESTS_AMOUNT
 import com.example.data.cloud.evaluateAiAccess
 import com.example.data.cloud.isAdminAiEmail
 import com.example.data.cloud.loadSelectedAiModel
@@ -98,6 +101,7 @@ sealed interface ScreenshotImportUiState {
 @Stable
 data class GeminiStudyUiState(
     val isOpen: Boolean = false,
+    val openToTopUp: Boolean = false,
     val isStreaming: Boolean = false,
     val activeChatId: String? = null,
     val activeChatTitle: String = "",
@@ -113,7 +117,10 @@ data class GeminiStudyUiState(
     val adminAiRequests: List<AdminAiRequestItem> = emptyList(),
     val adminAiLoading: Boolean = false,
     val adminAiBusyUid: String? = null,
-    val adminAiError: String? = null
+    val adminAiError: String? = null,
+    val adminNeedsEmailVerification: Boolean = false,
+    val adminVerificationEmailSent: Boolean = false,
+    val adminSendingVerificationEmail: Boolean = false
 ) {
     val pendingAdminRequestsCount: Int
         get() = adminAiRequests.count { it.request.status.equals("PENDING", ignoreCase = true) }
@@ -1589,12 +1596,16 @@ class MainViewModel(
 
     // --- Gemini Study Helper (Live Synced with Courses, Grades, Deadlines, Classes & Notes) ---
 
-    fun openGeminiHelper() {
-        _geminiState.update { it.copy(isOpen = true) }
+    fun openGeminiHelper(openTopUp: Boolean = false) {
+        _geminiState.update { it.copy(isOpen = true, openToTopUp = openTopUp) }
+    }
+
+    fun consumeGeminiTopUpFlag() {
+        _geminiState.update { it.copy(openToTopUp = false) }
     }
 
     fun closeGeminiHelper() {
-        _geminiState.update { it.copy(isOpen = false) }
+        _geminiState.update { it.copy(isOpen = false, openToTopUp = false) }
     }
 
     fun openGeminiForAssignment(item: AcademicItemEntity) {
@@ -1645,7 +1656,7 @@ class MainViewModel(
         sendGeminiMessage(prompt)
     }
 
-    fun submitAiPaymentRequest(plan: AiPlanTier, alipayNote: String) {
+    fun submitAiPaymentRequest(option: AiPaymentOption, alipayNote: String) {
         if (_geminiState.value.isSubmittingPaymentRequest) return
         val cleanNote = alipayNote.trim()
         if (cleanNote.isEmpty()) {
@@ -1654,11 +1665,16 @@ class MainViewModel(
         }
         viewModelScope.launch {
             _geminiState.update { it.copy(isSubmittingPaymentRequest = true) }
-            val result = repository.submitAiPaymentRequest(plan, cleanNote)
+            val result = repository.submitAiPaymentRequest(option, cleanNote)
             _geminiState.update { it.copy(isSubmittingPaymentRequest = false) }
             result.fold(
                 onSuccess = {
-                    showSnackbar("AlipayHK request sent! Unlocks automatically once approved.")
+                    val msg = if (option == AiPaymentOption.TOPUP_100) {
+                        "Top-up request (+100 requests · HK$5) sent! Adds automatically once approved."
+                    } else {
+                        "AlipayHK request sent! Unlocks automatically once approved."
+                    }
+                    showSnackbar(msg)
                 },
                 onFailure = { err ->
                     showSnackbar(err.localizedMessage ?: "Could not submit payment request.")
@@ -1677,6 +1693,33 @@ class MainViewModel(
         _geminiState.update { it.copy(showAdminAiDialog = false) }
     }
 
+    fun sendAdminVerificationEmail() {
+        if (!isAdminAiEmail(signedInEmail) || _geminiState.value.adminSendingVerificationEmail) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminSendingVerificationEmail = true) }
+            val res = repository.sendAdminVerificationEmail()
+            res.fold(
+                onSuccess = {
+                    _geminiState.update {
+                        it.copy(
+                            adminSendingVerificationEmail = false,
+                            adminVerificationEmailSent = true
+                        )
+                    }
+                    showSnackbar("Verification email sent! Check your inbox, then tap I Verified.")
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(
+                            adminSendingVerificationEmail = false,
+                            adminAiError = err.localizedMessage ?: "Could not send verification email."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     fun refreshAdminAiRequests(silent: Boolean = false) {
         if (!isAdminAiEmail(signedInEmail)) return
         viewModelScope.launch {
@@ -1690,15 +1733,23 @@ class MainViewModel(
                         it.copy(
                             adminAiRequests = items,
                             adminAiLoading = false,
-                            adminAiError = null
+                            adminAiError = null,
+                            adminNeedsEmailVerification = false,
+                            adminVerificationEmailSent = false
                         )
                     }
                 },
                 onFailure = { err ->
+                    val needsVerify = err is AdminEmailUnverifiedException
                     _geminiState.update {
                         it.copy(
                             adminAiLoading = false,
-                            adminAiError = if (silent) it.adminAiError else (err.localizedMessage ?: "Could not load requests.")
+                            adminNeedsEmailVerification = needsVerify,
+                            adminAiError = if (silent && !needsVerify) {
+                                it.adminAiError
+                            } else {
+                                err.localizedMessage ?: "Could not load requests."
+                            }
                         )
                     }
                 }
@@ -1728,7 +1779,41 @@ class MainViewModel(
                 },
                 onFailure = { err ->
                     _geminiState.update {
-                        it.copy(adminAiError = err.localizedMessage ?: "Failed to approve request.")
+                        it.copy(
+                            adminNeedsEmailVerification = err is AdminEmailUnverifiedException,
+                            adminAiError = err.localizedMessage ?: "Failed to approve request."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun approveStudentAiTopUp(item: AdminAiRequestItem) {
+        if (!isAdminAiEmail(signedInEmail)) return
+        val studentUid = item.request.userId.ifBlank { item.request.id }
+        if (studentUid.isBlank()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = studentUid, adminAiError = null) }
+            val res = repository.approveAiTopUpAdmin(
+                studentUid = studentUid,
+                studentEmail = item.request.email,
+                studentDisplayName = item.request.displayName,
+                bonusRequests = TOPUP_REQUESTS_AMOUNT,
+                durationDays = 30
+            )
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            res.fold(
+                onSuccess = {
+                    showSnackbar("Approved +$TOPUP_REQUESTS_AMOUNT requests (HK$5 · resets in 30 days)")
+                    refreshAdminAiRequests(silent = true)
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(
+                            adminNeedsEmailVerification = err is AdminEmailUnverifiedException,
+                            adminAiError = err.localizedMessage ?: "Failed to approve top-up."
+                        )
                     }
                 }
             )
@@ -1750,7 +1835,10 @@ class MainViewModel(
                 },
                 onFailure = { err ->
                     _geminiState.update {
-                        it.copy(adminAiError = err.localizedMessage ?: "Failed to reset usage.")
+                        it.copy(
+                            adminNeedsEmailVerification = err is AdminEmailUnverifiedException,
+                            adminAiError = err.localizedMessage ?: "Failed to reset usage."
+                        )
                     }
                 }
             )

@@ -25,6 +25,7 @@ import {
 } from './formatters.js?v=27';
 import {
   approveAiAccessAdmin,
+  approveAiTopUpAdmin,
   clearPendingEmailLinkUrl,
   completeSignInWithEmailLink,
   consumeAiRequestQuotaCloud,
@@ -57,6 +58,7 @@ import {
   saveExtractedClassesBatchCloud,
   saveGeminiChatCloud,
   savePersonalNoteCloud,
+  sendAdminVerificationEmailCloud,
   sendPasswordResetForEmail,
   sendSignInLinkForEmail,
   signInWithEmailAccount,
@@ -70,7 +72,7 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=54';
+} from './firebase.js?v=55';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=50';
 import {
   formatRelativePostedTime,
@@ -86,7 +88,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=54';
+} from './modals.js?v=55';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -94,13 +96,13 @@ import {
   extractScheduleFromAttachments,
   normalizeAiModelChoice,
   streamStudyReply
-} from './ai.js?v=54';
+} from './ai.js?v=55';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=54';
-import { createScreenAssistController } from './screen-assist.js?v=54';
+} from './gemini-tab.js?v=55';
+import { createScreenAssistController } from './screen-assist.js?v=55';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -171,6 +173,7 @@ const state = {
 
   // Gemini Study Helper state
   geminiOpen: false,
+  geminiTopUpOpen: false,
   geminiMessages: [],
   geminiDraft: '',
   geminiAttachments: [],
@@ -187,6 +190,8 @@ const state = {
   adminAiRequests: [],
   adminAiLoading: false,
   adminAiError: '',
+  adminNeedsEmailVerification: false,
+  adminVerificationEmailSent: false,
 
   // Automatic Canvas LMS sync state
   canvasConn: null,
@@ -594,7 +599,7 @@ function selectClassDay(dayIso) {
 
 let geminiHistoryToggledByUser = false;
 
-function openGeminiOverlay() {
+function openGeminiOverlay({ topUp = false } = {}) {
   if (pendingGeminiCloseTimer) {
     clearTimeout(pendingGeminiCloseTimer);
     pendingGeminiCloseTimer = null;
@@ -606,6 +611,7 @@ function openGeminiOverlay() {
     }
   }
   state.geminiOpen = true;
+  state.geminiTopUpOpen = Boolean(topUp);
   render();
 }
 
@@ -622,10 +628,12 @@ function closeGeminiOverlay() {
     pendingGeminiCloseTimer = setTimeout(() => {
       pendingGeminiCloseTimer = null;
       state.geminiOpen = false;
+      state.geminiTopUpOpen = false;
       render();
     }, 200);
   } else {
     state.geminiOpen = false;
+    state.geminiTopUpOpen = false;
     render();
   }
 }
@@ -1608,12 +1616,26 @@ async function refreshAdminAiRequests({ silent = false } = {}) {
   if (state.modal?.type === 'adminAi') renderModal();
   try {
     state.adminAiRequests = await fetchAllAiPaymentRequestsAdmin();
+    state.adminNeedsEmailVerification = false;
+    state.adminVerificationEmailSent = false;
   } catch (err) {
+    state.adminNeedsEmailVerification = err?.code === 'ADMIN_EMAIL_UNVERIFIED';
     state.adminAiError = err?.message || 'Could not load student payment requests.';
     if (!silent) showToast(state.adminAiError);
   } finally {
     state.adminAiLoading = false;
     render();
+  }
+}
+
+async function handleSendAdminVerificationEmail() {
+  try {
+    await sendAdminVerificationEmailCloud();
+    state.adminVerificationEmailSent = true;
+    showToast('Verification email sent! Check your inbox, then click I Verified.');
+    if (state.modal?.type === 'adminAi') renderModal();
+  } catch (err) {
+    showToast(err?.message || 'Could not send verification email.');
   }
 }
 
@@ -1626,7 +1648,12 @@ function openAdminAiModal() {
 async function handleSubmitAiPaymentRequest({ requestedPlan, alipayNote }) {
   if (!state.user) return;
   await submitAiPaymentRequestCloud(state.user, { requestedPlan, alipayNote });
-  const label = requestedPlan === 'FLASH_38' ? 'Flash 3.8 (HK$8)' : 'Hydrogen Pro (HK$15)';
+  const label =
+    requestedPlan === 'TOPUP_100'
+      ? '+100 Requests Top-Up (HK$5 · resets in 30 days)'
+      : requestedPlan === 'FLASH_38'
+        ? 'Flash 3.8 (HK$8)'
+        : 'Hydrogen Pro (HK$15)';
   showToast(`Payment request sent for ${label}! Waiting for admin approval.`);
   render();
 }
@@ -2482,6 +2509,15 @@ function renderWorkspaceShell(navAnim) {
       onSendScreenAnswerToChat: saveScreenAssistAnswerToChat,
       onSubmitPaymentRequest: handleSubmitAiPaymentRequest,
       onOpenAdminAiModal: openAdminAiModal,
+      showTopUpPaywall: Boolean(state.geminiTopUpOpen),
+      onOpenTopUp: () => {
+        state.geminiTopUpOpen = true;
+        render();
+      },
+      onCloseTopUp: () => {
+        state.geminiTopUpOpen = false;
+        render();
+      },
       selectedModel: state.selectedAiModel,
       onSelectModel: (choiceId) => {
         const normalized = normalizeAiModelChoice(choiceId);
@@ -4141,6 +4177,9 @@ function renderModal() {
         requests: state.adminAiRequests,
         loading: state.adminAiLoading,
         error: state.adminAiError,
+        needsEmailVerification: state.adminNeedsEmailVerification,
+        verificationEmailSent: state.adminVerificationEmailSent,
+        onSendVerificationEmail: handleSendAdminVerificationEmail,
         onRefresh: () => refreshAdminAiRequests({ silent: false }),
         onApprove: async (req, plan) => {
           const uid = req.studentUid || req.userId || req.docId;
@@ -4158,6 +4197,22 @@ function renderModal() {
             await refreshAdminAiRequests({ silent: true });
           } catch (err) {
             showToast(err?.message || 'Could not approve request.');
+          }
+        },
+        onApproveTopUp: async (req) => {
+          const uid = req.studentUid || req.userId || req.docId;
+          try {
+            await approveAiTopUpAdmin({
+              studentUid: uid,
+              email: req.email || '',
+              displayName: req.displayName || '',
+              bonusRequests: 100,
+              durationDays: 30
+            });
+            showToast(`Approved +100 requests (HK$5 · resets in 30 days) for ${req.email || uid}!`);
+            await refreshAdminAiRequests({ silent: true });
+          } catch (err) {
+            showToast(err?.message || 'Could not approve +100 top-up.');
           }
         },
         onResetUsage: async (req) => {
@@ -4239,12 +4294,12 @@ function renderAiSubscriptionAccountCard() {
       : el('span', { className: 'badge badge-neutral' }, 'Not Active');
 
   const desc = access.allowed
-    ? `Active through ${expiryText || 'this month'} (${access.requestsUsed} of ${access.monthlyLimit} monthly requests used).`
+    ? `Active through ${expiryText || 'this month'} (${access.requestsUsed} of ${access.monthlyLimit} requests used). Need more? Add +100 requests for HK$5 (resets in 30 days).`
     : access.reason === 'quota_reached'
-      ? `You have used all ${access.monthlyLimit} monthly requests on ${access.planLabel}. Renew via AlipayHK in Gemini Study Helper.`
+      ? `You have used all ${access.monthlyLimit} requests on ${access.planLabel}. Add +100 requests for HK$5 (resets in 30 days) or renew via AlipayHK.`
       : reqStatus === 'PENDING'
-        ? 'Your AlipayHK payment request is awaiting admin approval. Access unlocks automatically once confirmed.'
-        : 'Unlock Gemini Study Helper & Live Screen via AlipayHK — Flash 3.8 (HK$8/mo) or Hydrogen Pro (HK$15/mo), 100 requests/month.';
+        ? 'Your AlipayHK payment request is awaiting admin approval. Access updates automatically once confirmed.'
+        : 'Unlock Gemini Study Helper & Live Screen via AlipayHK — Flash 3.8 (HK$8/mo) or Hydrogen Pro (HK$15/mo), 100 req/mo (+100 top-up for HK$5).';
 
   return el(
     'div',
@@ -4264,11 +4319,23 @@ function renderAiSubscriptionAccountCard() {
         {
           type: 'button',
           className: access.allowed ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
-          onClick: openGeminiOverlay
+          onClick: () => openGeminiOverlay({ topUp: false })
         },
         icon('sparkle', 16),
         access.allowed ? 'Open Study Helper' : 'View AlipayHK Plans'
-      )
+      ),
+      access.canRequestTopUp
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm',
+              onClick: () => openGeminiOverlay({ topUp: true })
+            },
+            icon('plus', 15),
+            'Top Up +100 (HK$5)'
+          )
+        : null
     )
   );
 }

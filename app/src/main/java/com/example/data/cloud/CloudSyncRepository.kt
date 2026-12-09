@@ -62,6 +62,10 @@ data class CloudInventorySummary(
         get() = courseCount > 0 || classCount > 0 || noteCount > 0 || academicItemCount > 0
 }
 
+class AdminEmailUnverifiedException(message: String) : IOException(message)
+
+class AdminEmailUnverifiedException(message: String) : IOException(message)
+
 /**
  * Real-time cross-device Firestore synchronization repository.
  * Always connects to the provisioned named Firestore database (`R.string.firestore_database_id`),
@@ -1750,14 +1754,13 @@ class CloudSyncRepository(
         userId: String,
         email: String,
         displayName: String,
-        requestedPlan: AiPlanTier,
+        requestedOption: AiPaymentOption,
         alipayNote: String
     ): Result<Unit> {
         val path = "ai_payment_requests/$userId"
         return try {
             val uid = requireUserId(userId)
-            val safePlan = if (requestedPlan == AiPlanTier.FLASH_38) AiPlanTier.FLASH_38 else AiPlanTier.HYDROGEN
-            val amountHkd = safePlan.priceHkd.toLong()
+            val amountHkd = requestedOption.priceHkd.toLong()
             val cleanEmail = email.trim().take(200)
             val cleanName = displayName.trim().take(120)
             val cleanNote = alipayNote.trim().take(160)
@@ -1774,7 +1777,7 @@ class CloudSyncRepository(
                         mapOf(
                             "email" to cleanEmail,
                             "displayName" to cleanName,
-                            "requestedPlan" to safePlan.cloudValue,
+                            "requestedPlan" to requestedOption.cloudValue,
                             "amountHkd" to amountHkd,
                             "alipayNote" to cleanNote,
                             "status" to "PENDING",
@@ -1789,7 +1792,7 @@ class CloudSyncRepository(
                             "userId" to uid,
                             "email" to cleanEmail,
                             "displayName" to cleanName,
-                            "requestedPlan" to safePlan.cloudValue,
+                            "requestedPlan" to requestedOption.cloudValue,
                             "amountHkd" to amountHkd,
                             "alipayNote" to cleanNote,
                             "status" to "PENDING",
@@ -1814,15 +1817,50 @@ class CloudSyncRepository(
         }
     }
 
+    private suspend fun ensureAdminVerified(): Result<String> {
+        requireUserId()
+        val user = auth.currentUser
+            ?: return Result.failure(IOException("Sign in required."))
+        val adminEmail = user.email.orEmpty().trim()
+        if (!isAdminAiEmail(adminEmail)) {
+            return Result.failure(IOException("Admin account required."))
+        }
+        if (!user.isEmailVerified) {
+            runCatching { withTimeout(8_000L) { user.reload().await() } }
+            runCatching { withTimeout(8_000L) { user.getIdToken(true).await() } }
+        }
+        val refreshed = auth.currentUser
+        if (refreshed == null || !refreshed.isEmailVerified) {
+            return Result.failure(
+                AdminEmailUnverifiedException(
+                    "Admin access requires a verified email. Sign in with Google, or tap Send Verification Email below and click the link in your inbox."
+                )
+            )
+        }
+        return Result.success(refreshed.email.orEmpty().trim().ifBlank { adminEmail })
+    }
+
+    suspend fun sendAdminVerificationEmail(): Result<Unit> {
+        return try {
+            val user = auth.currentUser
+                ?: return Result.failure(IOException("Sign in required."))
+            if (user.isEmailVerified) return Result.success(Unit)
+            withTimeout(10_000L) { user.sendEmailVerification().await() }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IOException(e.localizedMessage ?: "Could not send verification email."))
+        }
+    }
+
     suspend fun fetchAllAiPaymentRequestsAdmin(): Result<List<AdminAiRequestItem>> {
         val path = "ai_payment_requests"
         return try {
-            requireUserId()
-            if (!isAdminAiEmail(auth.currentUser?.email)) {
-                return Result.failure(IOException("Admin account required."))
-            }
+            ensureAdminVerified().getOrElse { return Result.failure(it) }
             ensureNetworkEnabled()
-            val items = withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
+
+            suspend fun loadFromServer(): List<AdminAiRequestItem> = withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
                 val snap = aiPaymentRequestsCollection().get(Source.SERVER).await()
                 val requests = snap.toObjects(
                     CloudAiPaymentRequest::class.java,
@@ -1856,6 +1894,27 @@ class CloudSyncRepository(
                     }.thenByDescending { it.request.updatedAtMillis.coerceAtLeast(it.request.createdAtMillis) }
                 )
             }
+
+            val items = try {
+                loadFromServer()
+            } catch (e: Exception) {
+                val fsErr = (e as? FirebaseFirestoreException) ?: (e.cause as? FirebaseFirestoreException)
+                if (fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    // Refresh cached ID token once in case email_verified was updated recently
+                    runCatching { withTimeout(8_000L) { auth.currentUser?.reload()?.await() } }
+                    runCatching { withTimeout(8_000L) { auth.currentUser?.getIdToken(true)?.await() } }
+                    if (auth.currentUser?.isEmailVerified != true) {
+                        return Result.failure(
+                            AdminEmailUnverifiedException(
+                                "Admin access requires a verified email. Sign in with Google, or tap Send Verification Email below and click the link in your inbox."
+                            )
+                        )
+                    }
+                    loadFromServer()
+                } else {
+                    throw e
+                }
+            }
             Result.success(items)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.LIST, path)
@@ -1879,11 +1938,7 @@ class CloudSyncRepository(
     ): Result<Unit> {
         val path = "users/$studentUid/ai_access/subscription"
         return try {
-            requireUserId()
-            val adminEmail = auth.currentUser?.email.orEmpty().trim()
-            if (!isAdminAiEmail(adminEmail)) {
-                return Result.failure(IOException("Admin account required."))
-            }
+            val adminEmail = ensureAdminVerified().getOrElse { return Result.failure(it) }
             val safePlan = if (plan == AiPlanTier.FLASH_38) AiPlanTier.FLASH_38 else AiPlanTier.HYDROGEN
             val nowMs = System.currentTimeMillis()
             val cycle = currentAiCycleKey(nowMs)
@@ -1965,13 +2020,94 @@ class CloudSyncRepository(
         }
     }
 
+    suspend fun approveAiTopUpAdmin(
+        studentUid: String,
+        studentEmail: String,
+        studentDisplayName: String,
+        bonusRequests: Int = TOPUP_REQUESTS_AMOUNT,
+        durationDays: Int = 30,
+        adminNote: String = "Approved +100 requests (HK$5 · resets in 30 days)"
+    ): Result<Unit> {
+        val path = "users/$studentUid/ai_access/subscription"
+        return try {
+            val adminEmail = ensureAdminVerified().getOrElse { return Result.failure(it) }
+            val nowMs = System.currentTimeMillis()
+            val cycle = currentAiCycleKey(nowMs)
+            val subRef = aiSubscriptionDocRef(studentUid)
+            val existingSubSnap = withServerReadRetry { subRef.get(Source.SERVER).await() }
+            val existingSub = if (existingSubSnap.exists()) {
+                existingSubSnap.toObject(CloudAiSubscription::class.java)
+            } else {
+                null
+            }
+            val existingTier = AiPlanTier.fromCloudValue(existingSub?.plan)
+            if (existingSub == null || existingTier == AiPlanTier.NONE) {
+                return Result.failure(IOException("Student needs an active Flash 3.8 or Hydrogen Pro plan before topping up."))
+            }
+
+            val isActiveWindow = existingSub.expiresAtMillis > nowMs
+            val isSameCycle = isActiveWindow && existingSub.cycleKey == cycle
+            val baseLimit = if (isSameCycle) {
+                existingSub.monthlyLimit.coerceAtLeast(DEFAULT_MONTHLY_AI_LIMIT.toLong())
+            } else {
+                DEFAULT_MONTHLY_AI_LIMIT.toLong()
+            }
+            val nextLimit = (baseLimit + bonusRequests.coerceAtLeast(1)).coerceIn(1L, 10000L)
+            val nextUsed = if (isSameCycle) {
+                existingSub.requestsUsed.coerceIn(0L, nextLimit)
+            } else {
+                0L
+            }
+            val thirtyDaysFromNow = nowMs + durationDays.coerceAtLeast(1).toLong() * 24L * 60L * 60L * 1000L
+            val newExpiry = maxOf(existingSub.expiresAtMillis, thirtyDaysFromNow)
+            val cleanEmail = studentEmail.trim().ifBlank { existingSub.email }.take(200)
+            val cleanName = studentDisplayName.trim().ifBlank { existingSub.displayName }.take(120)
+
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                subRef.update(
+                    mapOf(
+                        "email" to cleanEmail,
+                        "displayName" to cleanName,
+                        "plan" to existingTier.cloudValue,
+                        "monthlyLimit" to nextLimit,
+                        "requestsUsed" to nextUsed,
+                        "cycleKey" to cycle,
+                        "expiresAtMillis" to newExpiry,
+                        "approvedBy" to adminEmail.take(200),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+
+                val reqRef = aiPaymentRequestDocRef(studentUid)
+                if (reqRef.get(Source.SERVER).await().exists()) {
+                    reqRef.update(
+                        mapOf(
+                            "status" to "APPROVED",
+                            "requestedPlan" to AiPaymentOption.TOPUP_100.cloudValue,
+                            "amountHkd" to AiPaymentOption.TOPUP_100.priceHkd.toLong(),
+                            "adminNote" to adminNote.trim().take(200),
+                            "updatedAtMillis" to nowMs,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
     suspend fun resetStudentUsageAdmin(studentUid: String): Result<Unit> {
         val path = "users/$studentUid/ai_access/subscription"
         return try {
-            requireUserId()
-            if (!isAdminAiEmail(auth.currentUser?.email)) {
-                return Result.failure(IOException("Admin account required."))
-            }
+            ensureAdminVerified().getOrElse { return Result.failure(it) }
             val subRef = aiSubscriptionDocRef(studentUid)
             if (!docExistsResilient(subRef)) {
                 return Result.failure(IOException("Student has no active AI plan yet."))
@@ -2005,11 +2141,7 @@ class CloudSyncRepository(
     ): Result<Unit> {
         val path = "users/$studentUid/ai_access/subscription"
         return try {
-            requireUserId()
-            val adminEmail = auth.currentUser?.email.orEmpty().trim()
-            if (!isAdminAiEmail(adminEmail)) {
-                return Result.failure(IOException("Admin account required."))
-            }
+            val adminEmail = ensureAdminVerified().getOrElse { return Result.failure(it) }
             val nowMs = System.currentTimeMillis()
             val subRef = aiSubscriptionDocRef(studentUid)
             val subExists = withServerReadRetry { subRef.get(Source.SERVER).await().exists() }

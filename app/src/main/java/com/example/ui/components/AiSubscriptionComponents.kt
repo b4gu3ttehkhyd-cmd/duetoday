@@ -28,12 +28,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,6 +75,7 @@ import com.example.data.cloud.AdminAiRequestItem
 import com.example.data.cloud.AiAccessReason
 import com.example.data.cloud.AiAccessStatus
 import com.example.data.cloud.AiModelChoice
+import com.example.data.cloud.AiPaymentOption
 import com.example.data.cloud.AiPlanTier
 import com.example.data.cloud.CloudAiPaymentRequest
 import com.example.data.cloud.evaluateAiAccess
@@ -82,6 +86,7 @@ fun AiPlanStatusRow(
     accessStatus: AiAccessStatus,
     pendingAdminCount: Int,
     onOpenAdminDialog: () -> Unit,
+    onOpenTopUp: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -190,6 +195,35 @@ fun AiPlanStatusRow(
                     )
                 }
             }
+        } else if (accessStatus.canRequestTopUp && accessStatus.allowed) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                onClick = onOpenTopUp,
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                modifier = Modifier.testTag("gemini_topup_pill_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = stringResource(R.string.ai_plan_topup_title),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.ai_topup_pill_cta),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }
@@ -282,17 +316,24 @@ fun AiPaywallContent(
     accessStatus: AiAccessStatus,
     paymentRequest: CloudAiPaymentRequest?,
     isSubmitting: Boolean,
-    onSubmitPaymentRequest: (plan: AiPlanTier, alipayNote: String) -> Unit,
+    onSubmitPaymentRequest: (option: AiPaymentOption, alipayNote: String) -> Unit,
+    initialOption: AiPaymentOption? = null,
+    onBackToChat: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var selectedPlanName by rememberSaveable(paymentRequest?.requestedPlan) {
-        mutableStateOf(
-            if (paymentRequest?.requestedPlan == AiPlanTier.FLASH_38.cloudValue) {
-                AiPlanTier.FLASH_38.cloudValue
-            } else {
-                AiPlanTier.HYDROGEN.cloudValue
-            }
-        )
+    val canTopUp = accessStatus.canRequestTopUp
+    val defaultOption = when {
+        initialOption != null && (initialOption != AiPaymentOption.TOPUP_100 || canTopUp) -> initialOption
+        canTopUp && (
+            accessStatus.reason == AiAccessReason.QUOTA_REACHED ||
+                accessStatus.allowed ||
+                paymentRequest?.requestedPlan == AiPaymentOption.TOPUP_100.cloudValue
+            ) -> AiPaymentOption.TOPUP_100
+        paymentRequest?.requestedPlan == AiPaymentOption.FLASH_38.cloudValue -> AiPaymentOption.FLASH_38
+        else -> AiPaymentOption.HYDROGEN
+    }
+    var selectedOptionName by rememberSaveable(paymentRequest?.requestedPlan, initialOption, canTopUp) {
+        mutableStateOf(defaultOption.cloudValue)
     }
     var alipayNote by rememberSaveable(paymentRequest?.alipayNote) {
         mutableStateOf(paymentRequest?.alipayNote.orEmpty())
@@ -301,8 +342,8 @@ fun AiPaywallContent(
     val trimmedAlipayName = alipayNote.trim()
     val isAlipayNameValid = trimmedAlipayName.isNotEmpty()
     val showAlipayNameError = hasEditedAlipayName && !isAlipayNameValid
-    val selectedPlan = AiPlanTier.fromCloudValue(selectedPlanName).let {
-        if (it == AiPlanTier.NONE) AiPlanTier.HYDROGEN else it
+    val selectedOption = AiPaymentOption.fromCloudValue(selectedOptionName).let { opt ->
+        if (opt == AiPaymentOption.TOPUP_100 && !canTopUp) AiPaymentOption.HYDROGEN else opt
     }
 
     val scrollState = rememberScrollState()
@@ -319,6 +360,26 @@ fun AiPaywallContent(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (onBackToChat != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Start
+                ) {
+                    TextButton(
+                        onClick = onBackToChat,
+                        modifier = Modifier.testTag("ai_paywall_back_to_chat_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.ai_paywall_back_to_chat))
+                    }
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.primaryContainer
@@ -333,9 +394,10 @@ fun AiPaywallContent(
             }
 
             Text(
-                text = when (accessStatus.reason) {
-                    AiAccessReason.EXPIRED -> stringResource(R.string.ai_paywall_title_expired)
-                    AiAccessReason.QUOTA_REACHED -> stringResource(R.string.ai_paywall_title_quota)
+                text = when {
+                    accessStatus.allowed && canTopUp -> stringResource(R.string.ai_paywall_title_topup)
+                    accessStatus.reason == AiAccessReason.EXPIRED -> stringResource(R.string.ai_paywall_title_expired)
+                    accessStatus.reason == AiAccessReason.QUOTA_REACHED -> stringResource(R.string.ai_paywall_title_quota)
                     else -> stringResource(R.string.ai_paywall_title)
                 },
                 style = MaterialTheme.typography.headlineSmall,
@@ -344,9 +406,13 @@ fun AiPaywallContent(
             )
 
             Text(
-                text = when (accessStatus.reason) {
-                    AiAccessReason.EXPIRED -> stringResource(R.string.ai_paywall_subtitle_expired)
-                    AiAccessReason.QUOTA_REACHED -> stringResource(
+                text = when {
+                    accessStatus.allowed && canTopUp -> stringResource(
+                        R.string.ai_paywall_subtitle_topup,
+                        accessStatus.planLabel
+                    )
+                    accessStatus.reason == AiAccessReason.EXPIRED -> stringResource(R.string.ai_paywall_subtitle_expired)
+                    accessStatus.reason == AiAccessReason.QUOTA_REACHED -> stringResource(
                         R.string.ai_paywall_subtitle_quota,
                         accessStatus.requestsUsed,
                         accessStatus.monthlyLimit
@@ -360,7 +426,7 @@ fun AiPaywallContent(
 
             // Live Pending / Rejected Request Banner
             if (paymentRequest != null && paymentRequest.status.equals("PENDING", ignoreCase = true)) {
-                val reqTier = AiPlanTier.fromCloudValue(paymentRequest.requestedPlan)
+                val reqOption = AiPaymentOption.fromCloudValue(paymentRequest.requestedPlan)
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
@@ -389,7 +455,7 @@ fun AiPaywallContent(
                             Text(
                                 text = stringResource(
                                     R.string.ai_status_pending_body,
-                                    reqTier.displayName,
+                                    reqOption.displayName,
                                     paymentRequest.amountHkd
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
@@ -441,18 +507,29 @@ fun AiPaywallContent(
                 }
             }
 
-            // Plan Picker Cards
+            // Plan & Top-Up Picker Cards
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (canTopUp) {
+                    AiPlanChoiceCard(
+                        title = stringResource(R.string.ai_plan_topup_title),
+                        price = stringResource(R.string.ai_plan_topup_price),
+                        description = stringResource(R.string.ai_plan_topup_desc),
+                        badge = stringResource(R.string.ai_plan_topup_badge),
+                        selected = selectedOption == AiPaymentOption.TOPUP_100,
+                        onClick = { selectedOptionName = AiPaymentOption.TOPUP_100.cloudValue },
+                        modifier = Modifier.testTag("ai_plan_card_topup")
+                    )
+                }
                 AiPlanChoiceCard(
                     title = stringResource(R.string.ai_plan_hydrogen_title),
                     price = stringResource(R.string.ai_plan_hydrogen_price),
                     description = stringResource(R.string.ai_plan_hydrogen_desc),
                     badge = stringResource(R.string.ai_plan_recommended),
-                    selected = selectedPlan == AiPlanTier.HYDROGEN,
-                    onClick = { selectedPlanName = AiPlanTier.HYDROGEN.cloudValue },
+                    selected = selectedOption == AiPaymentOption.HYDROGEN,
+                    onClick = { selectedOptionName = AiPaymentOption.HYDROGEN.cloudValue },
                     modifier = Modifier.testTag("ai_plan_card_hydrogen")
                 )
                 AiPlanChoiceCard(
@@ -460,8 +537,8 @@ fun AiPaywallContent(
                     price = stringResource(R.string.ai_plan_flash_price),
                     description = stringResource(R.string.ai_plan_flash_desc),
                     badge = null,
-                    selected = selectedPlan == AiPlanTier.FLASH_38,
-                    onClick = { selectedPlanName = AiPlanTier.FLASH_38.cloudValue },
+                    selected = selectedOption == AiPaymentOption.FLASH_38,
+                    onClick = { selectedOptionName = AiPaymentOption.FLASH_38.cloudValue },
                     modifier = Modifier.testTag("ai_plan_card_flash")
                 )
             }
@@ -539,7 +616,7 @@ fun AiPaywallContent(
                     Button(
                         onClick = {
                             if (isAlipayNameValid) {
-                                onSubmitPaymentRequest(selectedPlan, trimmedAlipayName)
+                                onSubmitPaymentRequest(selectedOption, trimmedAlipayName)
                             } else {
                                 hasEditedAlipayName = true
                             }
@@ -560,7 +637,14 @@ fun AiPaywallContent(
                             Text(stringResource(R.string.ai_submit_payment_working))
                         } else {
                             Text(
-                                text = stringResource(R.string.ai_submit_payment_cta, selectedPlan.priceHkd),
+                                text = stringResource(
+                                    if (selectedOption == AiPaymentOption.TOPUP_100) {
+                                        R.string.ai_submit_topup_cta
+                                    } else {
+                                        R.string.ai_submit_payment_cta
+                                    },
+                                    selectedOption.priceHkd
+                                ),
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -667,6 +751,7 @@ fun AccountAiSubscriptionCard(
     paymentRequest: CloudAiPaymentRequest?,
     pendingAdminCount: Int,
     onOpenGeminiHelper: () -> Unit,
+    onOpenTopUp: () -> Unit = {},
     onOpenAdminDialog: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -727,15 +812,17 @@ fun AccountAiSubscriptionCard(
                         accessStatus.allowed -> {
                             val exp = formatShortExpiryDate(accessStatus.expiresAtMillis)
                             val expSuffix = if (exp.isNotBlank()) " · Expires $exp" else ""
-                            "${accessStatus.planLabel} · ${accessStatus.requestsRemaining}/${accessStatus.monthlyLimit} requests left this month$expSuffix"
+                            "${accessStatus.planLabel} · ${accessStatus.requestsRemaining}/${accessStatus.monthlyLimit} requests left$expSuffix"
                         }
-                        paymentRequest?.status.equals("PENDING", ignoreCase = true) ->
-                            "AlipayHK request pending approval (HK$${paymentRequest?.amountHkd ?: 15})."
+                        paymentRequest?.status.equals("PENDING", ignoreCase = true) -> {
+                            val reqOpt = AiPaymentOption.fromCloudValue(paymentRequest?.requestedPlan)
+                            "AlipayHK request pending (${reqOpt.displayName} · HK$${paymentRequest?.amountHkd ?: reqOpt.priceHkd})."
+                        }
                         accessStatus.reason == AiAccessReason.QUOTA_REACHED ->
-                            "Used ${accessStatus.requestsUsed}/${accessStatus.monthlyLimit} requests this month."
+                            "Used ${accessStatus.requestsUsed}/${accessStatus.monthlyLimit} requests. Add +100 requests for HK$5 (resets in 30 days)."
                         accessStatus.reason == AiAccessReason.EXPIRED ->
                             "Your 30-day plan expired. Renew via AlipayHK anytime."
-                        else -> "HK$8/mo (Flash 3.8) or HK$15/mo (Hydrogen Pro) · 100 requests/month via AlipayHK."
+                        else -> "HK$8/mo (Flash 3.8) or HK$15/mo (Hydrogen Pro) · 100 req/mo (+100 top-up for HK$5)."
                     }
                     Text(
                         text = subtitle,
@@ -781,6 +868,16 @@ fun AccountAiSubscriptionCard(
                             }
                         )
                     }
+                    if (accessStatus.canRequestTopUp) {
+                        OutlinedButton(
+                            onClick = onOpenTopUp,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("account_ai_topup_button")
+                        ) {
+                            Text(stringResource(R.string.account_ai_topup_cta))
+                        }
+                    }
                 }
             }
         }
@@ -794,8 +891,13 @@ fun AdminAiAccessDialog(
     isLoading: Boolean,
     busyStudentUid: String?,
     errorMessage: String?,
+    needsEmailVerification: Boolean = false,
+    verificationEmailSent: Boolean = false,
+    isSendingVerificationEmail: Boolean = false,
+    onSendVerificationEmail: () -> Unit = {},
     onRefresh: () -> Unit,
     onApprovePlan: (AdminAiRequestItem, AiPlanTier) -> Unit,
+    onApproveTopUp: (AdminAiRequestItem) -> Unit = {},
     onResetUsage: (AdminAiRequestItem) -> Unit,
     onRevokeAccess: (AdminAiRequestItem) -> Unit,
     onDismiss: () -> Unit
@@ -864,12 +966,58 @@ fun AdminAiAccessDialog(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 10.dp)
                     ) {
-                        Text(
-                            text = errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            if (needsEmailVerification) {
+                                if (verificationEmailSent) {
+                                    Text(
+                                        text = stringResource(R.string.ai_admin_verify_email_sent),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = onSendVerificationEmail,
+                                        enabled = !isSendingVerificationEmail,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("admin_send_verify_email_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.MarkEmailRead,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (isSendingVerificationEmail) "Sending…" else stringResource(R.string.ai_admin_verify_email_cta),
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = onRefresh,
+                                        enabled = !isLoading,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("admin_verify_refresh_button")
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.ai_admin_verify_refresh_cta),
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -913,7 +1061,9 @@ fun AdminAiAccessDialog(
                             val studentUid = req.userId.ifBlank { req.id }
                             val isBusy = busyStudentUid == studentUid
                             val subEval = evaluateAiAccess(req.email, item.subscription)
-                            val reqTier = AiPlanTier.fromCloudValue(req.requestedPlan)
+                            val reqOption = AiPaymentOption.fromCloudValue(req.requestedPlan)
+                            val isTopUpReq = reqOption == AiPaymentOption.TOPUP_100
+                            val hasPlan = item.subscription != null && subEval.plan != AiPlanTier.NONE
                             val statusUpper = req.status.uppercase()
 
                             Surface(
@@ -979,13 +1129,13 @@ fun AdminAiAccessDialog(
                                     }
 
                                     Text(
-                                        text = "Requested: ${reqTier.displayName} (HK$${req.amountHkd})" +
+                                        text = "Requested: ${reqOption.displayName} (HK$${req.amountHkd})" +
                                             if (req.alipayNote.isNotBlank()) " · AlipayHK: ${req.alipayNote}" else "",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
 
-                                    val subSummary = if (item.subscription != null && subEval.plan != AiPlanTier.NONE) {
+                                    val subSummary = if (hasPlan) {
                                         val exp = formatShortExpiryDate(subEval.expiresAtMillis)
                                         "Active Plan: ${subEval.planLabel} · Used ${subEval.requestsUsed}/${subEval.monthlyLimit}" +
                                             if (exp.isNotBlank()) " · Exp $exp" else ""
@@ -1003,15 +1153,40 @@ fun AdminAiAccessDialog(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Button(
-                                            onClick = { onApprovePlan(item, AiPlanTier.HYDROGEN) },
-                                            enabled = !isBusy,
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(
-                                                stringResource(R.string.ai_admin_approve_hydrogen),
-                                                style = MaterialTheme.typography.labelMedium
-                                            )
+                                        if (hasPlan && isTopUpReq) {
+                                            Button(
+                                                onClick = { onApproveTopUp(item) },
+                                                enabled = !isBusy,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    stringResource(R.string.ai_admin_approve_topup),
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
+                                        }
+                                        if (isTopUpReq && hasPlan) {
+                                            FilledTonalButton(
+                                                onClick = { onApprovePlan(item, AiPlanTier.HYDROGEN) },
+                                                enabled = !isBusy,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    stringResource(R.string.ai_admin_approve_hydrogen),
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = { onApprovePlan(item, AiPlanTier.HYDROGEN) },
+                                                enabled = !isBusy,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    stringResource(R.string.ai_admin_approve_hydrogen),
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
                                         }
                                         FilledTonalButton(
                                             onClick = { onApprovePlan(item, AiPlanTier.FLASH_38) },
@@ -1023,7 +1198,19 @@ fun AdminAiAccessDialog(
                                                 style = MaterialTheme.typography.labelMedium
                                             )
                                         }
-                                        if (item.subscription != null && subEval.plan != AiPlanTier.NONE) {
+                                        if (hasPlan && !isTopUpReq) {
+                                            FilledTonalButton(
+                                                onClick = { onApproveTopUp(item) },
+                                                enabled = !isBusy,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    stringResource(R.string.ai_admin_approve_topup),
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
+                                        }
+                                        if (hasPlan) {
                                             OutlinedButton(
                                                 onClick = { onResetUsage(item) },
                                                 enabled = !isBusy,

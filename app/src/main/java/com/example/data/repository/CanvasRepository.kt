@@ -8,10 +8,12 @@ import android.util.Log
 import androidx.compose.runtime.Immutable
 import com.example.ai.SavedGeminiChat
 import com.example.data.cloud.AdminAiRequestItem
+import com.example.data.cloud.AiPaymentOption
 import com.example.data.cloud.AiPlanTier
 import com.example.data.cloud.CloudAiPaymentRequest
 import com.example.data.cloud.CloudAiSubscription
 import com.example.data.cloud.CloudSyncRepository
+import com.example.data.cloud.TOPUP_REQUESTS_AMOUNT
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.AnnouncementEntity
 import com.example.data.local.ClassSessionEntity
@@ -1977,7 +1979,7 @@ class CanvasRepository(
         }
     }
 
-    suspend fun submitAiPaymentRequest(plan: AiPlanTier, alipayNote: String): Result<Unit> {
+    suspend fun submitAiPaymentRequest(option: AiPaymentOption, alipayNote: String): Result<Unit> {
         val uid = signedInUserId?.takeIf { it.isNotBlank() }
             ?: return Result.failure(IOException("Please sign in first."))
         val syncRepo = cloudSync
@@ -1986,7 +1988,7 @@ class CanvasRepository(
             userId = uid,
             email = signedInEmail,
             displayName = effectiveDisplayName(),
-            requestedPlan = plan,
+            requestedOption = option,
             alipayNote = alipayNote
         )
     }
@@ -2017,6 +2019,24 @@ class CanvasRepository(
         )
     }
 
+    suspend fun approveAiTopUpAdmin(
+        studentUid: String,
+        studentEmail: String,
+        studentDisplayName: String,
+        bonusRequests: Int = TOPUP_REQUESTS_AMOUNT,
+        durationDays: Int = 30
+    ): Result<Unit> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.approveAiTopUpAdmin(
+            studentUid = studentUid,
+            studentEmail = studentEmail,
+            studentDisplayName = studentDisplayName,
+            bonusRequests = bonusRequests,
+            durationDays = durationDays
+        )
+    }
+
     suspend fun resetStudentUsageAdmin(studentUid: String): Result<Unit> {
         val syncRepo = cloudSync
             ?: return Result.failure(IOException("Cloud sync unavailable."))
@@ -2035,6 +2055,18 @@ class CanvasRepository(
             studentEmail = studentEmail,
             studentDisplayName = studentDisplayName
         )
+    }
+
+    suspend fun sendAdminVerificationEmail(): Result<Unit> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.sendAdminVerificationEmail()
+    }
+
+    suspend fun sendAdminVerificationEmail(): Result<Unit> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.sendAdminVerificationEmail()
     }
 
     private fun startOfDayMillis(nowMillis: Long): Long {

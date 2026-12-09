@@ -15,6 +15,8 @@ import java.util.TimeZone
 val ADMIN_AI_EMAILS = setOf("jeffreythepie@gmail.com", "jeffrey.ho@hkaa.edu.hk")
 const val ADMIN_AI_EMAIL = "jeffreythepie@gmail.com"
 const val DEFAULT_MONTHLY_AI_LIMIT = 100
+const val TOPUP_REQUESTS_AMOUNT = 100
+const val TOPUP_PRICE_HKD = 5
 
 enum class AiPlanTier(
     val cloudValue: String,
@@ -51,6 +53,42 @@ enum class AiPlanTier(
                 "HYDROGEN" -> HYDROGEN
                 "FLASH_38" -> FLASH_38
                 else -> NONE
+            }
+        }
+    }
+}
+
+enum class AiPaymentOption(
+    val cloudValue: String,
+    val displayName: String,
+    val priceHkd: Int,
+    val requestsAdded: Int
+) {
+    FLASH_38(
+        cloudValue = "FLASH_38",
+        displayName = "Flash 3.8",
+        priceHkd = 8,
+        requestsAdded = DEFAULT_MONTHLY_AI_LIMIT
+    ),
+    HYDROGEN(
+        cloudValue = "HYDROGEN",
+        displayName = "Hydrogen Pro",
+        priceHkd = 15,
+        requestsAdded = DEFAULT_MONTHLY_AI_LIMIT
+    ),
+    TOPUP_100(
+        cloudValue = "TOPUP_100",
+        displayName = "+100 Requests Top-Up",
+        priceHkd = TOPUP_PRICE_HKD,
+        requestsAdded = TOPUP_REQUESTS_AMOUNT
+    );
+
+    companion object {
+        fun fromCloudValue(raw: String?): AiPaymentOption {
+            return when (raw?.trim()?.uppercase(Locale.US)) {
+                "FLASH_38" -> FLASH_38
+                "TOPUP_100" -> TOPUP_100
+                else -> HYDROGEN
             }
         }
     }
@@ -152,6 +190,11 @@ data class AiAccessStatus(
 ) {
     val planLabel: String
         get() = if (isAdmin) "Admin · Unlimited" else plan.displayName
+
+    val canRequestTopUp: Boolean
+        get() = !isAdmin &&
+            plan != AiPlanTier.NONE &&
+            (reason == AiAccessReason.ACTIVE || reason == AiAccessReason.QUOTA_REACHED)
 }
 
 @Keep

@@ -116,6 +116,7 @@ fun AccountCoursesScreen(
     onToggleShowCompleted: (Boolean) -> Unit,
     onUpdateAssignmentReminders: (enabled: Boolean, leadHours: Int) -> Unit,
     onOpenGeminiHelper: () -> Unit = {},
+    onOpenTopUp: () -> Unit = {},
     onOpenAdminAiDialog: () -> Unit = {},
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
@@ -413,6 +414,7 @@ fun AccountCoursesScreen(
                 paymentRequest = geminiState.aiPaymentRequest,
                 pendingAdminCount = geminiState.pendingAdminRequestsCount,
                 onOpenGeminiHelper = onOpenGeminiHelper,
+                onOpenTopUp = onOpenTopUp,
                 onOpenAdminDialog = onOpenAdminAiDialog
             )
         }

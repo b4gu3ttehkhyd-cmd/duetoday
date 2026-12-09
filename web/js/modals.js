@@ -12,7 +12,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=27';
-import { resizeImageFileToAttachment } from './ai.js?v=54';
+import { resizeImageFileToAttachment } from './ai.js?v=55';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -1743,8 +1743,12 @@ export function renderAdminAiModal({
   requests = [],
   loading = false,
   error = '',
+  needsEmailVerification = false,
+  verificationEmailSent = false,
+  onSendVerificationEmail,
   onRefresh,
   onApprove,
+  onApproveTopUp,
   onResetUsage,
   onRevoke,
   onClose
@@ -1788,7 +1792,41 @@ export function renderAdminAiModal({
   );
 
   if (error) {
-    listHost.appendChild(el('div', { className: 'info-callout error' }, el('span', {}, error)));
+    listHost.appendChild(
+      el(
+        'div',
+        { className: 'info-callout error', style: { flexDirection: 'column', alignItems: 'flex-start', gap: '8px' } },
+        el('span', {}, error),
+        needsEmailVerification && verificationEmailSent
+          ? el('span', { style: { fontSize: '12px', fontWeight: '600' } }, 'Verification email sent — check your inbox, then click I Verified.')
+          : null,
+        needsEmailVerification
+          ? el(
+              'div',
+              { className: 'row-wrap', style: { gap: '8px' } },
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-primary btn-sm',
+                  onClick: () => onSendVerificationEmail?.()
+                },
+                'Send Verification Email'
+              ),
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-outline btn-sm',
+                  disabled: loading,
+                  onClick: () => onRefresh?.()
+                },
+                'I Verified — Refresh'
+              )
+            )
+          : null
+      )
+    );
   }
 
   if (loading && !requests.length) {
@@ -1813,8 +1851,14 @@ export function renderAdminAiModal({
       const uid = req.studentUid || req.userId || req.docId;
       const sub = req.subscription || null;
       const subPlan = sub?.plan || 'NONE';
-      const subActive = (subPlan === 'HYDROGEN' || subPlan === 'FLASH_38') && (!sub?.expiresAtMillis || sub.expiresAtMillis > Date.now());
-      const reqPlanLabel = req.requestedPlan === 'FLASH_38' ? 'Flash 3.8 (HK$8)' : 'Hydrogen Pro (HK$15)';
+      const hasPlan = subPlan === 'HYDROGEN' || subPlan === 'FLASH_38';
+      const subActive = hasPlan && (!sub?.expiresAtMillis || sub.expiresAtMillis > Date.now());
+      const isTopUpReq = req.requestedPlan === 'TOPUP_100';
+      const reqPlanLabel = isTopUpReq
+        ? '+100 Requests Top-Up (HK$5 · 30d)'
+        : req.requestedPlan === 'FLASH_38'
+          ? 'Flash 3.8 (HK$8)'
+          : 'Hydrogen Pro (HK$15)';
       const statusBadgeClass =
         req.status === 'PENDING'
           ? 'badge badge-warn'
@@ -1868,11 +1912,23 @@ export function renderAdminAiModal({
           el(
             'div',
             { className: 'row-wrap', style: { gap: '6px', marginTop: '4px' } },
+            hasPlan && isTopUpReq
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-primary btn-sm',
+                    disabled: loading,
+                    onClick: () => runAction(() => onApproveTopUp?.(req))
+                  },
+                  'Approve +100 Req (HK$5)'
+                )
+              : null,
             el(
               'button',
               {
                 type: 'button',
-                className: 'btn btn-primary btn-sm',
+                className: hasPlan && isTopUpReq ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
                 disabled: loading,
                 onClick: () => runAction(() => onApprove?.(req, 'HYDROGEN'))
               },
@@ -1888,6 +1944,18 @@ export function renderAdminAiModal({
               },
               'Approve HK$8 Flash 3.8'
             ),
+            hasPlan && !isTopUpReq
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-tonal btn-sm',
+                    disabled: loading,
+                    onClick: () => runAction(() => onApproveTopUp?.(req))
+                  },
+                  'Approve +100 Req (HK$5)'
+                )
+              : null,
             subActive
               ? el(
                   'button',

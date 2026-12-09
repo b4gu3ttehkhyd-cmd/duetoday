@@ -159,10 +159,14 @@ jobs:
           elif [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
           elif [ ! -f debug.keystore ]; then
-            echo "::warning::DEBUG_KEYSTORE_BASE64 secret is not set. Generating a temporary debug keystore so the web app can still deploy; Google Sign-In in this GitHub-built APK requires setting DEBUG_KEYSTORE_BASE64 and adding its SHA-1 fingerprint in Firebase Console."
+            echo "::warning::Neither DEBUG_KEYSTORE_BASE64 secret nor repository debug.keystore.base64 was found. Generating a temporary debug keystore — Google Sign-In on this APK will fail with a SHA-1 fingerprint mismatch until debug.keystore.base64 is pushed or DEBUG_KEYSTORE_BASE64 secret is restored."
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
+          FINAL_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//; s/://g' | tr 'A-F' 'a-f')
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
+          if [ -s /tmp/expected_sha1_hashes.txt ] && [ -n "$FINAL_SHA1" ] && ! grep -qx "$FINAL_SHA1" /tmp/expected_sha1_hashes.txt; then
+            echo "::warning::APK signing SHA-1 ($FINAL_SHA1) is NOT registered in app/google-services.json. Restore DEBUG_KEYSTORE_BASE64 secret or commit debug.keystore.base64 for Google Sign-In to work."
+          fi
 
       - name: Build Optimized Release APK
         run: |

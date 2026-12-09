@@ -7,7 +7,7 @@ import {
   normalizeAiModelChoice,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=54';
+} from './ai.js?v=55';
 import { ALIPAY_QR_DATA_URL } from './alipayhk-qr-data.js?v=51';
 
 const MAX_CHAT_ATTACHMENTS = 5;
@@ -258,45 +258,68 @@ function formatShortExpiryDate(ms) {
   return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentRequest, onToast }) {
+function renderAiPaywallView({
+  aiAccess,
+  aiPaymentRequest,
+  initialOption = null,
+  onBackToChat = null,
+  onSubmitPaymentRequest,
+  onToast
+}) {
+  const canTopUp = Boolean(aiAccess?.canRequestTopUp);
   let selectedPlan =
-    aiPaymentRequest?.requestedPlan === 'FLASH_38'
-      ? 'FLASH_38'
-      : aiAccess?.plan === 'FLASH_38'
-        ? 'FLASH_38'
-        : 'HYDROGEN';
+    initialOption && (initialOption !== 'TOPUP_100' || canTopUp)
+      ? initialOption
+      : canTopUp &&
+          (aiAccess?.reason === 'quota_reached' ||
+            aiAccess?.allowed ||
+            aiPaymentRequest?.requestedPlan === 'TOPUP_100')
+        ? 'TOPUP_100'
+        : aiPaymentRequest?.requestedPlan === 'FLASH_38'
+          ? 'FLASH_38'
+          : aiAccess?.plan === 'FLASH_38'
+            ? 'FLASH_38'
+            : 'HYDROGEN';
   let busy = false;
 
   const isExpired = aiAccess?.reason === 'expired';
   const isQuotaReached = aiAccess?.reason === 'quota_reached';
+  const isTopUpMode = Boolean(aiAccess?.allowed && canTopUp);
   const reqStatus = String(aiPaymentRequest?.status || '').toUpperCase();
 
-  const headerTitle = isQuotaReached
-    ? 'Monthly 100-request limit reached'
-    : isExpired
-      ? 'Your Gemini Study Helper plan expired'
-      : 'Unlock Gemini Study Helper';
+  const headerTitle = isTopUpMode
+    ? 'Top Up +100 Gemini Requests'
+    : isQuotaReached
+      ? 'Monthly request limit reached'
+      : isExpired
+        ? 'Your Gemini Study Helper plan expired'
+        : 'Unlock Gemini Study Helper';
 
-  const headerDesc = isQuotaReached
-    ? `You have used all ${aiAccess.monthlyLimit} requests on ${aiAccess.planLabel} this month. Renew or upgrade via AlipayHK to keep using Study Helper & Live Screen.`
-    : isExpired
-      ? 'Renew for another 30 days (100 requests/month) via AlipayHK below. Your planner, Canvas sync, notes, and schedule remain completely free.'
-      : 'Choose a monthly plan (100 requests/month), pay via AlipayHK, enter your AlipayHK name, and tap Request Access. Your account unlocks automatically as soon as your payment is confirmed.';
+  const headerDesc = isTopUpMode
+    ? `Add +100 extra requests to your ${aiAccess.planLabel} plan for HK$5 (resets in 30 days), or switch plans below.`
+    : isQuotaReached
+      ? `You have used all ${aiAccess.monthlyLimit} requests on ${aiAccess.planLabel}. Add +100 requests for HK$5 (resets in 30 days) or renew/upgrade via AlipayHK below.`
+      : isExpired
+        ? 'Renew for another 30 days (100 requests/month) via AlipayHK below. Your planner, Canvas sync, notes, and schedule remain completely free.'
+        : 'Choose a monthly plan (100 requests/month), pay via AlipayHK, enter your AlipayHK name, and tap Request Access. Your account unlocks automatically as soon as your payment is confirmed.';
+
+  const pendingReqLabel =
+    aiPaymentRequest?.requestedPlan === 'TOPUP_100'
+      ? '+100 Requests Top-Up (HK$5 · resets in 30 days)'
+      : aiPaymentRequest?.requestedPlan === 'FLASH_38'
+        ? 'Flash 3.8 (HK$8/mo)'
+        : 'Hydrogen Pro (HK$15/mo)';
 
   const statusBanner =
     reqStatus === 'PENDING'
       ? el(
           'div',
           { className: 'info-callout' },
-          el(
-            'strong',
-            {},
-            `Request pending for ${aiPaymentRequest.requestedPlan === 'FLASH_38' ? 'Flash 3.8 (HK$8/mo)' : 'Hydrogen Pro (HK$15/mo)'}`
-          ),
+          el('strong', {}, `Request pending for ${pendingReqLabel}`),
           el(
             'span',
             { className: 'muted' },
-            'Your AlipayHK request was sent. This page will unlock automatically the moment the admin approves it.'
+            'Your AlipayHK request was sent. Your quota updates automatically the moment the admin approves it.'
           )
         )
       : reqStatus === 'REJECTED'
@@ -312,7 +335,22 @@ function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentReques
           )
         : null;
 
-  const plans = [
+  const plans = [];
+  if (canTopUp) {
+    plans.push({
+      id: 'TOPUP_100',
+      name: '+100 Requests Top-Up',
+      price: 'HK$5',
+      period: '· 30 days',
+      badge: 'Resets in 30 days',
+      features: [
+        'Adds +100 extra Gemini requests to your active plan',
+        `Keeps your ${aiAccess.planLabel} models unlocked`,
+        'Resets in 30 days via AlipayHK approval'
+      ]
+    });
+  }
+  plans.push(
     {
       id: 'FLASH_38',
       name: 'Flash 3.8',
@@ -337,7 +375,7 @@ function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentReques
         'Automatic Gemini 3.8 Flash fallback included'
       ]
     }
-  ];
+  );
 
   const planCards = new Map();
   let hasEditedName = false;
@@ -378,8 +416,13 @@ function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentReques
       : 'Required so the admin can match your AlipayHK transfer.';
     nameHintEl.style.color = showNameError ? 'var(--danger, #e5534b)' : '';
     noteInput.setAttribute('aria-invalid', String(showNameError));
-    const priceLabel = selectedPlan === 'HYDROGEN' ? 'HK$15' : 'HK$8';
-    const planLabel = selectedPlan === 'HYDROGEN' ? 'Hydrogen Pro' : 'Flash 3.8';
+    const priceLabel = selectedPlan === 'TOPUP_100' ? 'HK$5' : selectedPlan === 'HYDROGEN' ? 'HK$15' : 'HK$8';
+    const planLabel =
+      selectedPlan === 'TOPUP_100'
+        ? '+100 Requests Top-Up'
+        : selectedPlan === 'HYDROGEN'
+          ? 'Hydrogen Pro'
+          : 'Flash 3.8';
     submitBtn.disabled = busy || !hasName;
     submitBtn.replaceChildren(
       icon('check', 16),
@@ -387,7 +430,9 @@ function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentReques
         ? 'Sending Request…'
         : reqStatus === 'PENDING'
           ? `Update Request (${priceLabel} · ${planLabel})`
-          : `I Paid ${priceLabel} via AlipayHK — Request Access`
+          : selectedPlan === 'TOPUP_100'
+            ? 'I Paid HK$5 via AlipayHK — Request +100 Requests'
+            : `I Paid ${priceLabel} via AlipayHK — Request Access`
     );
   };
 
@@ -477,6 +522,22 @@ function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentReques
     el(
       'div',
       { className: 'ai-paywall-card' },
+      onBackToChat
+        ? el(
+            'div',
+            { style: { width: '100%', display: 'flex', justifyContent: 'flex-start' } },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-ghost btn-sm',
+                onClick: onBackToChat
+              },
+              icon('back', 16),
+              'Back to Chat'
+            )
+          )
+        : null,
       el('div', { className: 'ai-welcome-icon' }, icon('sparkle', 24)),
       el('h2', { className: 'heading-md', style: { margin: '0', textAlign: 'center' } }, headerTitle),
       el(
@@ -511,8 +572,8 @@ function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentReques
             'ol',
             { className: 'ai-qr-steps' },
             el('li', {}, 'Open AlipayHK and scan this QR code (or screenshot it and scan from Photos).'),
-            el('li', {}, 'Enter HK$8 for Flash 3.8 or HK$15 for Hydrogen Pro (100 requests/month).'),
-            el('li', {}, 'Enter your AlipayHK name below (required) and tap Request Access — unlocks automatically once verified.')
+            el('li', {}, 'Enter HK$8 (Flash 3.8), HK$15 (Hydrogen Pro), or HK$5 (+100 requests top-up, resets in 30 days).'),
+            el('li', {}, 'Enter your AlipayHK name below (required) and tap Request Access — updates automatically once verified.')
           ),
           form
         )
@@ -553,6 +614,9 @@ export function renderGeminiTab(container, {
   onDeleteChat,
   onSubmitPaymentRequest,
   onOpenAdminAiModal,
+  showTopUpPaywall = false,
+  onOpenTopUp,
+  onCloseTopUp,
   selectedModel = 'AUTO',
   onSelectModel,
   onToast
@@ -569,6 +633,7 @@ export function renderGeminiTab(container, {
   const screenActive = Boolean(screenAssist?.active);
   const accessAllowed = Boolean(aiAccess?.allowed);
   const isAdmin = Boolean(aiAccess?.isAdmin);
+  const showingPaywall = !accessAllowed || Boolean(showTopUpPaywall);
 
   const header = el(
     'div',
@@ -633,6 +698,32 @@ export function renderGeminiTab(container, {
             },
             icon('lock', 14),
             adminPendingCount > 0 ? `Admin (${adminPendingCount})` : 'Admin'
+          )
+        : null,
+      accessAllowed && !isAdmin && aiAccess?.canRequestTopUp && onOpenTopUp && !showTopUpPaywall
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-tonal btn-sm',
+              title: 'Add +100 Gemini requests for HK$5 (resets in 30 days)',
+              onClick: onOpenTopUp
+            },
+            icon('plus', 14),
+            '+100 (HK$5)'
+          )
+        : null,
+      accessAllowed && !isAdmin && aiAccess?.canRequestTopUp && onOpenTopUp && !showTopUpPaywall
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-tonal btn-sm',
+              title: 'Add +100 Gemini requests for HK$5 (resets in 30 days)',
+              onClick: onOpenTopUp
+            },
+            icon('plus', 14),
+            '+100 (HK$5)'
           )
         : null,
       accessAllowed && onToggleScreenAssist
@@ -724,11 +815,13 @@ export function renderGeminiTab(container, {
 
   const feed = el('div', { className: 'ai-chat-feed' });
 
-  if (!accessAllowed) {
+  if (showingPaywall) {
     feed.appendChild(
       renderAiPaywallView({
         aiAccess,
         aiPaymentRequest,
+        initialOption: showTopUpPaywall ? 'TOPUP_100' : null,
+        onBackToChat: accessAllowed && showTopUpPaywall ? onCloseTopUp : null,
         onSubmitPaymentRequest,
         onToast
       })
@@ -1454,10 +1547,10 @@ export function renderGeminiTab(container, {
     { className: 'ai-tab-shell' },
     header,
     contextStrip,
-    accessAllowed ? modelSelectorBar : null,
-    accessAllowed ? screenPanel : null,
+    !showingPaywall ? modelSelectorBar : null,
+    !showingPaywall ? screenPanel : null,
     feed,
-    accessAllowed ? composer : null
+    !showingPaywall ? composer : null
   );
 
   // Drag-and-drop file support across the entire Gemini view & talking bar
