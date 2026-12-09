@@ -72,7 +72,7 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=62';
+} from './firebase.js?v=64';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=50';
 import {
   formatRelativePostedTime,
@@ -97,7 +97,7 @@ import {
   isModelChoiceAllowed,
   normalizeAiModelChoice,
   streamStudyReply
-} from './ai.js?v=63';
+} from './ai.js?v=64';
 import {
   renderGeminiTab,
   updateScreenAssistDom,

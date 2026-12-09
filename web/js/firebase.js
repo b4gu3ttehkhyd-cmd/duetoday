@@ -1887,38 +1887,48 @@ export function isAiAvailable() {
 }
 
 export async function diagnoseWebAppCheck(timeoutMs = 8000) {
+  const aiHasAc = aiInstance ? (aiInstance.appCheck ? 'yes' : 'no') : 'none';
   if (!appCheckInstance || !firebaseModules?.appCheckMod?.getToken) {
-    return `${loadedAppCheckSummary}${firstWebAppCheckError ? `: ${firstWebAppCheckError}` : ''}`;
+    return `${loadedAppCheckSummary}, aiAC=${aiHasAc}${firstWebAppCheckError ? `: ${firstWebAppCheckError}` : ''}`;
   }
+  const decodeJwtTag = (token) => {
+    try {
+      const parts = String(token || '').split('.');
+      if (parts.length < 2) return 'malformed';
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+      const payload = JSON.parse(atob(b64 + pad));
+      const sub = payload?.sub ? `sub=…${String(payload.sub).slice(-10)}` : '';
+      const aud = Array.isArray(payload?.aud) ? payload.aud.join(',') : String(payload?.aud || '');
+      const audShort = aud ? `aud=${aud.slice(0, 28)}` : '';
+      const nowSec = Math.floor(Date.now() / 1000);
+      const ttl = payload?.exp && payload?.iat ? `ttl=${payload.exp - payload.iat}s` : '';
+      const rem = payload?.exp ? `rem=${payload.exp - nowSec}s` : '';
+      return [sub, audShort, ttl, rem].filter(Boolean).join(' ') || 'jwt';
+    } catch {
+      return 'unparsed';
+    }
+  };
   try {
+    const fetchFn = firebaseModules.appCheckMod.getLimitedUseToken
+      ? () => firebaseModules.appCheckMod.getLimitedUseToken(appCheckInstance)
+      : () => firebaseModules.appCheckMod.getToken(appCheckInstance, false);
     const res = await Promise.race([
-      firebaseModules.appCheckMod.getToken(appCheckInstance, false),
+      fetchFn(),
       new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs))
     ]);
     const token = String(res?.token || '');
     if (!token) {
-      return `${loadedAppCheckSummary}: empty token returned`;
+      return `${loadedAppCheckSummary}, aiAC=${aiHasAc}: empty token returned`;
     }
-    let subTag = 'jwt';
-    try {
-      const parts = token.split('.');
-      if (parts.length >= 2) {
-        const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-        const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
-        const payload = JSON.parse(atob(b64 + pad));
-        if (payload?.sub) subTag = `sub=…${String(payload.sub).slice(-10)}`;
-      }
-    } catch {
-      // ignore decode error
-    }
-    return `${loadedAppCheckSummary}: token_ok(${subTag})`;
+    return `${loadedAppCheckSummary}, aiAC=${aiHasAc}: token_ok(${decodeJwtTag(token)})`;
   } catch (err) {
     const code = err?.code ? `${err.code}: ` : '';
     const httpStatus = err?.customData?.httpStatus ? ` (HTTP ${err.customData.httpStatus})` : '';
     const msg = String(err?.message || err || 'unknown error').slice(0, 180);
     const detail = `${code}${msg}${httpStatus}`;
     if (!firstWebAppCheckError) firstWebAppCheckError = detail;
-    return `${loadedAppCheckSummary}: ${detail}`;
+    return `${loadedAppCheckSummary}, aiAC=${aiHasAc}: ${detail}`;
   }
 }
 
@@ -1931,7 +1941,10 @@ export function createGenerativeModel({ model, generationConfig, systemInstructi
   }
   const { aiMod } = firebaseModules;
   if (!aiInstance) {
-    aiInstance = aiMod.getAI(appInstance, { backend: new aiMod.GoogleAIBackend() });
+    aiInstance = aiMod.getAI(appInstance, {
+      backend: new aiMod.GoogleAIBackend(),
+      useLimitedUseAppCheckTokens: Boolean(appCheckInstance)
+    });
   }
   const params = { model };
   if (generationConfig) params.generationConfig = generationConfig;
