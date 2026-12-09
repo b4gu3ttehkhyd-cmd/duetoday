@@ -1,14 +1,15 @@
-const CACHE_NAME = 'duetoday-shell-v50';
+const CACHE_NAME = 'duetoday-shell-v51';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './styles.css?v=50',
-  './js/app.js?v=50',
+  './js/app.js?v=51',
   './js/ai.js?v=50',
+  './js/alipayhk-qr-data.js?v=51',
   './js/canvas.js?v=50',
   './js/canvas-modal.js?v=50',
   './js/focus-tab.js?v=50',
-  './js/gemini-tab.js?v=50',
+  './js/gemini-tab.js?v=51',
   './js/screen-assist.js?v=50',
   './js/landing.js?v=50',
   './js/modals.js?v=50',
@@ -18,8 +19,7 @@ const APP_SHELL_ASSETS = [
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',
-  './icons/apple-touch-icon.png',
-  './icons/alipayhk-qr.png'
+  './icons/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {

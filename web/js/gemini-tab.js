@@ -6,6 +6,7 @@ import {
   prepareChatFileAttachment,
   renderFormattedAiText
 } from './ai.js?v=50';
+import { ALIPAY_QR_DATA_URL } from './alipayhk-qr-data.js?v=51';
 
 const MAX_CHAT_ATTACHMENTS = 5;
 const ACCEPTED_FILE_TYPES =
@@ -464,7 +465,12 @@ function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentReques
           el('img', {
             src: './icons/alipayhk-qr.png',
             alt: 'AlipayHK payment QR code',
-            className: 'ai-qr-image'
+            className: 'ai-qr-image',
+            onerror: (e) => {
+              if (e.currentTarget.dataset.fallbackApplied) return;
+              e.currentTarget.dataset.fallbackApplied = '1';
+              e.currentTarget.src = ALIPAY_QR_DATA_URL;
+            }
           })
         ),
         el(

@@ -98,7 +98,7 @@ import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=50';
+} from './gemini-tab.js?v=51';
 import { createScreenAssistController } from './screen-assist.js?v=50';
 import {
   clearCanvasConnection,
@@ -123,7 +123,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=50';
 
-const WEB_APP_VERSION = 'v50';
+const WEB_APP_VERSION = 'v51';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },

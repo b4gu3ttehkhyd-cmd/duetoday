@@ -58,7 +58,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -400,14 +399,17 @@ fun AiPaywallContent(
                         shadowElevation = 2.dp,
                         modifier = Modifier.widthIn(max = 260.dp)
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.alipayhk_qr),
-                            contentDescription = stringResource(R.string.ai_qr_cd),
-                            contentScale = ContentScale.FillWidth,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                        )
+                        val qrPainter = rememberAlipayHkQrPainter()
+                        if (qrPainter != null) {
+                            Image(
+                                painter = qrPainter,
+                                contentDescription = stringResource(R.string.ai_qr_cd),
+                                contentScale = ContentScale.FillWidth,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                            )
+                        }
                     }
                     Text(
                         text = stringResource(R.string.ai_qr_steps),
