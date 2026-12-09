@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
 package com.example.ui.screens
 
 import android.app.Activity
@@ -79,6 +81,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.ScreenShare
@@ -121,6 +124,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -146,6 +150,7 @@ import com.example.ai.StudySyncDigest
 import com.example.ai.recommendCircleToSearchModel
 import com.example.data.cloud.AiModelChoice
 import com.example.data.cloud.AiPaymentOption
+import com.example.data.cloud.AiSourceMode
 import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
 import com.example.ui.WorkspaceSyncStatus
@@ -153,6 +158,7 @@ import com.example.ui.components.AiAutoRoutingGuideCard
 import com.example.ui.components.AiModelSelectorRow
 import com.example.ui.components.AiPaywallContent
 import com.example.ui.components.AiPlanStatusRow
+import com.example.ui.components.FreeGeminiLiteStatusRow
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.MonoBadgeStyle
@@ -183,13 +189,17 @@ fun GeminiStudyScreen(
     onScanLiveScreenNow: () -> Unit = {},
     onCancelLiveScreenSolve: () -> Unit = {},
     onCircleLiveScreenArea: () -> Unit = {},
-    onSubmitAiPaymentRequest: (AiPaymentOption, String, String) -> Unit = { _, _, _ -> },
+    onVerifyReceiptAndUnlock: (AiPaymentOption, String, String, Uri) -> Unit = { _, _, _, _ -> },
+    onClearReceiptScanError: () -> Unit = {},
+    onSubmitAiPaymentRequest: (AiPaymentOption, String, String, Uri?) -> Unit = { _, _, _, _ -> },
     onConsumeOpenToTopUp: () -> Unit = {},
     onOpenAdminAiDialog: () -> Unit = {},
     onSelectModel: (AiModelChoice) -> Unit = {},
+    onSelectSourceMode: (AiSourceMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val hasAiAccess = geminiState.aiAccessStatus.allowed
+    val hasPaidAccess = geminiState.aiAccessStatus.hasPaidOrAdminAccess
+    val canChat = geminiState.aiAccessStatus.canChat
     var showTopUpPaywall by rememberSaveable { mutableStateOf(false) }
     var selectedPaywallInitialOption by remember { mutableStateOf<AiPaymentOption?>(null) }
     LaunchedEffect(geminiState.openToTopUp, geminiState.paywallPreselectOption) {
@@ -199,12 +209,12 @@ fun GeminiStudyScreen(
             onConsumeOpenToTopUp()
         }
     }
-    LaunchedEffect(hasAiAccess) {
-        if (!hasAiAccess) {
+    LaunchedEffect(canChat) {
+        if (!canChat) {
             showTopUpPaywall = false
         }
     }
-    val showingPaywall = !hasAiAccess || showTopUpPaywall
+    val showingPaywall = !canChat || showTopUpPaywall
     val digest = remember(
         mainUiState.courses,
         mainUiState.allItems,
@@ -315,18 +325,24 @@ fun GeminiStudyScreen(
             .dragAndDropTarget(
                 shouldStartDragAndDrop = { event ->
                     val mimes = event.mimeTypes()
-                    mimes.isEmpty() || mimes.any { mime ->
-                        mime.startsWith("image/") ||
-                            mime == "application/pdf" ||
-                            mime == "multipart/related" ||
-                            mime == "message/rfc822" ||
-                            mime == "application/x-mimearchive" ||
-                            mime.startsWith("text/") ||
-                            mime.startsWith("audio/") ||
-                            mime == "application/json" ||
-                            mime == "application/xml" ||
-                            mime == "*/*" ||
-                            mime == "application/octet-stream"
+                    if (!hasPaidAccess) {
+                        mimes.isEmpty() || mimes.any { mime ->
+                            mime.startsWith("image/") || mime.startsWith("text/")
+                        }
+                    } else {
+                        mimes.isEmpty() || mimes.any { mime ->
+                            mime.startsWith("image/") ||
+                                mime == "application/pdf" ||
+                                mime == "multipart/related" ||
+                                mime == "message/rfc822" ||
+                                mime == "application/x-mimearchive" ||
+                                mime.startsWith("text/") ||
+                                mime.startsWith("audio/") ||
+                                mime == "application/json" ||
+                                mime == "application/xml" ||
+                                mime == "*/*" ||
+                                mime == "application/octet-stream"
+                        }
                     }
                 },
                 target = dragAndDropTarget
@@ -397,7 +413,7 @@ fun GeminiStudyScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (hasAiAccess || screenAssistState.isRunning) {
+                        if (hasPaidAccess || screenAssistState.isRunning) {
                             Surface(
                                 onClick = onToggleLiveScreen,
                                 shape = RoundedCornerShape(999.dp),
@@ -482,10 +498,16 @@ fun GeminiStudyScreen(
                                 showTopUpPaywall = true
                             }
                         )
+                    } else if (!hasPaidAccess) {
+                        FreeGeminiLiteStatusRow(
+                            accessStatus = geminiState.aiAccessStatus,
+                            onOpenUpgrade = {
+                                selectedPaywallInitialOption = null
+                                showTopUpPaywall = true
+                            }
+                        )
                     } else {
-                        if (!geminiState.aiAccessStatus.isAdmin &&
-                            geminiState.aiAccessStatus.activeModelBuckets.isEmpty()
-                        ) {
+                        if (!geminiState.aiAccessStatus.isAdmin && geminiState.aiAccessStatus.allowed) {
                             AiPlanStatusRow(
                                 accessStatus = geminiState.aiAccessStatus,
                                 pendingAdminCount = geminiState.pendingAdminRequestsCount,
@@ -736,7 +758,11 @@ fun GeminiStudyScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = stringResource(R.string.gemini_drop_hint),
+                                    text = if (hasPaidAccess) {
+                                        stringResource(R.string.gemini_drop_hint)
+                                    } else {
+                                        stringResource(R.string.gemini_drop_hint_photos_only)
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -776,6 +802,82 @@ fun GeminiStudyScreen(
                     val canAttachMore = !geminiState.isStreaming &&
                         geminiState.pendingAttachments.size < MAX_GEMINI_ATTACHMENTS
 
+                    // Knowledge source picker (works across ALL Gemini models: Free 3.5 Lite & Paid)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("gemini_source_mode_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gemini_source_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(end = 2.dp)
+                        )
+                        AiSourceMode.entries.forEach { mode ->
+                            val isSelected = geminiState.selectedSourceMode == mode
+                            val modeIcon = when (mode) {
+                                AiSourceMode.STANDARD -> Icons.Outlined.AutoAwesome
+                                AiSourceMode.USER_ONLY -> Icons.Outlined.Description
+                                AiSourceMode.WEB_SEARCH -> Icons.Outlined.Public
+                            }
+                            val modeLabel = when (mode) {
+                                AiSourceMode.STANDARD -> stringResource(R.string.gemini_source_standard)
+                                AiSourceMode.USER_ONLY -> stringResource(R.string.gemini_source_user_only)
+                                AiSourceMode.WEB_SEARCH -> stringResource(R.string.gemini_source_web)
+                            }
+                            Surface(
+                                onClick = { onSelectSourceMode(mode) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                },
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.2.dp else 1.dp,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                                    }
+                                ),
+                                modifier = Modifier.testTag("gemini_source_mode_${mode.storageValue.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = modeIcon,
+                                        contentDescription = null,
+                                        tint = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = modeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(26.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -812,23 +914,25 @@ fun GeminiStudyScreen(
                                 )
                             }
 
-                            IconButton(
-                                onClick = onPickFiles,
-                                enabled = canAttachMore,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .testTag("gemini_attach_file_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AttachFile,
-                                    contentDescription = stringResource(R.string.gemini_attach_file),
-                                    tint = if (canAttachMore) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                    },
-                                    modifier = Modifier.size(20.dp)
-                                )
+                            if (hasPaidAccess) {
+                                IconButton(
+                                    onClick = onPickFiles,
+                                    enabled = canAttachMore,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .testTag("gemini_attach_file_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AttachFile,
+                                        contentDescription = stringResource(R.string.gemini_attach_file),
+                                        tint = if (canAttachMore) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
 
                             TextField(
@@ -836,7 +940,15 @@ fun GeminiStudyScreen(
                                 onValueChange = { inputText = it },
                                 placeholder = {
                                     Text(
-                                        text = stringResource(R.string.gemini_input_placeholder),
+                                        text = when (geminiState.selectedSourceMode) {
+                                            AiSourceMode.USER_ONLY -> stringResource(R.string.gemini_input_placeholder_user_only)
+                                            AiSourceMode.WEB_SEARCH -> stringResource(R.string.gemini_input_placeholder_web)
+                                            AiSourceMode.STANDARD -> if (hasPaidAccess) {
+                                                stringResource(R.string.gemini_input_placeholder)
+                                            } else {
+                                                stringResource(R.string.gemini_input_placeholder_free)
+                                            }
+                                        },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                         maxLines = 1,
@@ -911,9 +1023,13 @@ fun GeminiStudyScreen(
                     accessStatus = geminiState.aiAccessStatus,
                     paymentRequest = geminiState.aiPaymentRequest,
                     isSubmitting = geminiState.isSubmittingPaymentRequest,
+                    isScanningReceipt = geminiState.isScanningReceipt,
+                    receiptScanError = geminiState.receiptScanError,
+                    onClearReceiptScanError = onClearReceiptScanError,
+                    onVerifyReceiptAndUnlock = onVerifyReceiptAndUnlock,
                     onSubmitPaymentRequest = onSubmitAiPaymentRequest,
                     initialOption = selectedPaywallInitialOption,
-                    onBackToChat = if (hasAiAccess && showTopUpPaywall) {
+                    onBackToChat = if (canChat && showTopUpPaywall) {
                         {
                             showTopUpPaywall = false
                             selectedPaywallInitialOption = null
@@ -995,21 +1111,25 @@ fun GeminiStudyScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = when (effectiveModel) {
-                                                        AiModelChoice.NEON -> Icons.Outlined.Psychology
-                                                        AiModelChoice.HYDROGEN -> Icons.Outlined.Functions
-                                                        AiModelChoice.FLASH_38 -> Icons.Outlined.Bolt
-                                                        AiModelChoice.AUTO -> Icons.Outlined.AutoAwesome
+                                                    imageVector = if (!hasPaidAccess) {
+                                                        Icons.Outlined.Bolt
+                                                    } else {
+                                                        when (effectiveModel) {
+                                                            AiModelChoice.NEON -> Icons.Outlined.Psychology
+                                                            AiModelChoice.HYDROGEN -> Icons.Outlined.Functions
+                                                            AiModelChoice.FLASH_38 -> Icons.Outlined.Bolt
+                                                            AiModelChoice.AUTO -> Icons.Outlined.AutoAwesome
+                                                        }
                                                     },
                                                     contentDescription = null,
                                                     tint = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.size(13.dp)
                                                 )
                                                 Text(
-                                                    text = if (effectiveModel == AiModelChoice.AUTO) {
-                                                        "Auto Smart Routing"
-                                                    } else {
-                                                        "${effectiveModel.shortLabel} Active"
+                                                    text = when {
+                                                        !hasPaidAccess -> "Gemini 3.5 Lite · Free"
+                                                        effectiveModel == AiModelChoice.AUTO -> "Auto Smart Routing"
+                                                        else -> "${effectiveModel.shortLabel} Active"
                                                     },
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.SemiBold,
@@ -1027,7 +1147,15 @@ fun GeminiStudyScreen(
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = stringResource(R.string.gemini_welcome_body),
+                                            text = if (hasPaidAccess) {
+                                                stringResource(R.string.gemini_welcome_body)
+                                            } else {
+                                                stringResource(
+                                                    R.string.gemini_welcome_body_free,
+                                                    geminiState.aiAccessStatus.freeLiteRemaining,
+                                                    geminiState.aiAccessStatus.freeLiteLimit
+                                                )
+                                            },
                                             style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -1047,12 +1175,14 @@ fun GeminiStudyScreen(
                         }
                     }
 
-                    item(key = "gemini_auto_routing_guide") {
-                        AiAutoRoutingGuideCard(
-                            accessStatus = geminiState.aiAccessStatus,
-                            compact = false,
-                            initiallyExpanded = effectiveModel == AiModelChoice.AUTO
-                        )
+                    if (hasPaidAccess) {
+                        item(key = "gemini_auto_routing_guide") {
+                            AiAutoRoutingGuideCard(
+                                accessStatus = geminiState.aiAccessStatus,
+                                compact = false,
+                                initiallyExpanded = effectiveModel == AiModelChoice.AUTO
+                            )
+                        }
                     }
 
                     item(key = "gemini_suggested_prompts") {
@@ -1750,6 +1880,88 @@ private fun AssistantChatBubble(
                     }
                 } else {
                     FormattedGeminiText(text = message.text)
+
+                    if (!message.isStreaming && (message.webSources.isNotEmpty() || message.searchQueries.isNotEmpty())) {
+                        val uriHandler = LocalUriHandler.current
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                                .testTag("gemini_web_sources_${message.id}"),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Public,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.gemini_web_sources_title),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (message.searchQueries.isNotEmpty()) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.gemini_web_searched_queries,
+                                        message.searchQueries.joinToString(" · ")
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (message.webSources.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    message.webSources.forEachIndexed { idx, source ->
+                                        Surface(
+                                            onClick = {
+                                                runCatching { uriHandler.openUri(source.uri) }
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                                            ),
+                                            modifier = Modifier.testTag("gemini_web_source_chip_${message.id}_$idx")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Link,
+                                                    contentDescription = stringResource(R.string.gemini_web_source_open_cd, source.title),
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = source.title,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     if (!message.isStreaming && message.text.isNotBlank()) {
                         HorizontalDivider(

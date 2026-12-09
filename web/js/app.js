@@ -29,6 +29,7 @@ import {
   clearPendingEmailLinkUrl,
   completeSignInWithEmailLink,
   consumeAiRequestQuotaCloud,
+  consumeFreeLiteQuotaCloud,
   createEmailAccount,
   currentUserHasPasswordProvider,
   deleteCanvasIntegrationCloud,
@@ -47,6 +48,7 @@ import {
   isOfflineFirestoreError,
   isPendingEmailLinkUrl,
   linkPasswordToCurrentUser,
+  markAiPaymentReviewedAdmin,
   markAllAnnouncementsReadCloud,
   onAuthChanged,
   purgeStaleFirestoreIndexedDb,
@@ -65,6 +67,7 @@ import {
   signInWithGoogleAccount,
   signOutAccount,
   submitAiPaymentRequestCloud,
+  submitAutoVerifiedAiPaymentCloud,
   subscribeUserWorkspace,
   syncCanvasWorkspaceToCloud,
   toggleNoteFieldCloud,
@@ -72,7 +75,7 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=65';
+} from './firebase.js?v=68';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=50';
 import {
   formatRelativePostedTime,
@@ -88,7 +91,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=65';
+} from './modals.js?v=68';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -96,14 +99,15 @@ import {
   extractScheduleFromAttachments,
   isModelChoiceAllowed,
   normalizeAiModelChoice,
+  normalizeAiSourceMode,
   streamStudyReply
-} from './ai.js?v=65';
+} from './ai.js?v=68';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=65';
-import { createScreenAssistController } from './screen-assist.js?v=65';
+} from './gemini-tab.js?v=68';
+import { createScreenAssistController } from './screen-assist.js?v=68';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -127,7 +131,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=50';
 
-const WEB_APP_VERSION = 'v53';
+const WEB_APP_VERSION = 'v54';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -185,6 +189,7 @@ const state = {
   activeGeminiChatTitle: '',
   geminiHistoryOpen: false,
   selectedAiModel: loadSavedAiModelChoice(),
+  selectedAiSourceMode: loadSavedAiSourceMode(),
 
   // AlipayHK Gemini Subscription & Admin approval state
   aiSubscription: null,
@@ -222,6 +227,7 @@ let pendingModalCloseTimer = null;
 let pendingGeminiCloseTimer = null;
 let lastProgressPct = null;
 let landingAnimDone = false;
+let lastLocalQuotaCommitAtMs = 0;
 
 let screenAssistState = {
   active: false,
@@ -325,7 +331,9 @@ const screenAssist = createScreenAssistController({
       try {
         const updatedSub = await consumeAiRequestQuotaCloud(state.user.uid, state.aiSubscription, usedModel);
         if (updatedSub) {
+          lastLocalQuotaCommitAtMs = Date.now();
           state.aiSubscription = updatedSub;
+          screenAssist.syncModelState();
           if (state.geminiOpen) render();
         }
       } catch (quotaErr) {
@@ -389,6 +397,56 @@ function saveAiModelChoice(choice) {
     // Ignore storage errors
   }
   return normalized;
+}
+
+function loadSavedAiSourceMode() {
+  try {
+    return normalizeAiSourceMode(localStorage.getItem('duetoday_ai_source_mode'));
+  } catch {
+    return 'STANDARD';
+  }
+}
+
+function saveAiSourceMode(mode) {
+  const normalized = normalizeAiSourceMode(mode);
+  try {
+    localStorage.setItem('duetoday_ai_source_mode', normalized);
+  } catch {
+    // Ignore storage errors
+  }
+  return normalized;
+}
+
+function handleSelectAiSourceMode(mode) {
+  state.selectedAiSourceMode = saveAiSourceMode(mode);
+  render();
+}
+
+function mergeIncomingAiSubscription(prevSub, incomingSub, meta) {
+  if (!incomingSub || !prevSub) return incomingSub;
+  const withinLocalCommitWindow = Date.now() - lastLocalQuotaCommitAtMs < 8000;
+  if (!meta?.fromCache && !withinLocalCommitWindow) {
+    return incomingSub;
+  }
+  const sameShape =
+    String(prevSub.plan || '') === String(incomingSub.plan || '') &&
+    Number(prevSub.monthlyLimit || 0) === Number(incomingSub.monthlyLimit || 0) &&
+    Number(prevSub.expiresAtMillis || 0) === Number(incomingSub.expiresAtMillis || 0) &&
+    Number(prevSub.neonLimit || 0) === Number(incomingSub.neonLimit || 0) &&
+    Number(prevSub.hydrogenLimit || 0) === Number(incomingSub.hydrogenLimit || 0) &&
+    Number(prevSub.flashLimit || 0) === Number(incomingSub.flashLimit || 0) &&
+    Number(prevSub.neonExpiresAtMillis || 0) === Number(incomingSub.neonExpiresAtMillis || 0) &&
+    Number(prevSub.hydrogenExpiresAtMillis || 0) === Number(incomingSub.hydrogenExpiresAtMillis || 0) &&
+    Number(prevSub.flashExpiresAtMillis || 0) === Number(incomingSub.flashExpiresAtMillis || 0);
+  if (!sameShape) return incomingSub;
+  return {
+    ...incomingSub,
+    requestsUsed: Math.max(Number(prevSub.requestsUsed || 0), Number(incomingSub.requestsUsed || 0)),
+    neonUsed: Math.max(Number(prevSub.neonUsed || 0), Number(incomingSub.neonUsed || 0)),
+    hydrogenUsed: Math.max(Number(prevSub.hydrogenUsed || 0), Number(incomingSub.hydrogenUsed || 0)),
+    flashUsed: Math.max(Number(prevSub.flashUsed || 0), Number(incomingSub.flashUsed || 0)),
+    freeLiteUsed: Math.max(Number(prevSub.freeLiteUsed || 0), Number(incomingSub.freeLiteUsed || 0))
+  };
 }
 
 function loadSavedTheme() {
@@ -1023,9 +1081,10 @@ function attachWorkspaceSubscription(user) {
       }
       render();
     },
-    onAiSubscription: (sub) => {
+    onAiSubscription: (sub, meta) => {
       if (state.user?.uid !== user.uid) return;
-      state.aiSubscription = sub;
+      state.aiSubscription = mergeIncomingAiSubscription(state.aiSubscription, sub, meta);
+      screenAssist.syncModelState();
       render();
     },
     onAiPaymentRequest: (req) => {
@@ -1472,6 +1531,15 @@ function encodeGeminiMessagesJson(messages) {
           mimeType: String(att.mimeType || '').slice(0, 80)
         }));
       }
+      if (Array.isArray(m.webSources) && m.webSources.length) {
+        entry.webSources = m.webSources.slice(0, 8).map((src) => ({
+          title: String(src.title || 'Web source').slice(0, 80),
+          uri: String(src.uri || '').slice(0, 400)
+        }));
+      }
+      if (Array.isArray(m.searchQueries) && m.searchQueries.length) {
+        entry.searchQueries = m.searchQueries.slice(0, 4).map((q) => String(q || '').slice(0, 120));
+      }
       return entry;
     });
 
@@ -1509,6 +1577,15 @@ function decodeGeminiMessagesJson(rawJson) {
               badge: String(att.badge || 'FILE'),
               mimeType: String(att.mimeType || '')
             }))
+          : [],
+        webSources: Array.isArray(m.webSources)
+          ? m.webSources
+              .filter((s) => s && typeof s.uri === 'string' && /^https?:\/\//i.test(s.uri))
+              .slice(0, 8)
+              .map((s) => ({ title: String(s.title || 'Web source').slice(0, 80), uri: String(s.uri) }))
+          : [],
+        searchQueries: Array.isArray(m.searchQueries)
+          ? m.searchQueries.map((q) => String(q || '').trim()).filter(Boolean).slice(0, 4)
           : []
       }));
   } catch {
@@ -1644,6 +1721,15 @@ async function handleDeleteSavedGeminiChat(chatId) {
   render();
 }
 
+let lastAdminAlertedReceiptTs = 0;
+
+function countAdminAttentionRequests(requests) {
+  return (requests || []).filter((r) => {
+    const st = String(r?.status || '').toUpperCase();
+    return st === 'PENDING' || (st === 'AUTO_APPROVED' && Boolean(r?.needsAdminReview));
+  }).length;
+}
+
 async function refreshAdminAiRequests({ silent = false } = {}) {
   if (!isAdminUser(state.user)) return;
   state.adminAiLoading = true;
@@ -1653,6 +1739,28 @@ async function refreshAdminAiRequests({ silent = false } = {}) {
     state.adminAiRequests = await fetchAllAiPaymentRequestsAdmin();
     state.adminNeedsEmailVerification = false;
     state.adminVerificationEmailSent = false;
+    if (silent) {
+      const attention = (state.adminAiRequests || []).filter((r) => {
+        const st = String(r?.status || '').toUpperCase();
+        return st === 'PENDING' || (st === 'AUTO_APPROVED' && Boolean(r?.needsAdminReview));
+      });
+      const newestTs = attention.reduce(
+        (mx, r) => Math.max(mx, Number(r?.updatedAtMillis || r?.createdAtMillis || 0)),
+        0
+      );
+      if (attention.length > 0 && newestTs > lastAdminAlertedReceiptTs) {
+        lastAdminAlertedReceiptTs = newestTs;
+        const autoCnt = attention.filter((r) => String(r?.status || '').toUpperCase() === 'AUTO_APPROVED').length;
+        const pendCnt = attention.filter((r) => String(r?.status || '').toUpperCase() === 'PENDING').length;
+        const msg =
+          autoCnt > 0 && pendCnt > 0
+            ? `AlipayHK Admin: ${autoCnt} auto-unlocked receipt(s) & ${pendCnt} pending to check.`
+            : autoCnt > 0
+              ? `AlipayHK Admin: ${autoCnt} auto-unlocked receipt(s) ready for review.`
+              : `AlipayHK Admin: ${pendCnt} payment request(s) waiting for review.`;
+        showToast(msg);
+      }
+    }
   } catch (err) {
     state.adminNeedsEmailVerification = err?.code === 'ADMIN_EMAIL_UNVERIFIED';
     state.adminAiError = err?.message || 'Could not load student payment requests.';
@@ -1680,9 +1788,27 @@ function openAdminAiModal() {
   refreshAdminAiRequests({ silent: true });
 }
 
-async function handleSubmitAiPaymentRequest({ requestedPlan, alipayNote, alipayPhone }) {
+async function handleSubmitAiPaymentRequest({
+  requestedPlan,
+  alipayNote,
+  alipayPhone,
+  receiptImageBase64 = '',
+  receiptHash = '',
+  aiVerified = false,
+  aiSummary = '',
+  aiExtractedAmountHkd = 0
+}) {
   if (!state.user) return;
-  await submitAiPaymentRequestCloud(state.user, { requestedPlan, alipayNote, alipayPhone });
+  await submitAiPaymentRequestCloud(state.user, {
+    requestedPlan,
+    alipayNote,
+    alipayPhone,
+    receiptImageBase64,
+    receiptHash,
+    aiVerified,
+    aiSummary,
+    aiExtractedAmountHkd
+  });
   const labelMap = {
     BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
     NEON: 'Neon 4 (HK$20 · 50 req / 30d)',
@@ -1691,21 +1817,56 @@ async function handleSubmitAiPaymentRequest({ requestedPlan, alipayNote, alipayP
     TOPUP_100: '+100 Requests Top-Up (HK$5 · Flash / Hydrogen)'
   };
   const label = labelMap[requestedPlan] || 'All-in-One Bundle (HK$50)';
-  showToast(`Payment request sent for ${label}! Waiting for admin approval.`);
+  showToast(`Payment request sent for ${label}! Waiting for admin review.`);
+  render();
+}
+
+async function handleAutoUnlockWithReceipt({
+  requestedPlan,
+  alipayNote,
+  alipayPhone,
+  verification
+}) {
+  if (!state.user) return;
+  const updatedSub = await submitAutoVerifiedAiPaymentCloud(state.user, {
+    requestedPlan,
+    alipayNote,
+    alipayPhone,
+    receiptImageBase64: verification.previewBase64DataUrl,
+    receiptHash: verification.receiptHash,
+    aiSummary: verification.summary,
+    aiExtractedAmountHkd: verification.extractedAmountHkd
+  });
+  state.aiSubscription = updatedSub;
+  state.geminiTopUpOpen = false;
+  state.geminiPaywallPreselect = null;
+  const labelMap = {
+    BUNDLE_ALL: 'All-in-One Bundle',
+    NEON: 'Neon 4',
+    HYDROGEN: 'Hydrogen 4',
+    FLASH_38: 'Flash 3.8',
+    TOPUP_100: '+100 Requests Top-Up'
+  };
+  showToast(`Receipt verified! ${labelMap[requestedPlan] || 'Gemini Study Helper'} unlocked immediately.`);
   render();
 }
 
 async function runGeminiTurn(priorMessages, userPrompt, attachments) {
   const access = evaluateAiAccess(state.user, state.aiSubscription);
-  if (!access.allowed) {
+  if (!access.canChat) {
+    state.geminiTopUpOpen = true;
     showToast(
       access.reason === 'quota_reached'
         ? 'Active request limit reached. Add a model pack or top up via AlipayHK to continue.'
-        : 'Unlock Gemini Study Helper via AlipayHK to send messages.'
+        : 'All 100 free Gemini 3.5 Lite requests used. Upgrade to a paid Gemini pack to keep chatting.'
     );
     render();
     return;
   }
+
+  const effectiveAttachments = access.hasPaidOrAdminAccess
+    ? attachments
+    : (attachments || []).filter((a) => Boolean(a?.previewUrl) || a?.kind === 'image');
 
   const assistantId = makeMsgId('ai');
   const assistantPlaceholder = {
@@ -1722,13 +1883,14 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
   render();
 
   try {
-    const { text: finalReply, usedModel } = await streamStudyReply({
+    const { text: finalReply, usedModel, webSources, searchQueries } = await streamStudyReply({
       state,
       priorMessages,
       userPrompt,
-      attachments,
+      attachments: effectiveAttachments,
       aiAccess: access,
       preferredModel: state.selectedAiModel,
+      sourceMode: state.selectedAiSourceMode,
       onStreamingText: (partialText) => {
         const target = state.geminiMessages.find((m) => m.id === assistantId);
         if (target) {
@@ -1746,7 +1908,14 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
     state.geminiMessages = state.geminiMessages.map((m) => {
       if (m.id !== assistantId) return m;
       if (hasReply) {
-        return { ...m, text: finalReply, isStreaming: false, isError: false };
+        return {
+          ...m,
+          text: finalReply,
+          isStreaming: false,
+          isError: false,
+          webSources: Array.isArray(webSources) ? webSources : [],
+          searchQueries: Array.isArray(searchQueries) ? searchQueries : []
+        };
       }
       return {
         ...m,
@@ -1755,11 +1924,22 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
         isError: true
       };
     });
-    if (hasReply && !access.isAdmin && state.user?.uid && state.aiSubscription) {
+    if (hasReply && !access.isAdmin && state.user?.uid) {
       try {
-        const updatedSub = await consumeAiRequestQuotaCloud(state.user.uid, state.aiSubscription, usedModel);
-        if (updatedSub) {
-          state.aiSubscription = updatedSub;
+        if (usedModel === 'FREE_LITE' || !access.allowed) {
+          const updatedSub = await consumeFreeLiteQuotaCloud(state.user, state.aiSubscription);
+          if (updatedSub) {
+            lastLocalQuotaCommitAtMs = Date.now();
+            state.aiSubscription = updatedSub;
+            screenAssist.syncModelState();
+          }
+        } else if (state.aiSubscription) {
+          const updatedSub = await consumeAiRequestQuotaCloud(state.user.uid, state.aiSubscription, usedModel);
+          if (updatedSub) {
+            lastLocalQuotaCommitAtMs = Date.now();
+            state.aiSubscription = updatedSub;
+            screenAssist.syncModelState();
+          }
         }
       } catch (quotaErr) {
         console.warn('Could not update AI request counter:', quotaErr?.message || quotaErr);
@@ -1783,17 +1963,24 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
 async function handleSendGeminiPrompt(promptText) {
   if (state.geminiStreaming) return;
   const access = evaluateAiAccess(state.user, state.aiSubscription);
-  if (!access.allowed) {
+  if (!access.canChat) {
+    state.geminiTopUpOpen = true;
     showToast(
       access.reason === 'quota_reached'
         ? 'Active request limit reached. Add a model pack or top up via AlipayHK to continue.'
-        : 'Unlock Gemini Study Helper via AlipayHK to chat with Gemini.'
+        : 'All 100 free Gemini 3.5 Lite requests used. Upgrade via AlipayHK to keep chatting.'
     );
     render();
     return;
   }
   const cleanPrompt = String(promptText || '').trim();
-  const attachments = [...(state.geminiAttachments || [])];
+  const rawAttachments = [...(state.geminiAttachments || [])];
+  const attachments = access.hasPaidOrAdminAccess
+    ? rawAttachments
+    : rawAttachments.filter((a) => Boolean(a?.previewUrl) || a?.kind === 'image');
+  if (!access.hasPaidOrAdminAccess && attachments.length < rawAttachments.length) {
+    showToast('Free Gemini 3.5 Lite supports photos only. Upgrade to upload PDFs & other files.');
+  }
   if (!cleanPrompt && !attachments.length) return;
 
   const priorMessages = [...state.geminiMessages];
@@ -1822,7 +2009,8 @@ async function handleSendGeminiPrompt(promptText) {
 async function handleRetryGemini() {
   if (state.geminiStreaming) return;
   const access = evaluateAiAccess(state.user, state.aiSubscription);
-  if (!access.allowed) {
+  if (!access.canChat) {
+    state.geminiTopUpOpen = true;
     render();
     return;
   }
@@ -2488,7 +2676,7 @@ function renderWorkspaceShell(navAnim) {
   if (state.geminiOpen) {
     const aiAccess = evaluateAiAccess(state.user, state.aiSubscription);
     const adminPendingCount = aiAccess.isAdmin
-      ? (state.adminAiRequests || []).filter((r) => r.status === 'PENDING').length
+      ? countAdminAttentionRequests(state.adminAiRequests)
       : 0;
     const inner = el('div', { className: 'gemini-overlay-inner' });
     renderGeminiTab(inner, {
@@ -2517,7 +2705,14 @@ function renderWorkspaceShell(navAnim) {
         state.geminiDraft = val;
       },
       onAddAttachments: (added) => {
-        state.geminiAttachments = [...state.geminiAttachments, ...added].slice(0, 5);
+        const filtered = aiAccess.hasPaidOrAdminAccess
+          ? added
+          : (added || []).filter((a) => Boolean(a?.previewUrl) || a?.kind === 'image');
+        if (!aiAccess.hasPaidOrAdminAccess && filtered.length < (added || []).length) {
+          showToast('Free Gemini 3.5 Lite supports photos only. Upgrade to upload PDFs & other files.');
+        }
+        if (!filtered.length) return;
+        state.geminiAttachments = [...state.geminiAttachments, ...filtered].slice(0, 5);
         render();
       },
       onRemoveAttachment: (id) => {
@@ -2525,8 +2720,10 @@ function renderWorkspaceShell(navAnim) {
         render();
       },
       onToggleScreenAssist: () => {
-        if (!aiAccess.allowed) {
-          showToast('Unlock Gemini Study Helper via AlipayHK to use Live Screen.');
+        if (!aiAccess.hasPaidOrAdminAccess) {
+          showToast('Circle to Search / Live Screen requires a paid Gemini pack.');
+          state.geminiTopUpOpen = true;
+          render();
           return;
         }
         if (screenAssistState.active) {
@@ -2545,6 +2742,7 @@ function renderWorkspaceShell(navAnim) {
       onOpenScreenPip: () => screenAssist.openFloatingWindow(),
       onSendScreenAnswerToChat: saveScreenAssistAnswerToChat,
       onSubmitPaymentRequest: handleSubmitAiPaymentRequest,
+      onAutoUnlockWithReceipt: handleAutoUnlockWithReceipt,
       onOpenAdminAiModal: openAdminAiModal,
       showTopUpPaywall: Boolean(state.geminiTopUpOpen),
       paywallPreselectOption: state.geminiPaywallPreselect,
@@ -2560,6 +2758,8 @@ function renderWorkspaceShell(navAnim) {
       },
       selectedModel: state.selectedAiModel,
       onSelectModel: (choiceId) => handleSelectAiModel(choiceId, { fromPip: false }),
+      selectedSourceMode: state.selectedAiSourceMode,
+      onSelectSourceMode: handleSelectAiSourceMode,
       onToast: showToast
     });
     geminiOverlay = el(
@@ -4262,6 +4462,16 @@ function renderModal() {
             showToast(err?.message || 'Could not reset usage.');
           }
         },
+        onMarkReviewed: async (req) => {
+          const uid = req.studentUid || req.userId || req.docId;
+          try {
+            await markAiPaymentReviewedAdmin(uid);
+            showToast(`Marked ${req.email || uid}'s receipt as checked.`);
+            await refreshAdminAiRequests({ silent: true });
+          } catch (err) {
+            showToast(err?.message || 'Could not mark receipt as checked.');
+          }
+        },
         onRevoke: async (req) => {
           const uid = req.studentUid || req.userId || req.docId;
           try {
@@ -4286,7 +4496,7 @@ function renderAiSubscriptionAccountCard() {
   const access = evaluateAiAccess(state.user, state.aiSubscription);
   const reqStatus = String(state.aiPaymentRequest?.status || '').toUpperCase();
   const pendingCount = access.isAdmin
-    ? (state.adminAiRequests || []).filter((r) => r.status === 'PENDING').length
+    ? countAdminAttentionRequests(state.adminAiRequests)
     : 0;
 
   if (access.isAdmin) {
@@ -4329,7 +4539,9 @@ function renderAiSubscriptionAccountCard() {
     ? el('span', { className: 'badge badge-tertiary' }, `${access.planLabel} · ${access.remaining}/${access.monthlyLimit} left`)
     : reqStatus === 'PENDING'
       ? el('span', { className: 'badge badge-warn' }, 'AlipayHK Pending')
-      : el('span', { className: 'badge badge-neutral' }, 'Not Active');
+      : access.freeLiteRemaining > 0
+        ? el('span', { className: 'badge badge-primary' }, `3.5 Lite Free · ${access.freeLiteRemaining}/${access.freeLiteLimit} left`)
+        : el('span', { className: 'badge badge-neutral' }, 'Free Limit Used');
 
   const desc = access.allowed
     ? `Active through ${expiryText || 'this period'} (${access.requestsUsed} of ${access.monthlyLimit} total requests used). Add another model pack anytime — each model keeps its own counter.`
@@ -4337,7 +4549,9 @@ function renderAiSubscriptionAccountCard() {
       ? `You used all ${access.monthlyLimit} active requests. Add a model pack, grab the All-in-One Bundle (HK$50), or top up Flash/Hydrogen (+100 for HK$5).`
       : reqStatus === 'PENDING'
         ? 'Your AlipayHK payment request is awaiting admin approval. Access updates automatically once confirmed.'
-        : 'Unlock Gemini Study Helper via AlipayHK — Flash 3.8 (HK$8/100), Hydrogen 4 (HK$15/100), Neon 4 (HK$20/50), or All-in-One Bundle (HK$50 · 80N+100H+100F).';
+        : access.freeLiteRemaining > 0
+          ? `You have ${access.freeLiteRemaining} of ${access.freeLiteLimit} free Gemini 3.5 Lite requests left (photos only; no Circle to Search or PDF/file uploads). Upgrade anytime for 3.8 Flash, 4 Hydrogen & 4 Neon.`
+          : 'You used all 100 free Gemini 3.5 Lite requests. Upgrade via AlipayHK from HK$8 to unlock 3.8 Flash, 4 Hydrogen, 4 Neon, Circle to Search & PDF uploads.';
 
   const bucketStrip =
     activeBuckets.length > 0
@@ -4360,7 +4574,7 @@ function renderAiSubscriptionAccountCard() {
     el(
       'div',
       { className: 'row-between', style: { gap: '8px', flexWrap: 'wrap' } },
-      el('h2', { className: 'heading-md' }, 'Gemini AI Packs'),
+      el('h2', { className: 'heading-md' }, 'Gemini Study AI'),
       statusBadge
     ),
     bucketStrip,
@@ -4372,13 +4586,13 @@ function renderAiSubscriptionAccountCard() {
         'button',
         {
           type: 'button',
-          className: access.allowed ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
-          onClick: () => openGeminiOverlay({ topUp: false })
+          className: access.canChat ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
+          onClick: () => openGeminiOverlay({ topUp: !access.canChat })
         },
         icon('sparkle', 16),
-        access.allowed ? 'Open Study Helper' : 'View AlipayHK Packs'
+        access.canChat ? 'Open Study Helper' : 'View AlipayHK Packs'
       ),
-      access.allowed && access.canAddModels
+      access.canChat && (access.canAddModels || !access.allowed)
         ? el(
             'button',
             {
@@ -4387,7 +4601,7 @@ function renderAiSubscriptionAccountCard() {
               onClick: () => openGeminiOverlay({ topUp: true })
             },
             icon('plus', 15),
-            'Add Model'
+            access.allowed ? 'Add Model' : 'Upgrade'
           )
         : null
     )

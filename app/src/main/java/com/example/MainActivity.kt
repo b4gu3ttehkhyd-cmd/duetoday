@@ -470,20 +470,24 @@ fun DueTodayApp(
     }
 
     val launchGeminiFilePicker: () -> Unit = {
-        geminiFilePicker.launch(
-            arrayOf(
-                "application/pdf",
-                "multipart/related",
-                "message/rfc822",
-                "application/x-mimearchive",
-                "text/*",
-                "image/*",
-                "audio/*",
-                "application/json",
-                "application/xml",
-                "application/octet-stream"
+        if (!geminiState.aiAccessStatus.hasPaidOrAdminAccess) {
+            viewModel.openGeminiHelper(openTopUp = true)
+        } else {
+            geminiFilePicker.launch(
+                arrayOf(
+                    "application/pdf",
+                    "multipart/related",
+                    "message/rfc822",
+                    "application/x-mimearchive",
+                    "text/*",
+                    "image/*",
+                    "audio/*",
+                    "application/json",
+                    "application/xml",
+                    "application/octet-stream"
+                )
             )
-        )
+        }
     }
 
     val screenAssistState by ScreenAssistStateHolder.state.collectAsStateWithLifecycle()
@@ -529,8 +533,8 @@ fun DueTodayApp(
     val toggleLiveScreenAssist: () -> Unit = {
         if (screenAssistState.isRunning) {
             ScreenAssistService.stop(context)
-        } else if (!geminiState.aiAccessStatus.allowed) {
-            viewModel.openGeminiHelper()
+        } else if (!geminiState.aiAccessStatus.hasPaidOrAdminAccess) {
+            viewModel.openGeminiHelper(openTopUp = true)
         } else if (!Settings.canDrawOverlays(context)) {
             showOverlayPermissionDialog = true
         } else {
@@ -1049,10 +1053,17 @@ fun DueTodayApp(
             onScanLiveScreenNow = { ScreenAssistService.scanNow(context) },
             onCancelLiveScreenSolve = { ScreenAssistService.cancelSolve(context) },
             onCircleLiveScreenArea = { ScreenAssistService.openCirclePicker(context) },
-            onSubmitAiPaymentRequest = { option, note, phone -> viewModel.submitAiPaymentRequest(option, note, phone) },
+            onVerifyReceiptAndUnlock = { option, note, phone, uri ->
+                viewModel.verifyReceiptAndUnlock(option, note, phone, uri)
+            },
+            onClearReceiptScanError = { viewModel.clearReceiptScanFeedback() },
+            onSubmitAiPaymentRequest = { option, note, phone, uri ->
+                viewModel.submitAiPaymentRequest(option, note, phone, uri)
+            },
             onConsumeOpenToTopUp = { viewModel.consumeGeminiTopUpFlag() },
             onOpenAdminAiDialog = { viewModel.openAdminAiDialog() },
-            onSelectModel = { viewModel.selectAiModel(it) }
+            onSelectModel = { viewModel.selectAiModel(it) },
+            onSelectSourceMode = { viewModel.selectAiSourceMode(it) }
         )
     }
 
@@ -1067,6 +1078,7 @@ fun DueTodayApp(
             isSendingVerificationEmail = geminiState.adminSendingVerificationEmail,
             onSendVerificationEmail = { viewModel.sendAdminVerificationEmail() },
             onRefresh = { viewModel.refreshAdminAiRequests(silent = false) },
+            onMarkReviewed = { item -> viewModel.markStudentPaymentReviewed(item) },
             onApprovePlan = { item, plan -> viewModel.approveStudentAiAccess(item, plan) },
             onApproveTopUp = { item -> viewModel.approveStudentAiTopUp(item) },
             onResetUsage = { item -> viewModel.resetStudentAiUsage(item) },

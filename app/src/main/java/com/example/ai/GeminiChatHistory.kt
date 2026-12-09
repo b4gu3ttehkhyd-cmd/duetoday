@@ -92,6 +92,23 @@ object GeminiChatCodec {
                     }
                     obj.put("attachments", attArr)
                 }
+                if (msg.webSources.isNotEmpty()) {
+                    val srcArr = JSONArray()
+                    msg.webSources.take(8).forEach { src ->
+                        val srcObj = JSONObject()
+                        srcObj.put("title", src.title.take(100))
+                        srcObj.put("uri", src.uri.take(400))
+                        srcArr.put(srcObj)
+                    }
+                    obj.put("webSources", srcArr)
+                }
+                if (msg.searchQueries.isNotEmpty()) {
+                    val qArr = JSONArray()
+                    msg.searchQueries.take(4).forEach { q ->
+                        qArr.put(q.take(160))
+                    }
+                    obj.put("searchQueries", qArr)
+                }
                 arr.put(obj)
             }
             val encoded = arr.toString()
@@ -150,6 +167,35 @@ object GeminiChatCodec {
                     } else {
                         emptyList()
                     }
+                    val srcArr = obj.optJSONArray("webSources")
+                    val webSources = if (srcArr != null && srcArr.length() > 0) {
+                        buildList(srcArr.length()) {
+                            for (j in 0 until srcArr.length()) {
+                                val srcObj = srcArr.optJSONObject(j) ?: continue
+                                val uri = srcObj.optString("uri", "").trim()
+                                val safeHttp = uri.startsWith("https://", ignoreCase = true) ||
+                                    uri.startsWith("http://", ignoreCase = true)
+                                if (safeHttp) {
+                                    val title = srcObj.optString("title", "Web source").trim()
+                                        .ifBlank { "Web source" }
+                                    add(GeminiWebSource(title = title.take(80), uri = uri))
+                                }
+                            }
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    val qArr = obj.optJSONArray("searchQueries")
+                    val searchQueries = if (qArr != null && qArr.length() > 0) {
+                        buildList(qArr.length()) {
+                            for (j in 0 until qArr.length()) {
+                                val q = qArr.optString(j, "").trim()
+                                if (q.isNotEmpty()) add(q.take(160))
+                            }
+                        }
+                    } else {
+                        emptyList()
+                    }
                     if (text.isNotBlank() || attachments.isNotEmpty()) {
                         add(
                             GeminiChatMessage(
@@ -159,7 +205,9 @@ object GeminiChatCodec {
                                 attachments = attachments,
                                 isStreaming = false,
                                 isError = false,
-                                savedAsNote = savedAsNote
+                                savedAsNote = savedAsNote,
+                                webSources = webSources,
+                                searchQueries = searchQueries
                             )
                         )
                     }

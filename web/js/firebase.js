@@ -687,6 +687,7 @@ async function commitWriteWithTimeout(promise, ms = 8000, label = 'Cloud save') 
 export const ADMIN_EMAILS = ['jeffreythepie@gmail.com', 'jeffrey.ho@hkaa.edu.hk'];
 export const ADMIN_EMAIL = ADMIN_EMAILS[0];
 export const DEFAULT_MONTHLY_AI_LIMIT = 100;
+export const FREE_LITE_REQUESTS_LIMIT = 100;
 export const FLASH_PACK_REQUESTS = 100;
 export const FLASH_PACK_PRICE_HKD = 8;
 export const HYDROGEN_PACK_REQUESTS = 100;
@@ -790,6 +791,12 @@ function buildModelBucket(model, shortLabel, limitRaw, usedRaw, expRaw, nowMs) {
 }
 
 export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
+  const freeLiteUsed = Math.max(
+    0,
+    Math.min(FREE_LITE_REQUESTS_LIMIT, Math.round(Number(subscription?.freeLiteUsed || 0)))
+  );
+  const freeLiteRemaining = Math.max(0, FREE_LITE_REQUESTS_LIMIT - freeLiteUsed);
+
   if (isAdminUser(user)) {
     const unlimitedBucket = (model, shortLabel) => ({
       model,
@@ -819,7 +826,13 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
       flashQuota: unlimitedBucket('FLASH_38', 'Flash 3.8'),
       activeModelBuckets: [],
       canRequestTopUp: false,
-      canAddModels: false
+      canAddModels: false,
+      freeLiteLimit: FREE_LITE_REQUESTS_LIMIT,
+      freeLiteUsed: 0,
+      freeLiteRemaining: Infinity,
+      hasPaidOrAdminAccess: true,
+      canChat: true,
+      isUsingFreeLite: false
     };
   }
 
@@ -833,13 +846,27 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
   const emptyHydrogen = buildModelBucket('HYDROGEN', 'Hydrogen', 0, 0, 0, nowMs);
   const emptyFlash = buildModelBucket('FLASH_38', 'Flash 3.8', 0, 0, 0, nowMs);
 
-  if (!subscription || (validPlan === 'NONE' && !hasExplicitBuckets(subscription))) {
+  const withFreeMeta = (base) => {
+    const hasPaidOrAdminAccess = Boolean(base.isAdmin || base.allowed);
+    const canChat = hasPaidOrAdminAccess || freeLiteRemaining > 0;
     return {
+      ...base,
+      freeLiteLimit: FREE_LITE_REQUESTS_LIMIT,
+      freeLiteUsed,
+      freeLiteRemaining,
+      hasPaidOrAdminAccess,
+      canChat,
+      isUsingFreeLite: !hasPaidOrAdminAccess && freeLiteRemaining > 0
+    };
+  };
+
+  if (!subscription || (validPlan === 'NONE' && !hasExplicitBuckets(subscription))) {
+    return withFreeMeta({
       allowed: false,
       isAdmin: false,
       plan: 'NONE',
       effectiveTier: 'NONE',
-      planLabel: 'No Active Pack',
+      planLabel: freeLiteRemaining > 0 ? 'Gemini 3.5 Lite (Free)' : 'Free Limit Reached',
       requestsUsed: 0,
       monthlyLimit: DEFAULT_MONTHLY_AI_LIMIT,
       remaining: 0,
@@ -852,7 +879,7 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
       activeModelBuckets: [],
       canRequestTopUp: false,
       canAddModels: true
-    };
+    });
   }
 
   if (hasExplicitBuckets(subscription)) {
@@ -876,7 +903,7 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
       Number(subscription.flashExpiresAtMillis || 0)
     );
     if (activeModelBuckets.length === 0) {
-      return {
+      return withFreeMeta({
         allowed: false,
         isAdmin: false,
         plan: validPlan,
@@ -894,7 +921,7 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
         activeModelBuckets: [],
         canRequestTopUp: false,
         canAddModels: true
-      };
+      });
     }
     const totalLimit = activeModelBuckets.reduce((sum, b) => sum + b.limit, 0);
     const totalUsed = activeModelBuckets.reduce((sum, b) => sum + b.used, 0);
@@ -911,7 +938,7 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
       activeModelBuckets.length === 3
         ? 'All-in-One Bundle'
         : activeModelBuckets.map((b) => b.shortLabel).join(' + ');
-    return {
+    return withFreeMeta({
       allowed: totalRemaining > 0,
       isAdmin: false,
       plan: derivedPlan,
@@ -929,7 +956,7 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
       activeModelBuckets,
       canRequestTopUp: hydrogenQuota.isOwned || flashQuota.isOwned,
       canAddModels: true
-    };
+    });
   }
 
   // Backwards-compatible legacy single-pool subscription
@@ -943,7 +970,7 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
     validPlan === 'NEON' ? 'Neon 4' : validPlan === 'HYDROGEN' ? 'Hydrogen 4' : 'Flash 3.8';
 
   if (expiresAtMillis > 0 && nowMs > expiresAtMillis) {
-    return {
+    return withFreeMeta({
       allowed: false,
       isAdmin: false,
       plan: validPlan,
@@ -961,7 +988,7 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
       activeModelBuckets: [],
       canRequestTopUp: false,
       canAddModels: true
-    };
+    });
   }
 
   const neonQuota =
@@ -978,7 +1005,7 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
       : emptyFlash;
   const activeModelBuckets = [neonQuota, hydrogenQuota, flashQuota].filter((b) => b.isOwned);
 
-  return {
+  return withFreeMeta({
     allowed: remaining > 0,
     isAdmin: false,
     plan: validPlan,
@@ -996,88 +1023,245 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
     activeModelBuckets,
     canRequestTopUp: validPlan === 'FLASH_38' || validPlan === 'HYDROGEN',
     canAddModels: true
-  };
+  });
+}
+
+async function fetchFreshAiSubscriptionDoc(uid) {
+  try {
+    const headers = await getAuthHeaders();
+    return await restGetDoc(`users/${uid}/ai_access/subscription`, headers);
+  } catch {
+    return null;
+  }
+}
+
+async function commitAiQuotaFields(uid, fields, updateOnlyFields) {
+  // Prefer direct Firestore REST commit so quota increments never get silently stuck in a
+  // timed-out WebChannel offline queue and roll back on the next snapshot.
+  try {
+    await restCommitWrites([
+      buildRestWrite({
+        relPath: `users/${uid}/ai_access/subscription`,
+        fields: {
+          ...fields,
+          updatedAt: SERVER_TIMESTAMP_SENTINEL
+        },
+        exists: true,
+        updateOnlyFields
+      })
+    ]);
+    return { confirmedServer: true };
+  } catch (restErr) {
+    if (restErr?.code === 'permission-denied' || restErr?.code === 'not-found') {
+      throw restErr;
+    }
+    if (!dbInstance || !firebaseModules || sdkStreamBroken) {
+      throw restErr;
+    }
+    const { fsMod } = firebaseModules;
+    const ref = fsMod.doc(dbInstance, 'users', uid, 'ai_access', 'subscription');
+    await withFirestoreTimeout(
+      fsMod.updateDoc(ref, {
+        ...fields,
+        updatedAt: fsMod.serverTimestamp()
+      }),
+      8000,
+      'AI quota update'
+    );
+    return { confirmedServer: true };
+  }
 }
 
 export async function consumeAiRequestQuotaCloud(uid, currentSubscription, usedModel = 'FLASH_38') {
   if (!uid || !currentSubscription) return null;
-  const nowMs = Date.now();
 
-  if (hasExplicitBuckets(currentSubscription)) {
-    const normalizedModel = String(usedModel || 'FLASH_38').toUpperCase();
-    const spec =
-      normalizedModel === 'NEON'
-        ? { usedField: 'neonUsed', limitField: 'neonLimit', expField: 'neonExpiresAtMillis' }
-        : normalizedModel === 'HYDROGEN'
-          ? { usedField: 'hydrogenUsed', limitField: 'hydrogenLimit', expField: 'hydrogenExpiresAtMillis' }
-          : { usedField: 'flashUsed', limitField: 'flashLimit', expField: 'flashExpiresAtMillis' };
-    const limit = Math.max(0, Number(currentSubscription[spec.limitField] || 0));
-    const currentUsed = Math.max(0, Number(currentSubscription[spec.usedField] || 0));
-    const exp = Number(currentSubscription[spec.expField] || 0);
-    if (limit <= 0 || exp <= nowMs || currentUsed >= limit) {
-      return currentSubscription;
-    }
-    const nextBucketUsed = currentUsed + 1;
-    const nextTotalUsed = Math.max(0, Number(currentSubscription.requestsUsed || 0)) + 1;
+  const attemptConsume = async (baseSub) => {
+    const nowMs = Date.now();
+    if (!baseSub) return null;
 
-    await runSdkOrRest(
-      async () => {
-        const { fsMod } = firebaseModules;
-        const ref = fsMod.doc(dbInstance, 'users', uid, 'ai_access', 'subscription');
-        await commitWriteWithTimeout(
-          fsMod.updateDoc(ref, {
-            [spec.usedField]: nextBucketUsed,
-            requestsUsed: nextTotalUsed,
-            updatedAt: fsMod.serverTimestamp()
-          }),
-          8000,
-          'AI quota update'
-        );
-      },
-      async () => {
-        await restCommitWrites([
-          buildRestWrite({
-            relPath: `users/${uid}/ai_access/subscription`,
-            fields: {
-              [spec.usedField]: nextBucketUsed,
-              requestsUsed: nextTotalUsed,
-              updatedAt: SERVER_TIMESTAMP_SENTINEL
-            },
-            exists: true,
-            updateOnlyFields: [spec.usedField, 'requestsUsed']
-          })
-        ]);
+    if (hasExplicitBuckets(baseSub)) {
+      const normalizedModel = String(usedModel || 'FLASH_38').toUpperCase();
+      const spec =
+        normalizedModel === 'NEON'
+          ? { usedField: 'neonUsed', limitField: 'neonLimit', expField: 'neonExpiresAtMillis' }
+          : normalizedModel === 'HYDROGEN'
+            ? { usedField: 'hydrogenUsed', limitField: 'hydrogenLimit', expField: 'hydrogenExpiresAtMillis' }
+            : { usedField: 'flashUsed', limitField: 'flashLimit', expField: 'flashExpiresAtMillis' };
+      const limit = Math.max(0, Math.round(Number(baseSub[spec.limitField] || 0)));
+      const currentUsed = Math.max(0, Math.round(Number(baseSub[spec.usedField] || 0)));
+      const exp = Number(baseSub[spec.expField] || 0);
+      if (limit <= 0 || exp <= nowMs || currentUsed >= limit) {
+        return baseSub;
       }
+      const nextBucketUsed = currentUsed + 1;
+      const nextTotalUsed = Math.max(0, Math.round(Number(baseSub.requestsUsed || 0))) + 1;
+
+      await commitAiQuotaFields(
+        uid,
+        {
+          [spec.usedField]: nextBucketUsed,
+          requestsUsed: nextTotalUsed
+        },
+        [spec.usedField, 'requestsUsed']
+      );
+
+      return {
+        ...baseSub,
+        [spec.usedField]: nextBucketUsed,
+        requestsUsed: nextTotalUsed
+      };
+    }
+
+    // Legacy single-pool decrement
+    const cycleNow = currentCycleKey(nowMs);
+    const prevCycle = String(baseSub.cycleKey || '');
+    const isNewCycle = prevCycle !== cycleNow && cycleNow > prevCycle;
+    const nextUsed = isNewCycle
+      ? 1
+      : Math.max(0, Math.round(Number(baseSub.requestsUsed || 0))) + 1;
+    const nextCycle = isNewCycle ? cycleNow : (prevCycle || cycleNow);
+
+    await commitAiQuotaFields(
+      uid,
+      {
+        requestsUsed: nextUsed,
+        cycleKey: nextCycle
+      },
+      ['requestsUsed', 'cycleKey']
     );
 
     return {
-      ...currentSubscription,
-      [spec.usedField]: nextBucketUsed,
-      requestsUsed: nextTotalUsed
+      ...baseSub,
+      requestsUsed: nextUsed,
+      cycleKey: nextCycle
+    };
+  };
+
+  // Always read the freshest server baseline first so concurrent tabs or stale cache
+  // never violate Firestore's strict `+1` rule and roll back the counter.
+  const freshRemote = await fetchFreshAiSubscriptionDoc(uid);
+  const initialBase = freshRemote || currentSubscription;
+
+  try {
+    return await attemptConsume(initialBase);
+  } catch (err) {
+    // If another device/tab incremented simultaneously, re-read server once and retry.
+    const retryRemote = await fetchFreshAiSubscriptionDoc(uid);
+    if (retryRemote) {
+      return await attemptConsume(retryRemote);
+    }
+    throw err;
+  }
+}
+
+export async function consumeFreeLiteQuotaCloud(user, currentSubscription = null) {
+  const uid = user?.uid;
+  if (!uid) return currentSubscription;
+  const freshRemote = await fetchFreshAiSubscriptionDoc(uid);
+  const baseSub = freshRemote || currentSubscription;
+
+  if (baseSub) {
+    const currentUsed = Math.max(
+      0,
+      Math.min(FREE_LITE_REQUESTS_LIMIT, Math.round(Number(baseSub.freeLiteUsed || 0)))
+    );
+    if (currentUsed >= FREE_LITE_REQUESTS_LIMIT) {
+      return baseSub;
+    }
+    const nextFreeUsed = Math.min(FREE_LITE_REQUESTS_LIMIT, currentUsed + 1);
+    try {
+      await commitAiQuotaFields(uid, { freeLiteUsed: nextFreeUsed }, ['freeLiteUsed']);
+      return {
+        ...baseSub,
+        freeLiteUsed: nextFreeUsed
+      };
+    } catch (err) {
+      const retryRemote = await fetchFreshAiSubscriptionDoc(uid);
+      if (retryRemote) {
+        const retryUsed = Math.max(
+          0,
+          Math.min(FREE_LITE_REQUESTS_LIMIT, Math.round(Number(retryRemote.freeLiteUsed || 0)))
+        );
+        if (retryUsed >= FREE_LITE_REQUESTS_LIMIT) return retryRemote;
+        const retryNext = Math.min(FREE_LITE_REQUESTS_LIMIT, retryUsed + 1);
+        await commitAiQuotaFields(uid, { freeLiteUsed: retryNext }, ['freeLiteUsed']);
+        return { ...retryRemote, freeLiteUsed: retryNext };
+      }
+      throw err;
+    }
+  }
+
+  const cycleKey = currentCycleKey();
+  const cleanEmail = String(user.email || currentSubscription?.email || '').trim().slice(0, 200);
+  const cleanName = String(user.displayName || currentSubscription?.displayName || '').trim().slice(0, 120);
+  const existingRemote = null;
+
+  if (existingRemote) {
+    const remoteUsed = Math.max(
+      0,
+      Math.min(FREE_LITE_REQUESTS_LIMIT, Math.round(Number(existingRemote.freeLiteUsed || 0)))
+    );
+    const updatedUsed = Math.min(FREE_LITE_REQUESTS_LIMIT, remoteUsed + 1);
+    if (updatedUsed > remoteUsed) {
+      await runSdkOrRest(
+        async () => {
+          const { fsMod } = firebaseModules;
+          const ref = fsMod.doc(dbInstance, 'users', uid, 'ai_access', 'subscription');
+          await commitWriteWithTimeout(
+            fsMod.updateDoc(ref, {
+              freeLiteUsed: updatedUsed,
+              updatedAt: fsMod.serverTimestamp()
+            }),
+            8000,
+            'Free Lite quota update'
+          );
+        },
+        async () => {
+          await restCommitWrites([
+            buildRestWrite({
+              relPath: `users/${uid}/ai_access/subscription`,
+              fields: {
+                freeLiteUsed: updatedUsed,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL
+              },
+              exists: true,
+              updateOnlyFields: ['freeLiteUsed']
+            })
+          ]);
+        }
+      );
+    }
+    return {
+      ...existingRemote,
+      freeLiteUsed: updatedUsed
     };
   }
 
-  // Legacy single-pool decrement
-  const cycleNow = currentCycleKey(nowMs);
-  const prevCycle = String(currentSubscription.cycleKey || '');
-  const isNewCycle = prevCycle !== cycleNow && cycleNow > prevCycle;
-  const nextUsed = isNewCycle
-    ? 1
-    : Math.max(0, Number(currentSubscription.requestsUsed || 0)) + 1;
-  const nextCycle = isNewCycle ? cycleNow : (prevCycle || cycleNow);
+  const initFields = {
+    userId: uid,
+    email: cleanEmail,
+    displayName: cleanName,
+    plan: 'NONE',
+    monthlyLimit: 0,
+    requestsUsed: 0,
+    cycleKey,
+    expiresAtMillis: 0,
+    approvedBy: 'free-tier',
+    freeLiteUsed: 1
+  };
 
   await runSdkOrRest(
     async () => {
       const { fsMod } = firebaseModules;
       const ref = fsMod.doc(dbInstance, 'users', uid, 'ai_access', 'subscription');
       await commitWriteWithTimeout(
-        fsMod.updateDoc(ref, {
-          requestsUsed: nextUsed,
-          cycleKey: nextCycle,
+        fsMod.setDoc(ref, {
+          ...initFields,
+          createdAt: fsMod.serverTimestamp(),
           updatedAt: fsMod.serverTimestamp()
         }),
         8000,
-        'AI quota update'
+        'Free Lite quota init'
       );
     },
     async () => {
@@ -1085,25 +1269,32 @@ export async function consumeAiRequestQuotaCloud(uid, currentSubscription, usedM
         buildRestWrite({
           relPath: `users/${uid}/ai_access/subscription`,
           fields: {
-            requestsUsed: nextUsed,
-            cycleKey: nextCycle,
+            ...initFields,
+            createdAt: SERVER_TIMESTAMP_SENTINEL,
             updatedAt: SERVER_TIMESTAMP_SENTINEL
           },
-          exists: true,
-          updateOnlyFields: ['requestsUsed', 'cycleKey']
+          exists: false
         })
       ]);
     }
   );
 
-  return {
-    ...currentSubscription,
-    requestsUsed: nextUsed,
-    cycleKey: nextCycle
-  };
+  return initFields;
 }
 
-export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayNote = '', alipayPhone = '' }) {
+export async function submitAiPaymentRequestCloud(
+  user,
+  {
+    requestedPlan,
+    alipayNote = '',
+    alipayPhone = '',
+    receiptImageBase64 = '',
+    receiptHash = '',
+    aiVerified = false,
+    aiSummary = '',
+    aiExtractedAmountHkd = 0
+  }
+) {
   if (!user?.uid) throw new Error('Sign in required before requesting Gemini access.');
   const rawPlan = String(requestedPlan || '').trim().toUpperCase();
   const planPriceMap = {
@@ -1128,6 +1319,20 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
   const cleanName = String(user.displayName || '').trim().slice(0, 120);
   const nowMs = Date.now();
 
+  const receiptExtras = {
+    aiVerified: Boolean(aiVerified),
+    aiExtractedAmountHkd: Math.max(0, Math.min(10000, Number(aiExtractedAmountHkd) || 0)),
+    needsAdminReview: true
+  };
+  const cleanPreview = String(receiptImageBase64 || '').slice(0, 235000);
+  const cleanHash = String(receiptHash || '').trim().slice(0, 128);
+  const cleanSummary = String(aiSummary || '').trim().slice(0, 400);
+  if (cleanPreview) receiptExtras.receiptImageBase64 = cleanPreview;
+  if (cleanHash) receiptExtras.receiptHash = cleanHash;
+  if (cleanSummary) receiptExtras.aiSummary = cleanSummary;
+
+  const extraFieldKeys = Object.keys(receiptExtras);
+
   await runSdkOrRest(
     async () => {
       const { fsMod } = firebaseModules;
@@ -1144,6 +1349,7 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
             alipayPhone: cleanPhone,
             status: 'PENDING',
             adminNote: '',
+            ...receiptExtras,
             updatedAtMillis: nowMs,
             updatedAt: fsMod.serverTimestamp()
           }),
@@ -1162,6 +1368,7 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
             alipayPhone: cleanPhone,
             status: 'PENDING',
             adminNote: '',
+            ...receiptExtras,
             createdAtMillis: nowMs,
             updatedAtMillis: nowMs,
             createdAt: fsMod.serverTimestamp(),
@@ -1189,13 +1396,15 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
                 alipayPhone: cleanPhone,
                 status: 'PENDING',
                 adminNote: '',
+                ...receiptExtras,
                 updatedAtMillis: nowMs,
                 updatedAt: SERVER_TIMESTAMP_SENTINEL
               },
               exists: true,
               updateOnlyFields: [
                 'email', 'displayName', 'requestedPlan', 'amountHkd',
-                'alipayNote', 'alipayPhone', 'status', 'adminNote', 'updatedAtMillis'
+                'alipayNote', 'alipayPhone', 'status', 'adminNote', 'updatedAtMillis',
+                ...extraFieldKeys
               ]
             })
           ],
@@ -1216,6 +1425,7 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
                 alipayPhone: cleanPhone,
                 status: 'PENDING',
                 adminNote: '',
+                ...receiptExtras,
                 createdAtMillis: nowMs,
                 updatedAtMillis: nowMs,
                 createdAt: SERVER_TIMESTAMP_SENTINEL,
@@ -1231,6 +1441,256 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
         fetchWorkspaceViaRest(user.uid, activeWorkspaceHandlers).catch(() => {});
       }
     }
+  );
+}
+
+export async function submitAutoVerifiedAiPaymentCloud(
+  user,
+  {
+    requestedPlan,
+    alipayNote = '',
+    alipayPhone = '',
+    receiptImageBase64 = '',
+    receiptHash = '',
+    aiSummary = '',
+    aiExtractedAmountHkd = 0
+  }
+) {
+  if (!user?.uid) throw new Error('Sign in required before unlocking Gemini access.');
+  const rawPlan = String(requestedPlan || '').trim().toUpperCase();
+  const planPriceMap = {
+    BUNDLE_ALL: BUNDLE_ALL_PRICE_HKD,
+    NEON: NEON_PACK_PRICE_HKD,
+    HYDROGEN: HYDROGEN_PACK_PRICE_HKD,
+    FLASH_38: FLASH_PACK_PRICE_HKD,
+    TOPUP_100: TOPUP_PRICE_HKD
+  };
+  const plan = Object.prototype.hasOwnProperty.call(planPriceMap, rawPlan) ? rawPlan : 'BUNDLE_ALL';
+  const amountHkd = planPriceMap[plan];
+  const cleanNote = String(alipayNote || '').trim().slice(0, 160);
+  const cleanPhone = String(alipayPhone || '').trim().slice(0, 40);
+  const cleanHash = String(receiptHash || '').trim().slice(0, 128);
+  const cleanPreview = String(receiptImageBase64 || '').slice(0, 235000);
+  const cleanSummary = String(aiSummary || '').trim().slice(0, 400);
+  const extractedAmt = Math.max(0, Math.min(10000, Number(aiExtractedAmountHkd) || 0));
+
+  if (!cleanNote) throw new Error('Please enter your AlipayHK name first.');
+  if (cleanPhone.replace(/\D/g, '').length < 6) {
+    throw new Error('Please enter the phone number linked to the AlipayHK account you paid from.');
+  }
+  if (cleanPreview.length < 100 || cleanHash.length < 16) {
+    throw new Error('Please attach your AlipayHK receipt screenshot.');
+  }
+
+  const cleanEmail = String(user.email || '').trim().slice(0, 200);
+  const cleanName = String(user.displayName || '').trim().slice(0, 120);
+  const headers = await getAuthHeaders();
+
+  const [existingReq, existingSub] = await Promise.all([
+    restGetDoc(`ai_payment_requests/${user.uid}`, headers).catch(() => null),
+    restGetDoc(`users/${user.uid}/ai_access/subscription`, headers).catch(() => null)
+  ]);
+
+  if (existingReq?.receiptHash === cleanHash || existingSub?.lastAutoReceiptHash === cleanHash) {
+    throw new Error('This AlipayHK receipt was already used to unlock access. Please upload a new receipt for another purchase.');
+  }
+
+  const nowMs = Date.now();
+  const cycleKey = currentCycleKey(nowMs);
+  const thirtyDaysFromNow = nowMs + 30 * 86400000;
+  const b = seedBucketsFromExisting(existingSub, nowMs, cycleKey);
+
+  if (plan === 'FLASH_38') {
+    b.flashLimit = Math.min(500, b.flashLimit + FLASH_PACK_REQUESTS);
+    b.flashExp = Math.max(b.flashExp, thirtyDaysFromNow);
+  } else if (plan === 'HYDROGEN') {
+    b.hydrogenLimit = Math.min(500, b.hydrogenLimit + HYDROGEN_PACK_REQUESTS);
+    b.hydrogenExp = Math.max(b.hydrogenExp, thirtyDaysFromNow);
+  } else if (plan === 'NEON') {
+    b.neonLimit = Math.min(500, b.neonLimit + NEON_PACK_REQUESTS);
+    b.neonExp = Math.max(b.neonExp, thirtyDaysFromNow);
+  } else if (plan === 'BUNDLE_ALL') {
+    b.neonLimit = Math.min(500, b.neonLimit + BUNDLE_ALL_NEON_REQUESTS);
+    b.neonExp = Math.max(b.neonExp, thirtyDaysFromNow);
+    b.hydrogenLimit = Math.min(500, b.hydrogenLimit + HYDROGEN_PACK_REQUESTS);
+    b.hydrogenExp = Math.max(b.hydrogenExp, thirtyDaysFromNow);
+    b.flashLimit = Math.min(500, b.flashLimit + FLASH_PACK_REQUESTS);
+    b.flashExp = Math.max(b.flashExp, thirtyDaysFromNow);
+  } else if (plan === 'TOPUP_100') {
+    const hasActiveHydrogen = b.hydrogenLimit > 0 && b.hydrogenExp > nowMs;
+    const hasActiveFlash = b.flashLimit > 0 && b.flashExp > nowMs;
+    if (!existingSub || (!hasActiveHydrogen && !hasActiveFlash)) {
+      throw new Error('You need an active Flash 3.8 or Hydrogen 4 pack for the HK$5 +100 top-up.');
+    }
+    if (hasActiveHydrogen) {
+      b.hydrogenLimit = Math.min(500, b.hydrogenLimit + TOPUP_REQUESTS_AMOUNT);
+      b.hydrogenExp = Math.max(b.hydrogenExp, thirtyDaysFromNow);
+    } else {
+      b.flashLimit = Math.min(500, b.flashLimit + TOPUP_REQUESTS_AMOUNT);
+      b.flashExp = Math.max(b.flashExp, thirtyDaysFromNow);
+    }
+  }
+
+  const totalLimit = Math.max(1, b.neonLimit + b.hydrogenLimit + b.flashLimit);
+  const totalUsed = Math.max(0, Math.min(totalLimit, b.neonUsed + b.hydrogenUsed + b.flashUsed));
+  const newExpiry = Math.max(b.neonExp, b.hydrogenExp, b.flashExp, thirtyDaysFromNow);
+  const activeCount = [b.neonLimit, b.hydrogenLimit, b.flashLimit].filter((n) => n > 0).length;
+  const derivedPlan =
+    activeCount === 3
+      ? 'BUNDLE_ALL'
+      : b.neonLimit > 0
+        ? 'NEON'
+        : b.hydrogenLimit > 0
+          ? 'HYDROGEN'
+          : 'FLASH_38';
+
+  // Step 1: Commit AUTO_APPROVED receipt request FIRST so Firestore rules get() verifies it
+  const reqFields = {
+    email: cleanEmail,
+    displayName: cleanName,
+    requestedPlan: plan,
+    amountHkd,
+    alipayNote: cleanNote,
+    alipayPhone: cleanPhone,
+    status: 'AUTO_APPROVED',
+    adminNote: '',
+    receiptImageBase64: cleanPreview,
+    receiptHash: cleanHash,
+    aiVerified: true,
+    aiSummary: cleanSummary,
+    aiExtractedAmountHkd: extractedAmt,
+    needsAdminReview: true,
+    updatedAtMillis: nowMs,
+    updatedAt: SERVER_TIMESTAMP_SENTINEL
+  };
+
+  await restCommitWrites(
+    [
+      existingReq
+        ? buildRestWrite({
+            relPath: `ai_payment_requests/${user.uid}`,
+            fields: reqFields,
+            exists: true,
+            updateOnlyFields: [
+              'email', 'displayName', 'requestedPlan', 'amountHkd',
+              'alipayNote', 'alipayPhone', 'status', 'adminNote',
+              'receiptImageBase64', 'receiptHash', 'aiVerified', 'aiSummary',
+              'aiExtractedAmountHkd', 'needsAdminReview', 'updatedAtMillis'
+            ]
+          })
+        : buildRestWrite({
+            relPath: `ai_payment_requests/${user.uid}`,
+            fields: {
+              userId: user.uid,
+              ...reqFields,
+              createdAtMillis: nowMs,
+              createdAt: SERVER_TIMESTAMP_SENTINEL
+            },
+            exists: false
+          })
+    ],
+    headers
+  );
+
+  // Step 2: Grant bounded subscription pack immediately
+  const subFields = {
+    email: cleanEmail,
+    displayName: cleanName,
+    plan: derivedPlan,
+    monthlyLimit: totalLimit,
+    requestsUsed: totalUsed,
+    cycleKey,
+    expiresAtMillis: newExpiry,
+    neonLimit: b.neonLimit,
+    neonUsed: b.neonUsed,
+    neonExpiresAtMillis: b.neonExp,
+    hydrogenLimit: b.hydrogenLimit,
+    hydrogenUsed: b.hydrogenUsed,
+    hydrogenExpiresAtMillis: b.hydrogenExp,
+    flashLimit: b.flashLimit,
+    flashUsed: b.flashUsed,
+    flashExpiresAtMillis: b.flashExp,
+    approvedBy: 'auto-gemini',
+    lastAutoReceiptHash: cleanHash,
+    updatedAt: SERVER_TIMESTAMP_SENTINEL
+  };
+
+  await restCommitWrites(
+    [
+      existingSub
+        ? buildRestWrite({
+            relPath: `users/${user.uid}/ai_access/subscription`,
+            fields: subFields,
+            exists: true,
+            updateOnlyFields: [
+              'email', 'displayName', 'plan', 'monthlyLimit', 'requestsUsed', 'cycleKey', 'expiresAtMillis',
+              'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
+              'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
+              'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
+              'approvedBy', 'lastAutoReceiptHash'
+            ]
+          })
+        : buildRestWrite({
+            relPath: `users/${user.uid}/ai_access/subscription`,
+            fields: {
+              userId: user.uid,
+              ...subFields,
+              createdAt: SERVER_TIMESTAMP_SENTINEL
+            },
+            exists: false
+          })
+    ],
+    headers
+  );
+
+  if (activeWorkspaceHandlers && activeWorkspaceUid === user.uid) {
+    fetchWorkspaceViaRest(user.uid, activeWorkspaceHandlers).catch(() => {});
+  }
+
+  return {
+    userId: user.uid,
+    email: cleanEmail,
+    displayName: cleanName,
+    plan: derivedPlan,
+    monthlyLimit: totalLimit,
+    requestsUsed: totalUsed,
+    cycleKey,
+    expiresAtMillis: newExpiry,
+    neonLimit: b.neonLimit,
+    neonUsed: b.neonUsed,
+    neonExpiresAtMillis: b.neonExp,
+    hydrogenLimit: b.hydrogenLimit,
+    hydrogenUsed: b.hydrogenUsed,
+    hydrogenExpiresAtMillis: b.hydrogenExp,
+    flashLimit: b.flashLimit,
+    flashUsed: b.flashUsed,
+    flashExpiresAtMillis: b.flashExp,
+    approvedBy: 'auto-gemini',
+    lastAutoReceiptHash: cleanHash,
+    freeLiteUsed: Math.max(0, Math.min(FREE_LITE_REQUESTS_LIMIT, Math.round(Number(existingSub?.freeLiteUsed || 0))))
+  };
+}
+
+export async function markAiPaymentReviewedAdmin(studentUid) {
+  if (!studentUid) throw new Error('Missing student user ID.');
+  await ensureVerifiedAdminSession();
+  const headers = await getAuthHeaders();
+  const nowMs = Date.now();
+  await restCommitWrites(
+    [
+      buildRestWrite({
+        relPath: `ai_payment_requests/${studentUid}`,
+        fields: {
+          needsAdminReview: false,
+          adminNote: 'Checked & confirmed by admin',
+          updatedAtMillis: nowMs,
+          updatedAt: SERVER_TIMESTAMP_SENTINEL
+        },
+        exists: true,
+        updateOnlyFields: ['needsAdminReview', 'adminNote', 'updatedAtMillis']
+      })
+    ],
+    headers
   );
 }
 
@@ -1306,10 +1766,16 @@ export async function fetchAllAiPaymentRequestsAdmin() {
     })
   );
 
-  // Sort: PENDING first, then newest updatedAtMillis
-  const statusWeight = (s) => (s === 'PENDING' ? 0 : s === 'APPROVED' ? 1 : 2);
+  // Sort: PENDING first, then AUTO_APPROVED needing review, then reviewed/approved, then rejected
+  const statusWeight = (req) => {
+    const s = String(req?.status || '').toUpperCase();
+    if (s === 'PENDING') return 0;
+    if (s === 'AUTO_APPROVED' && req?.needsAdminReview) return 1;
+    if (s === 'AUTO_APPROVED' || s === 'APPROVED') return 2;
+    return 3;
+  };
   return enriched.sort((a, b) => {
-    const sw = statusWeight(a.status) - statusWeight(b.status);
+    const sw = statusWeight(a) - statusWeight(b);
     if (sw !== 0) return sw;
     return (Number(b.updatedAtMillis) || 0) - (Number(a.updatedAtMillis) || 0);
   });
@@ -1522,11 +1988,12 @@ export async function approveAiAccessAdmin({
           requestedPlan: safePlan,
           amountHkd,
           adminNote: cleanNote,
+          needsAdminReview: false,
           updatedAtMillis: nowMs,
           updatedAt: SERVER_TIMESTAMP_SENTINEL
         },
         exists: true,
-        updateOnlyFields: ['status', 'requestedPlan', 'amountHkd', 'adminNote', 'updatedAtMillis']
+        updateOnlyFields: ['status', 'requestedPlan', 'amountHkd', 'adminNote', 'needsAdminReview', 'updatedAtMillis']
       })
     );
   }
@@ -1632,11 +2099,12 @@ export async function approveAiTopUpAdmin({
           requestedPlan: 'TOPUP_100',
           amountHkd: TOPUP_PRICE_HKD,
           adminNote: cleanNote,
+          needsAdminReview: false,
           updatedAtMillis: nowMs,
           updatedAt: SERVER_TIMESTAMP_SENTINEL
         },
         exists: true,
-        updateOnlyFields: ['status', 'requestedPlan', 'amountHkd', 'adminNote', 'updatedAtMillis']
+        updateOnlyFields: ['status', 'requestedPlan', 'amountHkd', 'adminNote', 'needsAdminReview', 'updatedAtMillis']
       })
     );
   }
@@ -1658,11 +2126,12 @@ export async function resetStudentUsageAdmin(studentUid) {
           neonUsed: 0,
           hydrogenUsed: 0,
           flashUsed: 0,
+          freeLiteUsed: 0,
           cycleKey,
           updatedAt: SERVER_TIMESTAMP_SENTINEL
         },
         exists: true,
-        updateOnlyFields: ['requestsUsed', 'neonUsed', 'hydrogenUsed', 'flashUsed', 'cycleKey']
+        updateOnlyFields: ['requestsUsed', 'neonUsed', 'hydrogenUsed', 'flashUsed', 'freeLiteUsed', 'cycleKey']
       })
     ],
     headers
@@ -1726,11 +2195,12 @@ export async function revokeAiAccessAdmin({
         fields: {
           status: 'REJECTED',
           adminNote: String(adminNote || '').trim().slice(0, 200),
+          needsAdminReview: false,
           updatedAtMillis: nowMs,
           updatedAt: SERVER_TIMESTAMP_SENTINEL
         },
         exists: true,
-        updateOnlyFields: ['status', 'adminNote', 'updatedAtMillis']
+        updateOnlyFields: ['status', 'adminNote', 'needsAdminReview', 'updatedAtMillis']
       })
     );
   }
@@ -1739,18 +2209,130 @@ export async function revokeAiAccessAdmin({
   }
 }
 
-async function loadFirebaseSdk() {
-  if (firebaseModules) return firebaseModules;
+const FB_CONFIG_CACHE_KEY = 'duetoday_fb_cfg_v1';
+const FB_IDB_PURGED_KEY = 'duetoday_idb_purged_v1';
+const FB_REDIRECT_PENDING_KEY = 'duetoday_auth_redirect_pending';
+
+let aiSdkLoadPromise = null;
+let loadedFirebaseConfig = null;
+
+async function loadCoreFirebaseSdk() {
+  if (firebaseModules?.appMod && firebaseModules?.authMod && firebaseModules?.fsMod) {
+    return firebaseModules;
+  }
   const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}`;
-  const [appMod, authMod, fsMod, aiMod, appCheckMod] = await Promise.all([
+  const [appMod, authMod, fsMod] = await Promise.all([
     import(`${base}/firebase-app.js`),
     import(`${base}/firebase-auth.js`),
-    import(`${base}/firebase-firestore.js`),
-    import(`${base}/firebase-ai.js`).catch(() => null),
-    import(`${base}/firebase-app-check.js`).catch(() => null)
+    import(`${base}/firebase-firestore.js`)
   ]);
-  firebaseModules = { appMod, authMod, fsMod, aiMod, appCheckMod };
+  firebaseModules = {
+    ...(firebaseModules || {}),
+    appMod,
+    authMod,
+    fsMod
+  };
   return firebaseModules;
+}
+
+function initWebAppCheckIfReady(appCheckMod, config) {
+  if (!appInstance || appCheckInstance) return;
+  const isDefaultDueTodayProject = String(config?.projectId || '').trim() === 'gen-lang-client-0478206806';
+  const resolvedWebAppId = String(
+    config?.webAppId || (isDefaultDueTodayProject ? '1:657237958495:web:4a1b433d3a59917ebd60ea' : '') || config?.appId || ''
+  ).trim();
+  const recaptchaEnterpriseSiteKey = String(
+    config?.recaptchaEnterpriseSiteKey ||
+      (isDefaultDueTodayProject ? '6LcOdEMuAAAAAODr6pZzVefMn9T1cndOAVwx_Kup' : '')
+  ).trim();
+  const recaptchaSiteKey = String(config?.recaptchaSiteKey || '').trim();
+  const appIdShort = resolvedWebAppId ? resolvedWebAppId.slice(-10) : 'none';
+  const apiKeyPrefix = String(config?.apiKey || '').slice(0, 10);
+
+  if (appCheckMod) {
+    try {
+      if (recaptchaEnterpriseSiteKey && appCheckMod.ReCaptchaEnterpriseProvider) {
+        appCheckInstance = appCheckMod.initializeAppCheck(appInstance, {
+          provider: new appCheckMod.ReCaptchaEnterpriseProvider(recaptchaEnterpriseSiteKey),
+          isTokenAutoRefreshEnabled: true
+        });
+        loadedAppCheckSummary = `reCAPTCHA-Ent(${recaptchaEnterpriseSiteKey.slice(0, 10)}…, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
+      } else if (recaptchaSiteKey && appCheckMod.ReCaptchaV3Provider) {
+        appCheckInstance = appCheckMod.initializeAppCheck(appInstance, {
+          provider: new appCheckMod.ReCaptchaV3Provider(recaptchaSiteKey),
+          isTokenAutoRefreshEnabled: true
+        });
+        loadedAppCheckSummary = `reCAPTCHA-v3(${recaptchaSiteKey.slice(0, 10)}…, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
+      } else {
+        loadedAppCheckSummary = `not_configured(app=…${appIdShort}, key=${apiKeyPrefix}…)`;
+      }
+    } catch (err) {
+      loadedAppCheckSummary = `init_err(${err?.code || err?.message || 'unknown'})`;
+      firstWebAppCheckError = String(err?.message || err || '');
+      console.warn('Web App Check initialization warning:', err?.message || err);
+    }
+  } else {
+    loadedAppCheckSummary = 'sdk_module_missing';
+  }
+}
+
+export async function ensureFirebaseAiReady() {
+  if (firebaseModules?.aiMod) {
+    if (!appCheckInstance && firebaseModules.appCheckMod && loadedFirebaseConfig) {
+      initWebAppCheckIfReady(firebaseModules.appCheckMod, loadedFirebaseConfig);
+    }
+    return Boolean(appInstance && firebaseModules?.aiMod);
+  }
+  if (!aiSdkLoadPromise) {
+    const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}`;
+    aiSdkLoadPromise = Promise.all([
+      import(`${base}/firebase-ai.js`).catch(() => null),
+      import(`${base}/firebase-app-check.js`).catch(() => null)
+    ]).then(([aiMod, appCheckMod]) => {
+      firebaseModules = {
+        ...(firebaseModules || {}),
+        aiMod,
+        appCheckMod
+      };
+      if (appInstance && loadedFirebaseConfig) {
+        initWebAppCheckIfReady(appCheckMod, loadedFirebaseConfig);
+      }
+      return Boolean(appInstance && aiMod);
+    });
+  }
+  return aiSdkLoadPromise;
+}
+
+function readCachedFirebaseConfig() {
+  try {
+    const raw = localStorage.getItem(FB_CONFIG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.apiKey && parsed.projectId) return parsed;
+  } catch {
+    // Ignore storage failures
+  }
+  return null;
+}
+
+async function fetchFreshFirebaseConfig() {
+  try {
+    const res = await fetch(`./firebase-config.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (res.ok) {
+      const cfg = await res.json();
+      if (cfg && cfg.apiKey && cfg.projectId) {
+        try {
+          localStorage.setItem(FB_CONFIG_CACHE_KEY, JSON.stringify(cfg));
+        } catch {
+          // Ignore storage quota issues
+        }
+        return cfg;
+      }
+    }
+  } catch {
+    // Network unavailable
+  }
+  return null;
 }
 
 export async function purgeStaleFirestoreIndexedDb() {
@@ -1788,29 +2370,28 @@ export async function purgeStaleFirestoreIndexedDb() {
 export async function initFirebase() {
   installGlobalAssertionGuard();
 
+  const cachedConfig = readCachedFirebaseConfig();
+  const configPromise = cachedConfig ? Promise.resolve(cachedConfig) : fetchFreshFirebaseConfig();
+  if (cachedConfig) {
+    // Refresh cached config in background without stalling startup
+    fetchFreshFirebaseConfig().catch(() => {});
+  }
+
   let config = null;
+  let sdk = null;
   try {
-    const res = await fetch(`./firebase-config.json?t=${Date.now()}`, { cache: 'no-store' });
-    if (res.ok) {
-      config = await res.json();
-    }
-  } catch {
-    config = null;
+    [config, sdk] = await Promise.all([configPromise, loadCoreFirebaseSdk()]);
+  } catch (err) {
+    console.warn('Firebase SDK load failed:', err?.message || err);
+    return { ready: false, reason: 'sdk_load_failed' };
   }
 
   if (!config || !config.apiKey || !config.projectId) {
     return { ready: false, reason: 'config_missing' };
   }
 
-  let sdk;
-  try {
-    sdk = await loadFirebaseSdk();
-  } catch (err) {
-    console.warn('Firebase SDK load failed:', err?.message || err);
-    return { ready: false, reason: 'sdk_load_failed' };
-  }
-
-  const { appMod, authMod, fsMod, appCheckMod } = sdk;
+  loadedFirebaseConfig = config;
+  const { appMod, authMod, fsMod } = sdk;
   const isDefaultDueTodayProject = String(config.projectId || '').trim() === 'gen-lang-client-0478206806';
   const resolvedWebAppId = String(
     config.webAppId || (isDefaultDueTodayProject ? '1:657237958495:web:4a1b433d3a59917ebd60ea' : '') || config.appId || ''
@@ -1825,44 +2406,20 @@ export async function initFirebase() {
   };
 
   appInstance = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(firebaseConfig);
-  const recaptchaEnterpriseSiteKey = String(
-    config.recaptchaEnterpriseSiteKey ||
-      (isDefaultDueTodayProject ? '6LcOdEMuAAAAAODr6pZzVefMn9T1cndOAVwx_Kup' : '')
-  ).trim();
-  const recaptchaSiteKey = String(config.recaptchaSiteKey || '').trim();
-  const appIdShort = resolvedWebAppId ? resolvedWebAppId.slice(-10) : 'none';
-  const apiKeyPrefix = String(firebaseConfig.apiKey || '').slice(0, 10);
-  if (appCheckMod && !appCheckInstance) {
-    try {
-      if (recaptchaEnterpriseSiteKey && appCheckMod.ReCaptchaEnterpriseProvider) {
-        appCheckInstance = appCheckMod.initializeAppCheck(appInstance, {
-          provider: new appCheckMod.ReCaptchaEnterpriseProvider(recaptchaEnterpriseSiteKey),
-          isTokenAutoRefreshEnabled: true
-        });
-        loadedAppCheckSummary = `reCAPTCHA-Ent(${recaptchaEnterpriseSiteKey.slice(0, 10)}…, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
-      } else if (recaptchaSiteKey && appCheckMod.ReCaptchaV3Provider) {
-        appCheckInstance = appCheckMod.initializeAppCheck(appInstance, {
-          provider: new appCheckMod.ReCaptchaV3Provider(recaptchaSiteKey),
-          isTokenAutoRefreshEnabled: true
-        });
-        loadedAppCheckSummary = `reCAPTCHA-v3(${recaptchaSiteKey.slice(0, 10)}…, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
-      } else {
-        loadedAppCheckSummary = `not_configured(app=…${appIdShort}, key=${apiKeyPrefix}…)`;
-      }
-    } catch (err) {
-      loadedAppCheckSummary = `init_err(${err?.code || err?.message || 'unknown'})`;
-      firstWebAppCheckError = String(err?.message || err || '');
-      console.warn('Web App Check initialization warning:', err?.message || err);
-    }
-  } else if (!appCheckMod) {
-    loadedAppCheckSummary = 'sdk_module_missing';
-  }
   authInstance = authMod.getAuth(appInstance);
   loadedProjectId = String(config.projectId || '').trim();
   const databaseId = config.databaseId || undefined;
   loadedDatabaseId = databaseId || '(default)';
 
-  await purgeStaleFirestoreIndexedDb();
+  // Run one-time stale IndexedDB cleanup in background so repeat page loads never stall
+  try {
+    if (!localStorage.getItem(FB_IDB_PURGED_KEY)) {
+      localStorage.setItem(FB_IDB_PURGED_KEY, '1');
+      purgeStaleFirestoreIndexedDb().catch(() => {});
+    }
+  } catch {
+    // Ignore storage errors
+  }
 
   // Use default in-memory Firestore settings without experimentalForceLongPolling /
   // experimentalAutoDetectLongPolling, which trigger Firebase JS SDK issues #10008 / #10310
@@ -1874,14 +2431,31 @@ export async function initFirebase() {
   aiInstance = null;
   loadedCanvasProxyUrl = String(config.canvasProxyUrl || DEFAULT_CANVAS_PROXY_URL).trim().replace(/\/+$/, '');
 
-  // Resolve any pending Google Sign-In redirect without blocking initial render indefinitely
+  // Preload Firebase AI Logic & App Check in the background right after core boot finishes
+  ensureFirebaseAiReady().catch(() => {});
+
+  // Only block boot for redirect sign-in if the user actually initiated a redirect login;
+  // otherwise check in the background so normal visits never stall up to 3 seconds.
+  let hasPendingRedirect = false;
   try {
-    await Promise.race([
-      authMod.getRedirectResult(authInstance),
-      new Promise((resolve) => setTimeout(resolve, 3000))
-    ]);
-  } catch (err) {
-    console.warn('Redirect sign-in check:', err?.code || err?.message);
+    hasPendingRedirect = sessionStorage.getItem(FB_REDIRECT_PENDING_KEY) === '1';
+    if (hasPendingRedirect) {
+      sessionStorage.removeItem(FB_REDIRECT_PENDING_KEY);
+    }
+  } catch {
+    hasPendingRedirect = false;
+  }
+  if (hasPendingRedirect) {
+    try {
+      await Promise.race([
+        authMod.getRedirectResult(authInstance),
+        new Promise((resolve) => setTimeout(resolve, 2500))
+      ]);
+    } catch (err) {
+      console.warn('Redirect sign-in check:', err?.code || err?.message);
+    }
+  } else {
+    authMod.getRedirectResult(authInstance).catch(() => {});
   }
 
   return { ready: true, config };
@@ -1892,7 +2466,7 @@ export function getCanvasProxyUrl() {
 }
 
 export function isAiAvailable() {
-  return Boolean(appInstance && firebaseModules?.aiMod);
+  return Boolean(appInstance);
 }
 
 export async function diagnoseWebAppCheck(timeoutMs = 8000) {
@@ -1941,7 +2515,7 @@ export async function diagnoseWebAppCheck(timeoutMs = 8000) {
   }
 }
 
-export function createGenerativeModel({ model, generationConfig, systemInstruction }) {
+export function createGenerativeModel({ model, generationConfig, systemInstruction, tools }) {
   if (!appInstance || !firebaseModules?.aiMod) {
     throw new Error('Firebase AI Logic is not available in this session yet.');
   }
@@ -1958,6 +2532,7 @@ export function createGenerativeModel({ model, generationConfig, systemInstructi
   const params = { model };
   if (generationConfig) params.generationConfig = generationConfig;
   if (systemInstruction) params.systemInstruction = systemInstruction;
+  if (Array.isArray(tools) && tools.length) params.tools = tools;
   return aiMod.getGenerativeModel(aiInstance, params);
 }
 
@@ -1982,6 +2557,11 @@ export async function signInWithGoogleAccount() {
       code === 'auth/popup-blocked' ||
       code === 'auth/operation-not-supported-in-this-environment'
     ) {
+      try {
+        sessionStorage.setItem(FB_REDIRECT_PENDING_KEY, '1');
+      } catch {
+        // Ignore session storage issues
+      }
       await authMod.signInWithRedirect(authInstance, provider);
       return;
     }

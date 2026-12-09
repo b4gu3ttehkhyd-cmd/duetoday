@@ -1,5 +1,5 @@
 import { el } from './dom.js?v=50';
-import { createGenerativeModel, diagnoseWebAppCheck } from './firebase.js?v=65';
+import { createGenerativeModel, diagnoseWebAppCheck, ensureFirebaseAiReady } from './firebase.js?v=68';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -18,6 +18,7 @@ import {
 const NEON_MODEL = 'gemini-4-neon';
 const HYDROGEN_MODEL = 'gemini-4-hydrogen';
 const FLASH_38_MODEL = 'gemini-3.8-flash';
+const FREE_LITE_MODEL = 'gemini-3.5-flash-lite';
 const PRIMARY_TIMEOUT_MS = 28000;
 const FALLBACK_TIMEOUT_MS = 20000;
 const SCAN_PRIMARY_TIMEOUT_MS = 25000;
@@ -74,6 +75,32 @@ export function normalizeAiModelChoice(raw) {
     (opt) => opt.id === upper || (opt.modelId && opt.modelId.toLowerCase() === cleaned.toLowerCase())
   );
   return match ? match.id : 'AUTO';
+}
+
+export const AI_SOURCE_OPTIONS = Object.freeze([
+  Object.freeze({
+    id: 'STANDARD',
+    label: 'Standard',
+    icon: 'sparkle',
+    description: 'Uses your uploads, synced Canvas work & general knowledge'
+  }),
+  Object.freeze({
+    id: 'USER_ONLY',
+    label: 'My Uploads',
+    icon: 'file',
+    description: 'Strictly uses only what you uploaded, typed, or synced'
+  }),
+  Object.freeze({
+    id: 'WEB_SEARCH',
+    label: 'From Web',
+    icon: 'globe',
+    description: 'Searches the live web with Google Search + your uploads'
+  })
+]);
+
+export function normalizeAiSourceMode(raw) {
+  const upper = String(raw || '').trim().toUpperCase();
+  return AI_SOURCE_OPTIONS.some((opt) => opt.id === upper) ? upper : 'STANDARD';
 }
 
 export function isModelChoiceAllowed(choiceId, aiAccess) {
@@ -270,10 +297,34 @@ export function recommendCircleToSearchModel(selectedModel, aiAccess, questionTe
 function modelIdToChoiceId(modelId) {
   if (modelId === NEON_MODEL) return 'NEON';
   if (modelId === HYDROGEN_MODEL) return 'HYDROGEN';
+  if (modelId === FREE_LITE_MODEL) return 'FREE_LITE';
   return 'FLASH_38';
 }
 
-function buildSystemInstructionForModel(modelId) {
+function buildSourceModeDirective(sourceMode) {
+  const mode = normalizeAiSourceMode(sourceMode);
+  if (mode === 'USER_ONLY') {
+    return `
+
+6. STRICT SOURCE MODE — USER-PROVIDED MATERIALS ONLY (CRITICAL):
+   - The student specifically selected "My Uploads Only" mode.
+   - Base your answer STRICTLY and EXCLUSIVELY on what the student has given you: their attached photos/files, messages in this chat, and their synced Canvas courses, assignments, grades, timetable, announcements, and personal notes in the context.
+   - Do NOT pull in outside facts, external web info, or extra background knowledge that is not supported by the student's provided materials (direct reasoning or arithmetic on their provided text/data is fine).
+   - If the answer is not in what the student provided, state clearly what is missing and invite them to upload/paste that material or switch to Standard / From Web.`;
+  }
+  if (mode === 'WEB_SEARCH') {
+    return `
+
+6. LIVE WEB SEARCH MODE (GOOGLE SEARCH ENABLED):
+   - The student specifically enabled "From the Web" mode with live Google Search grounding.
+   - Use Google Search to look up accurate, current, verifiable facts, formulas, dates, documentation, or definitions whenever helpful, while still referencing any photos, files, or synced Canvas coursework the student provided.
+   - Ground factual claims in live search results rather than guessing.`;
+  }
+  return '';
+}
+
+function buildSystemInstructionForModel(modelId, sourceMode = 'STANDARD') {
+  const isFreeLite = modelId === FREE_LITE_MODEL;
   const modelMeta =
     modelId === NEON_MODEL
       ? {
@@ -285,15 +336,25 @@ function buildSystemInstructionForModel(modelId) {
             name: 'Gemini 4 Hydrogen',
             strength: 'strong math, science, essays, study plans, and screenshot analysis'
           }
-        : {
-            name: 'Gemini 3.8 Flash',
-            strength: 'fast everyday homework help, math steps, summaries, and quick Q&A'
-          };
+        : isFreeLite
+          ? {
+              name: 'Gemini 3.5 Flash-Lite',
+              strength: 'fast free study planning, everyday school Q&A, summaries, and homework photos'
+            }
+          : {
+              name: 'Gemini 3.8 Flash',
+              strength: 'fast everyday homework help, math steps, summaries, and quick Q&A'
+            };
+
+  const identityBullet = isFreeLite
+    ? `- When the student greets you (e.g., "hi", "hello", "hey") or asks what model you are / what you can do, reply naturally and concisely: state clearly that you are ${modelMeta.name} (the built-in free model) and explain in 1-2 short sentences how you can help with their DueToday assignments, class schedule, study planning, general Q&A, and homework photos.`
+    : `- When the student greets you (e.g., "hi", "hello", "hey") or asks what model you are / what you can do, reply naturally and concisely: state clearly that you are ${modelMeta.name} and explain in 1-2 short sentences how you can help with their DueToday assignments, class schedule, math, essays, photos/PDFs, or Live Screen.\n- Never claim to be a different Gemini version or Flash-Lite.`;
+
+  const modeExtra = buildSourceModeDirective(sourceMode);
 
   return `MODEL IDENTITY & GREETINGS:
 - You are running on ${modelMeta.name} inside DueToday Study Helper (${modelMeta.strength}).
-- When the student greets you (e.g., "hi", "hello", "hey") or asks what model you are / what you can do, reply naturally and concisely: state clearly that you are ${modelMeta.name} and explain in 1-2 short sentences how you can help with their DueToday assignments, class schedule, math, essays, photos/PDFs, or Live Screen.
-- Never claim to be a different Gemini version or Flash-Lite.
+${identityBullet}
 
 You are DueToday Study Helper, a calm, sharp, supportive academic tutor built directly inside the student's DueToday planner app.
 You receive a real-time [LIVE SYNCED STUDENT WORKSPACE] block containing the student's current courses, live Canvas grades, overdue/missing assignments, due-today and upcoming work, assignment descriptions, recurring weekly class schedule, and personal notes/reminders.
@@ -328,7 +389,7 @@ Rules:
      ✅ 1. 42
      ✅ 2. x = 5
      ✅ 3. 3/4
-     ), leave a blank line, and THEN show the step-by-step solutions for each question underneath with a blank line between questions.`;
+     ), leave a blank line, and THEN show the step-by-step solutions for each question underneath with a blank line between questions.${modeExtra}`;
 }
 
 const SCHEDULE_EXTRACTION_PROMPT = `You are extracting a student's recurring school class schedule from screenshot(s) taken on a phone, iPad, tablet, or computer — commonly from Alma (getalma.com / HKAA) or another school student portal.
@@ -438,6 +499,26 @@ function markModelQuotaCooldown(modelName, err) {
   if (isDailyQuotaError(err)) {
     modelQuotaCooldownUntil.set(modelName, Date.now() + DAILY_QUOTA_COOLDOWN_MS);
   }
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseTransientRetryDelayMs(err) {
+  const raw = String(err?.message || err || '');
+  const secMatch = raw.match(/retry in\s+(\d+(?:\.\d+)?)s/i);
+  if (secMatch) {
+    const secs = Number(secMatch[1]);
+    if (Number.isFinite(secs) && secs > 0) {
+      return Math.max(1200, Math.min(4000, Math.ceil(secs * 1000)));
+    }
+  }
+  return 2000;
+}
+
+function isRetryableBurstError(err) {
+  return isTransientAiError(err) && !isDailyQuotaError(err);
 }
 
 function formatRetryWindow(rawMessage) {
@@ -1244,6 +1325,35 @@ function buildCandidateAttempts(aiAccess, preferredModel, routeTierOrHard) {
   return orderAttemptsWithCooldown(ordered);
 }
 
+function collectGroundingFromResponse(response, sourcesMap, queriesSet) {
+  const metadata = response?.candidates?.[0]?.groundingMetadata || response?.groundingMetadata;
+  if (!metadata) return;
+  if (Array.isArray(metadata.webSearchQueries)) {
+    for (const q of metadata.webSearchQueries) {
+      const cleaned = String(q || '').trim();
+      if (cleaned && queriesSet.size < 4) {
+        queriesSet.add(cleaned);
+      }
+    }
+  }
+  if (Array.isArray(metadata.groundingChunks)) {
+    for (const chunk of metadata.groundingChunks) {
+      const web = chunk?.web;
+      const uri = String(web?.uri || '').trim();
+      if (!uri || !/^https?:\/\//i.test(uri)) continue;
+      if (sourcesMap.has(uri) || sourcesMap.size >= 8) continue;
+      let fallbackHost = '';
+      try {
+        fallbackHost = new URL(uri).hostname.replace(/^www\./i, '');
+      } catch {
+        fallbackHost = '';
+      }
+      const title = String(web?.title || '').trim() || fallbackHost || 'Web source';
+      sourcesMap.set(uri, { title: title.slice(0, 80), uri });
+    }
+  }
+}
+
 export async function streamStudyReply({
   state,
   priorMessages,
@@ -1251,8 +1361,11 @@ export async function streamStudyReply({
   attachments = [],
   aiAccess = null,
   preferredModel = 'AUTO',
+  sourceMode = 'STANDARD',
   onStreamingText
 }) {
+  await ensureFirebaseAiReady();
+  const normalizedSourceMode = normalizeAiSourceMode(sourceMode);
   const snapshot = buildWorkspaceSnapshot(state);
   const history = [
     { role: 'user', parts: [{ text: `[LIVE SYNCED STUDENT WORKSPACE]\n${snapshot}` }] },
@@ -1293,16 +1406,28 @@ export async function streamStudyReply({
     history.push(entry);
   }
 
-  const outgoingParts = buildParts(userPrompt, attachments);
+  const hasPaidAccess = Boolean(aiAccess?.hasPaidOrAdminAccess ?? (aiAccess?.isAdmin || aiAccess?.allowed));
+  const effectiveAttachments = hasPaidAccess
+    ? attachments
+    : (attachments || []).filter((a) => Boolean(a?.previewUrl) || a?.kind === 'image');
 
-  const routeTier = classifyStudyPromptTier(userPrompt, attachments, validPrior);
+  if (!hasPaidAccess && Number(aiAccess?.freeLiteRemaining ?? 0) <= 0) {
+    throw new Error('You have used all 100 free Gemini 3.5 Lite requests. Upgrade to a paid Gemini pack to keep chatting.');
+  }
+
+  const outgoingParts = buildParts(userPrompt, effectiveAttachments);
+
+  const routeTier = classifyStudyPromptTier(userPrompt, effectiveAttachments, validPrior);
   const hardOrMath = routeTier !== 'EVERYDAY_FAST';
-  const targetTemperature = hardOrMath ? 0.15 : 0.35;
+  const targetTemperature = hasPaidAccess ? (hardOrMath ? 0.15 : 0.35) : 0.3;
+  const webTools = normalizedSourceMode === 'WEB_SEARCH' ? [{ googleSearch: {} }] : undefined;
+  const extraTimeoutMs = normalizedSourceMode === 'WEB_SEARCH' ? 10000 : 0;
 
   const runOnModel = async (modelName, thinkingLevel, timeoutMs) => {
     const model = createGenerativeModel({
       model: modelName,
-      systemInstruction: buildSystemInstructionForModel(modelName),
+      systemInstruction: buildSystemInstructionForModel(modelName, normalizedSourceMode),
+      tools: webTools,
       generationConfig: {
         temperature: targetTemperature,
         maxOutputTokens: 8192,
@@ -1314,9 +1439,12 @@ export async function streamStudyReply({
       async () => {
         const chat = model.startChat({ history });
         let accumulated = '';
+        const sourcesMap = new Map();
+        const queriesSet = new Set();
         try {
           const result = await chat.sendMessageStream(outgoingParts);
           for await (const chunk of result.stream) {
+            collectGroundingFromResponse(chunk, sourcesMap, queriesSet);
             let delta = '';
             try {
               delta = chunk.text() || '';
@@ -1328,14 +1456,15 @@ export async function streamStudyReply({
               onStreamingText?.(formatReadableMath(accumulated));
             }
           }
-          if (!accumulated) {
-            try {
-              const finalResp = await result.response;
+          try {
+            const finalResp = await result.response;
+            collectGroundingFromResponse(finalResp, sourcesMap, queriesSet);
+            if (!accumulated) {
               accumulated = extractTextFromResponse(finalResp);
               if (accumulated) onStreamingText?.(formatReadableMath(accumulated));
-            } catch {
-              // Keep empty check below
             }
+          } catch {
+            // Keep collected text/sources if final response accessor throws
           }
         } catch (streamErr) {
           if (!isStreamParseError(streamErr) || accumulated) {
@@ -1344,15 +1473,48 @@ export async function streamStudyReply({
           // iOS Safari / WebKit can drop SSE chunk boundaries; fall back cleanly to unary sendMessage.
           const unaryChat = model.startChat({ history });
           const unaryResult = await unaryChat.sendMessage(outgoingParts);
+          collectGroundingFromResponse(unaryResult?.response, sourcesMap, queriesSet);
           accumulated = extractTextFromResponse(unaryResult?.response);
           if (accumulated) onStreamingText?.(formatReadableMath(accumulated));
         }
-        return formatReadableMath(accumulated);
+        return {
+          text: formatReadableMath(accumulated),
+          webSources: Array.from(sourcesMap.values()),
+          searchQueries: Array.from(queriesSet)
+        };
       },
-      timeoutMs,
+      timeoutMs + extraTimeoutMs,
       'Gemini Study Helper'
     );
   };
+
+  if (!hasPaidAccess) {
+    let lastFreeErr = null;
+    for (let pass = 0; pass < 2; pass += 1) {
+      try {
+        const outcome = await runOnModel(FREE_LITE_MODEL, 'MINIMAL', FALLBACK_TIMEOUT_MS);
+        if (outcome?.text && outcome.text.trim()) {
+          modelQuotaCooldownUntil.delete(FREE_LITE_MODEL);
+          return {
+            text: outcome.text,
+            usedModel: 'FREE_LITE',
+            webSources: outcome.webSources || [],
+            searchQueries: outcome.searchQueries || []
+          };
+        }
+        throw new Error('Gemini returned an empty response.');
+      } catch (err) {
+        lastFreeErr = err;
+        markModelQuotaCooldown(FREE_LITE_MODEL, err);
+        if (pass === 0 && isRetryableBurstError(err)) {
+          await sleepMs(parseTransientRetryDelayMs(err));
+          continue;
+        }
+        throw await formatFriendlyAiErrorAsync(err, 'Could not reach Gemini 3.5 Lite right now. Please try again.');
+      }
+    }
+    throw await formatFriendlyAiErrorAsync(lastFreeErr, 'Could not reach Gemini 3.5 Lite right now. Please try again.');
+  }
 
   const attempts = buildCandidateAttempts(aiAccess, preferredModel, routeTier);
   if (!attempts.length) {
@@ -1360,22 +1522,39 @@ export async function streamStudyReply({
   }
 
   let lastErr = null;
-  for (let i = 0; i < attempts.length; i += 1) {
-    const attempt = attempts[i];
-    try {
-      const reply = await runOnModel(attempt.model, attempt.thinkingLevel, attempt.timeoutMs);
-      if (reply && reply.trim()) {
-        modelQuotaCooldownUntil.delete(attempt.model);
-        return { text: reply, usedModel: attempt.choiceId || modelIdToChoiceId(attempt.model) };
-      }
-      throw new Error('Gemini returned an empty response.');
-    } catch (err) {
-      lastErr = err;
-      markModelQuotaCooldown(attempt.model, err);
-      if (!isTransientAiError(err) || i === attempts.length - 1) {
-        throw await formatFriendlyAiErrorAsync(err, 'Could not reach Gemini right now. Please try again.');
+  for (let pass = 0; pass < 2; pass += 1) {
+    let hadRetryableBurst = false;
+    const passAttempts = pass === 0 ? attempts : orderAttemptsWithCooldown(attempts).slice(0, 2);
+    for (let i = 0; i < passAttempts.length; i += 1) {
+      const attempt = passAttempts[i];
+      try {
+        const outcome = await runOnModel(attempt.model, attempt.thinkingLevel, attempt.timeoutMs);
+        if (outcome?.text && outcome.text.trim()) {
+          modelQuotaCooldownUntil.delete(attempt.model);
+          return {
+            text: outcome.text,
+            usedModel: attempt.choiceId || modelIdToChoiceId(attempt.model),
+            webSources: outcome.webSources || [],
+            searchQueries: outcome.searchQueries || []
+          };
+        }
+        throw new Error('Gemini returned an empty response.');
+      } catch (err) {
+        lastErr = err;
+        markModelQuotaCooldown(attempt.model, err);
+        if (isRetryableBurstError(err)) {
+          hadRetryableBurst = true;
+        }
+        if (!isTransientAiError(err)) {
+          throw await formatFriendlyAiErrorAsync(err, 'Could not reach Gemini right now. Please try again.');
+        }
       }
     }
+    if (pass === 0 && hadRetryableBurst) {
+      await sleepMs(parseTransientRetryDelayMs(lastErr));
+      continue;
+    }
+    break;
   }
   throw await formatFriendlyAiErrorAsync(lastErr, 'Could not reach Gemini right now. Please try again.');
 }
@@ -1451,6 +1630,7 @@ export async function analyzeScreenSnapshot({
       ? 'EVERYDAY_FAST'
       : 'MATH_STEM_VISUAL';
   const runAnalyze = async (modelName, thinkingLevel, timeoutMs) => {
+    await ensureFirebaseAiReady();
     const model = createGenerativeModel({
       model: modelName,
       systemInstruction: buildSystemInstructionForModel(modelName),
@@ -1480,19 +1660,31 @@ export async function analyzeScreenSnapshot({
   }
 
   let lastErr = null;
-  for (let i = 0; i < attempts.length; i += 1) {
-    const attempt = attempts[i];
-    try {
-      const answer = await runAnalyze(attempt.model, attempt.thinkingLevel, attempt.timeoutMs);
-      modelQuotaCooldownUntil.delete(attempt.model);
-      return { text: answer, usedModel: attempt.choiceId || modelIdToChoiceId(attempt.model) };
-    } catch (err) {
-      lastErr = err;
-      markModelQuotaCooldown(attempt.model, err);
-      if (!isTransientAiError(err) || i === attempts.length - 1) {
-        throw await formatFriendlyAiErrorAsync(err, 'Could not analyze this screen right now. Please try again.');
+  for (let pass = 0; pass < 2; pass += 1) {
+    let hadRetryableBurst = false;
+    const passAttempts = pass === 0 ? attempts : orderAttemptsWithCooldown(attempts).slice(0, 2);
+    for (let i = 0; i < passAttempts.length; i += 1) {
+      const attempt = passAttempts[i];
+      try {
+        const answer = await runAnalyze(attempt.model, attempt.thinkingLevel, attempt.timeoutMs);
+        modelQuotaCooldownUntil.delete(attempt.model);
+        return { text: answer, usedModel: attempt.choiceId || modelIdToChoiceId(attempt.model) };
+      } catch (err) {
+        lastErr = err;
+        markModelQuotaCooldown(attempt.model, err);
+        if (isRetryableBurstError(err)) {
+          hadRetryableBurst = true;
+        }
+        if (!isTransientAiError(err)) {
+          throw await formatFriendlyAiErrorAsync(err, 'Could not analyze this screen right now. Please try again.');
+        }
       }
     }
+    if (pass === 0 && hadRetryableBurst) {
+      await sleepMs(parseTransientRetryDelayMs(lastErr));
+      continue;
+    }
+    break;
   }
   throw await formatFriendlyAiErrorAsync(lastErr, 'Could not analyze this screen right now. Please try again.');
 }
@@ -1507,6 +1699,7 @@ export async function extractScheduleFromAttachments(attachments) {
   }
 
   const runScan = async (modelName, thinkingLevel, timeoutMs) => {
+    await ensureFirebaseAiReady();
     const model = createGenerativeModel({
       model: modelName,
       generationConfig: {
@@ -1957,3 +2150,338 @@ function parseInlineSegments(line) {
   }
   return parts.length ? parts : [line];
 }
+
+// --- AlipayHK Payment Receipt Screenshot Verification (Gemini) ---
+
+const RECEIPT_PLAN_PRICES = Object.freeze({
+  BUNDLE_ALL: { hkd: 50, label: 'All-in-One Bundle' },
+  NEON: { hkd: 20, label: 'Neon 4' },
+  HYDROGEN: { hkd: 15, label: 'Hydrogen 4' },
+  FLASH_38: { hkd: 8, label: 'Flash 3.8' },
+  TOPUP_100: { hkd: 5, label: '+100 Requests Top-Up' }
+});
+
+const RECEIPT_VERIFICATION_SCHEMA = Object.freeze({
+  type: 'object',
+  properties: {
+    isAlipayHk: {
+      type: 'boolean',
+      description: 'True only if this screenshot is genuinely from the AlipayHK app (transfer confirmation screen or transaction detail screen).'
+    },
+    isCompleted: {
+      type: 'boolean',
+      description: 'True only if the transfer/payment clearly shows completed/successful (已成功過數, 成功, 轉賬成功, 付款成功, 交易成功, Transfer successful, Successful, Completed).'
+    },
+    recipientMatched: {
+      type: 'boolean',
+      description: 'True only if the recipient is clearly Jeffrey Ho (Jeffrey Ho, Jeffrey Ho (HO, Y** D***), 給Jeffrey Ho的過數, Transfer to Jeffrey Ho) and/or recipient account 852-66****08 (66****08).'
+    },
+    currencyIsHkd: {
+      type: 'boolean',
+      description: 'True if the paid amount is in HKD / HK$.'
+    },
+    extractedAmountHkd: {
+      type: 'number',
+      description: 'Positive numeric HKD transfer amount paid (e.g. 8 for HKD 8.00 or -HKD 8.00). Return 0 if unreadable.'
+    },
+    extractedRecipient: { type: 'string' },
+    extractedAccount: { type: 'string' },
+    extractedPaymentMethod: { type: 'string' },
+    extractedTimestamp: { type: 'string' },
+    extractedOrderId: { type: 'string' },
+    suspiciousTampering: {
+      type: 'boolean',
+      description: 'True if obviously edited, pasted over, or not a real AlipayHK receipt.'
+    },
+    reason: { type: 'string' }
+  },
+  required: [
+    'isAlipayHk',
+    'isCompleted',
+    'recipientMatched',
+    'currencyIsHkd',
+    'extractedAmountHkd',
+    'extractedRecipient',
+    'extractedAccount',
+    'extractedPaymentMethod',
+    'extractedTimestamp',
+    'extractedOrderId',
+    'suspiciousTampering',
+    'reason'
+  ]
+});
+
+async function sha256HexBytes(buffer) {
+  const bytes = new Uint8Array(buffer);
+  if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+    const hashBuf = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(hashBuf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Fallback deterministic 64-bit hex fingerprint if subtle crypto unavailable
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < bytes.length; i++) {
+    h1 = Math.imul(h1 ^ bytes[i], 2654435761);
+    h2 = Math.imul(h2 ^ bytes[i], 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `fb_${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}_${bytes.length}`;
+}
+
+function loadHtmlImageFromFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Could not read the selected image file. Please choose a PNG or JPG screenshot.'));
+    };
+    img.src = url;
+  });
+}
+
+function renderScaledJpegDataUrl(img, maxDim, quality) {
+  const w = img.naturalWidth || img.width || 1;
+  const h = img.naturalHeight || img.height || 1;
+  const largest = Math.max(w, h);
+  const scale = largest > maxDim ? maxDim / largest : 1;
+  const outW = Math.max(1, Math.round(w * scale));
+  const outH = Math.max(1, Math.round(h * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, outW, outH);
+  ctx.drawImage(img, 0, 0, outW, outH);
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
+export async function prepareAlipayReceiptFile(file) {
+  if (!file || !String(file.type || '').startsWith('image/')) {
+    throw new Error('Please choose an AlipayHK receipt screenshot image (PNG or JPG).');
+  }
+  const arrayBuf = await file.arrayBuffer();
+  if (!arrayBuf.byteLength) {
+    throw new Error('The selected image file is empty.');
+  }
+  const receiptHash = await sha256HexBytes(arrayBuf);
+  const img = await loadHtmlImageFromFile(file);
+
+  const scanDataUrl = renderScaledJpegDataUrl(img, 1440, 0.88);
+  const scanBase64 = scanDataUrl.split(',')[1] || '';
+
+  const maxPreviewChars = 185000;
+  let previewBase64DataUrl = '';
+  for (const q of [0.7, 0.58, 0.45, 0.34]) {
+    const candidate = renderScaledJpegDataUrl(img, 680, q);
+    previewBase64DataUrl = candidate;
+    if (candidate.length <= maxPreviewChars) break;
+  }
+  if (previewBase64DataUrl.length > maxPreviewChars) {
+    previewBase64DataUrl = renderScaledJpegDataUrl(img, 440, 0.45);
+  }
+
+  return {
+    name: file.name || 'alipayhk-receipt.jpg',
+    scanBase64,
+    scanMimeType: 'image/jpeg',
+    previewBase64DataUrl,
+    receiptHash
+  };
+}
+
+function cleanReceiptJsonText(raw) {
+  let s = String(raw || '').trim();
+  if (s.startsWith('```')) {
+    s = s.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  }
+  const start = s.indexOf('{');
+  const end = s.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    return s.slice(start, end + 1);
+  }
+  return s;
+}
+
+async function runReceiptVerifierModel(modelName, thinkingLevel, scanBase64, mimeType, prompt, timeoutMs) {
+  await ensureFirebaseAiReady();
+  const model = createGenerativeModel({
+    model: modelName,
+    generationConfig: {
+      temperature: 0,
+      maxOutputTokens: 2048,
+      responseMimeType: 'application/json',
+      responseSchema: RECEIPT_VERIFICATION_SCHEMA,
+      thinkingConfig: { thinkingLevel }
+    }
+  });
+  const payload = [
+    {
+      role: 'user',
+      parts: [
+        { inlineData: { mimeType, data: scanBase64 } },
+        { text: prompt }
+      ]
+    }
+  ];
+  const timeoutPromise = new Promise((_, reject) =>
+    setTimeout(() => reject(new Error('Receipt scan timed out.')), timeoutMs)
+  );
+  const streamResult = await Promise.race([
+    model.generateContentStream({ contents: payload }),
+    timeoutPromise
+  ]);
+  let fullText = '';
+  for await (const chunk of streamResult.stream) {
+    const piece = typeof chunk.text === 'function' ? chunk.text() : '';
+    if (piece) fullText += piece;
+  }
+  if (!fullText.trim()) throw new Error('Empty verification response from Gemini.');
+  return fullText;
+}
+
+export async function verifyAlipayReceiptScreenshot(preparedReceipt, requestedPlan) {
+  const planKey = String(requestedPlan || 'BUNDLE_ALL').toUpperCase();
+  const planInfo = RECEIPT_PLAN_PRICES[planKey] || RECEIPT_PLAN_PRICES.BUNDLE_ALL;
+  const expectedHkd = planInfo.hkd;
+
+  const prompt = [
+    `You are verifying an AlipayHK payment screenshot submitted by a student paying Jeffrey Ho for DueToday Gemini Study Helper.`,
+    `Selected Pack: ${planInfo.label} (Required Amount: HKD ${expectedHkd}.00).`,
+    ``,
+    `Genuine AlipayHK receipts can appear in TWO main layouts (in Traditional Chinese, Simplified Chinese, or English, in light or dark mode):`,
+    `1) Immediate Transfer Confirmation screen:`,
+    `   - AlipayHK icon ("HK 支") and completed status like "已成功過數", "轉賬成功", "付款成功", "Transfer successful", or "Transferred".`,
+    `   - Amount like "HKD 8.00" (or HKD 15.00 / 20.00 / 50.00 / 5.00).`,
+    `   - Recipient ("收款人" / "Recipient" / "Payee"): "Jeffrey Ho (HO, Y** D***)" (redacted Chinese name in English) or "Jeffrey Ho (HO, Y** ...)".`,
+    `   - Recipient Account ("收款賬戶" / "Recipient Account"): "852-66****08".`,
+    `2) Transaction History / Order Detail screen:`,
+    `   - Recipient heading like "給Jeffrey Ho的過數" or "Transfer to Jeffrey Ho" or "Jeffrey Ho".`,
+    `   - Outgoing negative amount like "-HKD 8.00" (minus sign just means money sent — extract positive numeric value, e.g. 8).`,
+    `   - Checkmark status like "成功", "已完成", "Successful", or "Completed".`,
+    `   - "收款人賬戶" / "Recipient Account": "852-66****08".`,
+    `   - May show "創建時間" (timestamp) and "交易訂單號" (transaction/order number).`,
+    ``,
+    `IMPORTANT RULES:`,
+    `- Payment Method ("付款方式" / "Payment method") WILL VARY for every student! Accept ANY legitimate AlipayHK payment source (AlipayHK Balance / 餘額, Bank of China, HSBC, Hang Seng, Standard Chartered, FPS, Visa/Mastercard, Octopus, etc.). Never reject a receipt just because the payment method differs.`,
+    `- Recipient MUST clearly be Jeffrey Ho ("Jeffrey Ho", "Jeffrey Ho (HO, Y** D***)", "給Jeffrey Ho的過數") AND/OR recipient account "852-66****08" ("66****08"). If sent to someone else, set recipientMatched = false.`,
+    `- Status MUST clearly indicate completed/successful (NOT pending, processing, failed, or unpaid QR/entry screen).`,
+    `- Extract the exact HKD amount as a positive number (treat "-HKD 20.00" as 20).`,
+    `- Set suspiciousTampering = true if text alignment, fonts, pasted boxes, or artifacts look clearly forged or not a real AlipayHK receipt.`,
+    `- Return strict JSON matching the schema.`
+  ].join('\n');
+
+  let rawJson = '';
+  try {
+    rawJson = await runReceiptVerifierModel(
+      HYDROGEN_MODEL,
+      'LOW',
+      preparedReceipt.scanBase64,
+      preparedReceipt.scanMimeType || 'image/jpeg',
+      prompt,
+      28000
+    );
+  } catch (primaryErr) {
+    console.warn('Primary web receipt verifier failed, trying fallback:', primaryErr?.message || primaryErr);
+    rawJson = await runReceiptVerifierModel(
+      FLASH_38_MODEL,
+      'MINIMAL',
+      preparedReceipt.scanBase64,
+      preparedReceipt.scanMimeType || 'image/jpeg',
+      prompt,
+      22000
+    );
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(cleanReceiptJsonText(rawJson));
+  } catch {
+    throw new Error('Gemini returned an unreadable scan result. Please try again or submit for manual review.');
+  }
+
+  const isAlipayHk = Boolean(parsed.isAlipayHk);
+  const isCompleted = Boolean(parsed.isCompleted);
+  const recipientMatched = Boolean(parsed.recipientMatched);
+  const currencyIsHkd = Boolean(parsed.currencyIsHkd);
+  const rawAmt = Math.abs(Number(parsed.extractedAmountHkd) || 0);
+  const extractedAmountHkd = Number.isFinite(rawAmt) ? rawAmt : 0;
+  const extractedRecipient = String(parsed.extractedRecipient || '').trim().slice(0, 120);
+  const extractedAccount = String(parsed.extractedAccount || '').trim().slice(0, 60);
+  const extractedPaymentMethod = String(parsed.extractedPaymentMethod || '').trim().slice(0, 80);
+  const extractedTimestamp = String(parsed.extractedTimestamp || '').trim().slice(0, 60);
+  const extractedOrderId = String(parsed.extractedOrderId || '').trim().slice(0, 80);
+  const suspiciousTampering = Boolean(parsed.suspiciousTampering);
+  const modelReason = String(parsed.reason || '').trim().slice(0, 240);
+
+  const recLower = extractedRecipient.toLowerCase();
+  const accCompact = extractedAccount.replace(/\s+/g, '');
+  const recipientTextOk =
+    recipientMatched &&
+    (recLower.includes('jeffrey') ||
+      recLower.includes('ho, y') ||
+      accCompact.includes('66****08') ||
+      accCompact.includes('852-66****08'));
+
+  const amountOk = currencyIsHkd && extractedAmountHkd + 0.01 >= expectedHkd;
+  const verified = isAlipayHk && isCompleted && recipientTextOk && amountOk && !suspiciousTampering;
+
+  let effectiveHash = preparedReceipt.receiptHash;
+  if (extractedOrderId.length >= 10) {
+    const enc = new TextEncoder().encode(`order:${extractedOrderId.toLowerCase()}`);
+    effectiveHash = await sha256HexBytes(enc.buffer);
+  }
+
+  let reason = modelReason;
+  if (verified) {
+    reason = reason || `Verified AlipayHK transfer of HK$${extractedAmountHkd.toFixed(2)} to Jeffrey Ho.`;
+  } else if (suspiciousTampering) {
+    reason = 'This image looks edited or does not match a real AlipayHK receipt. Please upload an unedited screenshot or submit for manual review.';
+  } else if (!isAlipayHk) {
+    reason = 'This does not look like an AlipayHK transfer receipt screenshot. Please upload your AlipayHK confirmation or transaction detail screen.';
+  } else if (!isCompleted) {
+    reason = 'Payment does not appear completed yet (look for 已成功過數 / 成功 / Successful). Please upload the completed receipt.';
+  } else if (!recipientTextOk) {
+    reason = 'Recipient did not match Jeffrey Ho (852-66****08). Please verify you paid the QR code above and upload that receipt.';
+  } else if (!currencyIsHkd) {
+    reason = 'Currency must be HKD (HK$). Please upload the HKD payment receipt.';
+  } else if (!amountOk) {
+    reason = `Detected HK$${extractedAmountHkd.toFixed(2)}, but ${planInfo.label} requires HK$${expectedHkd}. Please pay the full amount or select the matching pack.`;
+  } else {
+    reason = reason || 'Could not verify receipt automatically. Please try a clearer screenshot or submit for manual review.';
+  }
+
+  const summaryParts = [verified ? 'AI Verified' : 'AI Flagged'];
+  if (extractedAmountHkd > 0) summaryParts.push(`HK$${extractedAmountHkd.toFixed(2)}`);
+  if (extractedRecipient) summaryParts.push(`To: ${extractedRecipient}`);
+  if (extractedAccount) summaryParts.push(extractedAccount);
+  if (extractedPaymentMethod) summaryParts.push(`Via: ${extractedPaymentMethod}`);
+  if (extractedTimestamp) summaryParts.push(`Time: ${extractedTimestamp}`);
+  if (extractedOrderId) summaryParts.push(`Order: ${extractedOrderId}`);
+
+  return {
+    verified,
+    isAlipayHk,
+    isCompleted,
+    recipientMatched: recipientTextOk,
+    extractedAmountHkd,
+    extractedRecipient,
+    extractedAccount,
+    extractedPaymentMethod,
+    extractedTimestamp,
+    extractedOrderId,
+    reason,
+    summary: summaryParts.join(' · ').slice(0, 380),
+    receiptHash: effectiveHash,
+    previewBase64DataUrl: preparedReceipt.previewBase64DataUrl
+  };
+}
+

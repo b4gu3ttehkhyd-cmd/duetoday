@@ -9,6 +9,7 @@ import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.ai.AlipayReceiptVerifier
 import com.example.ai.ChatRole
 import com.example.ai.ExtractedClassDraft
 import com.example.ai.GeminiAttachment
@@ -16,6 +17,7 @@ import com.example.ai.GeminiChatCodec
 import com.example.ai.GeminiChatMessage
 import com.example.ai.GeminiStudyAssistant
 import com.example.ai.MAX_GEMINI_ATTACHMENTS
+import com.example.ai.ReceiptVerificationResult
 import com.example.ai.SavedGeminiChat
 import com.example.ai.ScheduleScreenshotExtractor
 import com.example.ai.ScreenAssistStateHolder
@@ -27,13 +29,16 @@ import com.example.data.cloud.AiAccessStatus
 import com.example.data.cloud.AiModelChoice
 import com.example.data.cloud.AiPaymentOption
 import com.example.data.cloud.AiPlanTier
+import com.example.data.cloud.AiSourceMode
 import com.example.data.cloud.CloudAiPaymentRequest
 import com.example.data.cloud.CloudAiSubscription
 import com.example.data.cloud.TOPUP_REQUESTS_AMOUNT
 import com.example.data.cloud.evaluateAiAccess
 import com.example.data.cloud.isAdminAiEmail
 import com.example.data.cloud.loadSelectedAiModel
+import com.example.data.cloud.loadSelectedAiSourceMode
 import com.example.data.cloud.saveSelectedAiModel
+import com.example.data.cloud.saveSelectedAiSourceMode
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.AnnouncementEntity
 import com.example.data.local.ClassSessionEntity
@@ -113,7 +118,11 @@ data class GeminiStudyUiState(
     val aiPaymentRequest: CloudAiPaymentRequest? = null,
     val aiAccessStatus: AiAccessStatus = evaluateAiAccess(email = null, subscription = null),
     val selectedAiModel: AiModelChoice = AiModelChoice.AUTO,
+    val selectedSourceMode: AiSourceMode = AiSourceMode.STANDARD,
     val isSubmittingPaymentRequest: Boolean = false,
+    val isScanningReceipt: Boolean = false,
+    val receiptScanError: String? = null,
+    val receiptScanSummary: String? = null,
     val showAdminAiDialog: Boolean = false,
     val adminAiRequests: List<AdminAiRequestItem> = emptyList(),
     val adminAiLoading: Boolean = false,
@@ -124,7 +133,7 @@ data class GeminiStudyUiState(
     val adminSendingVerificationEmail: Boolean = false
 ) {
     val pendingAdminRequestsCount: Int
-        get() = adminAiRequests.count { it.request.status.equals("PENDING", ignoreCase = true) }
+        get() = adminAiRequests.count { it.request.needsAdminAttention() }
 }
 
 @Immutable
@@ -288,7 +297,8 @@ class MainViewModel(
             aiAccessStatus = evaluateAiAccess(email = signedInEmail, subscription = null),
             selectedAiModel = loadSelectedAiModel(appContext).also {
                 ScreenAssistStateHolder.setSelectedModel(it)
-            }
+            },
+            selectedSourceMode = loadSelectedAiSourceMode(appContext)
         )
     )
     val geminiState: StateFlow<GeminiStudyUiState> = _geminiState.asStateFlow()
@@ -301,6 +311,9 @@ class MainViewModel(
     private val focusTimerStore = FocusTimerStore(appContext)
     private val _focusState = MutableStateFlow(focusTimerStore.loadState())
     val focusState: StateFlow<FocusTimerUiState> = _focusState.asStateFlow()
+
+    private val alipayReceiptVerifier = AlipayReceiptVerifier(appContext)
+    private var lastAdminAlertedTsMillis: Long = 0L
 
     private var geminiStreamJob: Job? = null
     private var workspaceAutoSyncJob: Job? = null
@@ -1635,8 +1648,8 @@ class MainViewModel(
 
     fun openGeminiForAssignment(item: AcademicItemEntity) {
         controls.update { it.copy(selectedItemIdForDetail = null) }
-        if (!_geminiState.value.aiAccessStatus.allowed) {
-            _geminiState.update { it.copy(isOpen = true) }
+        if (!_geminiState.value.aiAccessStatus.canChat) {
+            _geminiState.update { it.copy(isOpen = true, openToTopUp = true) }
             return
         }
         val matchingCourse = uiState.value.courses.firstOrNull { it.id == item.courseId }
@@ -1662,8 +1675,8 @@ class MainViewModel(
                 showAllAnnouncementsSheet = false
             )
         }
-        if (!_geminiState.value.aiAccessStatus.allowed) {
-            _geminiState.update { it.copy(isOpen = true) }
+        if (!_geminiState.value.aiAccessStatus.canChat) {
+            _geminiState.update { it.copy(isOpen = true, openToTopUp = true) }
             return
         }
         val prompt = StudyContextBuilder.buildAnnouncementHelpPrompt(announcement)
@@ -1681,8 +1694,17 @@ class MainViewModel(
         sendGeminiMessage(prompt)
     }
 
-    fun submitAiPaymentRequest(option: AiPaymentOption, alipayNote: String, alipayPhone: String) {
-        if (_geminiState.value.isSubmittingPaymentRequest) return
+    fun clearReceiptScanFeedback() {
+        _geminiState.update { it.copy(receiptScanError = null, receiptScanSummary = null) }
+    }
+
+    fun verifyReceiptAndUnlock(
+        option: AiPaymentOption,
+        alipayNote: String,
+        alipayPhone: String,
+        receiptUri: Uri
+    ) {
+        if (_geminiState.value.isSubmittingPaymentRequest || _geminiState.value.isScanningReceipt) return
         val cleanNote = alipayNote.trim()
         val cleanPhone = alipayPhone.trim()
         if (cleanNote.isEmpty()) {
@@ -1694,18 +1716,133 @@ class MainViewModel(
             return
         }
         viewModelScope.launch {
-            _geminiState.update { it.copy(isSubmittingPaymentRequest = true) }
-            val result = repository.submitAiPaymentRequest(option, cleanNote, cleanPhone)
+            _geminiState.update {
+                it.copy(
+                    isScanningReceipt = true,
+                    isSubmittingPaymentRequest = true,
+                    receiptScanError = null,
+                    receiptScanSummary = null
+                )
+            }
+            val prepared = alipayReceiptVerifier.prepareReceiptImage(receiptUri).getOrElse { err ->
+                _geminiState.update {
+                    it.copy(
+                        isScanningReceipt = false,
+                        isSubmittingPaymentRequest = false,
+                        receiptScanError = err.localizedMessage ?: "Could not load receipt screenshot."
+                    )
+                }
+                return@launch
+            }
+            val verification = alipayReceiptVerifier.verifyReceipt(prepared, option).getOrElse { err ->
+                if (!prepared.scanBitmap.isRecycled) prepared.scanBitmap.recycle()
+                _geminiState.update {
+                    it.copy(
+                        isScanningReceipt = false,
+                        isSubmittingPaymentRequest = false,
+                        receiptScanError = err.localizedMessage ?: "Gemini couldn't scan the receipt right now. You can try again or submit for manual review."
+                    )
+                }
+                return@launch
+            }
+            if (!prepared.scanBitmap.isRecycled) prepared.scanBitmap.recycle()
+
+            if (!verification.verified) {
+                _geminiState.update {
+                    it.copy(
+                        isScanningReceipt = false,
+                        isSubmittingPaymentRequest = false,
+                        receiptScanError = verification.reason,
+                        receiptScanSummary = verification.summary
+                    )
+                }
+                return@launch
+            }
+
+            // Verified by Gemini! Immediately unlock access and queue receipt for Jeffrey's audit
+            _geminiState.update { it.copy(isScanningReceipt = false) }
+            val unlockRes = repository.submitAutoVerifiedAiPayment(
+                option = option,
+                alipayNote = cleanNote,
+                alipayPhone = cleanPhone,
+                receiptImageBase64 = verification.previewBase64DataUrl,
+                receiptHash = verification.receiptHash,
+                aiSummary = verification.summary,
+                aiExtractedAmountHkd = verification.extractedAmountHkd
+            )
+            _geminiState.update { it.copy(isSubmittingPaymentRequest = false) }
+            unlockRes.fold(
+                onSuccess = {
+                    _geminiState.update {
+                        it.copy(
+                            openToTopUp = false,
+                            paywallPreselectOption = null,
+                            receiptScanError = null,
+                            receiptScanSummary = verification.summary
+                        )
+                    }
+                    showSnackbar("Receipt verified! ${option.displayName} unlocked immediately.")
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(
+                            receiptScanError = err.localizedMessage ?: "Could not unlock access right now."
+                        )
+                    }
+                    showSnackbar(err.localizedMessage ?: "Could not unlock access right now.")
+                }
+            )
+        }
+    }
+
+    fun submitAiPaymentRequest(
+        option: AiPaymentOption,
+        alipayNote: String,
+        alipayPhone: String,
+        receiptUri: Uri? = null
+    ) {
+        if (_geminiState.value.isSubmittingPaymentRequest || _geminiState.value.isScanningReceipt) return
+        val cleanNote = alipayNote.trim()
+        val cleanPhone = alipayPhone.trim()
+        if (cleanNote.isEmpty()) {
+            showSnackbar(appContext.getString(R.string.ai_alipay_name_required_error))
+            return
+        }
+        if (cleanPhone.count { it.isDigit() } < 6) {
+            showSnackbar(appContext.getString(R.string.ai_alipay_phone_required_error))
+            return
+        }
+        viewModelScope.launch {
+            _geminiState.update { it.copy(isSubmittingPaymentRequest = true, receiptScanError = null) }
+            var previewBase64 = ""
+            var receiptHash = ""
+            if (receiptUri != null) {
+                alipayReceiptVerifier.prepareReceiptImage(receiptUri).onSuccess { prep ->
+                    previewBase64 = prep.previewBase64DataUrl
+                    receiptHash = prep.receiptHash
+                    if (!prep.scanBitmap.isRecycled) prep.scanBitmap.recycle()
+                }
+            }
+            val result = repository.submitAiPaymentRequest(
+                option = option,
+                alipayNote = cleanNote,
+                alipayPhone = cleanPhone,
+                receiptImageBase64 = previewBase64,
+                receiptHash = receiptHash,
+                aiVerified = false,
+                aiSummary = _geminiState.value.receiptScanSummary.orEmpty(),
+                aiExtractedAmountHkd = 0.0
+            )
             _geminiState.update { it.copy(isSubmittingPaymentRequest = false) }
             result.fold(
                 onSuccess = {
                     val msg = when (option) {
                         AiPaymentOption.TOPUP_100 ->
-                            "Top-up request (+100 requests · HK$5) sent! Adds automatically once approved."
+                            "Top-up request (+100 requests · HK$5) sent for admin review!"
                         AiPaymentOption.BUNDLE_ALL ->
-                            "All-in-One Bundle (HK$50) request sent! Unlocks 80 Neon + 100 Hydrogen + 100 Flash 3.8 once approved."
+                            "All-in-One Bundle (HK$50) request sent for admin review!"
                         else ->
-                            "${option.displayName} (HK$${option.priceHkd}) request sent! Unlocks automatically once approved."
+                            "${option.displayName} (HK$${option.priceHkd}) request sent for admin review!"
                     }
                     showSnackbar(msg)
                 },
@@ -1771,6 +1908,24 @@ class MainViewModel(
                             adminVerificationEmailSent = false
                         )
                     }
+                    if (silent) {
+                        val attentionItems = items.filter { it.request.needsAdminAttention() }
+                        val newestTs = attentionItems.maxOfOrNull { it.request.updatedAtMillis.coerceAtLeast(it.request.createdAtMillis) } ?: 0L
+                        if (attentionItems.isNotEmpty() && newestTs > lastAdminAlertedTsMillis) {
+                            lastAdminAlertedTsMillis = newestTs
+                            val autoCount = attentionItems.count { it.request.isAutoApproved() }
+                            val pendingCount = attentionItems.count { it.request.isPending() }
+                            val alertText = when {
+                                autoCount > 0 && pendingCount > 0 ->
+                                    "AlipayHK Admin: $autoCount auto-unlocked receipt(s) & $pendingCount pending to check."
+                                autoCount > 0 ->
+                                    "AlipayHK Admin: $autoCount auto-unlocked receipt(s) ready to review."
+                                else ->
+                                    "AlipayHK Admin: $pendingCount payment request(s) waiting for review."
+                            }
+                            showSnackbar(alertText)
+                        }
+                    }
                 },
                 onFailure = { err ->
                     val needsVerify = err is AdminEmailUnverifiedException
@@ -1783,6 +1938,31 @@ class MainViewModel(
                             } else {
                                 err.localizedMessage ?: "Could not load requests."
                             }
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun markStudentPaymentReviewed(item: AdminAiRequestItem) {
+        if (!isAdminAiEmail(signedInEmail)) return
+        val studentUid = item.request.userId.ifBlank { item.request.id }
+        if (studentUid.isBlank()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = studentUid, adminAiError = null) }
+            val res = repository.markAiPaymentReviewedAdmin(studentUid)
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            res.fold(
+                onSuccess = {
+                    showSnackbar("Marked receipt as checked")
+                    refreshAdminAiRequests(silent = true)
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(
+                            adminNeedsEmailVerification = err is AdminEmailUnverifiedException,
+                            adminAiError = err.localizedMessage ?: "Failed to mark checked."
                         )
                     }
                 }
@@ -2353,16 +2533,31 @@ class MainViewModel(
         }
         viewModelScope.launch {
             try {
+                val hasPaidAccess = _geminiState.value.aiAccessStatus.hasPaidOrAdminAccess
                 val result = studyAssistant.decodeAttachments(uris, maxCount = slotsLeft)
-                if (result.attachments.isNotEmpty()) {
+                val acceptedAttachments = if (hasPaidAccess) {
+                    result.attachments
+                } else {
+                    result.attachments.filter { it.isImage }
+                }
+                val blockedNonPhotoCount = if (hasPaidAccess) {
+                    0
+                } else {
+                    result.attachments.count { !it.isImage }
+                }
+                if (acceptedAttachments.isNotEmpty()) {
                     _geminiState.update { state ->
                         state.copy(
-                            pendingAttachments = (state.pendingAttachments + result.attachments)
+                            pendingAttachments = (state.pendingAttachments + acceptedAttachments)
                                 .take(MAX_GEMINI_ATTACHMENTS)
                         )
                     }
                 }
-                if (result.rejectedReasons.isNotEmpty()) {
+                if (blockedNonPhotoCount > 0) {
+                    controls.update {
+                        it.copy(snackbarMessage = "Free Gemini 3.5 Lite supports photos only. Upgrade to upload PDFs & other files.")
+                    }
+                } else if (result.rejectedReasons.isNotEmpty()) {
                     controls.update {
                         it.copy(snackbarMessage = result.rejectedReasons.first())
                     }
@@ -2370,9 +2565,15 @@ class MainViewModel(
                     controls.update {
                         it.copy(snackbarMessage = "Added the first $slotsLeft files (max $MAX_GEMINI_ATTACHMENTS per message).")
                     }
-                } else if (result.attachments.isEmpty()) {
+                } else if (acceptedAttachments.isEmpty()) {
                     controls.update {
-                        it.copy(snackbarMessage = "Couldn't read the selected file. Try an image, PDF, text/code file, or audio.")
+                        it.copy(
+                            snackbarMessage = if (hasPaidAccess) {
+                                "Couldn't read the selected file. Try an image, PDF, text/code file, or audio."
+                            } else {
+                                "Free Gemini 3.5 Lite supports photos only. Please select an image."
+                            }
+                        )
                     }
                 }
             } finally {
@@ -2417,15 +2618,30 @@ class MainViewModel(
         _geminiState.update { it.copy(selectedAiModel = choice) }
     }
 
+    fun selectAiSourceMode(mode: AiSourceMode) {
+        saveSelectedAiSourceMode(appContext, mode)
+        _geminiState.update { it.copy(selectedSourceMode = mode) }
+    }
+
     fun sendGeminiMessage(rawPrompt: String) {
         val prompt = rawPrompt.trim()
         val currentState = _geminiState.value
-        val attachedFiles = currentState.pendingAttachments
-        if ((prompt.isEmpty() && attachedFiles.isEmpty()) || currentState.isStreaming) return
         val liveAccess = evaluateAiAccess(email = signedInEmail, subscription = currentState.aiSubscription)
-        if (!liveAccess.allowed) {
-            _geminiState.update { it.copy(isOpen = true, aiAccessStatus = liveAccess) }
-            showSnackbar("Unlock a monthly AlipayHK plan to use Gemini Study Helper.")
+        val rawAttachedFiles = currentState.pendingAttachments
+        val attachedFiles = if (liveAccess.hasPaidOrAdminAccess) {
+            rawAttachedFiles
+        } else {
+            rawAttachedFiles.filter { it.isImage }
+        }
+        if ((prompt.isEmpty() && attachedFiles.isEmpty()) || currentState.isStreaming) {
+            if (!liveAccess.hasPaidOrAdminAccess && rawAttachedFiles.any { !it.isImage }) {
+                showSnackbar("Free Gemini 3.5 Lite supports photos only. Upgrade to upload PDFs & other files.")
+            }
+            return
+        }
+        if (!liveAccess.canChat) {
+            _geminiState.update { it.copy(isOpen = true, openToTopUp = true, aiAccessStatus = liveAccess) }
+            showSnackbar("You used all ${liveAccess.freeLiteLimit} free Gemini 3.5 Lite requests. Unlock an AlipayHK pack to continue.")
             return
         }
 
@@ -2472,9 +2688,9 @@ class MainViewModel(
         val currentState = _geminiState.value
         if (currentState.isStreaming) return
         val liveAccess = evaluateAiAccess(email = signedInEmail, subscription = currentState.aiSubscription)
-        if (!liveAccess.allowed) {
-            _geminiState.update { it.copy(aiAccessStatus = liveAccess) }
-            showSnackbar("Unlock a monthly AlipayHK plan to use Gemini Study Helper.")
+        if (!liveAccess.canChat) {
+            _geminiState.update { it.copy(openToTopUp = true, aiAccessStatus = liveAccess) }
+            showSnackbar("You used all ${liveAccess.freeLiteLimit} free Gemini 3.5 Lite requests. Unlock an AlipayHK pack to continue.")
             return
         }
         val lastUserIdx = currentState.messages.indexOfLast { it.role == ChatRole.USER }
@@ -2524,10 +2740,10 @@ class MainViewModel(
         geminiStreamJob?.cancel()
         val snapshotContext = StudyContextBuilder.buildWorkspaceSnapshot(uiState.value)
         val accessAtSend = evaluateAiAccess(email = signedInEmail, subscription = _geminiState.value.aiSubscription)
-        if (!accessAtSend.allowed) {
+        if (!accessAtSend.canChat) {
             updateAssistantError(
                 assistantMessageId,
-                "Unlock a monthly AlipayHK plan to continue using Gemini Study Helper."
+                "You used all ${accessAtSend.freeLiteLimit} free Gemini 3.5 Lite requests. Unlock a monthly AlipayHK pack to continue."
             )
             return
         }
@@ -2535,13 +2751,15 @@ class MainViewModel(
         geminiStreamJob = viewModelScope.launch {
             try {
                 val selectedModel = _geminiState.value.selectedAiModel.effectiveFor(accessAtSend)
-                val (finalReply, usedModel) = studyAssistant.streamReply(
+                val selectedSourceMode = _geminiState.value.selectedSourceMode
+                val streamResult = studyAssistant.streamReply(
                     syncedWorkspaceContext = snapshotContext,
                     priorMessages = priorHistory,
                     userPrompt = userPrompt,
                     attachedFiles = attachedFiles,
                     accessStatus = accessAtSend,
                     preferredModel = selectedModel,
+                    sourceMode = selectedSourceMode,
                     onStreamingText = { partialText ->
                         _geminiState.update { state ->
                             state.copy(
@@ -2556,13 +2774,21 @@ class MainViewModel(
                         }
                     }
                 )
+                val finalReply = streamResult.text
+                val usedModel = streamResult.usedModel
 
                 var settledMessages: List<GeminiChatMessage> = emptyList()
                 _geminiState.update { state ->
                     val nextMsgs = state.messages.map { msg ->
                         if (msg.id == assistantMessageId) {
                             if (finalReply.isNotBlank()) {
-                                msg.copy(text = finalReply, isStreaming = false, isError = false)
+                                msg.copy(
+                                    text = finalReply,
+                                    isStreaming = false,
+                                    isError = false,
+                                    webSources = streamResult.webSources,
+                                    searchQueries = streamResult.searchQueries
+                                )
                             } else {
                                 msg.copy(
                                     text = "Gemini returned an empty response. Please try again.",
@@ -2581,7 +2807,11 @@ class MainViewModel(
                     )
                 }
                 if (finalReply.isNotBlank() && !accessAtSend.isAdmin) {
-                    repository.consumeAiRequestQuota(usedModel)
+                    if (usedModel != null && accessAtSend.allowed) {
+                        repository.consumeAiRequestQuota(usedModel)
+                    } else {
+                        repository.consumeFreeLiteQuota()
+                    }
                 }
                 persistActiveGeminiChat(chatId, settledMessages, preferredTitle)
             } catch (e: TimeoutCancellationException) {

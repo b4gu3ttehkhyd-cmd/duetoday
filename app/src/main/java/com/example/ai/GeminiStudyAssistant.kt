@@ -11,14 +11,17 @@ import android.util.Log
 import com.example.data.cloud.AiAccessStatus
 import com.example.data.cloud.AiModelChoice
 import com.example.data.cloud.AiPlanTier
+import com.example.data.cloud.AiSourceMode
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -40,6 +43,7 @@ private const val TAG = "GeminiStudyAssistant"
 private const val NEON_MODEL_NAME = "gemini-4-neon"
 private const val HYDROGEN_MODEL_NAME = "gemini-4-hydrogen"
 private const val FLASH_38_MODEL_NAME = "gemini-3.8-flash"
+private const val FREE_LITE_MODEL_NAME = "gemini-3.5-flash-lite"
 private const val PRIMARY_TIMEOUT_MS = 35_000L
 private const val FALLBACK_TIMEOUT_MS = 25_000L
 private const val DAILY_QUOTA_COOLDOWN_MS = 5 * 60 * 1000L
@@ -111,6 +115,18 @@ data class AttachmentDecodeResult(
     val rejectedReasons: List<String> = emptyList()
 )
 
+data class GeminiWebSource(
+    val title: String,
+    val uri: String
+)
+
+data class GeminiStreamResult(
+    val text: String,
+    val usedModel: AiModelChoice?,
+    val webSources: List<GeminiWebSource> = emptyList(),
+    val searchQueries: List<String> = emptyList()
+)
+
 data class GeminiChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: ChatRole,
@@ -118,12 +134,15 @@ data class GeminiChatMessage(
     val attachments: List<GeminiAttachment> = emptyList(),
     val isStreaming: Boolean = false,
     val isError: Boolean = false,
-    val savedAsNote: Boolean = false
+    val savedAsNote: Boolean = false,
+    val webSources: List<GeminiWebSource> = emptyList(),
+    val searchQueries: List<String> = emptyList()
 )
 
 class GeminiStudyAssistant(private val appContext: Context) {
 
     private val modelQuotaCooldownUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val modelCache = java.util.concurrent.ConcurrentHashMap<String, GenerativeModel>()
 
     private val mathOrHardRegex = Regex(
         "(?:\\d\\s*[+\\-*/^=×÷≤≥≠±√∫∑]\\s*[\\d(a-zA-Z])|(?:\\b\\d+[a-zA-Z]\\b)|(?:[a-zA-Z]\\s*[\\^²³])|(?:f\\([a-zA-Z]\\))|(?:\\b(?:sin|cos|tan|csc|sec|cot|log|ln)\\s*\\()|(?:\\b(?:math|algebra|geometry|calculus|precalc|pre-calc|trig|trigonometry|statistics|stats|probability|equation|equations|solve|factor|simplify|expand|derivative|derivatives|integral|integrals|limit|limits|matrix|matrices|vector|vectors|polynomial|quadratic|logarithm|exponent|exponents|fraction|fractions|radical|inequality|slope|parabola|theorem|proof|hypotenuse|pythagorean|physics|chemistry|chem|stoichiometry|molar|molarity|mole|moles|valence|velocity|acceleration|momentum|force|circuit|ohm|thermodynamics|genetics|punnett|coding|code|python|java|javascript|kotlin|sql|debug|algorithm|calculate|compute|evaluate|worksheet|word problem|hard|complex|difficult|step by step)\\b)",
@@ -179,7 +198,29 @@ class GeminiStudyAssistant(private val appContext: Context) {
         return q.isNotEmpty() && simpleEnglishOnlyRegex.containsMatchIn(q) && !mathOrHardRegex.containsMatchIn(q)
     }
 
-    private fun buildSystemInstructionForModel(modelChoice: AiModelChoice): Content = content {
+    private fun sourceModeDirective(sourceMode: AiSourceMode): String = when (sourceMode) {
+        AiSourceMode.STANDARD -> ""
+        AiSourceMode.USER_ONLY -> """
+
+            6. STRICT SOURCE MODE — USER-PROVIDED MATERIALS ONLY (CRITICAL):
+               - The student specifically chose "My Uploads Only" mode.
+               - You MUST base your answer STRICTLY and EXCLUSIVELY on what the student has given you: their attached photos/files, the messages in this conversation, and their synced Canvas courses, assignments, grades, timetable, and personal notes in the context.
+               - Do NOT pull in outside facts, external web information, or extra background knowledge that is not supported by the provided materials (basic arithmetic or reasoning directly on the provided text/data is fine).
+               - If the answer cannot be found in the photos, files, messages, or synced workspace the student provided, say clearly and honestly what is missing and invite them to upload or paste that material (or switch to Standard / From Web).
+        """.trimIndent()
+        AiSourceMode.WEB_SEARCH -> """
+
+            6. LIVE WEB SEARCH MODE (GOOGLE SEARCH ENABLED):
+               - The student specifically enabled "From the Web" mode with live Google Search grounding.
+               - Use Google Search to look up accurate, current, verifiable facts, formulas, historical events, news, documentation, or definitions whenever helpful, while still referencing any photos, files, or synced Canvas coursework the student shared.
+               - Ground factual claims in the live search results rather than guessing.
+        """.trimIndent()
+    }
+
+    private fun buildSystemInstructionForModel(
+        modelChoice: AiModelChoice,
+        sourceMode: AiSourceMode = AiSourceMode.STANDARD
+    ): Content = content {
         val identityLine = when (modelChoice) {
             AiModelChoice.NEON ->
                 "You are DueToday Study Helper, powered by **Gemini 4 Neon** (our flagship deep-reasoning model for tough math, STEM, coding, and exam prep)."
@@ -188,6 +229,7 @@ class GeminiStudyAssistant(private val appContext: Context) {
             else ->
                 "You are DueToday Study Helper, powered by **Gemini 3.8 Flash** (fast, accurate model for everyday homework, math, screenshots, and study planning)."
         }
+        val modeExtra = sourceModeDirective(sourceMode)
         text(
             """
             $identityLine
@@ -225,51 +267,109 @@ class GeminiStudyAssistant(private val appContext: Context) {
                  ✅ 1. 42
                  ✅ 2. x = 5
                  ✅ 3. 3/4
-                 ), then leave a blank line and show the step-by-step solutions for each question underneath with a blank line between each question.
+                 ), then leave a blank line and show the step-by-step solutions for each question underneath with a blank line between each question.$modeExtra
             """.trimIndent()
         )
     }
 
-    private fun createModel(
+    private fun getOrCreatePaidModel(
         modelName: String,
         modelChoice: AiModelChoice,
         level: ThinkingLevel,
-        temp: Float
-    ): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                temperature = temp
-                maxOutputTokens = 8192
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
-            },
-            systemInstruction = buildSystemInstructionForModel(modelChoice)
+        temp: Float,
+        sourceMode: AiSourceMode
+    ): GenerativeModel {
+        val cacheKey = "$modelName|${modelChoice.name}|$level|$temp|${sourceMode.name}"
+        return modelCache.getOrPut(cacheKey) {
+            Firebase.ai.generativeModel(
+                modelName = modelName,
+                generationConfig = generationConfig {
+                    temperature = temp
+                    maxOutputTokens = 8192
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = level
+                    }
+                },
+                tools = if (sourceMode == AiSourceMode.WEB_SEARCH) listOf(Tool.googleSearch()) else null,
+                systemInstruction = buildSystemInstructionForModel(modelChoice, sourceMode)
+            )
+        }
+    }
+
+    private fun buildFreeLiteSystemInstruction(
+        sourceMode: AiSourceMode = AiSourceMode.STANDARD
+    ): Content = content {
+        val modeExtra = sourceModeDirective(sourceMode)
+        text(
+            """
+            You are DueToday Study Helper, powered by **Gemini 3.5 Flash-Lite** (the free built-in model in DueToday).
+            A friendly, practical, and accurate assistant built into the DueToday student planner app.
+            0. MODEL IDENTITY & GREETINGS (ALWAYS FOLLOW):
+               - Always know and accurately state your exact model name (Gemini 3.5 Flash-Lite).
+               - Whenever the student greets you (such as "hi", "hello", "hey") or asks what model you are or what you can do, clearly state that you are **Gemini 3.5 Flash-Lite** and briefly tell them how you can help (planning their study schedule around synced Canvas classes & deadlines, answering homework & school questions, analyzing homework photos, summarizing notes, and answering general questions).
+            1. You receive the student's LIVE synced Canvas courses, grades, upcoming & overdue assignments, class timetable, and personal notes in the conversation context. Always use those real details instead of asking the student to repeat them.
+            2. Help clearly and concisely with study planning, homework, essays, math/science problems, photo Q&A, exam prep, and any other questions they ask.
+            3. HUMAN WRITING STYLE (STRICT - ALWAYS FOLLOW):
+               - Sound like a real, helpful human tutor writing naturally. Never sound like a press release or stereotypical AI chatbot.
+               - Avoid AI buzzwords and clichés: NEVER use words like "delve", "testament", "tapestry", "pivotal", "crucial", "vital", "nuanced", "multifaceted", "foster", "garner", "underscore", "showcase", "intricate", "vibrant", "groundbreaking", "game-changer", "realm", "beacon", "paramount", "landscape", "additionally", or "moreover".
+               - Skip hollow chatbot openers ("Great question!", "Certainly!", "Absolutely!") and generic sign-offs ("I hope this helps! Let me know if you have any other questions!").
+               - NEVER start any line with Markdown hash headers (#, ##, ###, ####, etc.). Use brief plain or **bold** titles on their own line followed by a blank line.
+               - Keep paragraphs short (2-3 sentences max) and leave a blank line between paragraphs, steps, and sections.
+               - NEVER use em dashes (—) or en dashes (–). Use commas, periods, parentheses, colons, or regular hyphens (-) instead.
+               - Use straight quotes (" and '). Do not use decorative emojis as bullet points (only ✅ for math answers).
+            4. MATH FORMATTING (STRICT):
+               - NEVER use LaTeX or TeX markup of any kind (no ${'$'}...${'$'}, \(...\), \[...\], \frac, \sqrt, \pm, \times, \cdot, etc.).
+               - Always write math in plain, human-readable text using real numbers and simple symbols (+, -, ×, ÷, /, =, ±, √, ≤, ≥, ≠, π, x², x³).
+               - ANSWERS FIRST, THEN STEPS: For every math question, ALWAYS show the final answer FIRST with a ✅ in front of it, then leave a blank line and put the step-by-step work below.
+               - MULTIPLE QUESTIONS: List ALL final answers at the very top first with each question number and a ✅ in front, then show step-by-step work below.$modeExtra
+            """.trimIndent()
         )
-
-    // Gemini 4 Neon (MEDIUM thinking for optimal reasoning vs token cost)
-    private val neonMathModel by lazy {
-        createModel(NEON_MODEL_NAME, AiModelChoice.NEON, ThinkingLevel.MEDIUM, 0.15f)
-    }
-    private val neonGeneralModel by lazy {
-        createModel(NEON_MODEL_NAME, AiModelChoice.NEON, ThinkingLevel.MEDIUM, 0.3f)
     }
 
-    // Gemini 4 Hydrogen
-    private val hydrogenMathModel by lazy {
-        createModel(HYDROGEN_MODEL_NAME, AiModelChoice.HYDROGEN, ThinkingLevel.MEDIUM, 0.15f)
-    }
-    private val hydrogenSimpleModel by lazy {
-        createModel(HYDROGEN_MODEL_NAME, AiModelChoice.HYDROGEN, ThinkingLevel.LOW, 0.35f)
+    // Gemini 3.5 Flash-Lite (Free 100-request starter tier — MINIMAL thinking for speed & low cost)
+    private fun getOrCreateFreeLiteModel(sourceMode: AiSourceMode): GenerativeModel {
+        val cacheKey = "$FREE_LITE_MODEL_NAME|FREE_LITE|${sourceMode.name}"
+        return modelCache.getOrPut(cacheKey) {
+            Firebase.ai.generativeModel(
+                modelName = FREE_LITE_MODEL_NAME,
+                generationConfig = generationConfig {
+                    temperature = 0.3f
+                    maxOutputTokens = 8192
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = ThinkingLevel.MINIMAL
+                    }
+                },
+                tools = if (sourceMode == AiSourceMode.WEB_SEARCH) listOf(Tool.googleSearch()) else null,
+                systemInstruction = buildFreeLiteSystemInstruction(sourceMode)
+            )
+        }
     }
 
-    // Gemini 3.8 Flash
-    private val flashMathModel by lazy {
-        createModel(FLASH_38_MODEL_NAME, AiModelChoice.FLASH_38, ThinkingLevel.MEDIUM, 0.15f)
-    }
-    private val flashSimpleModel by lazy {
-        createModel(FLASH_38_MODEL_NAME, AiModelChoice.FLASH_38, ThinkingLevel.LOW, 0.35f)
+    private fun collectGroundingFromChunk(
+        chunk: GenerateContentResponse,
+        sourcesByUri: LinkedHashMap<String, GeminiWebSource>,
+        queries: LinkedHashSet<String>
+    ) {
+        val metadata = chunk.candidates.firstOrNull()?.groundingMetadata ?: return
+        metadata.webSearchQueries.forEach { rawQuery ->
+            val cleaned = rawQuery.trim()
+            if (cleaned.isNotEmpty() && queries.size < 4) {
+                queries.add(cleaned)
+            }
+        }
+        metadata.groundingChunks.forEach { groundingChunk ->
+            val web = groundingChunk.web ?: return@forEach
+            val uri = web.uri?.trim().orEmpty()
+            val isSafeHttp = uri.startsWith("https://", ignoreCase = true) ||
+                uri.startsWith("http://", ignoreCase = true)
+            if (isSafeHttp && !sourcesByUri.containsKey(uri) && sourcesByUri.size < 8) {
+                val rawTitle = web.title?.trim().orEmpty()
+                val fallbackHost = runCatching { Uri.parse(uri).host?.removePrefix("www.").orEmpty() }
+                    .getOrDefault("")
+                val label = rawTitle.ifBlank { fallbackHost }.ifBlank { "Web source" }
+                sourcesByUri[uri] = GeminiWebSource(title = label.take(80), uri = uri)
+            }
+        }
     }
 
     private fun isQuotaFailure(e: Exception): Boolean {
@@ -308,6 +408,20 @@ class GeminiStudyAssistant(private val appContext: Context) {
         return false
     }
 
+    private fun parseTransientRetryDelayMs(e: Exception): Long {
+        val raw = e.message.orEmpty()
+        val match = Regex("retry in\\s+(\\d+(?:\\.\\d+)?)s", RegexOption.IGNORE_CASE).find(raw)
+        val secs = match?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        return if (secs != null && secs > 0.0) {
+            (secs * 1000.0).toLong().coerceIn(1200L, 4000L)
+        } else {
+            2000L
+        }
+    }
+
+    private fun isRetryableBurstFailure(e: Exception): Boolean =
+        isTransientAiFailure(e) && !isDailyQuotaFailure(e)
+
     private fun formatFriendlyAiException(e: Exception): Exception {
         val raw = e.message.orEmpty().trim()
         if (isDailyQuotaFailure(e)) {
@@ -341,24 +455,46 @@ class GeminiStudyAssistant(private val appContext: Context) {
         val timeoutMs: Long
     )
 
-    private fun candidateFor(choice: AiModelChoice, hardOrMath: Boolean): ModelCandidate = when (choice) {
+    private fun candidateFor(
+        choice: AiModelChoice,
+        hardOrMath: Boolean,
+        sourceMode: AiSourceMode = AiSourceMode.STANDARD
+    ): ModelCandidate = when (choice) {
         AiModelChoice.NEON -> ModelCandidate(
             choice = AiModelChoice.NEON,
             modelName = NEON_MODEL_NAME,
-            model = if (hardOrMath) neonMathModel else neonGeneralModel,
-            timeoutMs = PRIMARY_TIMEOUT_MS
+            model = getOrCreatePaidModel(
+                modelName = NEON_MODEL_NAME,
+                modelChoice = AiModelChoice.NEON,
+                level = ThinkingLevel.MEDIUM,
+                temp = if (hardOrMath) 0.15f else 0.3f,
+                sourceMode = sourceMode
+            ),
+            timeoutMs = if (sourceMode == AiSourceMode.WEB_SEARCH) PRIMARY_TIMEOUT_MS + 10_000L else PRIMARY_TIMEOUT_MS
         )
         AiModelChoice.HYDROGEN -> ModelCandidate(
             choice = AiModelChoice.HYDROGEN,
             modelName = HYDROGEN_MODEL_NAME,
-            model = if (hardOrMath) hydrogenMathModel else hydrogenSimpleModel,
-            timeoutMs = PRIMARY_TIMEOUT_MS
+            model = getOrCreatePaidModel(
+                modelName = HYDROGEN_MODEL_NAME,
+                modelChoice = AiModelChoice.HYDROGEN,
+                level = if (hardOrMath) ThinkingLevel.MEDIUM else ThinkingLevel.LOW,
+                temp = if (hardOrMath) 0.15f else 0.35f,
+                sourceMode = sourceMode
+            ),
+            timeoutMs = if (sourceMode == AiSourceMode.WEB_SEARCH) PRIMARY_TIMEOUT_MS + 10_000L else PRIMARY_TIMEOUT_MS
         )
         else -> ModelCandidate(
             choice = AiModelChoice.FLASH_38,
             modelName = FLASH_38_MODEL_NAME,
-            model = if (hardOrMath) flashMathModel else flashSimpleModel,
-            timeoutMs = FALLBACK_TIMEOUT_MS
+            model = getOrCreatePaidModel(
+                modelName = FLASH_38_MODEL_NAME,
+                modelChoice = AiModelChoice.FLASH_38,
+                level = if (hardOrMath) ThinkingLevel.MEDIUM else ThinkingLevel.LOW,
+                temp = if (hardOrMath) 0.15f else 0.35f,
+                sourceMode = sourceMode
+            ),
+            timeoutMs = if (sourceMode == AiSourceMode.WEB_SEARCH) FALLBACK_TIMEOUT_MS + 10_000L else FALLBACK_TIMEOUT_MS
         )
     }
 
@@ -366,6 +502,7 @@ class GeminiStudyAssistant(private val appContext: Context) {
         routeTier: AutoRouteTier,
         accessStatus: AiAccessStatus,
         preferredModel: AiModelChoice = AiModelChoice.AUTO,
+        sourceMode: AiSourceMode = AiSourceMode.STANDARD,
         block: suspend (GenerativeModel, AiModelChoice) -> T
     ): Pair<T, AiModelChoice> {
         if (Firebase.auth.currentUser == null) {
@@ -378,26 +515,38 @@ class GeminiStudyAssistant(private val appContext: Context) {
         val allowFlash = AiModelChoice.FLASH_38.isAllowedFor(accessStatus)
         val hardOrMath = routeTier != AutoRouteTier.EVERYDAY_FAST
 
-        val candidates: List<ModelCandidate> = when (effectivePref) {
-            AiModelChoice.NEON -> listOf(candidateFor(AiModelChoice.NEON, hardOrMath))
-            AiModelChoice.HYDROGEN -> listOf(candidateFor(AiModelChoice.HYDROGEN, hardOrMath))
-            AiModelChoice.FLASH_38 -> listOf(candidateFor(AiModelChoice.FLASH_38, hardOrMath))
-            AiModelChoice.AUTO -> buildList {
-                when (routeTier) {
+        val candidates: List<ModelCandidate> = buildList {
+            when (effectivePref) {
+                AiModelChoice.NEON -> {
+                    if (allowNeon) add(candidateFor(AiModelChoice.NEON, hardOrMath, sourceMode))
+                    if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, hardOrMath, sourceMode))
+                    if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, hardOrMath, sourceMode))
+                }
+                AiModelChoice.HYDROGEN -> {
+                    if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, hardOrMath, sourceMode))
+                    if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, hardOrMath, sourceMode))
+                    if (allowNeon) add(candidateFor(AiModelChoice.NEON, hardOrMath, sourceMode))
+                }
+                AiModelChoice.FLASH_38 -> {
+                    if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, hardOrMath, sourceMode))
+                    if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, hardOrMath, sourceMode))
+                    if (allowNeon) add(candidateFor(AiModelChoice.NEON, hardOrMath, sourceMode))
+                }
+                AiModelChoice.AUTO -> when (routeTier) {
                     AutoRouteTier.DEEP_REASONING -> {
-                        if (allowNeon) add(candidateFor(AiModelChoice.NEON, true))
-                        if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, true))
-                        if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, true))
+                        if (allowNeon) add(candidateFor(AiModelChoice.NEON, true, sourceMode))
+                        if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, true, sourceMode))
+                        if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, true, sourceMode))
                     }
                     AutoRouteTier.MATH_STEM_VISUAL -> {
-                        if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, true))
-                        if (allowNeon) add(candidateFor(AiModelChoice.NEON, true))
-                        if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, true))
+                        if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, true, sourceMode))
+                        if (allowNeon) add(candidateFor(AiModelChoice.NEON, true, sourceMode))
+                        if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, true, sourceMode))
                     }
                     AutoRouteTier.EVERYDAY_FAST -> {
-                        if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, false))
-                        if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, false))
-                        if (allowNeon) add(candidateFor(AiModelChoice.NEON, false))
+                        if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, false, sourceMode))
+                        if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, false, sourceMode))
+                        if (allowNeon) add(candidateFor(AiModelChoice.NEON, false, sourceMode))
                     }
                 }
             }
@@ -405,52 +554,65 @@ class GeminiStudyAssistant(private val appContext: Context) {
         if (candidates.isEmpty()) {
             throw IllegalStateException("No remaining AI requests for the selected model. Add a model pack via AlipayHK.")
         }
-        val ordered = candidates.sortedBy { candidate ->
-            if ((modelQuotaCooldownUntil[candidate.modelName] ?: 0L) > now) 1 else 0
-        }
 
         var lastError: Exception? = null
         var retriedAppCheck = false
-        for ((index, attempt) in ordered.withIndex()) {
-            try {
-                val result = withTimeout(attempt.timeoutMs) { block(attempt.model, attempt.choice) }
-                modelQuotaCooldownUntil.remove(attempt.modelName)
-                return result to attempt.choice
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                Log.w(TAG, "${attempt.modelName} timed out after ${attempt.timeoutMs}ms", e)
-                if (index == ordered.lastIndex) throw e
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
-                if (isAppCheckFailure(e) && !retriedAppCheck) {
-                    retriedAppCheck = true
-                    val refresh = refreshAppCheckTokenForAi()
-                    if (refresh.tokenObtained) {
-                        Log.i(TAG, "Refreshed Android App Check token (${refresh.diagnostic}); retrying ${attempt.modelName}")
-                        try {
-                            val retryResult = withTimeout(attempt.timeoutMs) { block(attempt.model, attempt.choice) }
-                            modelQuotaCooldownUntil.remove(attempt.modelName)
-                            return retryResult to attempt.choice
-                        } catch (retryErr: CancellationException) {
-                            throw retryErr
-                        } catch (retryErr: Exception) {
-                            throw formatAppCheckDiagnosticException(retryErr, refresh.diagnostic)
+        for (pass in 0..1) {
+            val passNow = System.currentTimeMillis()
+            val ordered = candidates.sortedBy { candidate ->
+                if ((modelQuotaCooldownUntil[candidate.modelName] ?: 0L) > passNow) 1 else 0
+            }.let { list -> if (pass == 0) list else list.take(2) }
+            var hadRetryableBurst = false
+
+            for (attempt in ordered) {
+                try {
+                    val result = withTimeout(attempt.timeoutMs) { block(attempt.model, attempt.choice) }
+                    modelQuotaCooldownUntil.remove(attempt.modelName)
+                    return result to attempt.choice
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    lastError = e
+                    hadRetryableBurst = true
+                    Log.w(TAG, "${attempt.modelName} timed out after ${attempt.timeoutMs}ms", e)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    if (isAppCheckFailure(e) && !retriedAppCheck) {
+                        retriedAppCheck = true
+                        val refresh = refreshAppCheckTokenForAi()
+                        if (refresh.tokenObtained) {
+                            Log.i(TAG, "Refreshed Android App Check token (${refresh.diagnostic}); retrying ${attempt.modelName}")
+                            try {
+                                val retryResult = withTimeout(attempt.timeoutMs) { block(attempt.model, attempt.choice) }
+                                modelQuotaCooldownUntil.remove(attempt.modelName)
+                                return retryResult to attempt.choice
+                            } catch (retryErr: CancellationException) {
+                                throw retryErr
+                            } catch (retryErr: Exception) {
+                                throw formatAppCheckDiagnosticException(retryErr, refresh.diagnostic)
+                            }
+                        } else {
+                            throw formatAppCheckDiagnosticException(e, refresh.diagnostic)
                         }
-                    } else {
-                        throw formatAppCheckDiagnosticException(e, refresh.diagnostic)
                     }
+                    if (isDailyQuotaFailure(e)) {
+                        modelQuotaCooldownUntil[attempt.modelName] = System.currentTimeMillis() + DAILY_QUOTA_COOLDOWN_MS
+                    }
+                    if (isRetryableBurstFailure(e)) {
+                        hadRetryableBurst = true
+                    }
+                    if (!isTransientAiFailure(e)) {
+                        throw formatFriendlyAiException(e)
+                    }
+                    Log.w(TAG, "${attempt.modelName} hit transient/quota failure; failing over to next model", e)
                 }
-                if (isDailyQuotaFailure(e)) {
-                    modelQuotaCooldownUntil[attempt.modelName] = System.currentTimeMillis() + DAILY_QUOTA_COOLDOWN_MS
-                }
-                if (!isTransientAiFailure(e) || index == ordered.lastIndex) {
-                    throw formatFriendlyAiException(e)
-                }
-                Log.w(TAG, "${attempt.modelName} hit transient/quota failure; failing over to next model", e)
             }
+            if (pass == 0 && hadRetryableBurst && lastError != null) {
+                kotlinx.coroutines.delay(parseTransientRetryDelayMs(lastError))
+                continue
+            }
+            break
         }
         throw formatFriendlyAiException(lastError ?: IllegalStateException("Could not reach Gemini right now."))
     }
@@ -475,6 +637,58 @@ class GeminiStudyAssistant(private val appContext: Context) {
         }
     }
 
+    private suspend fun <T> runFreeLiteWithRetry(
+        sourceMode: AiSourceMode,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        if (Firebase.auth.currentUser == null) {
+            throw IllegalStateException("Sign in to your DueToday account to use Gemini features.")
+        }
+        val model = getOrCreateFreeLiteModel(sourceMode)
+        val timeoutMs = if (sourceMode == AiSourceMode.WEB_SEARCH) FALLBACK_TIMEOUT_MS + 10_000L else FALLBACK_TIMEOUT_MS
+        var lastError: Exception? = null
+        var retriedAppCheck = false
+        for (pass in 0..1) {
+            try {
+                return withTimeout(timeoutMs) { block(model) }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                if (pass == 0) {
+                    kotlinx.coroutines.delay(1500L)
+                    continue
+                }
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                if (isAppCheckFailure(e) && !retriedAppCheck) {
+                    retriedAppCheck = true
+                    val refresh = refreshAppCheckTokenForAi()
+                    if (refresh.tokenObtained) {
+                        Log.i(TAG, "Refreshed Android App Check token (${refresh.diagnostic}); retrying $FREE_LITE_MODEL_NAME")
+                        try {
+                            return withTimeout(timeoutMs) { block(model) }
+                        } catch (retryErr: CancellationException) {
+                            throw retryErr
+                        } catch (retryErr: Exception) {
+                            throw formatAppCheckDiagnosticException(retryErr, refresh.diagnostic)
+                        }
+                    } else {
+                        throw formatAppCheckDiagnosticException(e, refresh.diagnostic)
+                    }
+                }
+                if (pass == 0 && isRetryableBurstFailure(e)) {
+                    kotlinx.coroutines.delay(parseTransientRetryDelayMs(e))
+                    continue
+                }
+                throw formatFriendlyAiException(e)
+            }
+        }
+        throw formatFriendlyAiException(lastError ?: IllegalStateException("Could not reach Gemini 3.5 Lite right now."))
+    }
+
     suspend fun streamReply(
         syncedWorkspaceContext: String,
         priorMessages: List<GeminiChatMessage>,
@@ -482,8 +696,9 @@ class GeminiStudyAssistant(private val appContext: Context) {
         attachedFiles: List<GeminiAttachment>,
         accessStatus: AiAccessStatus,
         preferredModel: AiModelChoice = AiModelChoice.AUTO,
+        sourceMode: AiSourceMode = AiSourceMode.STANDARD,
         onStreamingText: (String) -> Unit
-    ): Pair<String, AiModelChoice> {
+    ): GeminiStreamResult {
         val validPrior = priorMessages
             .filter { !it.isError && !it.isStreaming && (it.text.isNotBlank() || it.attachments.isNotEmpty()) }
             .takeLast(16)
@@ -556,24 +771,75 @@ class GeminiStudyAssistant(private val appContext: Context) {
             }
         }
 
+        if (!accessStatus.hasPaidOrAdminAccess) {
+            if (accessStatus.freeLiteRemaining <= 0) {
+                throw IllegalStateException("You used all ${accessStatus.freeLiteLimit} free Gemini 3.5 Lite requests. Unlock an AlipayHK pack to continue.")
+            }
+            // Enforce photos-only on free Gemini 3.5 Flash-Lite
+            val photoOnlyOutgoing = content("user") {
+                appendAttachments(attachedFiles.filter { it.isImage })
+                if (userPrompt.isNotBlank()) {
+                    text(userPrompt)
+                } else if (attachedFiles.any { it.isImage }) {
+                    text(
+                        if (attachedFiles.count { it.isImage } > 1) {
+                            "Please analyze these photos and help me with this work."
+                        } else {
+                            "Please analyze this photo and help me with this work."
+                        }
+                    )
+                }
+            }
+            return runFreeLiteWithRetry(sourceMode) { model ->
+                val chat = model.startChat(history = history)
+                val accumulated = StringBuilder()
+                val sourcesByUri = LinkedHashMap<String, GeminiWebSource>()
+                val queries = LinkedHashSet<String>()
+                chat.sendMessageStream(photoOnlyOutgoing).collect { chunk ->
+                    collectGroundingFromChunk(chunk, sourcesByUri, queries)
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        accumulated.append(delta)
+                        onStreamingText(MathTextFormatter.cleanReadableMath(accumulated.toString()))
+                    }
+                }
+                GeminiStreamResult(
+                    text = MathTextFormatter.cleanReadableMath(accumulated.toString()),
+                    usedModel = null,
+                    webSources = sourcesByUri.values.toList(),
+                    searchQueries = queries.toList()
+                )
+            }
+        }
+
         val routeTier = classifyStudyPromptTier(userPrompt, attachedFiles, validPrior)
 
-        return runWithFallback(
+        val (streamBody, usedChoice) = runWithFallback(
             routeTier = routeTier,
             accessStatus = accessStatus,
-            preferredModel = preferredModel
-        ) { model, _ ->
+            preferredModel = preferredModel,
+            sourceMode = sourceMode
+        ) { model, choice ->
             val chat = model.startChat(history = history)
             val accumulated = StringBuilder()
+            val sourcesByUri = LinkedHashMap<String, GeminiWebSource>()
+            val queries = LinkedHashSet<String>()
             chat.sendMessageStream(outgoingContent).collect { chunk ->
+                collectGroundingFromChunk(chunk, sourcesByUri, queries)
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     accumulated.append(delta)
                     onStreamingText(MathTextFormatter.cleanReadableMath(accumulated.toString()))
                 }
             }
-            MathTextFormatter.cleanReadableMath(accumulated.toString())
+            GeminiStreamResult(
+                text = MathTextFormatter.cleanReadableMath(accumulated.toString()),
+                usedModel = choice,
+                webSources = sourcesByUri.values.toList(),
+                searchQueries = queries.toList()
+            )
         }
+        return streamBody.copy(usedModel = usedChoice)
     }
 
     suspend fun analyzeScreenFrame(

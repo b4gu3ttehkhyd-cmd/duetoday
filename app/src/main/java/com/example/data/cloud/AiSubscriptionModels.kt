@@ -24,6 +24,7 @@ const val NEON_PACK_PRICE_HKD = 20
 const val BUNDLE_ALL_NEON_REQUESTS = 80
 const val BUNDLE_ALL_PRICE_HKD = 50
 const val BUNDLE_ALL_TOTAL_REQUESTS = BUNDLE_ALL_NEON_REQUESTS + HYDROGEN_PACK_REQUESTS + FLASH_PACK_REQUESTS
+const val FREE_LITE_REQUESTS_LIMIT = 100
 const val TOPUP_REQUESTS_AMOUNT = 100
 const val TOPUP_PRICE_HKD = 5
 
@@ -221,8 +222,38 @@ enum class AiModelChoice(
     }
 }
 
+enum class AiSourceMode(
+    val storageValue: String,
+    val shortLabel: String,
+    val description: String
+) {
+    STANDARD(
+        storageValue = "STANDARD",
+        shortLabel = "Standard",
+        description = "Uses your uploads, synced Canvas work & general knowledge"
+    ),
+    USER_ONLY(
+        storageValue = "USER_ONLY",
+        shortLabel = "My Uploads",
+        description = "Strictly uses only what you uploaded, typed, or synced"
+    ),
+    WEB_SEARCH(
+        storageValue = "WEB_SEARCH",
+        shortLabel = "From Web",
+        description = "Searches the live web with Google Search + your uploads"
+    );
+
+    companion object {
+        fun fromStorageValue(raw: String?): AiSourceMode {
+            val upper = raw?.trim()?.uppercase(Locale.US).orEmpty()
+            return entries.firstOrNull { it.storageValue == upper } ?: STANDARD
+        }
+    }
+}
+
 private const val AI_MODEL_PREFS_NAME = "duetoday_ai_prefs"
 private const val KEY_SELECTED_AI_MODEL = "selected_ai_model"
+private const val KEY_SELECTED_AI_SOURCE_MODE = "selected_ai_source_mode"
 
 fun loadSelectedAiModel(context: Context): AiModelChoice {
     val prefs = context.applicationContext.getSharedPreferences(AI_MODEL_PREFS_NAME, Context.MODE_PRIVATE)
@@ -232,6 +263,16 @@ fun loadSelectedAiModel(context: Context): AiModelChoice {
 fun saveSelectedAiModel(context: Context, choice: AiModelChoice) {
     val prefs = context.applicationContext.getSharedPreferences(AI_MODEL_PREFS_NAME, Context.MODE_PRIVATE)
     prefs.edit().putString(KEY_SELECTED_AI_MODEL, choice.storageValue).apply()
+}
+
+fun loadSelectedAiSourceMode(context: Context): AiSourceMode {
+    val prefs = context.applicationContext.getSharedPreferences(AI_MODEL_PREFS_NAME, Context.MODE_PRIVATE)
+    return AiSourceMode.fromStorageValue(prefs.getString(KEY_SELECTED_AI_SOURCE_MODE, null))
+}
+
+fun saveSelectedAiSourceMode(context: Context, mode: AiSourceMode) {
+    val prefs = context.applicationContext.getSharedPreferences(AI_MODEL_PREFS_NAME, Context.MODE_PRIVATE)
+    prefs.edit().putString(KEY_SELECTED_AI_SOURCE_MODE, mode.storageValue).apply()
 }
 
 enum class AiAccessReason {
@@ -270,8 +311,25 @@ data class AiAccessStatus(
     val usesPerModelBuckets: Boolean = false,
     val neonQuota: ModelQuotaBucket = ModelQuotaBucket(AiModelChoice.NEON, "Neon"),
     val hydrogenQuota: ModelQuotaBucket = ModelQuotaBucket(AiModelChoice.HYDROGEN, "Hydrogen"),
-    val flashQuota: ModelQuotaBucket = ModelQuotaBucket(AiModelChoice.FLASH_38, "Flash 3.8")
+    val flashQuota: ModelQuotaBucket = ModelQuotaBucket(AiModelChoice.FLASH_38, "Flash 3.8"),
+    val freeLiteLimit: Int = FREE_LITE_REQUESTS_LIMIT,
+    val freeLiteUsed: Int = 0
 ) {
+    val freeLiteRemaining: Int
+        get() = if (isAdmin) Int.MAX_VALUE else (freeLiteLimit - freeLiteUsed).coerceAtLeast(0)
+
+    /** True when the student has an active paid pack (or is Admin), unlocking multi-model, Circle to Search, and file uploads. */
+    val hasPaidOrAdminAccess: Boolean
+        get() = isAdmin || allowed
+
+    /** True when the student can use Gemini Chat right now (either paid/admin OR remaining free 3.5 Lite requests). */
+    val canChat: Boolean
+        get() = hasPaidOrAdminAccess || freeLiteRemaining > 0
+
+    /** True when chatting is currently using the 100-request free Gemini 3.5 Flash-Lite tier (photos only, no Circle to Search). */
+    val isUsingFreeLite: Boolean
+        get() = !hasPaidOrAdminAccess && freeLiteRemaining > 0
+
     val activeModelBuckets: List<ModelQuotaBucket>
         get() = listOf(neonQuota, hydrogenQuota, flashQuota).filter { it.isOwned }
 
@@ -281,7 +339,8 @@ data class AiAccessStatus(
             activeModelBuckets.size == 3 -> "All-in-One Bundle"
             activeModelBuckets.size == 2 -> activeModelBuckets.joinToString(" + ") { it.shortLabel }
             activeModelBuckets.size == 1 -> activeModelBuckets.first().shortLabel
-            else -> plan.displayName
+            plan != AiPlanTier.NONE -> plan.displayName
+            else -> "Gemini 3.5 Lite (Free)"
         }
 
     val canRequestTopUp: Boolean
@@ -337,7 +396,9 @@ data class CloudAiSubscription(
     val flashLimit: Long = 0L,
     val flashUsed: Long = 0L,
     val flashExpiresAtMillis: Long = 0L,
+    val freeLiteUsed: Long = 0L,
     val approvedBy: String = "",
+    val lastAutoReceiptHash: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -357,11 +418,21 @@ data class CloudAiPaymentRequest(
     val alipayPhone: String = "",
     val status: String = "PENDING",
     val adminNote: String = "",
+    val receiptImageBase64: String = "",
+    val receiptHash: String = "",
+    val aiVerified: Boolean = false,
+    val aiSummary: String = "",
+    val aiExtractedAmountHkd: Double = 0.0,
+    val needsAdminReview: Boolean = false,
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun isPending(): Boolean = status.equals("PENDING", ignoreCase = true)
+    fun isAutoApproved(): Boolean = status.equals("AUTO_APPROVED", ignoreCase = true)
+    fun needsAdminAttention(): Boolean = isPending() || (isAutoApproved() && needsAdminReview)
+}
 
 @Immutable
 data class AdminAiRequestItem(
@@ -433,6 +504,7 @@ fun evaluateAiAccess(
         )
     }
 
+    val safeFreeLiteUsed = (subscription?.freeLiteUsed ?: 0L).toInt().coerceIn(0, FREE_LITE_REQUESTS_LIMIT)
     val tier = AiPlanTier.fromCloudValue(subscription?.plan)
     if (subscription == null || (tier == AiPlanTier.NONE && !subscription.hasExplicitBuckets())) {
         return AiAccessStatus(
@@ -444,7 +516,9 @@ fun evaluateAiAccess(
             requestsUsed = 0,
             requestsRemaining = 0,
             cycleKey = cycle,
-            expiresAtMillis = subscription?.expiresAtMillis ?: 0L
+            expiresAtMillis = subscription?.expiresAtMillis ?: 0L,
+            freeLiteLimit = FREE_LITE_REQUESTS_LIMIT,
+            freeLiteUsed = safeFreeLiteUsed
         )
     }
 
@@ -482,7 +556,9 @@ fun evaluateAiAccess(
                 usesPerModelBuckets = true,
                 neonQuota = neon,
                 hydrogenQuota = hydrogen,
-                flashQuota = flash
+                flashQuota = flash,
+                freeLiteLimit = FREE_LITE_REQUESTS_LIMIT,
+                freeLiteUsed = safeFreeLiteUsed
             )
         }
         val totalLimit = activeBuckets.sumOf { it.limit }
@@ -507,7 +583,9 @@ fun evaluateAiAccess(
             usesPerModelBuckets = true,
             neonQuota = neon,
             hydrogenQuota = hydrogen,
-            flashQuota = flash
+            flashQuota = flash,
+            freeLiteLimit = FREE_LITE_REQUESTS_LIMIT,
+            freeLiteUsed = safeFreeLiteUsed
         )
     }
 
@@ -523,7 +601,9 @@ fun evaluateAiAccess(
             requestsUsed = if (subscription.cycleKey == cycle) subscription.requestsUsed.toInt().coerceAtLeast(0) else 0,
             requestsRemaining = 0,
             cycleKey = cycle,
-            expiresAtMillis = expires
+            expiresAtMillis = expires,
+            freeLiteLimit = FREE_LITE_REQUESTS_LIMIT,
+            freeLiteUsed = safeFreeLiteUsed
         )
     }
 
@@ -563,6 +643,8 @@ fun evaluateAiAccess(
         usesPerModelBuckets = false,
         neonQuota = legacyNeon,
         hydrogenQuota = legacyHydrogen,
-        flashQuota = legacyFlash
+        flashQuota = legacyFlash,
+        freeLiteLimit = FREE_LITE_REQUESTS_LIMIT,
+        freeLiteUsed = safeFreeLiteUsed
     )
 }

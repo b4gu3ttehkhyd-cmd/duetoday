@@ -468,13 +468,18 @@
     <!-- Gemini AI AlipayHK Subscription & Admin Approval -->
     <string name="ai_paywall_eyebrow">STUDENT ALIPAYHK SHOP · SAVE UP TO 87%</string>
     <string name="ai_paywall_title">Gemini Study Shop</string>
+    <string name="ai_paywall_title_free_used">100 Free Requests Used</string>
     <string name="ai_paywall_title_expired">Your Gemini Pack Expired</string>
     <string name="ai_paywall_title_quota">Request Limit Reached</string>
     <string name="ai_paywall_title_topup">Upgrade Models or Top Up</string>
-    <string name="ai_paywall_subtitle">A normal Gemini 4 Neon subscription costs HK$158/month. Unlock student 30-day passes from HK$8 via AlipayHK — buy any model separately or grab all 3 together.</string>
+    <string name="ai_paywall_subtitle">A normal Gemini 4 Neon subscription costs HK$158/month. Unlock student 30-day passes from HK$8 via AlipayHK — unlocks Circle to Search, PDF/file uploads, and stronger models.</string>
+    <string name="ai_paywall_subtitle_free_used">You used all %1$d free Gemini 3.5 Lite requests. Pick any 30-day AlipayHK pack below to continue and unlock Circle to Search, PDF/file uploads, and stronger models.</string>
     <string name="ai_paywall_subtitle_expired">Your 30-day access has ended. Pick any model pack or the HK$50 All-in-One Bundle below to renew via AlipayHK.</string>
     <string name="ai_paywall_subtitle_quota">You used all %1$d of your %2$d active requests. Add another model pack, grab the All-in-One Bundle, or top up Flash/Hydrogen (+100 for HK$5) below.</string>
     <string name="ai_paywall_subtitle_topup">Buy another model pack separately (each keeps its own request counter), unlock all 3 with the HK$50 Bundle, or boost Flash/Hydrogen with +100 requests for HK$5.</string>
+    <string name="gemini_welcome_body_free">Ask anything, plan study sessions around your synced classes &amp; Canvas deadlines, or attach homework photos — %1$d of %2$d free requests left.</string>
+    <string name="gemini_input_placeholder_free">Ask Gemini or attach a photo…</string>
+    <string name="gemini_drop_hint_photos_only">Drop photos to attach to Gemini</string>
     <string name="ai_paywall_back_to_chat">Back to Chat</string>
     <string name="ai_shop_compare_eyebrow">WHY PAY HK$158 / MONTH?</string>
     <string name="ai_shop_compare_title">Normal Gemini 4 Neon is HK$158/mo</string>
@@ -507,7 +512,7 @@
     <string name="ai_plan_recommended">Best Value</string>
     <string name="ai_qr_title">Scan with AlipayHK to Pay</string>
     <string name="ai_qr_cd">AlipayHK payment QR code</string>
-    <string name="ai_qr_steps">1. Pay the exact amount shown above for your chosen pack via AlipayHK.\n2. Enter your AlipayHK name AND the phone number you paid from below (both required so we can verify your transfer).\n3. Tap Request Access — unlocks automatically once confirmed.</string>
+    <string name="ai_qr_steps">1. Pay the exact amount shown above for your chosen pack via AlipayHK.\n2. Enter your AlipayHK name, the phone number you paid from, and upload your AlipayHK receipt screenshot (已成功過數 or 給Jeffrey Ho的過數).\n3. Gemini verifies your receipt in seconds and unlocks immediately!</string>
     <string name="ai_alipay_note_label">Your AlipayHK Name (Required)</string>
     <string name="ai_alipay_note_placeholder">e.g. Chan Tai Man</string>
     <string name="ai_alipay_name_helper">Required so the admin can match your AlipayHK transfer.</string>
@@ -516,6 +521,17 @@
     <string name="ai_alipay_phone_placeholder">e.g. 9123 4567</string>
     <string name="ai_alipay_phone_helper">Phone number linked to the AlipayHK account you paid from.</string>
     <string name="ai_alipay_phone_required_error">Please enter the phone number you paid from on AlipayHK.</string>
+    <string name="ai_receipt_upload_title">AlipayHK Receipt Screenshot (Instant Unlock)</string>
+    <string name="ai_receipt_upload_hint">Upload your completed AlipayHK transfer or transaction detail screenshot. Gemini verifies Jeffrey Ho (852-66****08) and the HK$ amount automatically.</string>
+    <string name="ai_receipt_pick_cta">Upload Receipt Screenshot</string>
+    <string name="ai_receipt_change_cta">Change Screenshot</string>
+    <string name="ai_receipt_remove_cta">Remove</string>
+    <string name="ai_receipt_preview_cd">Selected AlipayHK receipt screenshot</string>
+    <string name="ai_receipt_verify_cta">Verify Receipt &amp; Unlock Instantly (HK$%1$d)</string>
+    <string name="ai_receipt_scanning">Scanning receipt with Gemini…</string>
+    <string name="ai_receipt_unlocking">Verified! Unlocking your pack…</string>
+    <string name="ai_receipt_manual_fallback_cta">Submit for Manual Admin Review Instead</string>
+    <string name="ai_receipt_manual_link">No screenshot? Send manual approval request</string>
     <string name="ai_submit_payment_cta">I Paid HK$%1$d via AlipayHK — Request Access</string>
     <string name="ai_submit_topup_cta">I Paid HK$%1$d via AlipayHK — Request +100 Requests</string>
     <string name="ai_submit_payment_working">Sending Request…</string>
@@ -530,9 +546,12 @@
     <string name="ai_admin_button">Admin</string>
     <string name="ai_admin_button_count">Admin (%1$d)</string>
     <string name="ai_admin_dialog_title">Admin AI Access (AlipayHK)</string>
-    <string name="ai_admin_dialog_subtitle">Approve 30-day model packs (stackable), HK$50 All-in-One Bundle, Flash/Hydrogen +100 top-ups, reset usage, or revoke access.</string>
+    <string name="ai_admin_dialog_subtitle">Review AI-verified AlipayHK receipts, approve 30-day model packs, reset usage, or revoke access.</string>
     <string name="ai_admin_refresh">Refresh</string>
     <string name="ai_admin_empty">No student AlipayHK requests yet.</string>
+    <string name="ai_admin_mark_checked">Mark Checked</string>
+    <string name="ai_admin_view_receipt_hint">Tap to inspect full AlipayHK receipt</string>
+    <string name="ai_admin_receipt_cd">Student AlipayHK receipt screenshot</string>
     <string name="ai_admin_approve_bundle">Approve HK$50 Bundle</string>
     <string name="ai_admin_approve_neon">Approve HK$20 Neon (50)</string>
     <string name="ai_admin_approve_hydrogen">Approve HK$15 Hydrogen</string>
@@ -562,4 +581,13 @@
     <string name="ai_auto_rule_flash_title">3.8 Flash — Quick Q&amp;A &amp; Study Plans</string>
     <string name="ai_auto_rule_flash_desc">Canvas deadlines, summaries, vocab, grammar &amp; everyday study chats.</string>
     <string name="ai_auto_guide_fallback_note">Only uses packs you own — automatically falls back if a model is locked or out of requests.</string>
+    <string name="gemini_source_label">Use:</string>
+    <string name="gemini_source_standard">Standard</string>
+    <string name="gemini_source_user_only">My Uploads</string>
+    <string name="gemini_source_web">From Web</string>
+    <string name="gemini_input_placeholder_user_only">Ask using only your uploads &amp; workspace…</string>
+    <string name="gemini_input_placeholder_web">Ask Gemini to search the live web…</string>
+    <string name="gemini_web_sources_title">Web Sources</string>
+    <string name="gemini_web_searched_queries">Searched: %1$s</string>
+    <string name="gemini_web_source_open_cd">Open web source %1$s</string>
 </resources>

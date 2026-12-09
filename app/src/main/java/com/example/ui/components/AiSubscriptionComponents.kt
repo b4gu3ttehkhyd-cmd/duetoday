@@ -1,5 +1,11 @@
 package com.example.ui.components
 
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -41,6 +47,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Functions
 import androidx.compose.material.icons.outlined.HourglassTop
@@ -51,7 +58,10 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,6 +79,8 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,8 +88,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -88,6 +103,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.R
 import com.example.data.cloud.AdminAiRequestItem
 import com.example.data.cloud.AiAccessReason
@@ -116,6 +133,7 @@ fun AiPlanStatusRow(
     ) {
         val activeBuckets = accessStatus.activeModelBuckets
         if (!accessStatus.isAdmin && activeBuckets.isNotEmpty()) {
+            val exp = formatShortExpiryDate(accessStatus.expiresAtMillis)
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -123,50 +141,34 @@ fun AiPlanStatusRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                activeBuckets.forEach { bucket ->
-                    val exp = formatShortExpiryDate(bucket.expiresAtMillis)
-                    val countLabel = if (activeBuckets.size == 1 && exp.isNotBlank()) {
-                        "${bucket.shortLabel} ${bucket.remaining}/${bucket.limit} · Exp $exp"
-                    } else {
-                        "${bucket.shortLabel} ${bucket.remaining}/${bucket.limit}"
-                    }
-                    val hasRemaining = bucket.remaining > 0
-                    val chipContainer = when {
-                        !hasRemaining -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
-                        bucket.model == AiModelChoice.NEON -> MaterialTheme.colorScheme.tertiaryContainer
-                        bucket.model == AiModelChoice.HYDROGEN -> MaterialTheme.colorScheme.secondaryContainer
-                        else -> MaterialTheme.colorScheme.surfaceVariant
-                    }
-                    val chipContent = when {
-                        !hasRemaining -> MaterialTheme.colorScheme.onErrorContainer
-                        bucket.model == AiModelChoice.NEON -> MaterialTheme.colorScheme.onTertiaryContainer
-                        bucket.model == AiModelChoice.HYDROGEN -> MaterialTheme.colorScheme.onSecondaryContainer
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = chipContainer,
-                        modifier = Modifier.testTag("ai_bucket_badge_${bucket.model.storageValue.lowercase()}")
+                Surface(
+                    onClick = onOpenTopUp,
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.testTag("ai_active_plan_badge")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (hasRemaining) Icons.Outlined.AutoAwesome else Icons.Outlined.Lock,
-                                contentDescription = null,
-                                tint = chipContent,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = countLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = chipContent,
-                                maxLines = 1
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.Verified,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = buildString {
+                                append("Plan: ${accessStatus.planLabel} · ${accessStatus.requestsRemaining}/${accessStatus.monthlyLimit} left")
+                                if (exp.isNotBlank()) append(" · Exp $exp")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -196,7 +198,9 @@ fun AiPlanStatusRow(
                     "${accessStatus.planLabel} · 0/${accessStatus.monthlyLimit} left"
                 accessStatus.reason == AiAccessReason.EXPIRED ->
                     "${accessStatus.planLabel} · Expired"
-                else -> "AlipayHK Plan Required"
+                accessStatus.freeLiteRemaining > 0 ->
+                    "Gemini 3.5 Lite · ${accessStatus.freeLiteRemaining}/${accessStatus.freeLiteLimit} free left"
+                else -> "Free Limit Reached · 0/${accessStatus.freeLiteLimit} left"
             }
 
             Surface(
@@ -271,7 +275,7 @@ fun AiPlanStatusRow(
                     )
                 }
             }
-        } else if (accessStatus.canAddModels && accessStatus.allowed) {
+        } else if (accessStatus.allowed) {
             Spacer(modifier = Modifier.width(8.dp))
             Surface(
                 onClick = onOpenTopUp,
@@ -292,7 +296,11 @@ fun AiPlanStatusRow(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = stringResource(R.string.ai_add_model_pill_cta),
+                        text = if (accessStatus.canAddModels) {
+                            stringResource(R.string.ai_add_model_pill_cta)
+                        } else {
+                            "My Plan"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -300,6 +308,67 @@ fun AiPlanStatusRow(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun FreeGeminiLiteStatusRow(
+    accessStatus: AiAccessStatus,
+    onOpenUpgrade: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .testTag("gemini_free_lite_status_pill")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Bolt,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "Gemini 3.5 Lite · ${accessStatus.freeLiteRemaining}/${accessStatus.freeLiteLimit} free",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Surface(
+            onClick = onOpenUpgrade,
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)),
+            modifier = Modifier.testTag("gemini_free_upgrade_button")
+        ) {
+            Text(
+                text = "Upgrade",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+            )
         }
     }
 }
@@ -432,7 +501,7 @@ fun AiModelSelectorRow(
                     )
                 }
             }
-        } else if (!accessStatus.isAdmin && accessStatus.canAddModels && accessStatus.allowed && onOpenTopUp != null) {
+        } else if (!accessStatus.isAdmin && accessStatus.allowed && onOpenTopUp != null) {
             Surface(
                 onClick = onOpenTopUp,
                 shape = RoundedCornerShape(999.dp),
@@ -453,7 +522,11 @@ fun AiModelSelectorRow(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = stringResource(R.string.ai_add_model_pill_cta),
+                        text = if (accessStatus.canAddModels) {
+                            stringResource(R.string.ai_add_model_pill_cta)
+                        } else {
+                            "Top Up"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -682,11 +755,48 @@ private fun AutoRoutingRuleRow(
 }
 
 @Composable
+private fun rememberBase64ImageBitmap(dataUrl: String): ImageBitmap? {
+    return remember(dataUrl) {
+        if (dataUrl.isBlank()) return@remember null
+        runCatching {
+            val base64Part = dataUrl.substringAfter("base64,", dataUrl)
+            val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }.getOrNull()
+    }
+}
+
+@Composable
+private fun rememberUriPreviewBitmap(uri: Uri?): ImageBitmap? {
+    val context = LocalContext.current
+    val state by produceState<ImageBitmap?>(initialValue = null, key1 = uri) {
+        value = if (uri == null) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
+                    }
+                }.getOrNull()
+            }
+        }
+    }
+    return state
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 fun AiPaywallContent(
     accessStatus: AiAccessStatus,
     paymentRequest: CloudAiPaymentRequest?,
     isSubmitting: Boolean,
-    onSubmitPaymentRequest: (option: AiPaymentOption, alipayNote: String, alipayPhone: String) -> Unit,
+    isScanningReceipt: Boolean = false,
+    receiptScanError: String? = null,
+    onClearReceiptScanError: () -> Unit = {},
+    onVerifyReceiptAndUnlock: (option: AiPaymentOption, alipayNote: String, alipayPhone: String, receiptUri: Uri) -> Unit = { _, _, _, _ -> },
+    onSubmitPaymentRequest: (option: AiPaymentOption, alipayNote: String, alipayPhone: String, receiptUri: Uri?) -> Unit,
     initialOption: AiPaymentOption? = null,
     onBackToChat: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -710,6 +820,19 @@ fun AiPaywallContent(
     }
     var alipayPhone by rememberSaveable(paymentRequest?.alipayPhone) {
         mutableStateOf(paymentRequest?.alipayPhone.orEmpty())
+    }
+    var selectedReceiptUriString by rememberSaveable { mutableStateOf("") }
+    val selectedReceiptUri = remember(selectedReceiptUriString) {
+        selectedReceiptUriString.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+    }
+    val receiptPreviewBitmap = rememberUriPreviewBitmap(selectedReceiptUri)
+    val receiptPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            selectedReceiptUriString = uri.toString()
+            onClearReceiptScanError()
+        }
     }
     var hasEditedAlipayName by rememberSaveable { mutableStateOf(false) }
     var hasEditedAlipayPhone by rememberSaveable { mutableStateOf(false) }
@@ -775,6 +898,7 @@ fun AiPaywallContent(
                     accessStatus.allowed -> stringResource(R.string.ai_paywall_title_topup)
                     accessStatus.reason == AiAccessReason.EXPIRED -> stringResource(R.string.ai_paywall_title_expired)
                     accessStatus.reason == AiAccessReason.QUOTA_REACHED -> stringResource(R.string.ai_paywall_title_quota)
+                    accessStatus.freeLiteRemaining <= 0 -> stringResource(R.string.ai_paywall_title_free_used)
                     else -> stringResource(R.string.ai_paywall_title)
                 },
                 style = MaterialTheme.typography.headlineSmall,
@@ -791,6 +915,10 @@ fun AiPaywallContent(
                         accessStatus.requestsUsed,
                         accessStatus.monthlyLimit
                     )
+                    accessStatus.freeLiteRemaining <= 0 -> stringResource(
+                        R.string.ai_paywall_subtitle_free_used,
+                        accessStatus.freeLiteLimit
+                    )
                     else -> stringResource(R.string.ai_paywall_subtitle)
                 },
                 style = MaterialTheme.typography.bodyMedium,
@@ -798,19 +926,100 @@ fun AiPaywallContent(
                 textAlign = TextAlign.Center
             )
 
-            if (accessStatus.activeModelBuckets.isNotEmpty()) {
+            if (!accessStatus.isAdmin && (accessStatus.activeModelBuckets.isNotEmpty() || accessStatus.allowed)) {
+                val activePlanExp = formatShortExpiryDate(accessStatus.expiresAtMillis)
                 Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_shop_active_plan_summary")
                 ) {
-                    Text(
-                        text = "Active packs: ${accessStatus.compactSummary()}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "YOUR ACTIVE PLAN",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = accessStatus.planLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (accessStatus.requestsRemaining > 0) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                }
+                            ) {
+                                Text(
+                                    text = "${accessStatus.requestsRemaining}/${accessStatus.monthlyLimit} left",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (accessStatus.requestsRemaining > 0) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onError
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (accessStatus.activeModelBuckets.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                accessStatus.activeModelBuckets.forEach { bucket ->
+                                    val bucketExp = formatShortExpiryDate(bucket.expiresAtMillis)
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (bucket.remaining > 0) {
+                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                                        } else {
+                                            MaterialTheme.colorScheme.errorContainer
+                                        }
+                                    ) {
+                                        Text(
+                                            text = buildString {
+                                                append("${bucket.shortLabel}: ${bucket.remaining}/${bucket.limit} left")
+                                                if (bucketExp.isNotBlank()) append(" · Exp $bucketExp")
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (bucket.remaining > 0) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onErrorContainer
+                                            },
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (activePlanExp.isNotBlank()) {
+                            Text(
+                                text = "Valid until $activePlanExp",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1034,7 +1243,151 @@ fun AiPaywallContent(
                 }
             }
 
+            // Free 3.5 Lite vs Paid Gemini Comparison Card
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_shop_vs_free_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "FREE 3.5 LITE VS PAID GEMINI",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Why students upgrade past free Gemini 3.5 Lite",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.36f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "Free · Gemini 3.5 Lite (Limited)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            listOf(
+                                "Basic lightweight model — struggles with hard algebra, calculus, proofs & multi-step STEM",
+                                "Cannot use Circle to Search or Live Screen solving",
+                                "No PDF, slide, doc, MHTML, code, or audio uploads (photos only)",
+                                "Minimal thinking depth & hard-capped at 100 total requests"
+                            ).forEach { con ->
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier
+                                            .padding(top = 2.dp)
+                                            .size(14.dp)
+                                    )
+                                    Text(
+                                        text = con,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "Paid · 3.8 Flash · 4 Hydrogen · 4 Neon",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            listOf(
+                                "Next-gen deep reasoning — 4 Neon & 4 Hydrogen crush AP/IB/DSE exams, calculus, proofs & coding",
+                                "Full Circle to Search & Live Screen — circle any question on screen for instant steps",
+                                "Upload full PDFs, worksheets, notes, code, MHTML & audio — not just photos",
+                                "Smart Auto Routing picks the strongest model per question automatically"
+                            ).forEach { pro ->
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(top = 2.dp)
+                                            .size(14.dp)
+                                    )
+                                    Text(
+                                        text = pro,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Plan, Model Add-On & Top-Up Picker Cards
+            val ownsAllThree = !accessStatus.isAdmin &&
+                accessStatus.neonQuota.isOwned &&
+                accessStatus.hydrogenQuota.isOwned &&
+                accessStatus.flashQuota.isOwned
+            val bundleActiveStatus = if (ownsAllThree) {
+                val exp = formatShortExpiryDate(accessStatus.expiresAtMillis)
+                "Your Active Plan · ${accessStatus.requestsRemaining}/${accessStatus.monthlyLimit} requests left" +
+                    if (exp.isNotBlank()) " · Exp $exp" else ""
+            } else null
+            val neonActiveStatus = if (!accessStatus.isAdmin && accessStatus.neonQuota.isOwned) {
+                val q = accessStatus.neonQuota
+                val exp = formatShortExpiryDate(q.expiresAtMillis)
+                "Active Plan · ${q.remaining}/${q.limit} requests left" +
+                    if (exp.isNotBlank()) " · Exp $exp" else ""
+            } else null
+            val hydrogenActiveStatus = if (!accessStatus.isAdmin && accessStatus.hydrogenQuota.isOwned) {
+                val q = accessStatus.hydrogenQuota
+                val exp = formatShortExpiryDate(q.expiresAtMillis)
+                "Active Plan · ${q.remaining}/${q.limit} requests left" +
+                    if (exp.isNotBlank()) " · Exp $exp" else ""
+            } else null
+            val flashActiveStatus = if (!accessStatus.isAdmin && accessStatus.flashQuota.isOwned) {
+                val q = accessStatus.flashQuota
+                val exp = formatShortExpiryDate(q.expiresAtMillis)
+                "Active Plan · ${q.remaining}/${q.limit} requests left" +
+                    if (exp.isNotBlank()) " · Exp $exp" else ""
+            } else null
+
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1044,13 +1397,15 @@ fun AiPaywallContent(
                     price = stringResource(R.string.ai_plan_bundle_price),
                     originalPrice = stringResource(R.string.ai_shop_normal_price),
                     savingsTag = stringResource(R.string.ai_plan_bundle_savings),
-                    description = stringResource(R.string.ai_plan_bundle_desc),
-                    badge = stringResource(R.string.ai_plan_recommended),
+                    description = "Leave limited 3.5 Lite behind — unlock all 3 next-gen models, Circle to Search & PDF uploads for a fraction of HK$158/mo.",
+                    badge = if (bundleActiveStatus != null) "Owned · Active" else stringResource(R.string.ai_plan_recommended),
+                    activeStatusLabel = bundleActiveStatus,
+                    activeStatusDepleted = ownsAllThree && accessStatus.requestsRemaining <= 0,
                     icon = Icons.Outlined.AutoAwesome,
                     highlights = listOf(
                         "80 Neon 4 + 100 Hydrogen 4 + 100 Flash 3.8 (280 total)",
                         "3 separate request counters + full 3-tier Auto Smart Routing",
-                        "Circle to Search + Canvas & schedule tutoring for 30 days"
+                        "Unlocks Circle to Search + PDF, doc, code & audio uploads"
                     ),
                     accentContainer = MaterialTheme.colorScheme.primaryContainer,
                     accentContent = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1064,13 +1419,15 @@ fun AiPaywallContent(
                     price = stringResource(R.string.ai_plan_neon_price),
                     originalPrice = stringResource(R.string.ai_shop_normal_price),
                     savingsTag = stringResource(R.string.ai_plan_neon_savings),
-                    description = stringResource(R.string.ai_plan_neon_desc),
-                    badge = stringResource(R.string.ai_plan_neon_badge),
+                    description = "Normally HK$158/mo — where 3.5 Lite gives up on hard proofs, calculus & coding, flagship Neon 4 solves them cleanly.",
+                    badge = if (neonActiveStatus != null) "Owned · Active" else stringResource(R.string.ai_plan_neon_badge),
+                    activeStatusLabel = neonActiveStatus,
+                    activeStatusDepleted = accessStatus.neonQuota.isOwned && accessStatus.neonQuota.remaining <= 0,
                     icon = Icons.Outlined.Psychology,
                     highlights = listOf(
                         "50 Gemini 4 Neon requests (Medium thinking · HK$0.40/req)",
-                        "Built for AP/IB/DSE exams, hard proofs, calculus & coding",
-                        "Stacks separately alongside Hydrogen 4 or Flash 3.8"
+                        "Built for AP/IB/DSE exams, tough proofs, calculus & debugging",
+                        "Includes Circle to Search + PDF/file uploads (not in 3.5 Lite)"
                     ),
                     accentContainer = MaterialTheme.colorScheme.tertiaryContainer,
                     accentContent = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -1084,13 +1441,15 @@ fun AiPaywallContent(
                     price = stringResource(R.string.ai_plan_hydrogen_price),
                     originalPrice = null,
                     savingsTag = stringResource(R.string.ai_plan_hydrogen_savings),
-                    description = stringResource(R.string.ai_plan_hydrogen_desc),
-                    badge = stringResource(R.string.ai_plan_hydrogen_badge),
+                    description = "Massive step up from 3.5 Lite — razor-sharp on math homework, science diagrams, essays & Circle to Search.",
+                    badge = if (hydrogenActiveStatus != null) "Owned · Active" else stringResource(R.string.ai_plan_hydrogen_badge),
+                    activeStatusLabel = hydrogenActiveStatus,
+                    activeStatusDepleted = accessStatus.hydrogenQuota.isOwned && accessStatus.hydrogenQuota.remaining <= 0,
                     icon = Icons.Outlined.Functions,
                     highlights = listOf(
                         "100 Gemini 4 Hydrogen requests for 30 days",
-                        "Sharp accuracy for math, science worksheets, photos & essays",
-                        "Auto-picked for math & Circle to Search + HK$5 top-up eligible"
+                        "Far more accurate than 3.5 Lite on algebra, geometry, STEM & essays",
+                        "Unlocks Circle to Search, PDF/file uploads + HK$5 top-up eligible"
                     ),
                     accentContainer = MaterialTheme.colorScheme.secondaryContainer,
                     accentContent = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1104,13 +1463,15 @@ fun AiPaywallContent(
                     price = stringResource(R.string.ai_plan_flash_price),
                     originalPrice = null,
                     savingsTag = stringResource(R.string.ai_plan_flash_savings),
-                    description = stringResource(R.string.ai_plan_flash_desc),
-                    badge = stringResource(R.string.ai_plan_flash_badge),
+                    description = "Smarter, sharper everyday upgrade over 3.5 Lite — unlocks Circle to Search and full PDF/file uploads for HK$8.",
+                    badge = if (flashActiveStatus != null) "Owned · Active" else stringResource(R.string.ai_plan_flash_badge),
+                    activeStatusLabel = flashActiveStatus,
+                    activeStatusDepleted = accessStatus.flashQuota.isOwned && accessStatus.flashQuota.remaining <= 0,
                     icon = Icons.Outlined.Bolt,
                     highlights = listOf(
                         "100 Gemini 3.8 Flash requests for 30 days",
-                        "Fastest replies for Canvas deadlines, vocab, grammar & Q&A",
-                        "Stacks separately + eligible for HK$5 (+100 req) top-ups"
+                        "Noticeably smarter than 3.5 Lite on homework steps & summaries",
+                        "Unlocks Circle to Search, PDF/file uploads + HK$5 top-ups"
                     ),
                     accentContainer = MaterialTheme.colorScheme.surfaceVariant,
                     accentContent = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1290,40 +1651,265 @@ fun AiPaywallContent(
                             .testTag("ai_alipay_phone_input")
                     )
 
+                    // AlipayHK Receipt Screenshot Upload Card (Zero-Permission Android Photo Picker)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (selectedReceiptUri != null) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_receipt_upload_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (selectedReceiptUri != null) Icons.Outlined.Verified else Icons.Outlined.ReceiptLong,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.ai_receipt_upload_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.ai_receipt_upload_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            if (receiptPreviewBitmap != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Image(
+                                        bitmap = receiptPreviewBitmap,
+                                        contentDescription = stringResource(R.string.ai_receipt_preview_cd),
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 68.dp, height = 96.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Screenshot attached — ready for instant Gemini check",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    receiptPhotoPicker.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                    )
+                                                },
+                                                enabled = !isSubmitting && !isScanningReceipt,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.testTag("ai_receipt_change_button")
+                                            ) {
+                                                Text(
+                                                    stringResource(R.string.ai_receipt_change_cta),
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    selectedReceiptUriString = ""
+                                                    onClearReceiptScanError()
+                                                },
+                                                enabled = !isSubmitting && !isScanningReceipt,
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    stringResource(R.string.ai_receipt_remove_cta),
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                FilledTonalButton(
+                                    onClick = {
+                                        receiptPhotoPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    enabled = !isSubmitting && !isScanningReceipt,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("ai_receipt_pick_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.UploadFile,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.ai_receipt_pick_cta))
+                                }
+                            }
+
+                            if (!receiptScanError.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.ErrorOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = receiptScanError,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (isAlipayNameValid && isAlipayPhoneValid) {
+                                                    onSubmitPaymentRequest(
+                                                        selectedOption,
+                                                        trimmedAlipayName,
+                                                        trimmedAlipayPhone,
+                                                        selectedReceiptUri
+                                                    )
+                                                } else {
+                                                    hasEditedAlipayName = true
+                                                    hasEditedAlipayPhone = true
+                                                }
+                                            },
+                                            enabled = !isSubmitting && !isScanningReceipt,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("ai_manual_fallback_button")
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.ai_receipt_manual_fallback_cta),
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Button(
                         onClick = {
-                            if (isAlipayNameValid && isAlipayPhoneValid) {
-                                onSubmitPaymentRequest(selectedOption, trimmedAlipayName, trimmedAlipayPhone)
-                            } else {
+                            if (!isAlipayNameValid || !isAlipayPhoneValid) {
                                 hasEditedAlipayName = true
                                 hasEditedAlipayPhone = true
+                                return@Button
+                            }
+                            if (selectedReceiptUri != null) {
+                                onVerifyReceiptAndUnlock(
+                                    selectedOption,
+                                    trimmedAlipayName,
+                                    trimmedAlipayPhone,
+                                    selectedReceiptUri
+                                )
+                            } else {
+                                receiptPhotoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
                             }
                         },
-                        enabled = !isSubmitting && isAlipayNameValid && isAlipayPhoneValid,
+                        enabled = !isSubmitting && !isScanningReceipt && (selectedReceiptUri == null || (isAlipayNameValid && isAlipayPhoneValid)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 50.dp)
                             .testTag("ai_submit_payment_button")
                     ) {
-                        if (isSubmitting) {
+                        if (isScanningReceipt || isSubmitting) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.ai_submit_payment_working))
-                        } else {
                             Text(
-                                text = stringResource(
-                                    if (selectedOption == AiPaymentOption.TOPUP_100) {
-                                        R.string.ai_submit_topup_cta
-                                    } else {
-                                        R.string.ai_submit_payment_cta
-                                    },
-                                    selectedOption.priceHkd
-                                ),
+                                stringResource(
+                                    if (isScanningReceipt) R.string.ai_receipt_scanning
+                                    else if (selectedReceiptUri != null) R.string.ai_receipt_unlocking
+                                    else R.string.ai_submit_payment_working
+                                )
+                            )
+                        } else if (selectedReceiptUri != null) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.ai_receipt_verify_cta, selectedOption.priceHkd),
                                 textAlign = TextAlign.Center
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.UploadFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.ai_receipt_pick_cta),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+
+                    if (selectedReceiptUri == null && !isSubmitting && !isScanningReceipt) {
+                        TextButton(
+                            onClick = {
+                                if (isAlipayNameValid && isAlipayPhoneValid) {
+                                    onSubmitPaymentRequest(selectedOption, trimmedAlipayName, trimmedAlipayPhone, null)
+                                } else {
+                                    hasEditedAlipayName = true
+                                    hasEditedAlipayPhone = true
+                                }
+                            },
+                            modifier = Modifier.testTag("ai_manual_request_text_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.ai_receipt_manual_link),
+                                style = MaterialTheme.typography.labelMedium
                             )
                         }
                     }
@@ -1350,6 +1936,8 @@ private fun AiPlanChoiceCard(
     featured: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
+    activeStatusLabel: String? = null,
+    activeStatusDepleted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -1360,9 +1948,10 @@ private fun AiPlanChoiceCard(
             else -> MaterialTheme.colorScheme.surface
         },
         border = BorderStroke(
-            width = if (selected) 2.dp else if (featured) 1.35.dp else 1.dp,
+            width = if (selected) 2.dp else if (activeStatusLabel != null || featured) 1.35.dp else 1.dp,
             color = when {
                 selected -> MaterialTheme.colorScheme.primary
+                activeStatusLabel != null -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f)
                 featured -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                 else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
             }
@@ -1414,20 +2003,22 @@ private fun AiPlanChoiceCard(
                             if (!badge.isNullOrBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (featured) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        accentContainer
+                                    color = when {
+                                        activeStatusLabel != null && activeStatusDepleted -> MaterialTheme.colorScheme.errorContainer
+                                        activeStatusLabel != null -> MaterialTheme.colorScheme.tertiaryContainer
+                                        featured -> MaterialTheme.colorScheme.primary
+                                        else -> accentContainer
                                     }
                                 ) {
                                     Text(
                                         text = badge,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (featured) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            accentContent
+                                        color = when {
+                                            activeStatusLabel != null && activeStatusDepleted -> MaterialTheme.colorScheme.onErrorContainer
+                                            activeStatusLabel != null -> MaterialTheme.colorScheme.onTertiaryContainer
+                                            featured -> MaterialTheme.colorScheme.onPrimary
+                                            else -> accentContent
                                         },
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                     )
@@ -1459,6 +2050,45 @@ private fun AiPlanChoiceCard(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
+                }
+            }
+
+            if (!activeStatusLabel.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(11.dp),
+                    color = if (activeStatusDepleted) {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f)
+                    } else {
+                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.78f)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (activeStatusDepleted) Icons.Outlined.ErrorOutline else Icons.Outlined.Verified,
+                            contentDescription = null,
+                            tint = if (activeStatusDepleted) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            },
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = activeStatusLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (activeStatusDepleted) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            }
+                        )
+                    }
                 }
             }
 
@@ -1568,11 +2198,13 @@ fun AccountAiSubscriptionCard(
                             val reqOpt = AiPaymentOption.fromCloudValue(paymentRequest?.requestedPlan)
                             "AlipayHK request pending (${reqOpt.displayName} · HK$${paymentRequest?.amountHkd ?: reqOpt.priceHkd})."
                         }
+                        accessStatus.isUsingFreeLite ->
+                            "Gemini 3.5 Lite Free · ${accessStatus.freeLiteRemaining}/${accessStatus.freeLiteLimit} requests left (photos only). Upgrade anytime for Circle to Search, PDF uploads & stronger models."
                         accessStatus.reason == AiAccessReason.QUOTA_REACHED ->
                             "Used ${accessStatus.requestsUsed}/${accessStatus.monthlyLimit} requests. Add a model pack or top up below."
                         accessStatus.reason == AiAccessReason.EXPIRED ->
                             "Your 30-day pack expired. Renew or add models via AlipayHK anytime."
-                        else -> "Flash 3.8 (HK$8), Hydrogen (HK$15), Neon (HK$20 · 50 req), or All-in-One Bundle (HK$50)."
+                        else -> "Used all ${accessStatus.freeLiteLimit} free Gemini 3.5 Lite requests. Unlock paid packs from HK$8 via AlipayHK."
                     }
                     Text(
                         text = subtitle,
@@ -1634,21 +2266,27 @@ fun AccountAiSubscriptionCard(
                             .testTag("account_open_ai_helper_button")
                     ) {
                         Text(
-                            if (accessStatus.allowed) {
+                            if (accessStatus.canChat) {
                                 stringResource(R.string.account_ai_open_helper)
                             } else {
                                 stringResource(R.string.account_ai_unlock_cta)
                             }
                         )
                     }
-                    if (accessStatus.allowed && accessStatus.canAddModels) {
+                    if (accessStatus.canChat && accessStatus.canAddModels) {
                         OutlinedButton(
                             onClick = onOpenTopUp,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("account_ai_add_model_button")
                         ) {
-                            Text(stringResource(R.string.account_ai_add_model_cta))
+                            Text(
+                                if (accessStatus.allowed) {
+                                    stringResource(R.string.account_ai_add_model_cta)
+                                } else {
+                                    "Upgrade"
+                                }
+                            )
                         }
                     }
                 }
@@ -1669,12 +2307,16 @@ fun AdminAiAccessDialog(
     isSendingVerificationEmail: Boolean = false,
     onSendVerificationEmail: () -> Unit = {},
     onRefresh: () -> Unit,
+    onMarkReviewed: (AdminAiRequestItem) -> Unit = {},
     onApprovePlan: (AdminAiRequestItem, AiPlanTier) -> Unit,
     onApproveTopUp: (AdminAiRequestItem) -> Unit = {},
     onResetUsage: (AdminAiRequestItem) -> Unit,
     onRevokeAccess: (AdminAiRequestItem) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var inspectedReceiptBase64 by remember { mutableStateOf<String?>(null) }
+    var inspectedReceiptCaption by remember { mutableStateOf("") }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1687,7 +2329,7 @@ fun AdminAiAccessDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 24.dp)
                 .widthIn(max = 580.dp)
-                .heightIn(max = 680.dp)
+                .heightIn(max = 700.dp)
                 .testTag("admin_ai_access_dialog")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -1724,6 +2366,58 @@ fun AdminAiAccessDialog(
                             Icon(
                                 imageVector = Icons.Outlined.Refresh,
                                 contentDescription = stringResource(R.string.ai_admin_refresh)
+                            )
+                        }
+                    }
+                }
+
+                val autoNeedsCheckCount = requests.count { it.request.isAutoApproved() && it.request.needsAdminReview }
+                val pendingOnlyCount = requests.count { it.request.isPending() }
+                if (requests.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (autoNeedsCheckCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "$autoNeedsCheckCount Auto · Needs Check",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (pendingOnlyCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer
+                            ) {
+                                Text(
+                                    text = "$pendingOnlyCount Pending",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = "${requests.size} Total",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -1838,16 +2532,23 @@ fun AdminAiAccessDialog(
                             val isTopUpReq = reqOption == AiPaymentOption.TOPUP_100
                             val hasPlan = item.subscription != null && subEval.plan != AiPlanTier.NONE
                             val statusUpper = req.status.uppercase()
+                            val isAutoNeedsCheck = req.isAutoApproved() && req.needsAdminReview
+                            val badgeLabel = when {
+                                isAutoNeedsCheck -> "AUTO · NEEDS CHECK"
+                                req.isAutoApproved() -> "AUTO · CHECKED"
+                                else -> statusUpper
+                            }
+                            val receiptBitmap = rememberBase64ImageBitmap(req.receiptImageBase64)
 
                             Surface(
                                 shape = MaterialTheme.shapes.large,
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                                 border = BorderStroke(
-                                    1.dp,
-                                    if (statusUpper == "PENDING") {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                    width = if (statusUpper == "PENDING" || isAutoNeedsCheck) 1.5.dp else 1.dp,
+                                    color = when {
+                                        isAutoNeedsCheck -> MaterialTheme.colorScheme.primary
+                                        statusUpper == "PENDING" -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)
+                                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                                     }
                                 ),
                                 modifier = Modifier.fillMaxWidth()
@@ -1881,19 +2582,21 @@ fun AdminAiAccessDialog(
                                         }
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
-                                            color = when (statusUpper) {
-                                                "PENDING" -> MaterialTheme.colorScheme.primaryContainer
-                                                "APPROVED" -> MaterialTheme.colorScheme.tertiaryContainer
+                                            color = when {
+                                                isAutoNeedsCheck -> MaterialTheme.colorScheme.primary
+                                                statusUpper == "PENDING" -> MaterialTheme.colorScheme.primaryContainer
+                                                statusUpper == "APPROVED" || req.isAutoApproved() -> MaterialTheme.colorScheme.tertiaryContainer
                                                 else -> MaterialTheme.colorScheme.errorContainer
                                             }
                                         ) {
                                             Text(
-                                                text = statusUpper,
+                                                text = badgeLabel,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = when (statusUpper) {
-                                                    "PENDING" -> MaterialTheme.colorScheme.onPrimaryContainer
-                                                    "APPROVED" -> MaterialTheme.colorScheme.onTertiaryContainer
+                                                color = when {
+                                                    isAutoNeedsCheck -> MaterialTheme.colorScheme.onPrimary
+                                                    statusUpper == "PENDING" -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                    statusUpper == "APPROVED" || req.isAutoApproved() -> MaterialTheme.colorScheme.onTertiaryContainer
                                                     else -> MaterialTheme.colorScheme.onErrorContainer
                                                 },
                                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
@@ -1933,6 +2636,92 @@ fun AdminAiAccessDialog(
                                         }
                                     }
 
+                                    if (req.aiSummary.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (req.aiVerified) {
+                                                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
+                                            } else {
+                                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (req.aiVerified) Icons.Outlined.Verified else Icons.Outlined.ErrorOutline,
+                                                    contentDescription = null,
+                                                    tint = if (req.aiVerified) {
+                                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onErrorContainer
+                                                    },
+                                                    modifier = Modifier
+                                                        .padding(top = 1.dp)
+                                                        .size(15.dp)
+                                                )
+                                                Text(
+                                                    text = req.aiSummary,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (req.aiVerified) {
+                                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onErrorContainer
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (receiptBitmap != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    inspectedReceiptBase64 = req.receiptImageBase64
+                                                    inspectedReceiptCaption = "${req.displayName.ifBlank { req.email }} · ${reqOption.displayName} (HK$${req.amountHkd})"
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(8.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Image(
+                                                    bitmap = receiptBitmap,
+                                                    contentDescription = stringResource(R.string.ai_admin_receipt_cd),
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .size(width = 56.dp, height = 78.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                )
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "AlipayHK Receipt Attached",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = stringResource(R.string.ai_admin_view_receipt_hint),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     val subSummary = if (subEval.activeModelBuckets.isNotEmpty()) {
                                         val bucketText = subEval.activeModelBuckets.joinToString(" · ") { b ->
                                             val bExp = formatShortExpiryDate(b.expiresAtMillis)
@@ -1959,6 +2748,25 @@ fun AdminAiAccessDialog(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
+                                        if (isAutoNeedsCheck) {
+                                            Button(
+                                                onClick = { onMarkReviewed(item) },
+                                                enabled = !isBusy,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier.testTag("admin_mark_checked_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.CheckCircle,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    stringResource(R.string.ai_admin_mark_checked),
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
+                                        }
                                         // Highlight the exact requested pack as the primary filled button
                                         val approveOptions = listOf(
                                             AiPaymentOption.BUNDLE_ALL to Pair(AiPlanTier.BUNDLE_ALL, R.string.ai_admin_approve_bundle),
@@ -1980,7 +2788,7 @@ fun AdminAiAccessDialog(
                                         }
                                         approveOptions.forEach { (opt, tierAndRes) ->
                                             val (tier, labelRes) = tierAndRes
-                                            val isPrimary = reqOption == opt && !(canTopUpStudent && isTopUpReq)
+                                            val isPrimary = !isAutoNeedsCheck && reqOption == opt && !(canTopUpStudent && isTopUpReq)
                                             if (isPrimary) {
                                                 Button(
                                                     onClick = { onApprovePlan(item, tier) },
@@ -2061,6 +2869,60 @@ fun AdminAiAccessDialog(
                         modifier = Modifier.testTag("admin_ai_close_button")
                     ) {
                         Text(stringResource(R.string.ai_admin_close))
+                    }
+                }
+            }
+        }
+    }
+
+    if (!inspectedReceiptBase64.isNullOrBlank()) {
+        val fullBitmap = rememberBase64ImageBitmap(inspectedReceiptBase64.orEmpty())
+        Dialog(
+            onDismissRequest = { inspectedReceiptBase64 = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+                    .widthIn(max = 520.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = inspectedReceiptCaption.ifBlank { "AlipayHK Receipt" },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        IconButton(onClick = { inspectedReceiptBase64 = null }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Close receipt preview"
+                            )
+                        }
+                    }
+                    if (fullBitmap != null) {
+                        Image(
+                            bitmap = fullBitmap,
+                            contentDescription = stringResource(R.string.ai_admin_receipt_cd),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 540.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
                     }
                 }
             }

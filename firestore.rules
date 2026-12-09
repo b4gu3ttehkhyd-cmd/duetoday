@@ -187,16 +187,49 @@ service cloud.firestore {
     }
 
     function isValidBucketConsume(usedField, limitField) {
-      return limitField in existing() &&
-        usedField in existing() &&
-        existing()[limitField] is int &&
-        existing()[usedField] is int &&
-        existing()[limitField] >= 1 &&
+      let bucketLimit = bucketIntOrZero(existing(), limitField);
+      let prevBucketUsed = bucketIntOrZero(existing(), usedField);
+      let bucketSumLimit = bucketIntOrZero(existing(), 'neonLimit') +
+        bucketIntOrZero(existing(), 'hydrogenLimit') +
+        bucketIntOrZero(existing(), 'flashLimit');
+      return bucketLimit >= 1 &&
         incoming().diff(existing()).affectedKeys().hasOnly([usedField, 'requestsUsed', 'updatedAt']) &&
-        incoming()[usedField] == existing()[usedField] + 1 &&
-        incoming()[usedField] <= existing()[limitField] &&
+        incoming()[usedField] is int &&
+        incoming()[usedField] == prevBucketUsed + 1 &&
+        incoming()[usedField] <= bucketLimit &&
         incoming().requestsUsed == existing().requestsUsed + 1 &&
-        incoming().requestsUsed <= existing().monthlyLimit;
+        (incoming().requestsUsed <= existing().monthlyLimit || incoming().requestsUsed <= bucketSumLimit);
+    }
+
+    function isValidOptionalFreeLiteUsed(data) {
+      return !('freeLiteUsed' in data) || (data.freeLiteUsed is int && data.freeLiteUsed >= 0 && data.freeLiteUsed <= 100);
+    }
+
+    function isValidFreeLiteInitCreate() {
+      return incoming().plan == 'NONE' &&
+        incoming().monthlyLimit == 0 &&
+        incoming().requestsUsed == 0 &&
+        incoming().expiresAtMillis == 0 &&
+        incoming().approvedBy == 'free-tier' &&
+        ('freeLiteUsed' in incoming()) &&
+        incoming().freeLiteUsed == 1 &&
+        bucketIntOrZero(incoming(), 'neonLimit') == 0 &&
+        bucketIntOrZero(incoming(), 'neonUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'neonExpiresAtMillis') == 0 &&
+        bucketIntOrZero(incoming(), 'hydrogenLimit') == 0 &&
+        bucketIntOrZero(incoming(), 'hydrogenUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'hydrogenExpiresAtMillis') == 0 &&
+        bucketIntOrZero(incoming(), 'flashLimit') == 0 &&
+        bucketIntOrZero(incoming(), 'flashUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'flashExpiresAtMillis') == 0;
+    }
+
+    function isValidFreeLiteConsume() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['freeLiteUsed', 'updatedAt']) &&
+        ('freeLiteUsed' in incoming()) &&
+        incoming().freeLiteUsed is int &&
+        incoming().freeLiteUsed == bucketIntOrZero(existing(), 'freeLiteUsed') + 1 &&
+        incoming().freeLiteUsed <= 100;
     }
 
     function isValidAiSubscription(data, userId) {
@@ -219,6 +252,8 @@ service cloud.firestore {
         isValidOptionalBucketCount(data, 'flashLimit') &&
         isValidOptionalBucketCount(data, 'flashUsed') &&
         isValidOptionalBucketExpiry(data, 'flashExpiresAtMillis') &&
+        isValidOptionalFreeLiteUsed(data) &&
+        (!('lastAutoReceiptHash' in data) || (data.lastAutoReceiptHash is string && data.lastAutoReceiptHash.size() <= 128)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -237,12 +272,129 @@ service cloud.firestore {
          (data.requestedPlan == 'TOPUP_100' && data.amountHkd == 5)) &&
         data.alipayNote is string && data.alipayNote.size() <= 160 &&
         (!('alipayPhone' in data) || (data.alipayPhone is string && data.alipayPhone.size() <= 40)) &&
-        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        (!('receiptImageBase64' in data) || (data.receiptImageBase64 is string && data.receiptImageBase64.size() <= 240000)) &&
+        (!('receiptHash' in data) || (data.receiptHash is string && data.receiptHash.size() <= 128)) &&
+        (!('aiVerified' in data) || data.aiVerified is bool) &&
+        (!('aiSummary' in data) || (data.aiSummary is string && data.aiSummary.size() <= 400)) &&
+        (!('aiExtractedAmountHkd' in data) || (data.aiExtractedAmountHkd is number && data.aiExtractedAmountHkd >= 0 && data.aiExtractedAmountHkd <= 10000)) &&
+        (!('needsAdminReview' in data) || data.needsAdminReview is bool) &&
+        data.status in ['PENDING', 'AUTO_APPROVED', 'APPROVED', 'REJECTED'] &&
         data.adminNote is string && data.adminNote.size() <= 200 &&
         data.createdAtMillis is int && data.createdAtMillis >= 0 &&
         data.updatedAtMillis is int && data.updatedAtMillis >= 0 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAutoVerifiedReceiptPayload(data) {
+      return data.status == 'AUTO_APPROVED' &&
+        ('aiVerified' in data) && data.aiVerified == true &&
+        ('needsAdminReview' in data) && data.needsAdminReview == true &&
+        ('receiptImageBase64' in data) && data.receiptImageBase64 is string && data.receiptImageBase64.size() >= 100 &&
+        ('receiptHash' in data) && data.receiptHash is string && data.receiptHash.size() >= 16 &&
+        ('aiExtractedAmountHkd' in data) && data.aiExtractedAmountHkd is number && data.aiExtractedAmountHkd >= data.amountHkd &&
+        ('alipayPhone' in data) && data.alipayPhone is string && data.alipayPhone.trim().size() >= 6;
+    }
+
+    function bucketIntOrZero(data, field) {
+      return ((field in data) && data[field] is int) ? data[field] : 0;
+    }
+
+    function legacyBucketLimit(data, bucketField, targetPlan) {
+      return (bucketField in data && data[bucketField] is int)
+        ? data[bucketField]
+        : ((!('neonLimit' in data) && !('hydrogenLimit' in data) && !('flashLimit' in data) && data.plan == targetPlan)
+          ? data.monthlyLimit
+          : 0);
+    }
+
+    function isWithin31Days(expMillis) {
+      return expMillis is int && expMillis >= 0 && expMillis <= request.time.toMillis() + 31 * 86400000;
+    }
+
+    function hasValidAutoReceiptRequest(userId) {
+      let reqDoc = get(/databases/$(database)/documents/ai_payment_requests/$(userId));
+      return reqDoc != null &&
+        reqDoc.data != null &&
+        isValidAutoVerifiedReceiptPayload(reqDoc.data);
+    }
+
+    function isValidAutoReceiptGrantCreate(userId) {
+      let req = get(/databases/$(database)/documents/ai_payment_requests/$(userId)).data;
+      return hasValidAutoReceiptRequest(userId) &&
+        incoming().approvedBy == 'auto-gemini' &&
+        ('lastAutoReceiptHash' in incoming()) &&
+        incoming().lastAutoReceiptHash == req.receiptHash &&
+        ('neonLimit' in incoming()) && ('neonUsed' in incoming()) && ('neonExpiresAtMillis' in incoming()) &&
+        ('hydrogenLimit' in incoming()) && ('hydrogenUsed' in incoming()) && ('hydrogenExpiresAtMillis' in incoming()) &&
+        ('flashLimit' in incoming()) && ('flashUsed' in incoming()) && ('flashExpiresAtMillis' in incoming()) &&
+        incoming().neonUsed == 0 && incoming().hydrogenUsed == 0 && incoming().flashUsed == 0 &&
+        incoming().requestsUsed == 0 &&
+        incoming().monthlyLimit == incoming().neonLimit + incoming().hydrogenLimit + incoming().flashLimit &&
+        isWithin31Days(incoming().expiresAtMillis) &&
+        isWithin31Days(incoming().neonExpiresAtMillis) &&
+        isWithin31Days(incoming().hydrogenExpiresAtMillis) &&
+        isWithin31Days(incoming().flashExpiresAtMillis) &&
+        (
+          (req.requestedPlan == 'FLASH_38' && incoming().neonLimit == 0 && incoming().hydrogenLimit == 0 && incoming().flashLimit == 100) ||
+          (req.requestedPlan == 'HYDROGEN' && incoming().neonLimit == 0 && incoming().hydrogenLimit == 100 && incoming().flashLimit == 0) ||
+          (req.requestedPlan == 'NEON' && incoming().neonLimit == 50 && incoming().hydrogenLimit == 0 && incoming().flashLimit == 0) ||
+          (req.requestedPlan == 'BUNDLE_ALL' && incoming().neonLimit == 80 && incoming().hydrogenLimit == 100 && incoming().flashLimit == 100)
+        );
+    }
+
+    function isValidAutoReceiptGrantUpdate(userId) {
+      let req = get(/databases/$(database)/documents/ai_payment_requests/$(userId)).data;
+      let baseNeon = legacyBucketLimit(existing(), 'neonLimit', 'NEON');
+      let baseHyd = legacyBucketLimit(existing(), 'hydrogenLimit', 'HYDROGEN');
+      let baseFlash = legacyBucketLimit(existing(), 'flashLimit', 'FLASH_38');
+      let prevNeonActive = baseNeon > 0 && bucketIntOrZero(existing(), 'neonExpiresAtMillis') > request.time.toMillis();
+      let prevHydActive = baseHyd > 0 && bucketIntOrZero(existing(), 'hydrogenExpiresAtMillis') > request.time.toMillis();
+      let prevFlashActive = baseFlash > 0 && bucketIntOrZero(existing(), 'flashExpiresAtMillis') > request.time.toMillis();
+      return hasValidAutoReceiptRequest(userId) &&
+        incoming().approvedBy == 'auto-gemini' &&
+        ('lastAutoReceiptHash' in incoming()) &&
+        incoming().lastAutoReceiptHash == req.receiptHash &&
+        (!('lastAutoReceiptHash' in existing()) || existing().lastAutoReceiptHash != req.receiptHash) &&
+        ('neonLimit' in incoming()) && ('neonUsed' in incoming()) && ('neonExpiresAtMillis' in incoming()) &&
+        ('hydrogenLimit' in incoming()) && ('hydrogenUsed' in incoming()) && ('hydrogenExpiresAtMillis' in incoming()) &&
+        ('flashLimit' in incoming()) && ('flashUsed' in incoming()) && ('flashExpiresAtMillis' in incoming()) &&
+        incoming().neonLimit <= 500 && incoming().hydrogenLimit <= 500 && incoming().flashLimit <= 500 &&
+        incoming().neonUsed <= incoming().neonLimit &&
+        incoming().hydrogenUsed <= incoming().hydrogenLimit &&
+        incoming().flashUsed <= incoming().flashLimit &&
+        (!prevNeonActive || incoming().neonUsed >= bucketIntOrZero(existing(), 'neonUsed')) &&
+        (!prevHydActive || incoming().hydrogenUsed >= bucketIntOrZero(existing(), 'hydrogenUsed')) &&
+        (!prevFlashActive || incoming().flashUsed >= bucketIntOrZero(existing(), 'flashUsed')) &&
+        incoming().monthlyLimit == incoming().neonLimit + incoming().hydrogenLimit + incoming().flashLimit &&
+        incoming().requestsUsed == incoming().neonUsed + incoming().hydrogenUsed + incoming().flashUsed &&
+        isWithin31Days(incoming().expiresAtMillis) &&
+        isWithin31Days(incoming().neonExpiresAtMillis) &&
+        isWithin31Days(incoming().hydrogenExpiresAtMillis) &&
+        isWithin31Days(incoming().flashExpiresAtMillis) &&
+        (
+          (req.requestedPlan == 'FLASH_38' &&
+            incoming().neonLimit <= baseNeon &&
+            incoming().hydrogenLimit <= baseHyd &&
+            incoming().flashLimit <= baseFlash + 100) ||
+          (req.requestedPlan == 'HYDROGEN' &&
+            incoming().neonLimit <= baseNeon &&
+            incoming().hydrogenLimit <= baseHyd + 100 &&
+            incoming().flashLimit <= baseFlash) ||
+          (req.requestedPlan == 'NEON' &&
+            incoming().neonLimit <= baseNeon + 50 &&
+            incoming().hydrogenLimit <= baseHyd &&
+            incoming().flashLimit <= baseFlash) ||
+          (req.requestedPlan == 'BUNDLE_ALL' &&
+            incoming().neonLimit <= baseNeon + 80 &&
+            incoming().hydrogenLimit <= baseHyd + 100 &&
+            incoming().flashLimit <= baseFlash + 100) ||
+          (req.requestedPlan == 'TOPUP_100' &&
+            (baseHyd > 0 || baseFlash > 0) &&
+            incoming().neonLimit <= baseNeon &&
+            ((incoming().hydrogenLimit <= baseHyd + 100 && incoming().flashLimit <= baseFlash) ||
+             (incoming().hydrogenLimit <= baseHyd && incoming().flashLimit <= baseFlash + 100)))
+        );
     }
 
     // --- Collection Rules ---
@@ -538,13 +690,12 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(announcementId);
       }
 
-      // Admin-controlled Gemini AI Subscription & Monthly Request Counter
+      // Admin-controlled & Receipt-Auto-Unlocked Gemini AI Subscription & Quota Counter
       match /ai_access/{accessId} {
         allow get: if accessId == 'subscription' && isValidId(userId) && (isOwner(userId) || isAdmin());
         allow list: if isAdmin();
 
-        allow create: if isAdmin() &&
-          isValidId(userId) &&
+        allow create: if isValidId(userId) &&
           accessId == 'subscription' &&
           incoming().keys().hasAll([
             'userId', 'email', 'displayName', 'plan', 'monthlyLimit',
@@ -557,9 +708,16 @@ service cloud.firestore {
             'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
             'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
             'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
+            'freeLiteUsed',
+            'lastAutoReceiptHash',
             'createdAt', 'updatedAt'
           ]) &&
-          isValidAiSubscription(incoming(), userId);
+          isValidAiSubscription(incoming(), userId) &&
+          (
+            isAdmin() ||
+            (isOwner(userId) && isValidAutoReceiptGrantCreate(userId)) ||
+            (isOwner(userId) && isValidFreeLiteInitCreate())
+          );
 
         allow update: if isValidId(userId) &&
           accessId == 'subscription' &&
@@ -574,11 +732,33 @@ service cloud.firestore {
               'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
               'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
               'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
+              'freeLiteUsed',
+              'lastAutoReceiptHash',
               'updatedAt'
             ])) ||
+            // Student owner: bounded auto-unlock after Gemini verifies a fresh AlipayHK receipt
+            (isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'email', 'displayName', 'plan', 'monthlyLimit',
+                'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy',
+                'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
+                'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
+                'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
+                'lastAutoReceiptHash',
+                'updatedAt'
+              ]) &&
+              isValidAutoReceiptGrantUpdate(userId)
+            ) ||
+            // Student owner: consume +1 of their 100 free Gemini 3.5 Flash-Lite requests
+            (isOwner(userId) && isValidFreeLiteConsume()) ||
             // Student owner: strictly consume +1 request on a single active model bucket, or legacy monthly pool
             (isOwner(userId) &&
-              existing().plan in ['FLASH_38', 'HYDROGEN', 'NEON', 'BUNDLE_ALL'] &&
+              (
+                existing().plan in ['FLASH_38', 'HYDROGEN', 'NEON', 'BUNDLE_ALL'] ||
+                bucketIntOrZero(existing(), 'neonLimit') >= 1 ||
+                bucketIntOrZero(existing(), 'hydrogenLimit') >= 1 ||
+                bucketIntOrZero(existing(), 'flashLimit') >= 1
+              ) &&
               (
                 isValidBucketConsume('neonUsed', 'neonLimit') ||
                 isValidBucketConsume('hydrogenUsed', 'hydrogenLimit') ||
@@ -615,14 +795,19 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'userId', 'email', 'displayName', 'requestedPlan', 'amountHkd',
-          'alipayNote', 'alipayPhone', 'status', 'adminNote', 'createdAtMillis',
-          'updatedAtMillis', 'createdAt', 'updatedAt'
+          'alipayNote', 'alipayPhone', 'status', 'adminNote',
+          'receiptImageBase64', 'receiptHash', 'aiVerified', 'aiSummary',
+          'aiExtractedAmountHkd', 'needsAdminReview',
+          'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
         ]) &&
         isValidAiPaymentRequest(incoming(), requestId) &&
         incoming().alipayNote.trim().size() >= 1 &&
         (!('alipayPhone' in incoming()) || incoming().alipayPhone.trim().size() >= 1) &&
-        incoming().status == 'PENDING' &&
-        incoming().adminNote == '';
+        incoming().adminNote == '' &&
+        (
+          incoming().status == 'PENDING' ||
+          isValidAutoVerifiedReceiptPayload(incoming())
+        );
 
       allow update: if isValidId(requestId) &&
         isValidAiPaymentRequest(incoming(), requestId) &&
@@ -630,20 +815,27 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().createdAtMillis == existing().createdAtMillis &&
         (
-          // Admin: approve or reject request
+          // Admin: approve, mark reviewed, or reject request
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'adminNote', 'requestedPlan', 'amountHkd', 'updatedAtMillis', 'updatedAt'
+            'status', 'adminNote', 'requestedPlan', 'amountHkd', 'needsAdminReview', 'updatedAtMillis', 'updatedAt'
           ])) ||
-          // Student owner: resubmit or change requested plan while resetting to PENDING
+          // Student owner: submit manual PENDING request or Gemini-verified AUTO_APPROVED receipt (anti-replay enforced)
           (isOwner(requestId) &&
             incoming().alipayNote.trim().size() >= 1 &&
             (!('alipayPhone' in incoming()) || incoming().alipayPhone.trim().size() >= 1) &&
-            incoming().status == 'PENDING' &&
             incoming().adminNote == '' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'email', 'displayName', 'requestedPlan', 'amountHkd',
-              'alipayNote', 'alipayPhone', 'status', 'adminNote', 'updatedAtMillis', 'updatedAt'
-            ])
+              'alipayNote', 'alipayPhone', 'status', 'adminNote',
+              'receiptImageBase64', 'receiptHash', 'aiVerified', 'aiSummary',
+              'aiExtractedAmountHkd', 'needsAdminReview',
+              'updatedAtMillis', 'updatedAt'
+            ]) &&
+            (
+              incoming().status == 'PENDING' ||
+              (isValidAutoVerifiedReceiptPayload(incoming()) &&
+                (!('receiptHash' in existing()) || existing().receiptHash == '' || incoming().receiptHash != existing().receiptHash))
+            )
           )
         );
 

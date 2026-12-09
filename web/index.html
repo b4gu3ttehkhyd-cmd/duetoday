@@ -20,15 +20,30 @@
   <meta name="theme-color" content="#1F3A5F" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#11141A" media="(prefers-color-scheme: dark)" />
 
-  <!-- Editorial Typography matching Android App -->
+  <!-- Preconnect to Firebase & Google Fonts for faster startup -->
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
+  <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
     href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet"
+    media="print"
+    onload="this.media='all'"
   />
+  <noscript>
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </noscript>
 
-  <link rel="stylesheet" href="./styles.css?v=65" />
+  <link rel="stylesheet" href="./styles.css?v=68" />
+  <link rel="modulepreload" href="./js/app.js?v=68" />
+  <link rel="modulepreload" href="./js/firebase.js?v=68" />
+  <link rel="modulepreload" href="./js/dom.js?v=50" />
+  <link rel="modulepreload" href="./js/formatters.js?v=27" />
 </head>
 <body>
   <div id="app-root" class="app-root">
@@ -49,6 +64,6 @@
     </div>
   </noscript>
 
-  <script type="module" src="./js/app.js?v=65"></script>
+  <script type="module" src="./js/app.js?v=68"></script>
 </body>
 </html>

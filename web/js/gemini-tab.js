@@ -1,22 +1,32 @@
-import { el, icon } from './dom.js?v=50';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=50';
 import { formatFileSize } from './formatters.js?v=27';
 import {
   AI_MODEL_OPTIONS,
+  AI_SOURCE_OPTIONS,
   buildStudyDigest,
   buildSuggestedPrompts,
   cleanPlainAiCopy,
   effectiveAiModelChoice,
   isModelChoiceAllowed,
   normalizeAiModelChoice,
+  normalizeAiSourceMode,
+  prepareAlipayReceiptFile,
   prepareChatFileAttachment,
   recommendCircleToSearchModel,
-  renderFormattedAiText
-} from './ai.js?v=65';
-import { ALIPAY_QR_DATA_URL } from './alipayhk-qr-data.js?v=51';
+  renderFormattedAiText,
+  verifyAlipayReceiptScreenshot
+} from './ai.js?v=68';
 
 const MAX_CHAT_ATTACHMENTS = 5;
 const ACCEPTED_FILE_TYPES =
   'image/*,.pdf,.mhtml,.mht,.txt,.md,.csv,.tsv,.json,.js,.ts,.jsx,.tsx,.py,.java,.kt,.c,.cpp,.h,.cs,.html,.css,.xml,.yaml,.yml,.sql,.tex,.rtf,.log,audio/*';
+const IMAGE_FILE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i;
+
+function isImageFile(file) {
+  if (!file) return false;
+  if (typeof file.type === 'string' && file.type.toLowerCase().startsWith('image/')) return true;
+  return IMAGE_FILE_EXT_RE.test(String(file.name || ''));
+}
 
 const seenMessageIds = new Set();
 
@@ -366,6 +376,7 @@ function renderAiPaywallView({
   aiPaymentRequest,
   initialOption = null,
   onBackToChat = null,
+  onAutoUnlockWithReceipt,
   onSubmitPaymentRequest,
   onToast
 }) {
@@ -381,28 +392,39 @@ function renderAiPaywallView({
   };
   let selectedPlan = pickDefaultPlan();
   let busy = false;
+  let scanning = false;
+  let preparedReceipt = null;
+  let receiptFileName = '';
+  let receiptScanError = '';
+  let lastFailedVerification = null;
 
   const isExpired = aiAccess?.reason === 'expired';
   const isQuotaReached = aiAccess?.reason === 'quota_reached';
   const isAddMode = Boolean(aiAccess?.allowed);
+  const isFreeExhausted = !isAddMode && !isQuotaReached && !isExpired && Number(aiAccess?.freeLiteRemaining ?? 1) <= 0;
   const reqStatus = String(aiPaymentRequest?.status || '').toUpperCase();
   const activeBuckets = Array.isArray(aiAccess?.activeModelBuckets) ? aiAccess.activeModelBuckets : [];
+  const hasOwnedPlan = !aiAccess?.isAdmin && (activeBuckets.length > 0 || (isAddMode && Number(aiAccess?.monthlyLimit || 0) > 0));
 
   const headerTitle = isAddMode
-    ? 'Upgrade Models or Top Up'
+    ? 'Your Plan & Gemini Shop'
     : isQuotaReached
       ? 'Request Limit Reached'
       : isExpired
         ? 'Your Gemini Pack Expired'
-        : 'Gemini Study Shop';
+        : isFreeExhausted
+          ? '100 Free Requests Used'
+          : 'Gemini Study Shop';
 
   const headerDesc = isAddMode
-    ? 'Buy any model pack separately (each keeps its own request counter), unlock all 3 with the HK$50 Bundle, or boost Flash 3.8 / Hydrogen (+100 for HK$5).'
+    ? 'See your active plan and requests left below, add another model pack, upgrade to the HK$50 Bundle, or top up Flash 3.8 / Hydrogen (+100 for HK$5).'
     : isQuotaReached
       ? `You used all ${aiAccess.monthlyLimit} active requests. Add another model pack, grab the All-in-One Bundle, or top up Flash/Hydrogen (+100 for HK$5) below.`
       : isExpired
         ? 'Your 30-day access has ended. Pick any model pack or the HK$50 All-in-One Bundle via AlipayHK below. Your planner, Canvas sync, notes, and schedule remain free.'
-        : 'A normal Gemini 4 Neon subscription costs HK$158/month. Unlock student 30-day passes from HK$8 via AlipayHK — buy models separately or grab all 3 together.';
+        : isFreeExhausted
+          ? `You finished all ${aiAccess?.freeLiteLimit || 100} free Gemini 3.5 Lite requests. Upgrade to Flash 3.8, Hydrogen 4, or Neon 4 below to unlock stronger reasoning, Circle to Search, and PDF/file uploads.`
+          : 'A normal Gemini 4 Neon subscription costs HK$158/month. Upgrade from basic Gemini 3.5 Lite to student 30-day passes from HK$8 via AlipayHK — upload your receipt for instant verification.';
 
   const pendingReqLabelMap = {
     BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
@@ -413,25 +435,43 @@ function renderAiPaywallView({
   };
   const pendingReqLabel = pendingReqLabelMap[pendingPlan] || 'All-in-One Bundle (HK$50)';
 
-  const activePacksBanner =
-    activeBuckets.length > 0
-      ? el(
+  const activePlanExp = formatShortExpiryDate(aiAccess?.expiresAtMillis);
+  const activePacksBanner = hasOwnedPlan
+    ? el(
+        'div',
+        { className: 'ai-active-plan-summary' },
+        el(
           'div',
-          { className: 'info-callout', style: { flexDirection: 'column', alignItems: 'flex-start', gap: '6px' } },
-          el('strong', {}, 'Your active model packs'),
+          { className: 'ai-active-plan-summary-top' },
           el(
             'div',
-            { className: 'row-wrap', style: { gap: '6px' } },
-            ...activeBuckets.map((b) =>
-              el(
-                'span',
-                { className: 'badge badge-primary' },
-                `${b.shortLabel} ${b.remaining}/${b.limit} left${b.expiresAtMillis ? ` · Exp ${formatShortExpiryDate(b.expiresAtMillis)}` : ''}`
+            { className: 'stack-sm', style: { gap: '2px' } },
+            el('span', { className: 'ai-active-plan-eyebrow' }, 'YOUR ACTIVE PLAN'),
+            el('strong', { className: 'ai-active-plan-name' }, aiAccess?.planLabel || 'Active Gemini Pack')
+          ),
+          el(
+            'span',
+            { className: `badge ${Number(aiAccess?.remaining || 0) > 0 ? 'badge-primary' : 'badge-error'}` },
+            `${Number(aiAccess?.remaining || 0)} / ${Number(aiAccess?.monthlyLimit || 0)} requests left`
+          )
+        ),
+        activeBuckets.length > 0
+          ? el(
+              'div',
+              { className: 'row-wrap', style: { gap: '6px' } },
+              ...activeBuckets.map((b) =>
+                el(
+                  'span',
+                  { className: `badge ${b.remaining > 0 ? 'badge-tertiary' : 'badge-error'}` },
+                  `${b.shortLabel}: ${b.remaining}/${b.limit} left${b.expiresAtMillis ? ` · Exp ${formatShortExpiryDate(b.expiresAtMillis)}` : ''}`
+                )
               )
             )
-          )
-        )
-      : null;
+          : activePlanExp
+            ? el('span', { className: 'muted', style: { fontSize: '12.5px' } }, `Valid until ${activePlanExp}`)
+            : null
+      )
+    : null;
 
   const statusBanner =
     reqStatus === 'PENDING'
@@ -504,6 +544,47 @@ function renderAiPaywallView({
     )
   );
 
+  const vsFreeBanner = el(
+    'div',
+    { className: 'ai-vs-free-card' },
+    el(
+      'div',
+      { className: 'ai-vs-free-header' },
+      el('span', { className: 'ai-vs-free-eyebrow' }, 'FREE 3.5 LITE VS PAID GEMINI'),
+      el('strong', { className: 'ai-vs-free-title' }, 'Why students upgrade past free Gemini 3.5 Lite')
+    ),
+    el(
+      'div',
+      { className: 'ai-vs-free-grid' },
+      el(
+        'div',
+        { className: 'ai-vs-free-col is-free' },
+        el('strong', { className: 'ai-vs-free-col-title' }, 'Free · Gemini 3.5 Lite'),
+        el(
+          'ul',
+          { className: 'ai-vs-free-list is-cons' },
+          el('li', {}, 'Basic lightweight model — struggles with hard algebra, calculus, proofs & multi-step STEM'),
+          el('li', {}, 'Cannot use Circle to Search or Live Screen solving'),
+          el('li', {}, 'No PDF, slide, doc, MHTML, code, or audio uploads (photos only)'),
+          el('li', {}, 'Minimal thinking depth & hard-capped at 100 total requests')
+        )
+      ),
+      el(
+        'div',
+        { className: 'ai-vs-free-col is-paid' },
+        el('strong', { className: 'ai-vs-free-col-title' }, 'Paid · 3.8 Flash · 4 Hydrogen · 4 Neon'),
+        el(
+          'ul',
+          { className: 'ai-vs-free-list is-pros' },
+          el('li', {}, 'Next-gen deep reasoning — 4 Neon & 4 Hydrogen crush AP/IB/DSE exams, calculus, proofs & coding'),
+          el('li', {}, 'Full Circle to Search & Live Screen — circle any question on screen for instant steps'),
+          el('li', {}, 'Upload full PDFs, worksheets, notes, code, MHTML pages & audio — not just photos'),
+          el('li', {}, 'Smart Auto Routing picks the strongest model per question automatically')
+        )
+      )
+    )
+  );
+
   const plans = [
     {
       id: 'BUNDLE_ALL',
@@ -513,12 +594,12 @@ function renderAiPaywallView({
       period: '/ 30 days',
       badge: 'Best Value',
       savingsTag: 'Save HK$108+ (68%)',
-      tagline: 'Every Gemini model unlocked with 3 separate counters — all for a fraction of a HK$158/mo subscription.',
+      tagline: 'Leave limited 3.5 Lite behind — unlock all 3 next-gen models, Circle to Search & PDF uploads for a fraction of HK$158/mo.',
       featured: true,
       features: [
         '80 Neon 4 + 100 Hydrogen 4 + 100 Flash 3.8 (280 total)',
         '3 separate request counters + full 3-tier Auto Smart Routing',
-        'Circle to Search + Canvas & schedule tutoring for 30 days'
+        'Unlocks Circle to Search + PDF, doc, code & audio uploads'
       ]
     },
     {
@@ -529,12 +610,12 @@ function renderAiPaywallView({
       period: '/ 30 days',
       badge: 'Flagship',
       savingsTag: 'Save 87%',
-      tagline: 'Normally HK$158/month — get flagship Gemini 4 Neon deep reasoning for the hardest exams and proofs.',
+      tagline: 'Normally HK$158/mo — where 3.5 Lite gives up on hard proofs, calculus & coding, flagship Neon 4 solves them cleanly.',
       featured: false,
       features: [
         '50 Gemini 4 Neon requests (Medium thinking · HK$0.40/req)',
-        'Built for AP/IB/DSE exams, hard proofs, calculus & coding',
-        'Stacks separately alongside Hydrogen 4 or Flash 3.8'
+        'Built for AP/IB/DSE exams, tough proofs, calculus & debugging',
+        'Includes Circle to Search + PDF/file uploads (not in 3.5 Lite)'
       ]
     },
     {
@@ -545,12 +626,12 @@ function renderAiPaywallView({
       period: '/ 30 days',
       badge: 'Most Popular',
       savingsTag: 'HK$0.15 / req',
-      tagline: 'The everyday sweet spot for math homework, science worksheets, essays & Circle to Search.',
+      tagline: 'Massive step up from 3.5 Lite — razor-sharp on math homework, science diagrams, essays & Circle to Search.',
       featured: false,
       features: [
         '100 Gemini 4 Hydrogen requests for 30 days',
-        'Sharp accuracy on algebra, geometry, diagrams, photos & essays',
-        'Auto-picked for math & Circle to Search + HK$5 top-up eligible'
+        'Far more accurate than 3.5 Lite on algebra, geometry, STEM & essays',
+        'Unlocks Circle to Search, PDF/file uploads + HK$5 top-up eligible'
       ]
     },
     {
@@ -561,12 +642,12 @@ function renderAiPaywallView({
       period: '/ 30 days',
       badge: 'Starter',
       savingsTag: 'HK$0.08 / req',
-      tagline: 'Fastest budget pass for quick everyday Q&A, Canvas study plans, summaries & grammar.',
+      tagline: 'Smarter, sharper everyday upgrade over 3.5 Lite — unlocks Circle to Search and full PDF/file uploads for HK$8.',
       featured: false,
       features: [
         '100 Gemini 3.8 Flash requests for 30 days',
-        'Instant replies for deadlines, vocab, grammar & everyday chats',
-        'Stacks separately + eligible for HK$5 (+100 req) top-ups'
+        'Noticeably smarter than 3.5 Lite on homework steps & summaries',
+        'Unlocks Circle to Search, PDF/file uploads + HK$5 top-ups'
       ]
     }
   ];
@@ -589,6 +670,47 @@ function renderAiPaywallView({
     });
   }
 
+  const isBundleOwned =
+    !aiAccess?.isAdmin &&
+    Boolean(aiAccess?.neonQuota?.isOwned && aiAccess?.hydrogenQuota?.isOwned && aiAccess?.flashQuota?.isOwned);
+  const ownedStatusForPlan = (planId) => {
+    if (aiAccess?.isAdmin) return null;
+    if (planId === 'BUNDLE_ALL' && isBundleOwned) {
+      const exp = formatShortExpiryDate(aiAccess?.expiresAtMillis);
+      const totalRem = Number(aiAccess?.remaining || 0);
+      const totalLim = Number(aiAccess?.monthlyLimit || 0);
+      return {
+        label: `Your Active Plan · ${totalRem}/${totalLim} requests left${exp ? ` · Exp ${exp}` : ''}`,
+        depleted: totalRem <= 0
+      };
+    }
+    if (planId === 'NEON' && aiAccess?.neonQuota?.isOwned) {
+      const q = aiAccess.neonQuota;
+      const exp = formatShortExpiryDate(q.expiresAtMillis);
+      return {
+        label: `Active Plan · ${q.remaining}/${q.limit} requests left${exp ? ` · Exp ${exp}` : ''}`,
+        depleted: q.remaining <= 0
+      };
+    }
+    if (planId === 'HYDROGEN' && aiAccess?.hydrogenQuota?.isOwned) {
+      const q = aiAccess.hydrogenQuota;
+      const exp = formatShortExpiryDate(q.expiresAtMillis);
+      return {
+        label: `Active Plan · ${q.remaining}/${q.limit} requests left${exp ? ` · Exp ${exp}` : ''}`,
+        depleted: q.remaining <= 0
+      };
+    }
+    if (planId === 'FLASH_38' && aiAccess?.flashQuota?.isOwned) {
+      const q = aiAccess.flashQuota;
+      const exp = formatShortExpiryDate(q.expiresAtMillis);
+      return {
+        label: `Active Plan · ${q.remaining}/${q.limit} requests left${exp ? ` · Exp ${exp}` : ''}`,
+        depleted: q.remaining <= 0
+      };
+    }
+    return null;
+  };
+
   const planCards = new Map();
   let hasEditedName = false;
   let hasEditedPhone = false;
@@ -610,7 +732,7 @@ function renderAiPaywallView({
   const nameHintEl = el(
     'span',
     { className: 'muted', style: { fontSize: '12px' } },
-    'Required so the admin can match your AlipayHK transfer.'
+    'Required so Jeffrey Ho can match your AlipayHK transfer.'
   );
 
   const phoneInput = el('input', {
@@ -634,6 +756,200 @@ function renderAiPaywallView({
     'Phone number linked to the AlipayHK account you paid from.'
   );
 
+  const receiptFileInput = el('input', {
+    type: 'file',
+    accept: 'image/*',
+    hidden: true,
+    'aria-label': 'Upload AlipayHK payment receipt screenshot',
+    onChange: async (e) => {
+      const file = e.currentTarget.files?.[0];
+      e.currentTarget.value = '';
+      if (!file) return;
+      try {
+        preparedReceipt = await prepareAlipayReceiptFile(file);
+        receiptFileName = file.name || 'AlipayHK receipt';
+        receiptScanError = '';
+        lastFailedVerification = null;
+        renderReceiptUploadBox();
+        syncSelectionUi();
+      } catch (err) {
+        onToast?.(err?.message || 'Could not read that screenshot. Please pick a PNG or JPEG image.');
+      }
+    }
+  });
+
+  const receiptUploadBox = el('div', { className: 'ai-receipt-upload-card' });
+  const receiptErrorHost = el('div', { style: { width: '100%' } });
+
+  const submitManualFallback = async () => {
+    if (busy || scanning || !onSubmitPaymentRequest) return;
+    const cleanNameNote = noteInput.value.trim();
+    const cleanPhone = phoneInput.value.trim();
+    if (!cleanNameNote) {
+      hasEditedName = true;
+      syncSelectionUi();
+      onToast?.('Please enter your AlipayHK name first.');
+      noteInput.focus();
+      return;
+    }
+    if (countDigits(cleanPhone) < 6) {
+      hasEditedPhone = true;
+      syncSelectionUi();
+      onToast?.('Please enter the phone number you paid from on AlipayHK.');
+      phoneInput.focus();
+      return;
+    }
+    busy = true;
+    syncSelectionUi();
+    renderReceiptErrorBox();
+    try {
+      await onSubmitPaymentRequest({
+        requestedPlan: selectedPlan,
+        alipayNote: cleanNameNote,
+        alipayPhone: cleanPhone,
+        receiptImageBase64: preparedReceipt?.previewDataUrl || '',
+        receiptHash: preparedReceipt?.receiptHash || '',
+        aiVerified: false,
+        aiSummary: lastFailedVerification?.summary || receiptScanError || '',
+        aiExtractedAmountHkd: Number(lastFailedVerification?.extractedAmountHkd || 0)
+      });
+    } catch (err) {
+      onToast?.(err?.message || 'Could not send manual payment request. Please try again.');
+    } finally {
+      busy = false;
+      syncSelectionUi();
+      renderReceiptErrorBox();
+    }
+  };
+
+  const renderReceiptErrorBox = () => {
+    receiptErrorHost.replaceChildren();
+    if (!receiptScanError) return;
+    receiptErrorHost.appendChild(
+      el(
+        'div',
+        { className: 'ai-receipt-scan-error' },
+        el('strong', {}, 'Auto-verification could not confirm this receipt'),
+        el('span', {}, receiptScanError),
+        el(
+          'div',
+          { className: 'row-wrap', style: { gap: '8px', marginTop: '4px' } },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm',
+              disabled: busy || scanning,
+              onClick: () => receiptFileInput.click()
+            },
+            'Pick Another Screenshot'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-tonal btn-sm',
+              disabled: busy || scanning,
+              onClick: submitManualFallback
+            },
+            'Submit for Manual Admin Review Instead'
+          )
+        )
+      )
+    );
+  };
+
+  const renderReceiptUploadBox = () => {
+    receiptUploadBox.replaceChildren();
+    if (preparedReceipt) {
+      receiptUploadBox.appendChild(
+        el(
+          'div',
+          { className: 'ai-receipt-preview-row' },
+          el('img', {
+            src: preparedReceipt.previewDataUrl,
+            alt: 'Uploaded AlipayHK receipt preview',
+            className: 'ai-receipt-thumb'
+          }),
+          el(
+            'div',
+            { className: 'stack-sm', style: { gap: '4px', flex: '1', minWidth: '0' } },
+            el('strong', { style: { fontSize: '13.5px', wordBreak: 'break-word' } }, receiptFileName || 'AlipayHK receipt attached'),
+            el(
+              'span',
+              { className: 'muted', style: { fontSize: '12px' } },
+              'Gemini will verify Jeffrey Ho & the HKD amount to unlock your plan immediately, and save a copy for Jeffrey to review.'
+            ),
+            el(
+              'div',
+              { className: 'row-wrap', style: { gap: '6px', marginTop: '2px' } },
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-outline btn-sm',
+                  disabled: busy || scanning,
+                  onClick: () => receiptFileInput.click()
+                },
+                'Change'
+              ),
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-ghost btn-sm',
+                  disabled: busy || scanning,
+                  onClick: () => {
+                    preparedReceipt = null;
+                    receiptFileName = '';
+                    receiptScanError = '';
+                    lastFailedVerification = null;
+                    renderReceiptUploadBox();
+                    renderReceiptErrorBox();
+                    syncSelectionUi();
+                  }
+                },
+                'Remove'
+              )
+            )
+          )
+        )
+      );
+    } else {
+      receiptUploadBox.appendChild(
+        el(
+          'div',
+          { className: 'stack-sm', style: { gap: '6px', width: '100%' } },
+          el(
+            'div',
+            { className: 'row-between', style: { gap: '8px', flexWrap: 'wrap' } },
+            el(
+              'div',
+              { className: 'stack-sm', style: { gap: '2px' } },
+              el('strong', { style: { fontSize: '13.5px' } }, 'AlipayHK Payment Screenshot (Instant Unlock)'),
+              el(
+                'span',
+                { className: 'muted', style: { fontSize: '12px' } },
+                'Upload your “已成功過數” or “給Jeffrey Ho的過數” screenshot (any payment method). Gemini verifies & unlocks instantly!'
+              )
+            ),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-tonal btn-sm',
+                disabled: busy || scanning,
+                onClick: () => receiptFileInput.click()
+              },
+              icon('image', 15),
+              'Choose Screenshot'
+            )
+          )
+        )
+      );
+    }
+  };
+
   const checkoutPlanTitleEl = el('strong', { style: { fontSize: '14px' } });
   const checkoutPricePillEl = el('span', { className: 'ai-checkout-price-pill' });
 
@@ -641,6 +957,17 @@ function renderAiPaywallView({
     type: 'submit',
     className: 'btn btn-primary ai-paywall-submit'
   });
+
+  const manualLinkBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-ghost btn-sm',
+      style: { alignSelf: 'center' },
+      onClick: submitManualFallback
+    },
+    'No screenshot? Send manual approval request'
+  );
 
   const planMeta = {
     BUNDLE_ALL: { priceLabel: 'HK$50', planLabel: 'All-in-One Bundle (80N + 100H + 100F)' },
@@ -663,8 +990,8 @@ function renderAiPaywallView({
     const showPhoneError = hasEditedPhone && !hasPhone;
 
     nameHintEl.textContent = showNameError
-      ? 'Please enter your AlipayHK name before requesting access.'
-      : 'Required so the admin can match your AlipayHK transfer.';
+      ? 'Please enter your AlipayHK name before unlocking.'
+      : 'Required so Jeffrey Ho can match your AlipayHK transfer.';
     nameHintEl.style.color = showNameError ? 'var(--danger, #e5534b)' : '';
     noteInput.setAttribute('aria-invalid', String(showNameError));
 
@@ -678,31 +1005,37 @@ function renderAiPaywallView({
     checkoutPlanTitleEl.textContent = planLabel;
     checkoutPricePillEl.textContent = `Pay ${priceLabel}`;
 
-    submitBtn.disabled = busy || !hasName || !hasPhone;
+    const isWorking = busy || scanning;
+    submitBtn.disabled = isWorking || (preparedReceipt ? !hasName || !hasPhone : false);
     submitBtn.replaceChildren(
-      icon('check', 16),
-      busy
-        ? 'Sending Request…'
-        : reqStatus === 'PENDING'
-          ? `Update Request (${priceLabel})`
-          : selectedPlan === 'TOPUP_100'
-            ? 'I Paid HK$5 via AlipayHK — Request +100 Requests'
-            : `I Paid ${priceLabel} via AlipayHK — Request Access`
+      icon(preparedReceipt ? 'sparkle' : 'image', 16),
+      scanning
+        ? 'Scanning Receipt with Gemini…'
+        : busy
+          ? 'Unlocking Your Plan…'
+          : preparedReceipt
+            ? `Verify Receipt & Unlock Instantly (${priceLabel})`
+            : `Upload AlipayHK Receipt (${priceLabel})`
     );
+    manualLinkBtn.style.display = preparedReceipt || isWorking ? 'none' : 'inline-flex';
   };
 
   const planGrid = el(
     'div',
     { className: 'ai-plan-grid' },
     ...plans.map((p) => {
+      const ownedInfo = ownedStatusForPlan(p.id);
       const card = el(
         'button',
         {
           type: 'button',
-          className: `ai-plan-card${p.featured ? ' is-featured' : ''}${p.id === selectedPlan ? ' is-selected' : ''}`,
+          className: `ai-plan-card${p.featured ? ' is-featured' : ''}${ownedInfo ? ' is-owned' : ''}${p.id === selectedPlan ? ' is-selected' : ''}`,
           'aria-pressed': String(p.id === selectedPlan),
           onClick: () => {
             selectedPlan = p.id;
+            receiptScanError = '';
+            lastFailedVerification = null;
+            renderReceiptErrorBox();
             syncSelectionUi();
           }
         },
@@ -715,8 +1048,28 @@ function renderAiPaywallView({
             el('strong', { className: 'heading-sm' }, p.name),
             p.savingsTag ? el('span', { className: 'ai-plan-savings-tag' }, p.savingsTag) : null
           ),
-          el('span', { className: p.id === 'BUNDLE_ALL' || p.id === 'NEON' ? 'badge badge-primary' : 'badge badge-neutral' }, p.badge)
+          el(
+            'span',
+            {
+              className: ownedInfo
+                ? ownedInfo.depleted
+                  ? 'badge badge-error'
+                  : 'badge badge-tertiary'
+                : p.id === 'BUNDLE_ALL' || p.id === 'NEON'
+                  ? 'badge badge-primary'
+                  : 'badge badge-neutral'
+            },
+            ownedInfo ? (ownedInfo.depleted ? 'Active · 0 Left' : 'Owned · Active') : p.badge
+          )
         ),
+        ownedInfo
+          ? el(
+              'div',
+              { className: `ai-plan-owned-strip${ownedInfo.depleted ? ' is-depleted' : ''}` },
+              icon('check', 13),
+              el('span', {}, ownedInfo.label)
+            )
+          : null,
         el(
           'div',
           { className: 'ai-plan-price-row' },
@@ -742,13 +1095,17 @@ function renderAiPaywallView({
       className: 'ai-paywall-form',
       onSubmit: async (e) => {
         e.preventDefault();
-        if (busy || !onSubmitPaymentRequest) return;
+        if (busy || scanning) return;
+        if (!preparedReceipt) {
+          receiptFileInput.click();
+          return;
+        }
         const cleanNameNote = noteInput.value.trim();
         const cleanPhone = phoneInput.value.trim();
         if (!cleanNameNote) {
           hasEditedName = true;
           syncSelectionUi();
-          onToast?.('Please enter your AlipayHK name before requesting access.');
+          onToast?.('Please enter your AlipayHK name first.');
           noteInput.focus();
           return;
         }
@@ -759,22 +1116,48 @@ function renderAiPaywallView({
           phoneInput.focus();
           return;
         }
-        busy = true;
+
+        scanning = true;
+        receiptScanError = '';
+        lastFailedVerification = null;
+        renderReceiptErrorBox();
         syncSelectionUi();
         try {
-          await onSubmitPaymentRequest({
+          const verification = await verifyAlipayReceiptScreenshot(preparedReceipt, selectedPlan);
+          scanning = false;
+          if (!verification?.verified) {
+            lastFailedVerification = verification;
+            receiptScanError =
+              verification?.reason ||
+              'Could not verify this screenshot as a completed AlipayHK payment to Jeffrey Ho for the selected amount.';
+            renderReceiptErrorBox();
+            syncSelectionUi();
+            return;
+          }
+          if (!onAutoUnlockWithReceipt) {
+            throw new Error('Instant unlock handler is unavailable.');
+          }
+          busy = true;
+          syncSelectionUi();
+          await onAutoUnlockWithReceipt({
             requestedPlan: selectedPlan,
             alipayNote: cleanNameNote,
-            alipayPhone: cleanPhone
+            alipayPhone: cleanPhone,
+            verification
           });
         } catch (err) {
-          onToast?.(err?.message || 'Could not send payment request. Please try again.');
+          receiptScanError = err?.message || 'Could not scan your receipt right now. You can retry or submit for manual review.';
+          renderReceiptErrorBox();
+          onToast?.(receiptScanError);
         } finally {
+          scanning = false;
           busy = false;
           syncSelectionUi();
+          renderReceiptUploadBox();
         }
       }
     },
+    receiptFileInput,
     el(
       'div',
       { className: 'ai-paywall-fields-row' },
@@ -793,9 +1176,14 @@ function renderAiPaywallView({
         phoneHintEl
       )
     ),
-    submitBtn
+    receiptUploadBox,
+    receiptErrorHost,
+    submitBtn,
+    manualLinkBtn
   );
 
+  renderReceiptUploadBox();
+  renderReceiptErrorBox();
   syncSelectionUi();
 
   return el(
@@ -830,6 +1218,7 @@ function renderAiPaywallView({
       activePacksBanner,
       statusBanner,
       priceCompareBanner,
+      vsFreeBanner,
       planGrid,
       el(
         'div',
@@ -842,9 +1231,14 @@ function renderAiPaywallView({
             alt: 'AlipayHK payment QR code',
             className: 'ai-qr-image',
             onerror: (e) => {
-              if (e.currentTarget.dataset.fallbackApplied) return;
-              e.currentTarget.dataset.fallbackApplied = '1';
-              e.currentTarget.src = ALIPAY_QR_DATA_URL;
+              const imgEl = e.currentTarget;
+              if (!imgEl || imgEl.dataset.fallbackApplied) return;
+              imgEl.dataset.fallbackApplied = '1';
+              import('./alipayhk-qr-data.js?v=51')
+                .then((mod) => {
+                  if (mod?.ALIPAY_QR_DATA_URL) imgEl.src = mod.ALIPAY_QR_DATA_URL;
+                })
+                .catch(() => {});
             }
           })
         ),
@@ -862,13 +1256,13 @@ function renderAiPaywallView({
             ),
             checkoutPricePillEl
           ),
-          el('strong', { style: { fontSize: '14.5px' } }, 'How to unlock in 30 seconds'),
+          el('strong', { style: { fontSize: '14.5px' } }, 'How to unlock instantly in 30 seconds'),
           el(
             'ol',
             { className: 'ai-qr-steps' },
-            el('li', {}, 'Open AlipayHK and scan this QR code (or screenshot it and scan from Photos).'),
-            el('li', {}, 'Transfer the exact amount shown above for your selected pack.'),
-            el('li', {}, 'Enter your AlipayHK Name AND Phone Number below (both required so we verify your payment), then tap Request Access.')
+            el('li', {}, 'Open AlipayHK and scan this QR code to pay Jeffrey Ho the exact amount shown above.'),
+            el('li', {}, 'Take a screenshot of your completed transfer (“已成功過數” or “給Jeffrey Ho的過數” — any payment method works).'),
+            el('li', {}, 'Enter your AlipayHK Name + Phone Number, upload your receipt screenshot, and tap Verify Receipt & Unlock Instantly.')
           ),
           form
         )
@@ -907,6 +1301,7 @@ export function renderGeminiTab(container, {
   onSelectChat,
   onRenameChat,
   onDeleteChat,
+  onAutoUnlockWithReceipt,
   onSubmitPaymentRequest,
   onOpenAdminAiModal,
   showTopUpPaywall = false,
@@ -915,8 +1310,11 @@ export function renderGeminiTab(container, {
   onCloseTopUp,
   selectedModel = 'AUTO',
   onSelectModel,
+  selectedSourceMode = 'STANDARD',
+  onSelectSourceMode,
   onToast
 }) {
+  const activeSourceMode = normalizeAiSourceMode(selectedSourceMode);
   const digest = buildStudyDigest(state);
   const suggestions = buildSuggestedPrompts(state);
   const messages = state.geminiMessages || [];
@@ -927,9 +1325,12 @@ export function renderGeminiTab(container, {
   const historyOpen = Boolean(state.geminiHistoryOpen);
   const isStreaming = Boolean(state.geminiStreaming);
   const screenActive = Boolean(screenAssist?.active);
-  const accessAllowed = Boolean(aiAccess?.allowed);
+  const hasPaidAccess = Boolean(aiAccess?.hasPaidOrAdminAccess ?? (aiAccess?.isAdmin || aiAccess?.allowed));
+  const canChat = Boolean(aiAccess?.canChat ?? hasPaidAccess);
   const isAdmin = Boolean(aiAccess?.isAdmin);
-  const showingPaywall = !accessAllowed || Boolean(showTopUpPaywall);
+  const showingPaywall = !canChat || Boolean(showTopUpPaywall);
+  const freeLeft = Number(aiAccess?.freeLiteRemaining ?? 0);
+  const freeLimit = Number(aiAccess?.freeLiteLimit ?? 100);
 
   const digestSummaryParts = [];
   if (digest.overdueCount > 0) digestSummaryParts.push(`${digest.overdueCount} overdue`);
@@ -940,12 +1341,14 @@ export function renderGeminiTab(container, {
   if (!digestSummaryParts.length && digest.courseCount > 0) {
     digestSummaryParts.push(`${digest.courseCount} ${digest.courseCount === 1 ? 'course' : 'courses'} synced`);
   }
-  const headerSubtitleText = accessAllowed
+  const headerSubtitleText = canChat
     ? digestSummaryParts.length
       ? digestSummaryParts.join(' · ')
       : isAdmin
         ? 'Admin · Unlimited'
-        : 'Live workspace synced'
+        : hasPaidAccess
+          ? 'Live workspace synced'
+          : 'Gemini 3.5 Lite · Free'
     : 'AlipayHK Pass';
 
   const header = el(
@@ -1013,7 +1416,7 @@ export function renderGeminiTab(container, {
             adminPendingCount > 0 ? `Admin (${adminPendingCount})` : 'Admin'
           )
         : null,
-      accessAllowed && onToggleScreenAssist
+      hasPaidAccess && onToggleScreenAssist
         ? el(
             'button',
             {
@@ -1029,7 +1432,7 @@ export function renderGeminiTab(container, {
             screenActive ? 'Stop Screen' : screenAssist?.pipOpen ? 'Pick Screen' : 'Live Screen'
           )
         : null,
-      accessAllowed && messages.length
+      canChat && messages.length
         ? el(
             'button',
             {
@@ -1045,67 +1448,113 @@ export function renderGeminiTab(container, {
     )
   );
 
-  // Only show a compact legacy quota strip if the user is on a single-pool legacy plan without per-model buckets
+  // Active-plan strip for paid users OR clean minimal free-tier strip for Gemini 3.5 Lite users
   const activeBuckets = Array.isArray(aiAccess?.activeModelBuckets) ? aiAccess.activeModelBuckets : [];
   let legacyQuotaStrip = null;
-  if (accessAllowed && !isAdmin && activeBuckets.length === 0 && !showingPaywall) {
+  if (hasPaidAccess && !isAdmin && !showingPaywall) {
     const exp = formatShortExpiryDate(aiAccess.expiresAtMillis);
+    const totalLeft = Number(aiAccess?.remaining || 0);
+    const totalLimit = Number(aiAccess?.monthlyLimit || 0);
     legacyQuotaStrip = el(
       'div',
-      { className: 'ai-context-strip' },
+      { className: 'ai-active-plan-bar' },
       el(
-        'span',
-        { className: 'badge badge-primary' },
-        `${aiAccess.remaining}/${aiAccess.monthlyLimit} left${exp ? ` · Exp ${exp}` : ''}`
-      )
+        'div',
+        { className: 'ai-active-plan-bar-info' },
+        icon('check', 14),
+        el('strong', {}, `Plan: ${aiAccess?.planLabel || 'Active Pack'}`),
+        el(
+          'span',
+          { className: `badge ${totalLeft > 0 ? 'badge-primary' : 'badge-error'}` },
+          `${totalLeft}/${totalLimit} requests left${exp ? ` · Exp ${exp}` : ''}`
+        )
+      ),
+      onOpenTopUp
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-ghost btn-sm ai-active-plan-manage-btn',
+              disabled: isStreaming,
+              onClick: onOpenTopUp
+            },
+            aiAccess?.canAddModels ? 'Plans & Top Up' : 'My Plan'
+          )
+        : null
+    );
+  } else if (!hasPaidAccess && canChat && !showingPaywall) {
+    legacyQuotaStrip = el(
+      'div',
+      { className: 'ai-free-lite-bar' },
+      el(
+        'div',
+        { className: 'ai-free-lite-bar-info' },
+        icon('sparkle', 14),
+        el('strong', {}, `Gemini 3.5 Lite · ${freeLeft}/${freeLimit} free`),
+        el('span', { className: 'muted', style: { fontSize: '12px' } }, 'Photos only')
+      ),
+      onOpenTopUp
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-tonal btn-sm ai-active-plan-manage-btn',
+              disabled: isStreaming,
+              onClick: onOpenTopUp
+            },
+            'Upgrade'
+          )
+        : null
     );
   }
 
   const activeModelChoice = effectiveAiModelChoice(selectedModel, aiAccess);
   const bucketByModel = new Map(activeBuckets.map((b) => [b.model, b]));
-  const modelSelectorBar = el(
-    'div',
-    { className: 'ai-model-bar', role: 'group', 'aria-label': 'Gemini model selection' },
-    ...AI_MODEL_OPTIONS.map((opt) => {
-      const allowed = isModelChoiceAllowed(opt.id, aiAccess);
-      const isSelected = activeModelChoice === opt.id;
-      const ownedBucket = !isAdmin ? bucketByModel.get(opt.id) : null;
-      const isDepleted = Boolean(ownedBucket && ownedBucket.remaining <= 0);
-      const pillLabel = ownedBucket
-        ? `${opt.label} · ${ownedBucket.remaining}/${ownedBucket.limit}`
-        : opt.label;
-      const exp = ownedBucket ? formatShortExpiryDate(ownedBucket.expiresAtMillis) : '';
-      return el(
-        'button',
-        {
-          type: 'button',
-          className: `ai-model-pill${isSelected ? ' is-selected' : ''}${!allowed ? ' is-locked' : ''}${isDepleted ? ' is-depleted' : ''}`,
-          disabled: isStreaming,
-          'aria-pressed': String(isSelected),
-          title: allowed
-            ? `${opt.fullLabel}${ownedBucket ? ` (${ownedBucket.remaining}/${ownedBucket.limit} left${exp ? `, exp ${exp}` : ''})` : ''} — ${opt.description}`
-            : `Add ${opt.fullLabel} (HK$${opt.priceHkd} / 30d)`,
-          onClick: () => onSelectModel?.(opt.id)
-        },
-        !allowed ? icon('lock', 12) : opt.id === 'AUTO' && isSelected ? icon('sparkle', 12) : null,
-        el('span', {}, pillLabel)
-      );
-    }),
-    accessAllowed && !isAdmin && aiAccess?.canAddModels && onOpenTopUp && !showTopUpPaywall
-      ? el(
-          'button',
-          {
-            type: 'button',
-            className: 'ai-model-pill is-add-action',
-            disabled: isStreaming,
-            title: 'Add another model pack, upgrade to Bundle, or top up',
-            onClick: onOpenTopUp
-          },
-          icon('plus', 12),
-          el('span', {}, 'Add Model')
-        )
-      : null
-  );
+  const modelSelectorBar = hasPaidAccess
+    ? el(
+        'div',
+        { className: 'ai-model-bar', role: 'group', 'aria-label': 'Gemini model selection' },
+        ...AI_MODEL_OPTIONS.map((opt) => {
+          const allowed = isModelChoiceAllowed(opt.id, aiAccess);
+          const isSelected = activeModelChoice === opt.id;
+          const ownedBucket = !isAdmin ? bucketByModel.get(opt.id) : null;
+          const isDepleted = Boolean(ownedBucket && ownedBucket.remaining <= 0);
+          const pillLabel = ownedBucket
+            ? `${opt.label} · ${ownedBucket.remaining}/${ownedBucket.limit}`
+            : opt.label;
+          const exp = ownedBucket ? formatShortExpiryDate(ownedBucket.expiresAtMillis) : '';
+          return el(
+            'button',
+            {
+              type: 'button',
+              className: `ai-model-pill${isSelected ? ' is-selected' : ''}${!allowed ? ' is-locked' : ''}${isDepleted ? ' is-depleted' : ''}`,
+              disabled: isStreaming,
+              'aria-pressed': String(isSelected),
+              title: allowed
+                ? `${opt.fullLabel}${ownedBucket ? ` (${ownedBucket.remaining}/${ownedBucket.limit} left${exp ? `, exp ${exp}` : ''})` : ''} — ${opt.description}`
+                : `Add ${opt.fullLabel} (HK$${opt.priceHkd} / 30d)`,
+              onClick: () => onSelectModel?.(opt.id)
+            },
+            !allowed ? icon('lock', 12) : opt.id === 'AUTO' && isSelected ? icon('sparkle', 12) : null,
+            el('span', {}, pillLabel)
+          );
+        }),
+        hasPaidAccess && !isAdmin && onOpenTopUp && !showTopUpPaywall
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'ai-model-pill is-add-action',
+                disabled: isStreaming,
+                title: 'View your active plan, add another model pack, or top up',
+                onClick: onOpenTopUp
+              },
+              icon('plus', 12),
+              el('span', {}, aiAccess?.canAddModels ? 'Add Model' : 'Top Up')
+            )
+          : null
+      )
+    : null;
 
   const feed = el('div', { className: 'ai-chat-feed' });
 
@@ -1115,7 +1564,8 @@ export function renderGeminiTab(container, {
         aiAccess,
         aiPaymentRequest,
         initialOption: paywallPreselectOption || null,
-        onBackToChat: accessAllowed && showTopUpPaywall ? onCloseTopUp : null,
+        onBackToChat: canChat && showTopUpPaywall ? onCloseTopUp : null,
+        onAutoUnlockWithReceipt,
         onSubmitPaymentRequest,
         onToast
       })
@@ -1134,8 +1584,9 @@ export function renderGeminiTab(container, {
 
   if (!messages.length) {
     seenMessageIds.clear();
-    const activeModelLabel =
-      activeModelChoice === 'AUTO'
+    const activeModelLabel = !hasPaidAccess
+      ? 'Gemini 3.5 Lite · Free'
+      : activeModelChoice === 'AUTO'
         ? 'Auto Smart Routing'
         : AI_MODEL_OPTIONS.find((m) => m.id === activeModelChoice)?.label || activeModelChoice;
     const syncPills = [];
@@ -1171,7 +1622,9 @@ export function renderGeminiTab(container, {
         el(
           'p',
           { className: 'muted ai-welcome-body' },
-          'Plan study blocks around today’s classes, solve math & science worksheets step by step, or drop photos, PDFs, and notes right into the bar below.'
+          hasPaidAccess
+            ? 'Plan study blocks around today’s classes, solve math & science worksheets step by step, or drop photos, PDFs, and notes right into the bar below.'
+            : `Ask anything, plan study blocks around today’s classes & Canvas deadlines, or attach homework photos — ${freeLeft} of ${freeLimit} free requests left.`
         ),
         syncPills.length ? el('div', { className: 'ai-hero-stats-row' }, ...syncPills) : null,
         el(
@@ -1194,7 +1647,9 @@ export function renderGeminiTab(container, {
       )
     );
 
-    feed.appendChild(renderAutoRoutingGuideCard(aiAccess, activeModelChoice));
+    if (hasPaidAccess) {
+      feed.appendChild(renderAutoRoutingGuideCard(aiAccess, activeModelChoice));
+    }
 
     if (savedChats.length > 0) {
       const recentSlice = savedChats.slice(0, 4);
@@ -1259,20 +1714,31 @@ export function renderGeminiTab(container, {
   }
 
   const handleIncomingFiles = async (rawFiles) => {
-    const files = Array.from(rawFiles || []).filter(Boolean);
-    if (!files.length) return;
+    const incoming = Array.from(rawFiles || []).filter(Boolean);
+    if (!incoming.length) return;
     if (isStreaming || !aiAvailable) {
       onToast?.('Wait for Gemini to finish replying before attaching files.');
       return;
     }
+    let files = incoming;
+    if (!hasPaidAccess) {
+      const imageOnly = incoming.filter(isImageFile);
+      if (imageOnly.length < incoming.length) {
+        onToast?.('Free Gemini 3.5 Lite supports photos only. Upgrade to upload PDFs, docs, and other files.');
+      }
+      if (!imageOnly.length) return;
+      files = imageOnly;
+    }
     const currentCount = (state.geminiAttachments || []).length;
     const slotsLeft = Math.max(0, MAX_CHAT_ATTACHMENTS - currentCount);
     if (slotsLeft === 0) {
-      onToast?.(`You can attach up to ${MAX_CHAT_ATTACHMENTS} files per message.`);
+      onToast?.(`You can attach up to ${MAX_CHAT_ATTACHMENTS} ${hasPaidAccess ? 'files' : 'photos'} per message.`);
       return;
     }
     if (files.length > slotsLeft) {
-      onToast?.(`Only adding the first ${slotsLeft} ${slotsLeft === 1 ? 'file' : 'files'} (max ${MAX_CHAT_ATTACHMENTS} per message).`);
+      onToast?.(
+        `Only adding the first ${slotsLeft} ${slotsLeft === 1 ? (hasPaidAccess ? 'file' : 'photo') : (hasPaidAccess ? 'files' : 'photos')} (max ${MAX_CHAT_ATTACHMENTS} per message).`
+      );
     }
     const added = [];
     for (const file of files.slice(0, slotsLeft)) {
@@ -1287,10 +1753,10 @@ export function renderGeminiTab(container, {
     }
   };
 
-  // Hidden file picker (images, PDFs, text/code/CSV/Markdown, audio)
+  // Hidden file picker (photos only on free Gemini 3.5 Lite; full files on paid packs)
   const fileInput = el('input', {
     type: 'file',
-    accept: ACCEPTED_FILE_TYPES,
+    accept: hasPaidAccess ? ACCEPTED_FILE_TYPES : 'image/*',
     multiple: true,
     style: { display: 'none' },
     onChange: async (e) => {
@@ -1312,13 +1778,50 @@ export function renderGeminiTab(container, {
     'div',
     { className: 'ai-drop-hint', 'aria-hidden': 'true' },
     icon('upload', 16),
-    el('span', {}, 'Drop files here to attach (images, PDFs, MHTML pages, notes, code, audio)')
+    el(
+      'span',
+      {},
+      hasPaidAccess
+        ? 'Drop files here to attach (images, PDFs, MHTML pages, notes, code, audio)'
+        : 'Drop photos here to attach (upgrade for PDFs, docs & other files)'
+    )
+  );
+
+  const composerPlaceholder =
+    activeSourceMode === 'USER_ONLY'
+      ? 'Ask using only your uploads & synced workspace…'
+      : activeSourceMode === 'WEB_SEARCH'
+        ? 'Ask Gemini to search the live web…'
+        : hasPaidAccess
+          ? 'Ask about assignments, grades, study plans, or drop files here…'
+          : 'Ask Gemini or attach a photo…';
+
+  const sourceBar = el(
+    'div',
+    { className: 'ai-source-bar', role: 'group', 'aria-label': 'Knowledge source' },
+    el('span', { className: 'ai-source-label' }, 'Use:'),
+    ...AI_SOURCE_OPTIONS.map((opt) => {
+      const isSelected = activeSourceMode === opt.id;
+      return el(
+        'button',
+        {
+          type: 'button',
+          className: `ai-source-pill${isSelected ? ' is-active' : ''}`,
+          'aria-pressed': String(isSelected),
+          title: opt.description,
+          disabled: isStreaming,
+          onClick: () => onSelectSourceMode?.(opt.id)
+        },
+        icon(opt.icon, 13),
+        el('span', {}, opt.label)
+      );
+    })
   );
 
   const textarea = el('textarea', {
     className: 'ai-composer-input',
     rows: '2',
-    placeholder: 'Ask about assignments, grades, study plans, or drop files here…',
+    placeholder: composerPlaceholder,
     'aria-label': 'Message Gemini Study Helper',
     value: state.geminiDraft || '',
     disabled: isStreaming || !aiAvailable,
@@ -1347,6 +1850,7 @@ export function renderGeminiTab(container, {
     'div',
     { className: 'ai-composer-card' },
     dropHint,
+    sourceBar,
     attachmentStrip,
     el(
       'div',
@@ -1357,12 +1861,14 @@ export function renderGeminiTab(container, {
         {
           type: 'button',
           className: 'icon-btn',
-          'aria-label': 'Attach files or photos',
-          title: `Attach files or photos (up to ${MAX_CHAT_ATTACHMENTS})`,
+          'aria-label': hasPaidAccess ? 'Attach files or photos' : 'Attach photos',
+          title: hasPaidAccess
+            ? `Attach files or photos (up to ${MAX_CHAT_ATTACHMENTS})`
+            : `Attach photos (up to ${MAX_CHAT_ATTACHMENTS} · upgrade for PDFs & other files)`,
           disabled: isStreaming || !aiAvailable || attachments.length >= MAX_CHAT_ATTACHMENTS,
           onClick: () => fileInput.click()
         },
-        icon('paperclip', 20)
+        icon(hasPaidAccess ? 'paperclip' : 'image', 20)
       ),
       textarea,
       el(
@@ -2034,6 +2540,53 @@ function renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry, onTo
     bodyNode.appendChild(renderFormattedAiText(msg.text));
   }
 
+  const safeWebSources = Array.isArray(msg.webSources)
+    ? msg.webSources.filter((src) => src && isSafeExternalUrl(src.uri))
+    : [];
+  const safeSearchQueries = Array.isArray(msg.searchQueries)
+    ? msg.searchQueries.map((q) => String(q || '').trim()).filter(Boolean)
+    : [];
+  const webSourcesNode =
+    !isUser && !msg.isStreaming && (safeWebSources.length > 0 || safeSearchQueries.length > 0)
+      ? el(
+          'div',
+          { className: 'ai-web-sources' },
+          el(
+            'div',
+            { className: 'ai-web-sources-header' },
+            icon('globe', 13),
+            el('span', {}, 'Web Sources')
+          ),
+          safeSearchQueries.length
+            ? el(
+                'div',
+                { className: 'ai-web-sources-queries' },
+                `Searched: ${safeSearchQueries.join(' · ')}`
+              )
+            : null,
+          safeWebSources.length
+            ? el(
+                'div',
+                { className: 'ai-web-sources-list' },
+                ...safeWebSources.map((src) =>
+                  el(
+                    'a',
+                    {
+                      className: 'ai-web-source-chip',
+                      href: src.uri,
+                      target: '_blank',
+                      rel: 'noopener noreferrer',
+                      title: src.uri
+                    },
+                    icon('external', 12),
+                    el('span', {}, src.title || 'Web source')
+                  )
+                )
+              )
+            : null
+        )
+      : null;
+
   const attachmentsRow = msg.attachments?.length
     ? el(
         'div',
@@ -2115,6 +2668,7 @@ function renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry, onTo
         : null,
       attachmentsRow,
       bodyNode,
+      webSourcesNode,
       actions.length ? el('div', { className: 'ai-msg-actions' }, ...actions) : null
     )
   );

@@ -1,19 +1,18 @@
-const CACHE_NAME = 'duetoday-shell-v65';
+const CACHE_NAME = 'duetoday-shell-v68';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=65',
-  './js/app.js?v=65',
-  './js/ai.js?v=65',
-  './js/alipayhk-qr-data.js?v=51',
+  './styles.css?v=68',
+  './js/app.js?v=68',
+  './js/ai.js?v=68',
   './js/canvas.js?v=50',
   './js/canvas-modal.js?v=50',
   './js/focus-tab.js?v=50',
-  './js/gemini-tab.js?v=65',
-  './js/screen-assist.js?v=65',
+  './js/gemini-tab.js?v=68',
+  './js/screen-assist.js?v=68',
   './js/landing.js?v=50',
-  './js/modals.js?v=65',
-  './js/firebase.js?v=65',
+  './js/modals.js?v=68',
+  './js/firebase.js?v=68',
   './js/formatters.js?v=27',
   './js/dom.js?v=50',
   './manifest.webmanifest',
@@ -55,7 +54,27 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never intercept cross-origin Firebase, Google Auth, or CDN requests
+  // Cache-first for immutable versioned Firebase JS SDK modules from gstatic CDN
+  if (
+    url.origin === 'https://www.gstatic.com' &&
+    url.pathname.startsWith('/firebasejs/') &&
+    url.pathname.endsWith('.js')
+  ) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        const response = await fetch(request);
+        if (response.ok) {
+          cache.put(request, response.clone());
+        }
+        return response;
+      })
+    );
+    return;
+  }
+
+  // Never intercept other cross-origin Firebase, Google Auth, or API requests
   if (url.origin !== self.location.origin) return;
 
   // Never cache APK downloads, dynamic build metadata, or runtime Firebase config
@@ -67,7 +86,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML navigations so deploys appear immediately
+  // Network-first for HTML navigations so new deploys appear immediately
   if (request.mode === 'navigate') {
     const isPrivacyPage = url.pathname.endsWith('privacy.html');
     event.respondWith(
@@ -84,16 +103,35 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for app shell code & styles so updates never stay stuck on stale JS/CSS
-  event.respondWith(
-    fetch(request, { cache: 'no-cache' })
-      .then((response) => {
+  // Cache-first for immutable versioned (?v=...) JS and CSS assets for instant page loads
+  if (url.searchParams.has('v') && (url.pathname.endsWith('.js') || url.pathname.endsWith('.css'))) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        const response = await fetch(request);
         if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          cache.put(request, response.clone());
         }
         return response;
       })
-      .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for icons, manifest, and other static files
+  event.respondWith(
+    caches.open(CACHE_NAME).then(async (cache) => {
+      const cached = await cache.match(request);
+      const networkPromise = fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            cache.put(request, response.clone());
+          }
+          return response;
+        })
+        .catch(() => null);
+      return cached || (await networkPromise) || new Response('', { status: 504 });
+    })
   );
 });

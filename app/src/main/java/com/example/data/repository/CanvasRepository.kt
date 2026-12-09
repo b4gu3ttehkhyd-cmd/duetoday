@@ -1980,10 +1980,30 @@ class CanvasRepository(
         }
     }
 
+    suspend fun consumeFreeLiteQuota(): Result<Unit> {
+        val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
+        val syncRepo = cloudSync ?: return Result.success(Unit)
+        return syncRepo.consumeFreeLiteQuota(
+            userId = uid,
+            email = signedInEmail,
+            displayName = effectiveDisplayName(),
+            cachedSubscription = _aiSubscription.value
+        ).map { updated ->
+            if (updated != null) {
+                _aiSubscription.value = updated
+            }
+        }
+    }
+
     suspend fun submitAiPaymentRequest(
         option: AiPaymentOption,
         alipayNote: String,
-        alipayPhone: String
+        alipayPhone: String,
+        receiptImageBase64: String = "",
+        receiptHash: String = "",
+        aiVerified: Boolean = false,
+        aiSummary: String = "",
+        aiExtractedAmountHkd: Double = 0.0
     ): Result<Unit> {
         val uid = signedInUserId?.takeIf { it.isNotBlank() }
             ?: return Result.failure(IOException("Please sign in first."))
@@ -1995,8 +2015,48 @@ class CanvasRepository(
             displayName = effectiveDisplayName(),
             requestedOption = option,
             alipayNote = alipayNote,
-            alipayPhone = alipayPhone
+            alipayPhone = alipayPhone,
+            receiptImageBase64 = receiptImageBase64,
+            receiptHash = receiptHash,
+            aiVerified = aiVerified,
+            aiSummary = aiSummary,
+            aiExtractedAmountHkd = aiExtractedAmountHkd
         )
+    }
+
+    suspend fun submitAutoVerifiedAiPayment(
+        option: AiPaymentOption,
+        alipayNote: String,
+        alipayPhone: String,
+        receiptImageBase64: String,
+        receiptHash: String,
+        aiSummary: String,
+        aiExtractedAmountHkd: Double
+    ): Result<CloudAiSubscription> {
+        val uid = signedInUserId?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IOException("Please sign in first."))
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.submitAutoVerifiedAiPayment(
+            userId = uid,
+            email = signedInEmail,
+            displayName = effectiveDisplayName(),
+            requestedOption = option,
+            alipayNote = alipayNote,
+            alipayPhone = alipayPhone,
+            receiptImageBase64 = receiptImageBase64,
+            receiptHash = receiptHash,
+            aiSummary = aiSummary,
+            aiExtractedAmountHkd = aiExtractedAmountHkd
+        ).onSuccess { updatedSub ->
+            _aiSubscription.value = updatedSub
+        }
+    }
+
+    suspend fun markAiPaymentReviewedAdmin(studentUid: String): Result<Unit> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.markAiPaymentReviewedAdmin(studentUid)
     }
 
     suspend fun fetchAllAiPaymentRequestsAdmin(): Result<List<AdminAiRequestItem>> {
