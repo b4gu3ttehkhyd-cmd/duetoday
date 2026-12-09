@@ -7,7 +7,7 @@ import {
   normalizeAiModelChoice,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=53';
+} from './ai.js?v=54';
 import { ALIPAY_QR_DATA_URL } from './alipayhk-qr-data.js?v=51';
 
 const MAX_CHAT_ATTACHMENTS = 5;
