@@ -1,10 +1,10 @@
-const CACHE_NAME = 'duetoday-shell-v58';
+const CACHE_NAME = 'duetoday-shell-v60';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './styles.css?v=58',
-  './js/app.js?v=58',
-  './js/ai.js?v=58',
+  './js/app.js?v=60',
+  './js/ai.js?v=60',
   './js/alipayhk-qr-data.js?v=51',
   './js/canvas.js?v=50',
   './js/canvas-modal.js?v=50',
@@ -13,7 +13,7 @@ const APP_SHELL_ASSETS = [
   './js/screen-assist.js?v=58',
   './js/landing.js?v=50',
   './js/modals.js?v=58',
-  './js/firebase.js?v=57',
+  './js/firebase.js?v=60',
   './js/formatters.js?v=27',
   './js/dom.js?v=50',
   './manifest.webmanifest',

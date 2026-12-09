@@ -1802,23 +1802,38 @@ export async function initFirebase() {
   }
 
   const { appMod, authMod, fsMod, appCheckMod } = sdk;
+  const isDefaultDueTodayProject = String(config.projectId || '').trim() === 'gen-lang-client-0478206806';
+  const resolvedWebAppId = String(
+    config.webAppId || (isDefaultDueTodayProject ? '1:657237958495:web:4a1b433d3a59917ebd60ea' : '') || config.appId || ''
+  ).trim();
   const firebaseConfig = {
     apiKey: config.apiKey,
     authDomain: config.authDomain || `${config.projectId}.firebaseapp.com`,
     projectId: config.projectId,
     storageBucket: config.storageBucket || `${config.projectId}.firebasestorage.app`,
     messagingSenderId: config.messagingSenderId || '',
-    appId: config.webAppId || config.appId || ''
+    appId: resolvedWebAppId
   };
 
   appInstance = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(firebaseConfig);
+  const recaptchaEnterpriseSiteKey = String(
+    config.recaptchaEnterpriseSiteKey ||
+      (isDefaultDueTodayProject ? '6LcOdEMuAAAAAODr6pZzVefMn9T1cndOAVwx_Kup' : '')
+  ).trim();
   const recaptchaSiteKey = String(config.recaptchaSiteKey || '').trim();
-  if (recaptchaSiteKey && appCheckMod && !appCheckInstance) {
+  if (appCheckMod && !appCheckInstance) {
     try {
-      appCheckInstance = appCheckMod.initializeAppCheck(appInstance, {
-        provider: new appCheckMod.ReCaptchaV3Provider(recaptchaSiteKey),
-        isTokenAutoRefreshEnabled: true
-      });
+      if (recaptchaEnterpriseSiteKey && appCheckMod.ReCaptchaEnterpriseProvider) {
+        appCheckInstance = appCheckMod.initializeAppCheck(appInstance, {
+          provider: new appCheckMod.ReCaptchaEnterpriseProvider(recaptchaEnterpriseSiteKey),
+          isTokenAutoRefreshEnabled: true
+        });
+      } else if (recaptchaSiteKey && appCheckMod.ReCaptchaV3Provider) {
+        appCheckInstance = appCheckMod.initializeAppCheck(appInstance, {
+          provider: new appCheckMod.ReCaptchaV3Provider(recaptchaSiteKey),
+          isTokenAutoRefreshEnabled: true
+        });
+      }
     } catch (err) {
       console.warn('Web App Check initialization warning:', err?.message || err);
     }
@@ -1864,6 +1879,9 @@ export function isAiAvailable() {
 export function createGenerativeModel({ model, generationConfig, systemInstruction }) {
   if (!appInstance || !firebaseModules?.aiMod) {
     throw new Error('Firebase AI Logic is not available in this session yet.');
+  }
+  if (!authInstance?.currentUser) {
+    throw new Error('Sign in to your DueToday account to use Gemini features.');
   }
   const { aiMod } = firebaseModules;
   if (!aiInstance) {

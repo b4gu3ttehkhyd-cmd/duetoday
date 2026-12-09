@@ -204,9 +204,11 @@ jobs:
         env:
           COMMIT_SHA: ${{ github.sha }}
           CANVAS_PROXY_URL: ${{ secrets.CANVAS_PROXY_URL }}
+          FIREBASE_WEB_API_KEY: ${{ secrets.FIREBASE_WEB_API_KEY }}
           FIREBASE_WEB_APP_ID: ${{ secrets.FIREBASE_WEB_APP_ID }}
           FIRESTORE_DATABASE_ID: ${{ secrets.FIRESTORE_DATABASE_ID }}
           RECAPTCHA_V3_SITE_KEY: ${{ secrets.RECAPTCHA_V3_SITE_KEY }}
+          RECAPTCHA_ENTERPRISE_SITE_KEY: ${{ secrets.RECAPTCHA_ENTERPRISE_SITE_KEY }}
         run: |
           rm -rf pages-dist
           mkdir -p pages-dist/downloads
@@ -285,10 +287,16 @@ jobs:
                   os.environ.get('CANVAS_PROXY_URL')
                   or 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev'
               ).strip().rstrip('/')
-              web_app_id = (os.environ.get('FIREBASE_WEB_APP_ID') or '').strip()
+              web_api_key = (os.environ.get('FIREBASE_WEB_API_KEY') or '').strip()
+              default_web_app_id = '1:657237958495:web:4a1b433d3a59917ebd60ea' if project_id == 'gen-lang-client-0478206806' else ''
+              default_recaptcha_enterprise_key = '6LcOdEMuAAAAAODr6pZzVefMn9T1cndOAVwx_Kup' if project_id == 'gen-lang-client-0478206806' else ''
+              web_app_id = (os.environ.get('FIREBASE_WEB_APP_ID') or default_web_app_id).strip()
               recaptcha_site_key = (os.environ.get('RECAPTCHA_V3_SITE_KEY') or '').strip()
+              recaptcha_enterprise_site_key = (
+                  os.environ.get('RECAPTCHA_ENTERPRISE_SITE_KEY') or default_recaptcha_enterprise_key
+              ).strip()
               fb_config = {
-                  'apiKey': api_keys[0].get('current_key', ''),
+                  'apiKey': web_api_key or api_keys[0].get('current_key', ''),
                   'authDomain': f'{project_id}.firebaseapp.com' if project_id else '',
                   'projectId': project_id,
                   'storageBucket': pinfo.get('storage_bucket', ''),
@@ -296,6 +304,7 @@ jobs:
                   'appId': client.get('client_info', {}).get('mobilesdk_app_id', ''),
                   'webAppId': web_app_id,
                   'recaptchaSiteKey': recaptcha_site_key,
+                  'recaptchaEnterpriseSiteKey': recaptcha_enterprise_site_key,
                   'databaseId': database_id,
                   'canvasProxyUrl': canvas_proxy_url
               }

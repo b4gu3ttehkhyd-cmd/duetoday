@@ -22,6 +22,7 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -348,6 +349,9 @@ class GeminiStudyAssistant(private val appContext: Context) {
         preferredModel: AiModelChoice = AiModelChoice.AUTO,
         block: suspend (GenerativeModel, AiModelChoice) -> T
     ): Pair<T, AiModelChoice> {
+        if (Firebase.auth.currentUser == null) {
+            throw IllegalStateException("Sign in to your DueToday account to use Gemini features.")
+        }
         val now = System.currentTimeMillis()
         val effectivePref = preferredModel.effectiveFor(accessStatus)
         val allowNeon = AiModelChoice.NEON.isAllowedFor(accessStatus)

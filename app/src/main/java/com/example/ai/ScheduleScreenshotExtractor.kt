@@ -14,6 +14,7 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -140,6 +141,9 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
     }
 
     suspend fun extractSchedule(bitmaps: List<Bitmap>): ScheduleExtractionResult {
+        if (Firebase.auth.currentUser == null) {
+            throw IllegalStateException("Sign in to your DueToday account to scan schedules with Gemini.")
+        }
         if (bitmaps.isEmpty()) {
             throw IllegalArgumentException("No readable screenshots were selected.")
         }
