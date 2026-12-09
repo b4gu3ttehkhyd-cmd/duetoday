@@ -1,5 +1,5 @@
 import { el } from './dom.js?v=50';
-import { createGenerativeModel } from './firebase.js?v=55';
+import { createGenerativeModel } from './firebase.js?v=56';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,

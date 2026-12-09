@@ -7,7 +7,7 @@ import {
   normalizeAiModelChoice,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=55';
+} from './ai.js?v=56';
 import { ALIPAY_QR_DATA_URL } from './alipayhk-qr-data.js?v=51';
 
 const MAX_CHAT_ATTACHMENTS = 5;
@@ -698,19 +698,6 @@ export function renderGeminiTab(container, {
             },
             icon('lock', 14),
             adminPendingCount > 0 ? `Admin (${adminPendingCount})` : 'Admin'
-          )
-        : null,
-      accessAllowed && !isAdmin && aiAccess?.canRequestTopUp && onOpenTopUp && !showTopUpPaywall
-        ? el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-tonal btn-sm',
-              title: 'Add +100 Gemini requests for HK$5 (resets in 30 days)',
-              onClick: onOpenTopUp
-            },
-            icon('plus', 14),
-            '+100 (HK$5)'
           )
         : null,
       accessAllowed && !isAdmin && aiAccess?.canRequestTopUp && onOpenTopUp && !showTopUpPaywall

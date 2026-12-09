@@ -1,4 +1,4 @@
-import { renderFormattedAiText } from './ai.js?v=55';
+import { renderFormattedAiText } from './ai.js?v=56';
 
 const MAX_CAPTURE_WIDTH = 1600;
 const PIP_WIDTH = 500;

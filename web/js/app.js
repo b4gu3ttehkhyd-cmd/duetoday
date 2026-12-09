@@ -72,7 +72,7 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=55';
+} from './firebase.js?v=56';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=50';
 import {
   formatRelativePostedTime,
@@ -88,7 +88,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=55';
+} from './modals.js?v=56';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -96,13 +96,13 @@ import {
   extractScheduleFromAttachments,
   normalizeAiModelChoice,
   streamStudyReply
-} from './ai.js?v=55';
+} from './ai.js?v=56';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=55';
-import { createScreenAssistController } from './screen-assist.js?v=55';
+} from './gemini-tab.js?v=56';
+import { createScreenAssistController } from './screen-assist.js?v=56';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
