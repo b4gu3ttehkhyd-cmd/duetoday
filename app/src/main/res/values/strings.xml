@@ -511,4 +511,6 @@
     <string name="account_ai_open_admin">Manage Requests</string>
     <string name="account_ai_open_helper">Open Study Helper</string>
     <string name="account_ai_unlock_cta">Unlock with AlipayHK</string>
+    <string name="ai_model_selector_label">Model</string>
+    <string name="ai_model_hydrogen_locked">Gemini 4 Hydrogen is included in Hydrogen Pro (HK$15/mo).</string>
 </resources>

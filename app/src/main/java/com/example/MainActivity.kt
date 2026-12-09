@@ -1050,7 +1050,8 @@ fun DueTodayApp(
             onCancelLiveScreenSolve = { ScreenAssistService.cancelSolve(context) },
             onCircleLiveScreenArea = { ScreenAssistService.openCirclePicker(context) },
             onSubmitAiPaymentRequest = { plan, note -> viewModel.submitAiPaymentRequest(plan, note) },
-            onOpenAdminAiDialog = { viewModel.openAdminAiDialog() }
+            onOpenAdminAiDialog = { viewModel.openAdminAiDialog() },
+            onSelectModel = { viewModel.selectAiModel(it) }
         )
     }
 

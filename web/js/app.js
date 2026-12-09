@@ -86,20 +86,21 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=50';
+} from './modals.js?v=53';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
+  normalizeAiModelChoice,
   streamStudyReply
-} from './ai.js?v=50';
+} from './ai.js?v=53';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=51';
-import { createScreenAssistController } from './screen-assist.js?v=50';
+} from './gemini-tab.js?v=53';
+import { createScreenAssistController } from './screen-assist.js?v=53';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -123,7 +124,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=50';
 
-const WEB_APP_VERSION = 'v52';
+const WEB_APP_VERSION = 'v53';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -178,6 +179,7 @@ const state = {
   activeGeminiChatId: null,
   activeGeminiChatTitle: '',
   geminiHistoryOpen: false,
+  selectedAiModel: loadSavedAiModelChoice(),
 
   // AlipayHK Gemini Subscription & Admin approval state
   aiSubscription: null,
@@ -309,7 +311,8 @@ const screenAssist = createScreenAssistController({
       state,
       customQuestion,
       hasCustomRegion,
-      allowedTier: access.effectiveTier
+      allowedTier: access.effectiveTier,
+      preferredModel: state.selectedAiModel
     });
     if (!access.isAdmin && state.user?.uid && state.aiSubscription) {
       try {
@@ -332,6 +335,24 @@ const CANVAS_AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 const CANVAS_BOOT_STALE_MS = 2 * 60 * 1000;
 const CANVAS_RESUME_STALE_MS = 5 * 60 * 1000;
 const SW_UPDATE_THROTTLE_MS = 20 * 1000;
+
+function loadSavedAiModelChoice() {
+  try {
+    return normalizeAiModelChoice(localStorage.getItem('duetoday_ai_model'));
+  } catch {
+    return 'AUTO';
+  }
+}
+
+function saveAiModelChoice(choice) {
+  const normalized = normalizeAiModelChoice(choice);
+  try {
+    localStorage.setItem('duetoday_ai_model', normalized);
+  } catch {
+    // Ignore storage errors
+  }
+  return normalized;
+}
 
 function loadSavedTheme() {
   try {
@@ -1643,6 +1664,7 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
       userPrompt,
       attachments,
       allowedTier: access.effectiveTier,
+      preferredModel: state.selectedAiModel,
       onStreamingText: (partialText) => {
         const target = state.geminiMessages.find((m) => m.id === assistantId);
         if (target) {
@@ -2460,6 +2482,16 @@ function renderWorkspaceShell(navAnim) {
       onSendScreenAnswerToChat: saveScreenAssistAnswerToChat,
       onSubmitPaymentRequest: handleSubmitAiPaymentRequest,
       onOpenAdminAiModal: openAdminAiModal,
+      selectedModel: state.selectedAiModel,
+      onSelectModel: (choiceId) => {
+        const normalized = normalizeAiModelChoice(choiceId);
+        if (normalized === 'HYDROGEN' && aiAccess.effectiveTier !== 'HYDROGEN') {
+          showToast('Gemini 4 Hydrogen is included in Hydrogen Pro (HK$15/mo).');
+          return;
+        }
+        state.selectedAiModel = saveAiModelChoice(normalized);
+        render();
+      },
       onToast: showToast
     });
     geminiOverlay = el(

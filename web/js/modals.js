@@ -12,7 +12,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=27';
-import { resizeImageFileToAttachment } from './ai.js?v=50';
+import { resizeImageFileToAttachment } from './ai.js?v=53';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(

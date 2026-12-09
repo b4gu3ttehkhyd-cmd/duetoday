@@ -17,15 +17,19 @@ import com.example.ai.GeminiStudyAssistant
 import com.example.ai.MAX_GEMINI_ATTACHMENTS
 import com.example.ai.SavedGeminiChat
 import com.example.ai.ScheduleScreenshotExtractor
+import com.example.ai.ScreenAssistStateHolder
 import com.example.ai.StudyContextBuilder
 import com.example.auth.GoogleWorkspaceAuthHelper
 import com.example.data.cloud.AdminAiRequestItem
 import com.example.data.cloud.AiAccessStatus
+import com.example.data.cloud.AiModelChoice
 import com.example.data.cloud.AiPlanTier
 import com.example.data.cloud.CloudAiPaymentRequest
 import com.example.data.cloud.CloudAiSubscription
 import com.example.data.cloud.evaluateAiAccess
 import com.example.data.cloud.isAdminAiEmail
+import com.example.data.cloud.loadSelectedAiModel
+import com.example.data.cloud.saveSelectedAiModel
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.AnnouncementEntity
 import com.example.data.local.ClassSessionEntity
@@ -102,6 +106,7 @@ data class GeminiStudyUiState(
     val aiSubscription: CloudAiSubscription? = null,
     val aiPaymentRequest: CloudAiPaymentRequest? = null,
     val aiAccessStatus: AiAccessStatus = evaluateAiAccess(email = null, subscription = null),
+    val selectedAiModel: AiModelChoice = AiModelChoice.AUTO,
     val isSubmittingPaymentRequest: Boolean = false,
     val showAdminAiDialog: Boolean = false,
     val adminAiRequests: List<AdminAiRequestItem> = emptyList(),
@@ -271,7 +276,10 @@ class MainViewModel(
 
     private val _geminiState = MutableStateFlow(
         GeminiStudyUiState(
-            aiAccessStatus = evaluateAiAccess(email = signedInEmail, subscription = null)
+            aiAccessStatus = evaluateAiAccess(email = signedInEmail, subscription = null),
+            selectedAiModel = loadSelectedAiModel(appContext).also {
+                ScreenAssistStateHolder.latestSelectedModel = it
+            }
         )
     )
     val geminiState: StateFlow<GeminiStudyUiState> = _geminiState.asStateFlow()
@@ -2250,6 +2258,17 @@ class MainViewModel(
         }
     }
 
+    fun selectAiModel(choice: AiModelChoice) {
+        val currentAccess = _geminiState.value.aiAccessStatus
+        if (!choice.isAllowedFor(currentAccess)) {
+            showSnackbar(appContext.getString(com.example.R.string.ai_model_hydrogen_locked))
+            return
+        }
+        saveSelectedAiModel(appContext, choice)
+        ScreenAssistStateHolder.latestSelectedModel = choice
+        _geminiState.update { it.copy(selectedAiModel = choice) }
+    }
+
     fun sendGeminiMessage(rawPrompt: String) {
         val prompt = rawPrompt.trim()
         val currentState = _geminiState.value
@@ -2367,12 +2386,14 @@ class MainViewModel(
 
         geminiStreamJob = viewModelScope.launch {
             try {
+                val selectedModel = _geminiState.value.selectedAiModel.effectiveFor(accessAtSend)
                 val finalReply = studyAssistant.streamReply(
                     syncedWorkspaceContext = snapshotContext,
                     priorMessages = priorHistory,
                     userPrompt = userPrompt,
                     attachedFiles = attachedFiles,
                     allowedTier = accessAtSend.plan,
+                    preferredModel = selectedModel,
                     onStreamingText = { partialText ->
                         _geminiState.update { state ->
                             state.copy(

@@ -1,11 +1,13 @@
 import { el, icon } from './dom.js?v=50';
 import { formatFileSize } from './formatters.js?v=27';
 import {
+  AI_MODEL_OPTIONS,
   buildStudyDigest,
   buildSuggestedPrompts,
+  normalizeAiModelChoice,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=50';
+} from './ai.js?v=53';
 import { ALIPAY_QR_DATA_URL } from './alipayhk-qr-data.js?v=51';
 
 const MAX_CHAT_ATTACHMENTS = 5;
@@ -523,6 +525,8 @@ export function renderGeminiTab(container, {
   onDeleteChat,
   onSubmitPaymentRequest,
   onOpenAdminAiModal,
+  selectedModel = 'AUTO',
+  onSelectModel,
   onToast
 }) {
   const digest = buildStudyDigest(state);
@@ -659,6 +663,35 @@ export function renderGeminiTab(container, {
     ...digestPills.map((label, idx) =>
       el('span', { className: idx === 0 && accessAllowed && !isAdmin ? 'badge badge-primary' : 'badge badge-neutral' }, label)
     )
+  );
+
+  const effectiveTier = aiAccess?.effectiveTier || (isAdmin ? 'HYDROGEN' : aiAccess?.plan || 'NONE');
+  const canUseHydrogen = Boolean(isAdmin || effectiveTier === 'HYDROGEN');
+  let activeModelChoice = normalizeAiModelChoice(selectedModel);
+  if (activeModelChoice === 'HYDROGEN' && !canUseHydrogen) {
+    activeModelChoice = 'AUTO';
+  }
+  const modelSelectorBar = el(
+    'div',
+    { className: 'ai-model-bar', role: 'group', 'aria-label': 'Gemini model selection' },
+    el('span', { className: 'ai-model-label' }, 'Model'),
+    ...AI_MODEL_OPTIONS.map((opt) => {
+      const allowed = !opt.requiresHydrogen || canUseHydrogen;
+      const isSelected = activeModelChoice === opt.id;
+      return el(
+        'button',
+        {
+          type: 'button',
+          className: `ai-model-pill${isSelected ? ' is-selected' : ''}${!allowed ? ' is-locked' : ''}`,
+          disabled: isStreaming,
+          'aria-pressed': String(isSelected),
+          title: allowed ? `${opt.fullLabel} — ${opt.description}` : `${opt.fullLabel} requires Hydrogen Pro (HK$15/mo)`,
+          onClick: () => onSelectModel?.(opt.id)
+        },
+        !allowed ? icon('lock', 12) : opt.id === 'AUTO' && isSelected ? icon('sparkle', 12) : null,
+        el('span', {}, opt.label)
+      );
+    })
   );
 
   const feed = el('div', { className: 'ai-chat-feed' });
@@ -1393,6 +1426,7 @@ export function renderGeminiTab(container, {
     { className: 'ai-tab-shell' },
     header,
     contextStrip,
+    accessAllowed ? modelSelectorBar : null,
     accessAllowed ? screenPanel : null,
     feed,
     accessAllowed ? composer : null

@@ -134,10 +134,12 @@ import com.example.ai.MathTextFormatter
 import com.example.ai.ScreenAssistUiState
 import com.example.ai.StudyContextBuilder
 import com.example.ai.StudySyncDigest
+import com.example.data.cloud.AiModelChoice
 import com.example.data.cloud.AiPlanTier
 import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
 import com.example.ui.WorkspaceSyncStatus
+import com.example.ui.components.AiModelSelectorRow
 import com.example.ui.components.AiPaywallContent
 import com.example.ui.components.AiPlanStatusRow
 import com.example.ui.theme.DueTodayMotion
@@ -172,6 +174,7 @@ fun GeminiStudyScreen(
     onCircleLiveScreenArea: () -> Unit = {},
     onSubmitAiPaymentRequest: (AiPlanTier, String) -> Unit = { _, _ -> },
     onOpenAdminAiDialog: () -> Unit = {},
+    onSelectModel: (AiModelChoice) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val hasAiAccess = geminiState.aiAccessStatus.allowed
@@ -463,6 +466,12 @@ fun GeminiStudyScreen(
                     )
 
                     if (hasAiAccess) {
+                        AiModelSelectorRow(
+                            selectedModel = geminiState.selectedAiModel,
+                            accessStatus = geminiState.aiAccessStatus,
+                            enabled = !geminiState.isStreaming,
+                            onSelectModel = onSelectModel
+                        )
                         SyncedWorkDigestStrip(
                             digest = digest,
                             isCanvasConnected = mainUiState.account.isConnected,

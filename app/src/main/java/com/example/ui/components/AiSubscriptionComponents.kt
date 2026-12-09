@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +71,7 @@ import com.example.R
 import com.example.data.cloud.AdminAiRequestItem
 import com.example.data.cloud.AiAccessReason
 import com.example.data.cloud.AiAccessStatus
+import com.example.data.cloud.AiModelChoice
 import com.example.data.cloud.AiPlanTier
 import com.example.data.cloud.CloudAiPaymentRequest
 import com.example.data.cloud.evaluateAiAccess
@@ -183,6 +186,89 @@ fun AiPlanStatusRow(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AiModelSelectorRow(
+    selectedModel: AiModelChoice,
+    accessStatus: AiAccessStatus,
+    enabled: Boolean,
+    onSelectModel: (AiModelChoice) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val effectiveSelected = selectedModel.effectiveFor(accessStatus)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = stringResource(R.string.ai_model_selector_label),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 2.dp)
+        )
+        AiModelChoice.entries.forEach { choice ->
+            val allowed = choice.isAllowedFor(accessStatus)
+            val isSelected = effectiveSelected == choice
+            Surface(
+                onClick = { if (enabled) onSelectModel(choice) },
+                enabled = enabled,
+                shape = RoundedCornerShape(999.dp),
+                color = when {
+                    isSelected -> MaterialTheme.colorScheme.primaryContainer
+                    !allowed -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                },
+                border = BorderStroke(
+                    width = if (isSelected) 1.5.dp else 1.dp,
+                    color = when {
+                        isSelected -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    }
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("ai_model_chip_${choice.storageValue.lowercase()}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (!allowed) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier.size(12.dp)
+                        )
+                    } else if (choice == AiModelChoice.AUTO && isSelected) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                    Text(
+                        text = choice.shortLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = when {
+                            isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                            !allowed -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1
                     )
                 }

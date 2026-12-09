@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Log
+import com.example.data.cloud.AiModelChoice
 import com.example.data.cloud.AiPlanTier
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -224,6 +225,10 @@ class GeminiStudyAssistant(private val appContext: Context) {
         createModel(modelName = SECONDARY_FALLBACK_MODEL_NAME, level = ThinkingLevel.MEDIUM, temp = 0.15f)
     }
 
+    private val liteMathModel by lazy {
+        createModel(modelName = TERTIARY_FALLBACK_MODEL_NAME, level = ThinkingLevel.LOW, temp = 0.2f)
+    }
+
     // Simple / English / planner models (auto-routes to Flash-Lite first to save Hydrogen's 20/day quota)
     private val simpleLiteModel by lazy {
         createModel(modelName = TERTIARY_FALLBACK_MODEL_NAME, level = ThinkingLevel.LOW, temp = 0.35f)
@@ -303,26 +308,46 @@ class GeminiStudyAssistant(private val appContext: Context) {
         hardOrMath: Boolean,
         allowedTier: AiPlanTier = AiPlanTier.HYDROGEN,
         includeHydrogenInSimple: Boolean = true,
+        preferredModel: AiModelChoice = AiModelChoice.AUTO,
         block: suspend (GenerativeModel) -> T
     ): T {
         val now = System.currentTimeMillis()
         val allowHydrogen = allowedTier == AiPlanTier.HYDROGEN
-        val candidates = if (hardOrMath) {
-            // Hard / math / screenshot tasks: strictly Hydrogen -> 3.8 Flash for Hydrogen tier,
-            // or strictly 3.8 Flash for Flash 3.8 tier (never Flash-Lite).
-            buildList {
-                if (allowHydrogen) {
-                    add(Triple(PRIMARY_MODEL_NAME, primaryMathModel, PRIMARY_TIMEOUT_MS))
-                }
-                add(Triple(SECONDARY_FALLBACK_MODEL_NAME, secondaryMathModel, FALLBACK_TIMEOUT_MS))
-            }
+        val effectivePref = if (preferredModel == AiModelChoice.HYDROGEN && !allowHydrogen) {
+            AiModelChoice.AUTO
         } else {
-            // Simple / English / planner tasks: auto-use Flash-Lite first to preserve quota.
-            buildList {
-                add(Triple(TERTIARY_FALLBACK_MODEL_NAME, simpleLiteModel, FALLBACK_TIMEOUT_MS))
-                add(Triple(SECONDARY_FALLBACK_MODEL_NAME, simpleFlashModel, FALLBACK_TIMEOUT_MS))
-                if (allowHydrogen && includeHydrogenInSimple) {
-                    add(Triple(PRIMARY_MODEL_NAME, simpleHydrogenModel, PRIMARY_TIMEOUT_MS))
+            preferredModel
+        }
+        val candidates = when (effectivePref) {
+            AiModelChoice.HYDROGEN -> buildList {
+                add(Triple(PRIMARY_MODEL_NAME, if (hardOrMath) primaryMathModel else simpleHydrogenModel, PRIMARY_TIMEOUT_MS))
+                add(Triple(SECONDARY_FALLBACK_MODEL_NAME, if (hardOrMath) secondaryMathModel else simpleFlashModel, FALLBACK_TIMEOUT_MS))
+            }
+            AiModelChoice.FLASH_38 -> buildList {
+                add(Triple(SECONDARY_FALLBACK_MODEL_NAME, if (hardOrMath) secondaryMathModel else simpleFlashModel, PRIMARY_TIMEOUT_MS))
+                add(Triple(TERTIARY_FALLBACK_MODEL_NAME, if (hardOrMath) liteMathModel else simpleLiteModel, FALLBACK_TIMEOUT_MS))
+            }
+            AiModelChoice.FLASH_LITE -> buildList {
+                add(Triple(TERTIARY_FALLBACK_MODEL_NAME, if (hardOrMath) liteMathModel else simpleLiteModel, PRIMARY_TIMEOUT_MS))
+                add(Triple(SECONDARY_FALLBACK_MODEL_NAME, if (hardOrMath) secondaryMathModel else simpleFlashModel, FALLBACK_TIMEOUT_MS))
+            }
+            AiModelChoice.AUTO -> if (hardOrMath) {
+                // Hard / math / screenshot tasks: strictly Hydrogen -> 3.8 Flash for Hydrogen tier,
+                // or strictly 3.8 Flash for Flash 3.8 tier (never Flash-Lite).
+                buildList {
+                    if (allowHydrogen) {
+                        add(Triple(PRIMARY_MODEL_NAME, primaryMathModel, PRIMARY_TIMEOUT_MS))
+                    }
+                    add(Triple(SECONDARY_FALLBACK_MODEL_NAME, secondaryMathModel, FALLBACK_TIMEOUT_MS))
+                }
+            } else {
+                // Simple / English / planner tasks: auto-use Flash-Lite first to preserve quota.
+                buildList {
+                    add(Triple(TERTIARY_FALLBACK_MODEL_NAME, simpleLiteModel, FALLBACK_TIMEOUT_MS))
+                    add(Triple(SECONDARY_FALLBACK_MODEL_NAME, simpleFlashModel, FALLBACK_TIMEOUT_MS))
+                    if (allowHydrogen && includeHydrogenInSimple) {
+                        add(Triple(PRIMARY_MODEL_NAME, simpleHydrogenModel, PRIMARY_TIMEOUT_MS))
+                    }
                 }
             }
         }
@@ -374,6 +399,7 @@ class GeminiStudyAssistant(private val appContext: Context) {
         userPrompt: String,
         attachedFiles: List<GeminiAttachment>,
         allowedTier: AiPlanTier = AiPlanTier.HYDROGEN,
+        preferredModel: AiModelChoice = AiModelChoice.AUTO,
         onStreamingText: (String) -> Unit
     ): String {
         val history = buildList {
@@ -427,7 +453,8 @@ class GeminiStudyAssistant(private val appContext: Context) {
 
         return runWithFallback(
             hardOrMath = hardOrMath,
-            allowedTier = allowedTier
+            allowedTier = allowedTier,
+            preferredModel = preferredModel
         ) { model ->
             val chat = model.startChat(history = history)
             val accumulated = StringBuilder()
@@ -447,7 +474,8 @@ class GeminiStudyAssistant(private val appContext: Context) {
         syncedWorkspaceContext: String = "",
         isCroppedRegion: Boolean = false,
         customQuestion: String = "",
-        allowedTier: AiPlanTier = AiPlanTier.HYDROGEN
+        allowedTier: AiPlanTier = AiPlanTier.HYDROGEN,
+        preferredModel: AiModelChoice = AiModelChoice.AUTO
     ): String {
         val trimmedQuestion = customQuestion.trim()
         val screenPrompt = when {
@@ -513,7 +541,8 @@ class GeminiStudyAssistant(private val appContext: Context) {
         return runWithFallback(
             hardOrMath = !simpleEnglish,
             allowedTier = allowedTier,
-            includeHydrogenInSimple = false
+            includeHydrogenInSimple = false,
+            preferredModel = preferredModel
         ) { model ->
             val response = model.generateContent(outgoingContent)
             val raw = response.text?.trim().orEmpty()

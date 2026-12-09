@@ -25,6 +25,50 @@ const SCAN_FALLBACK_TIMEOUT_MS = 20000;
 const DAILY_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
 const modelQuotaCooldownUntil = new Map();
 
+export const AI_MODEL_OPTIONS = Object.freeze([
+  Object.freeze({
+    id: 'AUTO',
+    label: 'Auto',
+    fullLabel: 'Auto (Smart)',
+    modelId: null,
+    description: 'Picks the best model automatically',
+    requiresHydrogen: false
+  }),
+  Object.freeze({
+    id: 'HYDROGEN',
+    label: '4 Hydrogen',
+    fullLabel: 'Gemini 4 Hydrogen',
+    modelId: PRIMARY_MODEL,
+    description: 'Best for hard math, STEM & visual work',
+    requiresHydrogen: true
+  }),
+  Object.freeze({
+    id: 'FLASH_38',
+    label: '3.8 Flash',
+    fullLabel: 'Gemini 3.8 Flash',
+    modelId: SECONDARY_FALLBACK_MODEL,
+    description: 'Balanced speed & strong reasoning',
+    requiresHydrogen: false
+  }),
+  Object.freeze({
+    id: 'FLASH_LITE',
+    label: '3.5 Flash-Lite',
+    fullLabel: 'Gemini 3.5 Flash-Lite',
+    modelId: TERTIARY_FALLBACK_MODEL,
+    description: 'Ultra-fast for quick homework & English',
+    requiresHydrogen: false
+  })
+]);
+
+export function normalizeAiModelChoice(raw) {
+  const cleaned = String(raw || '').trim();
+  const upper = cleaned.toUpperCase();
+  const match = AI_MODEL_OPTIONS.find(
+    (opt) => opt.id === upper || (opt.modelId && opt.modelId.toLowerCase() === cleaned.toLowerCase())
+  );
+  return match ? match.id : 'AUTO';
+}
+
 const STUDY_SYSTEM_INSTRUCTION = `You are DueToday Study Helper, a calm, sharp, supportive academic tutor built directly inside the student's DueToday planner app.
 You receive a real-time [LIVE SYNCED STUDENT WORKSPACE] block containing the student's current courses, live Canvas grades, overdue/missing assignments, due-today and upcoming work, assignment descriptions, recurring weekly class schedule, and personal notes/reminders.
 
@@ -909,6 +953,7 @@ export async function streamStudyReply({
   userPrompt,
   attachments = [],
   allowedTier = 'HYDROGEN',
+  preferredModel = 'AUTO',
   onStreamingText
 }) {
   const snapshot = buildWorkspaceSnapshot(state);
@@ -996,27 +1041,47 @@ export async function streamStudyReply({
   // - FLASH_38 tier: strictly 3.8 Flash (never Hydrogen, never Flash-Lite).
   // Simple / English / planner questions: auto-route to Flash-Lite first to save quota.
   const canUseHydrogen = allowedTier === 'HYDROGEN';
-  const attempts = orderAttemptsWithCooldown(
-    hardOrMath
-      ? canUseHydrogen
+  let effectivePref = normalizeAiModelChoice(preferredModel);
+  if (effectivePref === 'HYDROGEN' && !canUseHydrogen) {
+    effectivePref = 'AUTO';
+  }
+  const mathLevel = hardOrMath ? 'MEDIUM' : 'LOW';
+  const rawAttempts =
+    effectivePref === 'HYDROGEN'
+      ? [
+          { model: PRIMARY_MODEL, thinkingLevel: mathLevel, timeoutMs: PRIMARY_TIMEOUT_MS },
+          { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: mathLevel, timeoutMs: FALLBACK_TIMEOUT_MS }
+        ]
+      : effectivePref === 'FLASH_38'
         ? [
-            { model: PRIMARY_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS },
-            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: FALLBACK_TIMEOUT_MS }
+            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: mathLevel, timeoutMs: PRIMARY_TIMEOUT_MS },
+            { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS }
           ]
-        : [
-            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS }
-          ]
-      : canUseHydrogen
-        ? [
-            { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
-            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
-            { model: PRIMARY_MODEL, thinkingLevel: 'LOW', timeoutMs: PRIMARY_TIMEOUT_MS }
-          ]
-        : [
-            { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
-            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS }
-          ]
-  );
+        : effectivePref === 'FLASH_LITE'
+          ? [
+              { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: PRIMARY_TIMEOUT_MS },
+              { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: mathLevel, timeoutMs: FALLBACK_TIMEOUT_MS }
+            ]
+          : hardOrMath
+            ? canUseHydrogen
+              ? [
+                  { model: PRIMARY_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS },
+                  { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: FALLBACK_TIMEOUT_MS }
+                ]
+              : [
+                  { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS }
+                ]
+            : canUseHydrogen
+              ? [
+                  { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
+                  { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
+                  { model: PRIMARY_MODEL, thinkingLevel: 'LOW', timeoutMs: PRIMARY_TIMEOUT_MS }
+                ]
+              : [
+                  { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
+                  { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS }
+                ];
+  const attempts = orderAttemptsWithCooldown(rawAttempts);
 
   let lastErr = null;
   for (let i = 0; i < attempts.length; i += 1) {
@@ -1075,7 +1140,8 @@ export async function analyzeScreenSnapshot({
   state,
   customQuestion = '',
   hasCustomRegion = false,
-  allowedTier = 'HYDROGEN'
+  allowedTier = 'HYDROGEN',
+  preferredModel = 'AUTO'
 }) {
   if (!base64) {
     throw new Error('Could not capture a screen frame.');
@@ -1130,21 +1196,41 @@ export async function analyzeScreenSnapshot({
   // Screen captures default to Hydrogen -> 3.8 Flash on HYDROGEN tier, or strictly 3.8 Flash on FLASH_38 tier.
   // Only explicit simple English/grammar/summary/translation screen questions route to Flash-Lite.
   const canUseHydrogen = allowedTier === 'HYDROGEN';
-  const attempts = orderAttemptsWithCooldown(
-    simpleEnglish
+  let effectivePref = normalizeAiModelChoice(preferredModel);
+  if (effectivePref === 'HYDROGEN' && !canUseHydrogen) {
+    effectivePref = 'AUTO';
+  }
+  const screenLevel = simpleEnglish ? 'LOW' : 'MEDIUM';
+  const rawAttempts =
+    effectivePref === 'HYDROGEN'
       ? [
-          { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
-          { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS }
+          { model: PRIMARY_MODEL, thinkingLevel: screenLevel, timeoutMs: PRIMARY_TIMEOUT_MS },
+          { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: screenLevel, timeoutMs: FALLBACK_TIMEOUT_MS }
         ]
-      : canUseHydrogen
+      : effectivePref === 'FLASH_38'
         ? [
-            { model: PRIMARY_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS },
-            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: FALLBACK_TIMEOUT_MS }
+            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: screenLevel, timeoutMs: PRIMARY_TIMEOUT_MS },
+            { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS }
           ]
-        : [
-            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS }
-          ]
-  );
+        : effectivePref === 'FLASH_LITE'
+          ? [
+              { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: PRIMARY_TIMEOUT_MS },
+              { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: screenLevel, timeoutMs: FALLBACK_TIMEOUT_MS }
+            ]
+          : simpleEnglish
+            ? [
+                { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
+                { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS }
+              ]
+            : canUseHydrogen
+              ? [
+                  { model: PRIMARY_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS },
+                  { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: FALLBACK_TIMEOUT_MS }
+                ]
+              : [
+                  { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS }
+                ];
+  const attempts = orderAttemptsWithCooldown(rawAttempts);
 
   let lastErr = null;
   for (let i = 0; i < attempts.length; i += 1) {

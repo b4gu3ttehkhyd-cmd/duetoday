@@ -1,5 +1,6 @@
 package com.example.data.cloud
 
+import android.content.Context
 import androidx.annotation.Keep
 import androidx.compose.runtime.Immutable
 import com.google.firebase.Timestamp
@@ -53,6 +54,80 @@ enum class AiPlanTier(
             }
         }
     }
+}
+
+enum class AiModelChoice(
+    val storageValue: String,
+    val shortLabel: String,
+    val fullLabel: String,
+    val modelId: String?,
+    val description: String,
+    val requiresHydrogenTier: Boolean
+) {
+    AUTO(
+        storageValue = "AUTO",
+        shortLabel = "Auto",
+        fullLabel = "Auto (Smart)",
+        modelId = null,
+        description = "Picks the best model automatically",
+        requiresHydrogenTier = false
+    ),
+    HYDROGEN(
+        storageValue = "HYDROGEN",
+        shortLabel = "4 Hydrogen",
+        fullLabel = "Gemini 4 Hydrogen",
+        modelId = "gemini-4-hydrogen",
+        description = "Best for hard math, STEM & visual work",
+        requiresHydrogenTier = true
+    ),
+    FLASH_38(
+        storageValue = "FLASH_38",
+        shortLabel = "3.8 Flash",
+        fullLabel = "Gemini 3.8 Flash",
+        modelId = "gemini-3.8-flash",
+        description = "Balanced speed & strong reasoning",
+        requiresHydrogenTier = false
+    ),
+    FLASH_LITE(
+        storageValue = "FLASH_LITE",
+        shortLabel = "3.5 Flash-Lite",
+        fullLabel = "Gemini 3.5 Flash-Lite",
+        modelId = "gemini-3.5-flash-lite",
+        description = "Ultra-fast for quick homework & English",
+        requiresHydrogenTier = false
+    );
+
+    fun isAllowedFor(access: AiAccessStatus): Boolean {
+        if (!requiresHydrogenTier) return true
+        return access.isAdmin || (access.allowed && access.plan == AiPlanTier.HYDROGEN)
+    }
+
+    fun effectiveFor(access: AiAccessStatus): AiModelChoice {
+        return if (isAllowedFor(access)) this else AUTO
+    }
+
+    companion object {
+        fun fromStorageValue(raw: String?): AiModelChoice {
+            val trimmed = raw?.trim().orEmpty()
+            val upper = trimmed.uppercase(Locale.US)
+            return entries.firstOrNull {
+                it.storageValue == upper || it.modelId.equals(trimmed, ignoreCase = true)
+            } ?: AUTO
+        }
+    }
+}
+
+private const val AI_MODEL_PREFS_NAME = "duetoday_ai_prefs"
+private const val KEY_SELECTED_AI_MODEL = "selected_ai_model"
+
+fun loadSelectedAiModel(context: Context): AiModelChoice {
+    val prefs = context.applicationContext.getSharedPreferences(AI_MODEL_PREFS_NAME, Context.MODE_PRIVATE)
+    return AiModelChoice.fromStorageValue(prefs.getString(KEY_SELECTED_AI_MODEL, null))
+}
+
+fun saveSelectedAiModel(context: Context, choice: AiModelChoice) {
+    val prefs = context.applicationContext.getSharedPreferences(AI_MODEL_PREFS_NAME, Context.MODE_PRIVATE)
+    prefs.edit().putString(KEY_SELECTED_AI_MODEL, choice.storageValue).apply()
 }
 
 enum class AiAccessReason {

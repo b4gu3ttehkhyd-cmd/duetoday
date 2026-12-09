@@ -58,6 +58,7 @@ import com.example.R
 import com.example.data.cloud.AiAccessReason
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.cloud.evaluateAiAccess
+import com.example.data.cloud.loadSelectedAiModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -476,13 +477,17 @@ class ScreenAssistService : Service() {
                     return@launch
                 }
 
+                val selectedModel = loadSelectedAiModel(this@ScreenAssistService).effectiveFor(access)
+                ScreenAssistStateHolder.latestSelectedModel = selectedModel
+
                 val answer = withContext(Dispatchers.IO) {
                     studyAssistant.analyzeScreenFrame(
                         bitmap = bitmap,
                         syncedWorkspaceContext = ScreenAssistStateHolder.latestWorkspaceContext,
                         isCroppedRegion = isCropped,
                         customQuestion = trimmedQuestion,
-                        allowedTier = access.plan
+                        allowedTier = access.plan,
+                        preferredModel = selectedModel
                     )
                 }
                 if (!ScreenAssistStateHolder.state.value.isRunning) return@launch
