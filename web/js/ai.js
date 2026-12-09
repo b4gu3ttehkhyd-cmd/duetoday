@@ -1,5 +1,5 @@
 import { el } from './dom.js?v=50';
-import { createGenerativeModel, diagnoseWebAppCheck } from './firebase.js?v=64';
+import { createGenerativeModel, diagnoseWebAppCheck } from './firebase.js?v=65';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -100,6 +100,171 @@ export function effectiveAiModelChoice(choiceId, aiAccess) {
   if (aiAccess?.hydrogenQuota?.isUsable) return 'HYDROGEN';
   if (aiAccess?.flashQuota?.isUsable) return 'FLASH_38';
   return 'AUTO';
+}
+
+export function aiModelChoiceShortLabel(choiceId) {
+  const norm = normalizeAiModelChoice(choiceId);
+  if (norm === 'NEON') return '4 Neon';
+  if (norm === 'HYDROGEN') return '4 Hydrogen';
+  if (norm === 'FLASH_38') return '3.8 Flash';
+  return 'Auto';
+}
+
+const CIRCLE_DEEP_RE =
+  /\b(prove|proof|derive|derivation|theorem|lemma|calculus|integral|derivative|differential|limit|matrix|eigen|vector|physics|kinematics|thermodynamics|quantum|organic\s+chemistry|stoichiometry|algorithm|debug|stack\s*trace|complexity|recursion|python|java|kotlin|c\+\+|javascript|typescript|sql|ap\s|ib\s|sat\s|dse\s)\b/i;
+
+const CIRCLE_SIMPLE_RE =
+  /\b(translate|grammar|spell|spelling|summarize|summary|paraphrase|rewrite|reword|meaning|define|synonym|antonym)\b/i;
+
+export function recommendCircleToSearchModel(selectedModel, aiAccess, questionText = '') {
+  const effectiveSelected = effectiveAiModelChoice(selectedModel, aiAccess);
+  const q = String(questionText || '').trim();
+  const isDeep = Boolean(q && CIRCLE_DEEP_RE.test(q));
+  const isSimpleText = Boolean(q && !isDeep && CIRCLE_SIMPLE_RE.test(q));
+
+  const neonUnlocked = isModelChoiceAllowed('NEON', aiAccess);
+  const hydrogenUnlocked = isModelChoiceAllowed('HYDROGEN', aiAccess);
+  const flashUnlocked = isModelChoiceAllowed('FLASH_38', aiAccess);
+
+  if (isDeep) {
+    if (effectiveSelected === 'NEON') {
+      return {
+        recommendedChoice: 'NEON',
+        targetChoice: null,
+        message: 'Best match · 4 Neon handles tough proofs, calculus & code',
+        actionLabel: '',
+        isUpgradeTip: false
+      };
+    }
+    if (effectiveSelected === 'AUTO' && neonUnlocked) {
+      return {
+        recommendedChoice: 'NEON',
+        targetChoice: null,
+        message: 'Auto will route this to 4 Neon for deep reasoning',
+        actionLabel: '',
+        isUpgradeTip: false
+      };
+    }
+    if (neonUnlocked) {
+      return {
+        recommendedChoice: 'NEON',
+        targetChoice: 'NEON',
+        message: 'Better for proofs, calculus & code: 4 Neon',
+        actionLabel: 'Use 4 Neon',
+        isUpgradeTip: true
+      };
+    }
+    if (hydrogenUnlocked && effectiveSelected !== 'HYDROGEN') {
+      return {
+        recommendedChoice: 'HYDROGEN',
+        targetChoice: 'HYDROGEN',
+        message: 'Better than Flash for hard STEM: 4 Hydrogen',
+        actionLabel: 'Use 4 Hydrogen',
+        isUpgradeTip: true
+      };
+    }
+    return {
+      recommendedChoice: 'NEON',
+      targetChoice: 'NEON',
+      message: 'Tip: 4 Neon (HK$20 pack) is strongest for tough proofs & code',
+      actionLabel: '',
+      isUpgradeTip: true
+    };
+  }
+
+  if (isSimpleText && effectiveSelected === 'NEON' && (hydrogenUnlocked || flashUnlocked)) {
+    const target = flashUnlocked ? 'FLASH_38' : 'HYDROGEN';
+    const label = aiModelChoiceShortLabel(target);
+    return {
+      recommendedChoice: target,
+      targetChoice: target,
+      message: `Save Neon quota · ${label} is faster for quick text/vocab`,
+      actionLabel: `Use ${label}`,
+      isUpgradeTip: true
+    };
+  }
+
+  if (effectiveSelected === 'FLASH_38') {
+    if (hydrogenUnlocked) {
+      return {
+        recommendedChoice: 'HYDROGEN',
+        targetChoice: 'HYDROGEN',
+        message: 'Recommended for screen math & worksheets: 4 Hydrogen',
+        actionLabel: 'Use 4 Hydrogen',
+        isUpgradeTip: true
+      };
+    }
+    if (neonUnlocked) {
+      return {
+        recommendedChoice: 'NEON',
+        targetChoice: 'NEON',
+        message: 'Better accuracy on tough screenshots: 4 Neon',
+        actionLabel: 'Use 4 Neon',
+        isUpgradeTip: true
+      };
+    }
+    return {
+      recommendedChoice: 'HYDROGEN',
+      targetChoice: 'HYDROGEN',
+      message: 'Tip: 4 Hydrogen (HK$15 pack) gives higher math & diagram accuracy',
+      actionLabel: '',
+      isUpgradeTip: true
+    };
+  }
+
+  if (effectiveSelected === 'AUTO') {
+    const routeHint =
+      hydrogenUnlocked && neonUnlocked
+        ? 'Auto · Uses 4 Hydrogen for math/screens & 4 Neon for hard proofs'
+        : hydrogenUnlocked
+          ? 'Auto · Uses 4 Hydrogen for math/worksheets & 3.8 Flash for quick Q&A'
+          : neonUnlocked
+            ? 'Auto · Uses 4 Neon for math/screens & 3.8 Flash for quick Q&A'
+            : 'Auto · Using your active pack (add 4 Hydrogen for sharper screen math)';
+    return {
+      recommendedChoice: 'AUTO',
+      targetChoice: null,
+      message: routeHint,
+      actionLabel: '',
+      isUpgradeTip: false
+    };
+  }
+
+  if (effectiveSelected === 'HYDROGEN') {
+    if (neonUnlocked) {
+      return {
+        recommendedChoice: 'HYDROGEN',
+        targetChoice: 'NEON',
+        message: 'Great pick for math & diagrams · Need max power? Try 4 Neon',
+        actionLabel: '4 Neon',
+        isUpgradeTip: false
+      };
+    }
+    return {
+      recommendedChoice: 'HYDROGEN',
+      targetChoice: null,
+      message: 'Best all-round pick for Circle to Search math & worksheets',
+      actionLabel: '',
+      isUpgradeTip: false
+    };
+  }
+
+  if (hydrogenUnlocked) {
+    return {
+      recommendedChoice: 'NEON',
+      targetChoice: 'AUTO',
+      message: 'Max accuracy active · Switch to Auto to save Neon requests',
+      actionLabel: 'Use Auto',
+      isUpgradeTip: false
+    };
+  }
+  return {
+    recommendedChoice: 'NEON',
+    targetChoice: null,
+    message: 'Max reasoning active · Top accuracy for hard problems',
+    actionLabel: '',
+    isUpgradeTip: false
+  };
 }
 
 function modelIdToChoiceId(modelId) {
@@ -348,29 +513,29 @@ const MATH_OR_HARD_REGEX =
 const SIMPLE_ENGLISH_ONLY_REGEX =
   /\b(?:grammar|spell|spelling|proofread|rephrase|paraphrase|rewrite|summarize|summary|tl;dr|define|definition|synonym|antonym|translate|translation|vocab|vocabulary|english|essay|paragraph|thesis|outline|poem|story|reading|character|theme|plot|history|flashcard|flashcards)\b/i;
 
-function isHardOrMathStudyPrompt(userPrompt, attachments = [], priorMessages = []) {
-  // Any photo, screenshot, PDF, or file attachment can contain math/graphs/worksheets — never use Flash-Lite.
-  if (Array.isArray(attachments) && attachments.length > 0) {
-    return true;
-  }
+const DEEP_REASONING_REGEX =
+  /\b(?:proof|prove|derive|derivation|theorem|calculus|derivative|derivatives|integral|integrals|differential|limit|limits|matrix|matrices|eigenvalue|vector|vectors|thermodynamics|quantum|organic chemistry|stoichiometry|electromagnetism|algorithm|algorithms|recursion|dynamic programming|complexity|debug|debugging|python|java|javascript|typescript|kotlin|c\+\+|sql|code|coding|ap\s|ib\s|hl\s|olympiad|hard|complex|difficult|deep analysis|critique)\b/i;
+
+function classifyStudyPromptTier(userPrompt, attachments = [], priorMessages = []) {
   const text = String(userPrompt || '').trim();
-  if (!text) return false;
-  if (MATH_OR_HARD_REGEX.test(text)) {
-    return true;
-  }
-  if (text.length > 320 && !SIMPLE_ENGLISH_ONLY_REGEX.test(text)) {
-    return true;
-  }
-  // Short follow-ups (e.g. "why?", "check step 2", "show work") inherit the previous turn's difficulty
+  if (DEEP_REASONING_REGEX.test(text)) return 'DEEP_REASONING';
+  if (Array.isArray(attachments) && attachments.length >= 2) return 'DEEP_REASONING';
+  if (text.length > 420 && !SIMPLE_ENGLISH_ONLY_REGEX.test(text)) return 'DEEP_REASONING';
+  if (Array.isArray(attachments) && attachments.length > 0) return 'MATH_STEM_VISUAL';
+  if (!text) return 'EVERYDAY_FAST';
+  if (MATH_OR_HARD_REGEX.test(text)) return 'MATH_STEM_VISUAL';
+  if (text.length > 260 && !SIMPLE_ENGLISH_ONLY_REGEX.test(text)) return 'MATH_STEM_VISUAL';
   if (text.length <= 80 && Array.isArray(priorMessages) && priorMessages.length > 0) {
     const recent = priorMessages.slice(-2);
     for (const msg of recent) {
-      if ((msg.attachments && msg.attachments.length > 0) || MATH_OR_HARD_REGEX.test(String(msg.text || ''))) {
-        return true;
+      const prevText = String(msg.text || '');
+      if (DEEP_REASONING_REGEX.test(prevText)) return 'DEEP_REASONING';
+      if ((msg.attachments && msg.attachments.length > 0) || MATH_OR_HARD_REGEX.test(prevText)) {
+        return 'MATH_STEM_VISUAL';
       }
     }
   }
-  return false;
+  return 'EVERYDAY_FAST';
 }
 
 function isSimpleEnglishScreenQuestion(customQuestion) {
@@ -1031,10 +1196,17 @@ function buildParts(text, attachments = []) {
   return parts;
 }
 
-function buildCandidateAttempts(aiAccess, preferredModel, hardOrMath) {
+function buildCandidateAttempts(aiAccess, preferredModel, routeTierOrHard) {
   const canNeon = isModelChoiceAllowed('NEON', aiAccess);
   const canHydrogen = isModelChoiceAllowed('HYDROGEN', aiAccess);
   const canFlash = isModelChoiceAllowed('FLASH_38', aiAccess);
+  const routeTier =
+    typeof routeTierOrHard === 'string'
+      ? routeTierOrHard
+      : routeTierOrHard
+        ? 'MATH_STEM_VISUAL'
+        : 'EVERYDAY_FAST';
+  const hardOrMath = routeTier !== 'EVERYDAY_FAST';
   const mathLevel = hardOrMath ? 'MEDIUM' : 'LOW';
   const effectivePref = effectiveAiModelChoice(preferredModel, aiAccess);
 
@@ -1055,9 +1227,13 @@ function buildCandidateAttempts(aiAccess, preferredModel, hardOrMath) {
     if (canFlash) ordered.push(flashAttempt);
     if (canHydrogen) ordered.push(hydrogenAttempt);
     if (canNeon) ordered.push(neonAttempt);
-  } else if (hardOrMath) {
+  } else if (routeTier === 'DEEP_REASONING') {
     if (canNeon) ordered.push(neonAttempt);
     if (canHydrogen) ordered.push({ ...hydrogenAttempt, thinkingLevel: 'MEDIUM' });
+    if (canFlash) ordered.push({ ...flashAttempt, thinkingLevel: 'MEDIUM' });
+  } else if (routeTier === 'MATH_STEM_VISUAL') {
+    if (canHydrogen) ordered.push({ ...hydrogenAttempt, thinkingLevel: 'MEDIUM' });
+    if (canNeon) ordered.push(neonAttempt);
     if (canFlash) ordered.push({ ...flashAttempt, thinkingLevel: 'MEDIUM' });
   } else {
     if (canFlash) ordered.push({ ...flashAttempt, thinkingLevel: 'LOW' });
@@ -1119,7 +1295,8 @@ export async function streamStudyReply({
 
   const outgoingParts = buildParts(userPrompt, attachments);
 
-  const hardOrMath = isHardOrMathStudyPrompt(userPrompt, attachments, validPrior);
+  const routeTier = classifyStudyPromptTier(userPrompt, attachments, validPrior);
+  const hardOrMath = routeTier !== 'EVERYDAY_FAST';
   const targetTemperature = hardOrMath ? 0.15 : 0.35;
 
   const runOnModel = async (modelName, thinkingLevel, timeoutMs) => {
@@ -1177,7 +1354,7 @@ export async function streamStudyReply({
     );
   };
 
-  const attempts = buildCandidateAttempts(aiAccess, preferredModel, hardOrMath);
+  const attempts = buildCandidateAttempts(aiAccess, preferredModel, routeTier);
   if (!attempts.length) {
     throw new Error('No active model pack has remaining requests. Add a model pack via AlipayHK to continue.');
   }
@@ -1268,12 +1445,17 @@ export async function analyzeScreenSnapshot({
   ];
 
   const simpleEnglish = isSimpleEnglishScreenQuestion(trimmedQuestion);
+  const screenRouteTier = trimmedQuestion && DEEP_REASONING_REGEX.test(trimmedQuestion)
+    ? 'DEEP_REASONING'
+    : simpleEnglish
+      ? 'EVERYDAY_FAST'
+      : 'MATH_STEM_VISUAL';
   const runAnalyze = async (modelName, thinkingLevel, timeoutMs) => {
     const model = createGenerativeModel({
       model: modelName,
       systemInstruction: buildSystemInstructionForModel(modelName),
       generationConfig: {
-        temperature: simpleEnglish ? 0.3 : 0.15,
+        temperature: screenRouteTier === 'EVERYDAY_FAST' ? 0.3 : 0.15,
         maxOutputTokens: 8192,
         thinkingConfig: { thinkingLevel }
       }
@@ -1292,7 +1474,7 @@ export async function analyzeScreenSnapshot({
     );
   };
 
-  const attempts = buildCandidateAttempts(aiAccess, preferredModel, !simpleEnglish);
+  const attempts = buildCandidateAttempts(aiAccess, preferredModel, screenRouteTier);
   if (!attempts.length) {
     throw new Error('No active model pack has remaining requests. Add a model pack via AlipayHK to continue.');
   }

@@ -1,8 +1,15 @@
-import { renderFormattedAiText } from './ai.js?v=58';
+import {
+  AI_MODEL_OPTIONS,
+  aiModelChoiceShortLabel,
+  effectiveAiModelChoice,
+  isModelChoiceAllowed,
+  recommendCircleToSearchModel,
+  renderFormattedAiText
+} from './ai.js?v=65';
 
 const MAX_CAPTURE_WIDTH = 1600;
 const PIP_WIDTH = 500;
-const PIP_HEIGHT = 680;
+const PIP_HEIGHT = 720;
 const MIN_REGION_FRACTION = 0.02;
 
 export function isScreenShareSupported() {
@@ -131,6 +138,8 @@ export function createScreenAssistController({
   onStateChange,
   onAnalyzeFrame,
   onSaveAnswerToChat,
+  getModelState,
+  onSelectModel,
   onToast
 }) {
   let stream = null;
@@ -166,6 +175,7 @@ export function createScreenAssistController({
     error: '',
     previewDataUrl: '',
     fullFrameDataUrl: '',
+    lastUsedModel: '',
     updatedAt: 0
   };
 
@@ -319,19 +329,23 @@ export function createScreenAssistController({
     emit();
 
     try {
-      const answer = await onAnalyzeFrame({
+      const result = await onAnalyzeFrame({
         base64: frame.base64,
         mimeType: frame.mimeType,
         customQuestion: question,
         hasCustomRegion: Boolean(activeCrop)
       });
       if (!current.active || myGen !== solveGeneration) return;
-      current.answer = answer;
+      const answerText = typeof result === 'string' ? result : result?.text || result?.answer || '';
+      const usedModel = typeof result === 'object' && result?.usedModel ? result.usedModel : '';
+      const usedLabel = usedModel ? ` · ${aiModelChoiceShortLabel(usedModel)}` : '';
+      current.answer = answerText;
+      current.lastUsedModel = usedModel;
       current.error = '';
       current.updatedAt = Date.now();
       current.status = activeCrop
-        ? 'Solved circled area'
-        : 'Solved full screen';
+        ? `Solved circled area${usedLabel}`
+        : `Solved full screen${usedLabel}`;
     } catch (err) {
       if (!current.active || myGen !== solveGeneration) return;
       current.error = err?.message || 'Could not analyze screen right now.';
@@ -340,6 +354,66 @@ export function createScreenAssistController({
       if (myGen === solveGeneration) {
         current.analyzing = false;
         emit();
+      }
+    }
+  }
+
+  function syncPipModelStrip(doc) {
+    if (!doc || !getModelState) return;
+    const modelWrap = doc.getElementById('gem-model-strip');
+    const pillsRow = doc.getElementById('gem-model-pills');
+    const tipRow = doc.getElementById('gem-model-tip');
+    const tipText = doc.getElementById('gem-model-tip-text');
+    const tipBtn = doc.getElementById('gem-model-tip-btn');
+    const askInput = doc.getElementById('gem-ask-input');
+    if (!modelWrap || !pillsRow) return;
+
+    const modelState = getModelState() || {};
+    const aiAccess = modelState.aiAccess || null;
+    const activeChoice = effectiveAiModelChoice(modelState.selectedModel || 'AUTO', aiAccess);
+    const activeBuckets = Array.isArray(aiAccess?.activeModelBuckets) ? aiAccess.activeModelBuckets : [];
+    const bucketByModel = new Map(activeBuckets.map((b) => [b.model, b]));
+    const rec = recommendCircleToSearchModel(activeChoice, aiAccess, askInput?.value || '');
+
+    pillsRow.replaceChildren();
+    for (const opt of AI_MODEL_OPTIONS) {
+      const allowed = isModelChoiceAllowed(opt.id, aiAccess);
+      const isSelected = activeChoice === opt.id;
+      const isRecommended = Boolean(rec.isUpgradeTip && rec.recommendedChoice === opt.id && !isSelected);
+      const bucket = !aiAccess?.isAdmin ? bucketByModel.get(opt.id) : null;
+
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = `gem-model-pill${isSelected ? ' is-selected' : ''}${!allowed ? ' is-locked' : ''}${isRecommended ? ' is-recommended' : ''}`;
+      btn.setAttribute('aria-pressed', String(isSelected));
+      const prefix = !allowed ? '🔒 ' : isRecommended ? '★ ' : opt.id === 'AUTO' && isSelected ? '✦ ' : '';
+      const quotaSuffix = bucket ? ` · ${bucket.remaining}` : '';
+      btn.textContent = `${prefix}${opt.label}${quotaSuffix}`;
+      btn.title = allowed
+        ? `${opt.fullLabel} — ${opt.description}`
+        : `Add ${opt.fullLabel} (HK$${opt.priceHkd}/30d) in DueToday`;
+      btn.addEventListener('click', () => {
+        onSelectModel?.(opt.id);
+        syncPipModelStrip(doc);
+      });
+      pillsRow.appendChild(btn);
+    }
+
+    if (tipRow && tipText) {
+      tipRow.classList.toggle('is-upgrade', Boolean(rec.isUpgradeTip));
+      tipText.textContent = `✦ ${rec.message}`;
+      if (tipBtn) {
+        if (rec.actionLabel && rec.targetChoice && isModelChoiceAllowed(rec.targetChoice, aiAccess)) {
+          tipBtn.textContent = rec.actionLabel;
+          tipBtn.style.display = 'inline-flex';
+          tipBtn.onclick = () => {
+            onSelectModel?.(rec.targetChoice);
+            syncPipModelStrip(doc);
+          };
+        } else {
+          tipBtn.style.display = 'none';
+          tipBtn.onclick = null;
+        }
       }
     }
   }
@@ -865,6 +939,8 @@ export function createScreenAssistController({
     if (liveView) liveView.style.display = current.active ? 'flex' : 'none';
     if (askBar) askBar.style.display = current.active ? 'flex' : 'none';
 
+    syncPipModelStrip(doc);
+
     const showFullStage = current.active && (pipCircleMode || (!current.answer && !current.analyzing && !current.error));
     if (stageWrap) {
       stageWrap.style.display = showFullStage ? 'flex' : 'none';
@@ -1120,6 +1196,85 @@ export function createScreenAssistController({
         background: rgba(239, 68, 68, 0.14);
       }
       .gem-ghost-btn.danger:hover { background: rgba(239, 68, 68, 0.26); }
+
+      /* Compact Model Chooser + Smart Recommendation inside Circle to Search */
+      .gem-model-strip {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 0 14px 8px;
+        flex-shrink: 0;
+      }
+      .gem-model-pills {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .gem-model-pills::-webkit-scrollbar { display: none; }
+      .gem-model-pill {
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.05);
+        color: #cbd5e1;
+        border-radius: 999px;
+        padding: 5px 11px;
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+      }
+      .gem-model-pill:hover {
+        background: rgba(255, 255, 255, 0.11);
+        border-color: rgba(147, 197, 253, 0.42);
+      }
+      .gem-model-pill.is-selected {
+        background: linear-gradient(135deg, #2563eb, #4f46e5);
+        border-color: rgba(147, 197, 253, 0.85);
+        color: #ffffff;
+        box-shadow: 0 3px 12px rgba(37, 99, 235, 0.35);
+      }
+      .gem-model-pill.is-recommended {
+        background: rgba(14, 165, 233, 0.22);
+        border-color: rgba(56, 189, 248, 0.65);
+        color: #bae6fd;
+      }
+      .gem-model-pill.is-locked {
+        opacity: 0.62;
+        color: #94a3b8;
+      }
+      .gem-model-tip {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 10px;
+        border-radius: 12px;
+        background: rgba(99, 102, 241, 0.12);
+        border: 1px solid rgba(129, 140, 248, 0.28);
+        font-size: 11.5px;
+        line-height: 1.35;
+        color: #dbeafe;
+      }
+      .gem-model-tip.is-upgrade {
+        background: rgba(14, 165, 233, 0.16);
+        border-color: rgba(56, 189, 248, 0.45);
+      }
+      .gem-model-tip-btn {
+        border: none;
+        background: linear-gradient(135deg, #2563eb, #0284c7);
+        color: #ffffff;
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .gem-model-tip-btn:hover { filter: brightness(1.1); }
 
       /* Setup Hero */
       .gem-setup {
@@ -1531,6 +1686,32 @@ export function createScreenAssistController({
     headerActions.append(switchBtn, endBtn);
     header.append(brand, headerActions);
 
+    // Compact Model Selector + Smart Recommendation Strip (always visible in Circle to Search)
+    const modelStrip = doc.createElement('div');
+    modelStrip.id = 'gem-model-strip';
+    modelStrip.className = 'gem-model-strip';
+
+    const modelPillsRow = doc.createElement('div');
+    modelPillsRow.id = 'gem-model-pills';
+    modelPillsRow.className = 'gem-model-pills';
+
+    const modelTipRow = doc.createElement('div');
+    modelTipRow.id = 'gem-model-tip';
+    modelTipRow.className = 'gem-model-tip';
+
+    const modelTipText = doc.createElement('span');
+    modelTipText.id = 'gem-model-tip-text';
+    modelTipText.textContent = '✦ Auto picks 4 Hydrogen for math & 4 Neon for hard proofs';
+
+    const modelTipBtn = doc.createElement('button');
+    modelTipBtn.id = 'gem-model-tip-btn';
+    modelTipBtn.type = 'button';
+    modelTipBtn.className = 'gem-model-tip-btn';
+    modelTipBtn.style.display = 'none';
+
+    modelTipRow.append(modelTipText, modelTipBtn);
+    modelStrip.append(modelPillsRow, modelTipRow);
+
     // Setup View
     const setupView = doc.createElement('div');
     setupView.id = 'gem-setup-view';
@@ -1925,6 +2106,7 @@ export function createScreenAssistController({
         const showAsk = Boolean(askInput.value.trim()) || Boolean(current.pendingAsk && current.cropRect);
         primaryActionBtn.textContent = showAsk ? 'Ask' : 'Solve';
       }
+      syncPipModelStrip(doc);
     });
 
     const primaryActionBtn = doc.createElement('button');
@@ -1950,7 +2132,7 @@ export function createScreenAssistController({
 
     askBar.append(circleToggleBtn, askInput, primaryActionBtn);
 
-    shell.append(header, setupView, liveView, askBar);
+    shell.append(header, modelStrip, setupView, liveView, askBar);
     doc.body.appendChild(shell);
 
     pipWindow.addEventListener('resize', resizeLassoCanvas);
@@ -2016,6 +2198,7 @@ export function createScreenAssistController({
     refreshFullFrameSnapshot,
     switchScreen: () => beginScreenCapture({ fromPip: false, keepFocusOnApp: !current.pipOpen }),
     openFloatingWindow,
+    syncModelState: () => syncPipWindow(),
     isSupported: isScreenShareSupported,
     isPipSupported: isFloatingWindowSupported
   };

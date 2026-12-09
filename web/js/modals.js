@@ -12,7 +12,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=27';
-import { resizeImageFileToAttachment } from './ai.js?v=58';
+import { resizeImageFileToAttachment } from './ai.js?v=65';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -1958,6 +1958,14 @@ export function renderAdminAiModal({
           ),
           req.alipayNote
             ? el('div', { style: { fontSize: '13px' } }, el('strong', {}, 'AlipayHK name: '), req.alipayNote)
+            : null,
+          req.alipayPhone
+            ? el(
+                'div',
+                { style: { fontSize: '13px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+                el('strong', {}, 'AlipayHK phone: '),
+                el('span', { className: 'badge badge-neutral mono' }, req.alipayPhone)
+              )
             : null,
           el('div', { className: 'muted', style: { fontSize: '12.5px' } }, subLine),
           el(

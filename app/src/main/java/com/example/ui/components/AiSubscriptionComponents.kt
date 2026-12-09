@@ -27,16 +27,30 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Functions
 import androidx.compose.material.icons.outlined.HourglassTop
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkEmailRead
+import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,12 +74,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -448,11 +466,227 @@ fun AiModelSelectorRow(
 }
 
 @Composable
+fun AiAutoRoutingGuideCard(
+    accessStatus: AiAccessStatus,
+    compact: Boolean = false,
+    initiallyExpanded: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    var expanded by rememberSaveable(compact) { mutableStateOf(initiallyExpanded) }
+    val hydrogenAllowed = AiModelChoice.HYDROGEN.isAllowedFor(accessStatus)
+    val neonAllowed = AiModelChoice.NEON.isAllowedFor(accessStatus)
+    val flashAllowed = AiModelChoice.FLASH_38.isAllowedFor(accessStatus)
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("ai_auto_routing_guide_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 14.dp else 16.dp,
+                vertical = if (compact) 10.dp else 14.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { expanded = !expanded }
+                    .testTag("ai_auto_routing_guide_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.ai_auto_guide_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (!expanded) {
+                        Text(
+                            text = "Math → 4 Hydrogen · Proofs & Code → 4 Neon · Quick Q&A → 3.8 Flash",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Collapse Auto routing guide" else "Expand Auto routing guide",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.ai_auto_guide_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    AutoRoutingRuleRow(
+                        icon = Icons.Outlined.Functions,
+                        badge = "4 Hydrogen",
+                        title = stringResource(R.string.ai_auto_rule_hydrogen_title),
+                        desc = stringResource(R.string.ai_auto_rule_hydrogen_desc),
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        unlocked = hydrogenAllowed
+                    )
+                    AutoRoutingRuleRow(
+                        icon = Icons.Outlined.Psychology,
+                        badge = "4 Neon",
+                        title = stringResource(R.string.ai_auto_rule_neon_title),
+                        desc = stringResource(R.string.ai_auto_rule_neon_desc),
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        unlocked = neonAllowed
+                    )
+                    AutoRoutingRuleRow(
+                        icon = Icons.Outlined.Bolt,
+                        badge = "3.8 Flash",
+                        title = stringResource(R.string.ai_auto_rule_flash_title),
+                        desc = stringResource(R.string.ai_auto_rule_flash_desc),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        unlocked = flashAllowed
+                    )
+                    Text(
+                        text = stringResource(R.string.ai_auto_guide_fallback_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutoRoutingRuleRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    badge: String,
+    title: String,
+    desc: String,
+    containerColor: Color,
+    contentColor: Color,
+    unlocked: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(13.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = if (unlocked) 0.94f else 0.58f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (unlocked) containerColor else MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (unlocked) icon else Icons.Outlined.Lock,
+                        contentDescription = null,
+                        tint = if (unlocked) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!unlocked) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = "Locked",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = containerColor
+                        ) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = contentColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = desc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun AiPaywallContent(
     accessStatus: AiAccessStatus,
     paymentRequest: CloudAiPaymentRequest?,
     isSubmitting: Boolean,
-    onSubmitPaymentRequest: (option: AiPaymentOption, alipayNote: String) -> Unit,
+    onSubmitPaymentRequest: (option: AiPaymentOption, alipayNote: String, alipayPhone: String) -> Unit,
     initialOption: AiPaymentOption? = null,
     onBackToChat: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -474,10 +708,17 @@ fun AiPaywallContent(
     var alipayNote by rememberSaveable(paymentRequest?.alipayNote) {
         mutableStateOf(paymentRequest?.alipayNote.orEmpty())
     }
+    var alipayPhone by rememberSaveable(paymentRequest?.alipayPhone) {
+        mutableStateOf(paymentRequest?.alipayPhone.orEmpty())
+    }
     var hasEditedAlipayName by rememberSaveable { mutableStateOf(false) }
+    var hasEditedAlipayPhone by rememberSaveable { mutableStateOf(false) }
     val trimmedAlipayName = alipayNote.trim()
+    val trimmedAlipayPhone = alipayPhone.trim()
     val isAlipayNameValid = trimmedAlipayName.isNotEmpty()
+    val isAlipayPhoneValid = trimmedAlipayPhone.count { it.isDigit() } >= 6
     val showAlipayNameError = hasEditedAlipayName && !isAlipayNameValid
+    val showAlipayPhoneError = hasEditedAlipayPhone && !isAlipayPhoneValid
     val selectedOption = AiPaymentOption.fromCloudValue(selectedOptionName).let { opt ->
         if (opt == AiPaymentOption.TOPUP_100 && !canTopUp) AiPaymentOption.BUNDLE_ALL else opt
     }
@@ -617,6 +858,13 @@ fun AiPaywallContent(
                                     color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                                 )
                             }
+                            if (paymentRequest.alipayPhone.isNotBlank()) {
+                                Text(
+                                    text = "AlipayHK Phone: ${paymentRequest.alipayPhone}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
                         }
                     }
                 }
@@ -656,16 +904,157 @@ fun AiPaywallContent(
                 }
             }
 
+            // Price Comparison Hero Banner (Normal HK$158/month vs DueToday Student Shop)
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = Color.Transparent,
+                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_shop_price_compare_banner")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
+                                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.78f)
+                                )
+                            )
+                        )
+                        .padding(16.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.LocalOffer,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.ai_shop_compare_eyebrow),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.ai_shop_compare_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            text = stringResource(R.string.ai_shop_compare_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "Normal Neon",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.ai_shop_normal_price),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        textDecoration = TextDecoration.LineThrough,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "Here · Neon 4",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "HK$20 · -87%",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "All 3 Models",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "HK$50 · -68%",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.tertiary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Plan, Model Add-On & Top-Up Picker Cards
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 AiPlanChoiceCard(
                     title = stringResource(R.string.ai_plan_bundle_title),
                     price = stringResource(R.string.ai_plan_bundle_price),
+                    originalPrice = stringResource(R.string.ai_shop_normal_price),
+                    savingsTag = stringResource(R.string.ai_plan_bundle_savings),
                     description = stringResource(R.string.ai_plan_bundle_desc),
                     badge = stringResource(R.string.ai_plan_recommended),
+                    icon = Icons.Outlined.AutoAwesome,
+                    highlights = listOf(
+                        "80 Neon 4 + 100 Hydrogen 4 + 100 Flash 3.8 (280 total)",
+                        "3 separate request counters + full 3-tier Auto Smart Routing",
+                        "Circle to Search + Canvas & schedule tutoring for 30 days"
+                    ),
+                    accentContainer = MaterialTheme.colorScheme.primaryContainer,
+                    accentContent = MaterialTheme.colorScheme.onPrimaryContainer,
+                    featured = true,
                     selected = selectedOption == AiPaymentOption.BUNDLE_ALL,
                     onClick = { selectedOptionName = AiPaymentOption.BUNDLE_ALL.cloudValue },
                     modifier = Modifier.testTag("ai_plan_card_bundle")
@@ -673,8 +1062,19 @@ fun AiPaywallContent(
                 AiPlanChoiceCard(
                     title = stringResource(R.string.ai_plan_neon_title),
                     price = stringResource(R.string.ai_plan_neon_price),
+                    originalPrice = stringResource(R.string.ai_shop_normal_price),
+                    savingsTag = stringResource(R.string.ai_plan_neon_savings),
                     description = stringResource(R.string.ai_plan_neon_desc),
                     badge = stringResource(R.string.ai_plan_neon_badge),
+                    icon = Icons.Outlined.Psychology,
+                    highlights = listOf(
+                        "50 Gemini 4 Neon requests (Medium thinking · HK$0.40/req)",
+                        "Built for AP/IB/DSE exams, hard proofs, calculus & coding",
+                        "Stacks separately alongside Hydrogen 4 or Flash 3.8"
+                    ),
+                    accentContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                    accentContent = MaterialTheme.colorScheme.onTertiaryContainer,
+                    featured = false,
                     selected = selectedOption == AiPaymentOption.NEON,
                     onClick = { selectedOptionName = AiPaymentOption.NEON.cloudValue },
                     modifier = Modifier.testTag("ai_plan_card_neon")
@@ -682,8 +1082,19 @@ fun AiPaywallContent(
                 AiPlanChoiceCard(
                     title = stringResource(R.string.ai_plan_hydrogen_title),
                     price = stringResource(R.string.ai_plan_hydrogen_price),
+                    originalPrice = null,
+                    savingsTag = stringResource(R.string.ai_plan_hydrogen_savings),
                     description = stringResource(R.string.ai_plan_hydrogen_desc),
-                    badge = null,
+                    badge = stringResource(R.string.ai_plan_hydrogen_badge),
+                    icon = Icons.Outlined.Functions,
+                    highlights = listOf(
+                        "100 Gemini 4 Hydrogen requests for 30 days",
+                        "Sharp accuracy for math, science worksheets, photos & essays",
+                        "Auto-picked for math & Circle to Search + HK$5 top-up eligible"
+                    ),
+                    accentContainer = MaterialTheme.colorScheme.secondaryContainer,
+                    accentContent = MaterialTheme.colorScheme.onSecondaryContainer,
+                    featured = false,
                     selected = selectedOption == AiPaymentOption.HYDROGEN,
                     onClick = { selectedOptionName = AiPaymentOption.HYDROGEN.cloudValue },
                     modifier = Modifier.testTag("ai_plan_card_hydrogen")
@@ -691,8 +1102,19 @@ fun AiPaywallContent(
                 AiPlanChoiceCard(
                     title = stringResource(R.string.ai_plan_flash_title),
                     price = stringResource(R.string.ai_plan_flash_price),
+                    originalPrice = null,
+                    savingsTag = stringResource(R.string.ai_plan_flash_savings),
                     description = stringResource(R.string.ai_plan_flash_desc),
-                    badge = null,
+                    badge = stringResource(R.string.ai_plan_flash_badge),
+                    icon = Icons.Outlined.Bolt,
+                    highlights = listOf(
+                        "100 Gemini 3.8 Flash requests for 30 days",
+                        "Fastest replies for Canvas deadlines, vocab, grammar & Q&A",
+                        "Stacks separately + eligible for HK$5 (+100 req) top-ups"
+                    ),
+                    accentContainer = MaterialTheme.colorScheme.surfaceVariant,
+                    accentContent = MaterialTheme.colorScheme.onSurfaceVariant,
+                    featured = false,
                     selected = selectedOption == AiPaymentOption.FLASH_38,
                     onClick = { selectedOptionName = AiPaymentOption.FLASH_38.cloudValue },
                     modifier = Modifier.testTag("ai_plan_card_flash")
@@ -701,8 +1123,19 @@ fun AiPaywallContent(
                     AiPlanChoiceCard(
                         title = stringResource(R.string.ai_plan_topup_title),
                         price = stringResource(R.string.ai_plan_topup_price),
+                        originalPrice = null,
+                        savingsTag = stringResource(R.string.ai_plan_topup_savings),
                         description = stringResource(R.string.ai_plan_topup_desc),
                         badge = stringResource(R.string.ai_plan_topup_badge),
+                        icon = Icons.Outlined.Add,
+                        highlights = listOf(
+                            "Adds +100 extra requests to active Flash 3.8 or Hydrogen 4",
+                            "Just HK$0.05 per request (does not add to Neon 4)",
+                            "Resets in 30 days right after AlipayHK confirmation"
+                        ),
+                        accentContainer = MaterialTheme.colorScheme.secondaryContainer,
+                        accentContent = MaterialTheme.colorScheme.onSecondaryContainer,
+                        featured = false,
                         selected = selectedOption == AiPaymentOption.TOPUP_100,
                         onClick = { selectedOptionName = AiPaymentOption.TOPUP_100.cloudValue },
                         modifier = Modifier.testTag("ai_plan_card_topup")
@@ -710,9 +1143,9 @@ fun AiPaywallContent(
                 }
             }
 
-            // AlipayHK QR Code Card
+            // AlipayHK QR Code & Verification Checkout Card
             Surface(
-                shape = MaterialTheme.shapes.large,
+                shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth()
@@ -724,9 +1157,50 @@ fun AiPaywallContent(
                 ) {
                     Text(
                         text = stringResource(R.string.ai_qr_title),
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "SELECTED PACK",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                )
+                                Text(
+                                    text = selectedOption.displayName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primary
+                            ) {
+                                Text(
+                                    text = "Pay HK$${selectedOption.priceHkd}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = Color.White,
@@ -780,15 +1254,52 @@ fun AiPaywallContent(
                             .testTag("ai_alipay_note_input")
                     )
 
-                    Button(
-                        onClick = {
-                            if (isAlipayNameValid) {
-                                onSubmitPaymentRequest(selectedOption, trimmedAlipayName)
-                            } else {
-                                hasEditedAlipayName = true
+                    OutlinedTextField(
+                        value = alipayPhone,
+                        onValueChange = {
+                            if (it.length <= 40) {
+                                alipayPhone = it
+                                hasEditedAlipayPhone = true
                             }
                         },
-                        enabled = !isSubmitting && isAlipayNameValid,
+                        label = { Text(stringResource(R.string.ai_alipay_phone_label)) },
+                        placeholder = { Text(stringResource(R.string.ai_alipay_phone_placeholder)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Phone,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        isError = showAlipayPhoneError,
+                        supportingText = {
+                            Text(
+                                text = stringResource(
+                                    if (showAlipayPhoneError) {
+                                        R.string.ai_alipay_phone_required_error
+                                    } else {
+                                        R.string.ai_alipay_phone_helper
+                                    }
+                                )
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_alipay_phone_input")
+                    )
+
+                    Button(
+                        onClick = {
+                            if (isAlipayNameValid && isAlipayPhoneValid) {
+                                onSubmitPaymentRequest(selectedOption, trimmedAlipayName, trimmedAlipayPhone)
+                            } else {
+                                hasEditedAlipayName = true
+                                hasEditedAlipayPhone = true
+                            }
+                        },
+                        enabled = !isSubmitting && isAlipayNameValid && isAlipayPhoneValid,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 50.dp)
@@ -828,86 +1339,157 @@ fun AiPaywallContent(
 private fun AiPlanChoiceCard(
     title: String,
     price: String,
+    originalPrice: String?,
+    savingsTag: String?,
     description: String,
     badge: String?,
+    icon: ImageVector,
+    highlights: List<String>,
+    accentContainer: Color,
+    accentContent: Color,
+    featured: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = MaterialTheme.shapes.large,
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        } else {
-            MaterialTheme.colorScheme.surface
+        shape = RoundedCornerShape(20.dp),
+        color = when {
+            selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+            featured -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            else -> MaterialTheme.colorScheme.surface
         },
         border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+            width = if (selected) 2.dp else if (featured) 1.35.dp else 1.dp,
+            color = when {
+                selected -> MaterialTheme.colorScheme.primary
+                featured -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
             }
         ),
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CheckCircle,
-                        contentDescription = null,
-                        tint = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outline
-                        },
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (!badge.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.primary
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primary else accentContainer,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (selected) Icons.Outlined.CheckCircle else icon,
+                                contentDescription = null,
+                                tint = if (selected) MaterialTheme.colorScheme.onPrimary else accentContent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = badge,
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (!badge.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (featured) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        accentContainer
+                                    }
+                                ) {
+                                    Text(
+                                        text = badge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (featured) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            accentContent
+                                        },
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (!savingsTag.isNullOrBlank()) {
+                            Text(
+                                text = savingsTag,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
                 }
-                Text(
-                    text = price,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Column(horizontalAlignment = Alignment.End) {
+                    if (!originalPrice.isNullOrBlank()) {
+                        Text(
+                            text = originalPrice,
+                            style = MaterialTheme.typography.labelSmall,
+                            textDecoration = TextDecoration.LineThrough,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                        )
+                    }
+                    Text(
+                        text = price,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
+
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                highlights.forEach { item ->
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .size(14.dp)
+                        )
+                        Text(
+                            text = item,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1325,6 +1907,31 @@ fun AdminAiAccessDialog(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
+                                    if (req.alipayPhone.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Phone,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = "AlipayHK Phone: ${req.alipayPhone}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                            }
+                                        }
+                                    }
 
                                     val subSummary = if (subEval.activeModelBuckets.isNotEmpty()) {
                                         val bucketText = subEval.activeModelBuckets.joinToString(" · ") { b ->

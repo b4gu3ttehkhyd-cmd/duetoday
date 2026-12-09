@@ -72,7 +72,7 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=64';
+} from './firebase.js?v=65';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=50';
 import {
   formatRelativePostedTime,
@@ -88,7 +88,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=58';
+} from './modals.js?v=65';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -97,13 +97,13 @@ import {
   isModelChoiceAllowed,
   normalizeAiModelChoice,
   streamStudyReply
-} from './ai.js?v=64';
+} from './ai.js?v=65';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=58';
-import { createScreenAssistController } from './screen-assist.js?v=58';
+} from './gemini-tab.js?v=65';
+import { createScreenAssistController } from './screen-assist.js?v=65';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -332,11 +332,41 @@ const screenAssist = createScreenAssistController({
         console.warn('Could not update AI quota after screen capture:', quotaErr?.message || quotaErr);
       }
     }
-    return answer;
+    return { text: answer, usedModel };
   },
+  getModelState: () => ({
+    selectedModel: state.selectedAiModel,
+    aiAccess: evaluateAiAccess(state.user, state.aiSubscription)
+  }),
+  onSelectModel: (choiceId) => handleSelectAiModel(choiceId, { fromPip: true }),
   onSaveAnswerToChat: saveScreenAssistAnswerToChat,
   onToast: (msg, opts) => showToast(msg, opts)
 });
+
+function handleSelectAiModel(choiceId, { fromPip = false } = {}) {
+  const aiAccess = evaluateAiAccess(state.user, state.aiSubscription);
+  const normalized = normalizeAiModelChoice(choiceId);
+  if (!isModelChoiceAllowed(normalized, aiAccess)) {
+    const preselect = normalized === 'AUTO' ? 'BUNDLE_ALL' : normalized;
+    const labelMap = {
+      NEON: 'Gemini 4 Neon (HK$20 · 50 req / 30d)',
+      HYDROGEN: 'Gemini 4 Hydrogen (HK$15 · 100 req / 30d)',
+      FLASH_38: 'Gemini 3.8 Flash (HK$8 · 100 req / 30d)',
+      BUNDLE_ALL: 'All-in-One Bundle (HK$50 / 30d)'
+    };
+    showToast(`Add ${labelMap[preselect] || 'a model pack'} to use this model.`);
+    if (!fromPip) {
+      state.geminiTopUpOpen = true;
+      state.geminiPaywallPreselect = preselect;
+      render();
+    }
+    return false;
+  }
+  state.selectedAiModel = saveAiModelChoice(normalized);
+  screenAssist.syncModelState();
+  render();
+  return true;
+}
 
 const CANVAS_AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 const CANVAS_BOOT_STALE_MS = 2 * 60 * 1000;
@@ -1650,9 +1680,9 @@ function openAdminAiModal() {
   refreshAdminAiRequests({ silent: true });
 }
 
-async function handleSubmitAiPaymentRequest({ requestedPlan, alipayNote }) {
+async function handleSubmitAiPaymentRequest({ requestedPlan, alipayNote, alipayPhone }) {
   if (!state.user) return;
-  await submitAiPaymentRequestCloud(state.user, { requestedPlan, alipayNote });
+  await submitAiPaymentRequestCloud(state.user, { requestedPlan, alipayNote, alipayPhone });
   const labelMap = {
     BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
     NEON: 'Neon 4 (HK$20 · 50 req / 30d)',
@@ -2529,25 +2559,7 @@ function renderWorkspaceShell(navAnim) {
         render();
       },
       selectedModel: state.selectedAiModel,
-      onSelectModel: (choiceId) => {
-        const normalized = normalizeAiModelChoice(choiceId);
-        if (!isModelChoiceAllowed(normalized, aiAccess)) {
-          const preselect = normalized === 'AUTO' ? 'BUNDLE_ALL' : normalized;
-          const labelMap = {
-            NEON: 'Gemini 4 Neon (HK$20 · 50 req / 30d)',
-            HYDROGEN: 'Gemini 4 Hydrogen (HK$15 · 100 req / 30d)',
-            FLASH_38: 'Gemini 3.8 Flash (HK$8 · 100 req / 30d)',
-            BUNDLE_ALL: 'All-in-One Bundle (HK$50 / 30d)'
-          };
-          showToast(`Add ${labelMap[preselect] || 'a model pack'} to use this model.`);
-          state.geminiTopUpOpen = true;
-          state.geminiPaywallPreselect = preselect;
-          render();
-          return;
-        }
-        state.selectedAiModel = saveAiModelChoice(normalized);
-        render();
-      },
+      onSelectModel: (choiceId) => handleSelectAiModel(choiceId, { fromPip: false }),
       onToast: showToast
     });
     geminiOverlay = el(

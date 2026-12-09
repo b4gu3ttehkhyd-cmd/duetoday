@@ -287,7 +287,7 @@ class MainViewModel(
         GeminiStudyUiState(
             aiAccessStatus = evaluateAiAccess(email = signedInEmail, subscription = null),
             selectedAiModel = loadSelectedAiModel(appContext).also {
-                ScreenAssistStateHolder.latestSelectedModel = it
+                ScreenAssistStateHolder.setSelectedModel(it)
             }
         )
     )
@@ -514,8 +514,17 @@ class MainViewModel(
             }
         }
         viewModelScope.launch {
+            ScreenAssistStateHolder.state.collect { screenState ->
+                if (_geminiState.value.selectedAiModel != screenState.selectedModel) {
+                    _geminiState.update { it.copy(selectedAiModel = screenState.selectedModel) }
+                }
+            }
+        }
+        viewModelScope.launch {
             repository.aiSubscription.collect { sub ->
                 val access = evaluateAiAccess(email = signedInEmail, subscription = sub)
+                ScreenAssistStateHolder.latestAiSubscription = sub
+                ScreenAssistStateHolder.latestAiAccessStatus = access
                 _geminiState.update { current ->
                     current.copy(
                         aiSubscription = sub,
@@ -1672,16 +1681,21 @@ class MainViewModel(
         sendGeminiMessage(prompt)
     }
 
-    fun submitAiPaymentRequest(option: AiPaymentOption, alipayNote: String) {
+    fun submitAiPaymentRequest(option: AiPaymentOption, alipayNote: String, alipayPhone: String) {
         if (_geminiState.value.isSubmittingPaymentRequest) return
         val cleanNote = alipayNote.trim()
+        val cleanPhone = alipayPhone.trim()
         if (cleanNote.isEmpty()) {
             showSnackbar(appContext.getString(R.string.ai_alipay_name_required_error))
             return
         }
+        if (cleanPhone.count { it.isDigit() } < 6) {
+            showSnackbar(appContext.getString(R.string.ai_alipay_phone_required_error))
+            return
+        }
         viewModelScope.launch {
             _geminiState.update { it.copy(isSubmittingPaymentRequest = true) }
-            val result = repository.submitAiPaymentRequest(option, cleanNote)
+            val result = repository.submitAiPaymentRequest(option, cleanNote, cleanPhone)
             _geminiState.update { it.copy(isSubmittingPaymentRequest = false) }
             result.fold(
                 onSuccess = {
@@ -2399,7 +2413,7 @@ class MainViewModel(
             return
         }
         saveSelectedAiModel(appContext, choice)
-        ScreenAssistStateHolder.latestSelectedModel = choice
+        ScreenAssistStateHolder.setSelectedModel(choice)
         _geminiState.update { it.copy(selectedAiModel = choice) }
     }
 

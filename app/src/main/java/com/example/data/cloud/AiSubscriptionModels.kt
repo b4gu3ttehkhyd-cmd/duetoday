@@ -354,6 +354,7 @@ data class CloudAiPaymentRequest(
     val requestedPlan: String = "HYDROGEN",
     val amountHkd: Long = 15L,
     val alipayNote: String = "",
+    val alipayPhone: String = "",
     val status: String = "PENDING",
     val adminNote: String = "",
     val createdAtMillis: Long = 0L,

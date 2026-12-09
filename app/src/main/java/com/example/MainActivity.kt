@@ -1049,7 +1049,7 @@ fun DueTodayApp(
             onScanLiveScreenNow = { ScreenAssistService.scanNow(context) },
             onCancelLiveScreenSolve = { ScreenAssistService.cancelSolve(context) },
             onCircleLiveScreenArea = { ScreenAssistService.openCirclePicker(context) },
-            onSubmitAiPaymentRequest = { option, note -> viewModel.submitAiPaymentRequest(option, note) },
+            onSubmitAiPaymentRequest = { option, note, phone -> viewModel.submitAiPaymentRequest(option, note, phone) },
             onConsumeOpenToTopUp = { viewModel.consumeGeminiTopUpFlag() },
             onOpenAdminAiDialog = { viewModel.openAdminAiDialog() },
             onSelectModel = { viewModel.selectAiModel(it) }

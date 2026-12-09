@@ -236,6 +236,7 @@ service cloud.firestore {
          (data.requestedPlan == 'BUNDLE_ALL' && data.amountHkd == 50) ||
          (data.requestedPlan == 'TOPUP_100' && data.amountHkd == 5)) &&
         data.alipayNote is string && data.alipayNote.size() <= 160 &&
+        (!('alipayPhone' in data) || (data.alipayPhone is string && data.alipayPhone.size() <= 40)) &&
         data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
         data.adminNote is string && data.adminNote.size() <= 200 &&
         data.createdAtMillis is int && data.createdAtMillis >= 0 &&
@@ -614,11 +615,12 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'userId', 'email', 'displayName', 'requestedPlan', 'amountHkd',
-          'alipayNote', 'status', 'adminNote', 'createdAtMillis',
+          'alipayNote', 'alipayPhone', 'status', 'adminNote', 'createdAtMillis',
           'updatedAtMillis', 'createdAt', 'updatedAt'
         ]) &&
         isValidAiPaymentRequest(incoming(), requestId) &&
         incoming().alipayNote.trim().size() >= 1 &&
+        (!('alipayPhone' in incoming()) || incoming().alipayPhone.trim().size() >= 1) &&
         incoming().status == 'PENDING' &&
         incoming().adminNote == '';
 
@@ -635,11 +637,12 @@ service cloud.firestore {
           // Student owner: resubmit or change requested plan while resetting to PENDING
           (isOwner(requestId) &&
             incoming().alipayNote.trim().size() >= 1 &&
+            (!('alipayPhone' in incoming()) || incoming().alipayPhone.trim().size() >= 1) &&
             incoming().status == 'PENDING' &&
             incoming().adminNote == '' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'email', 'displayName', 'requestedPlan', 'amountHkd',
-              'alipayNote', 'status', 'adminNote', 'updatedAtMillis', 'updatedAt'
+              'alipayNote', 'alipayPhone', 'status', 'adminNote', 'updatedAtMillis', 'updatedAt'
             ])
           )
         );

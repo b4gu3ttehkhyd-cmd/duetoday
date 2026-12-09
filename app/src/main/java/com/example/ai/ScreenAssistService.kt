@@ -46,6 +46,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -56,9 +57,11 @@ import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.cloud.AiAccessReason
+import com.example.data.cloud.AiModelChoice
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.cloud.evaluateAiAccess
 import com.example.data.cloud.loadSelectedAiModel
+import com.example.data.cloud.saveSelectedAiModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -111,6 +114,11 @@ class ScreenAssistService : Service() {
     private var answerContainer: LinearLayout? = null
     private var answerScroll: ScrollView? = null
     private var controlsRow: LinearLayout? = null
+    private var modelPickerScroll: HorizontalScrollView? = null
+    private var modelPillViews: MutableMap<AiModelChoice, TextView> = mutableMapOf()
+    private var modelTipRow: LinearLayout? = null
+    private var modelTipText: TextView? = null
+    private var modelTipActionBtn: TextView? = null
     private var stagedPreviewRow: LinearLayout? = null
     private var stagedPreviewImage: ImageView? = null
     private var askBarRow: LinearLayout? = null
@@ -270,6 +278,8 @@ class ScreenAssistService : Service() {
             return
         }
 
+        val initialModel = loadSelectedAiModel(this).effectiveFor(ScreenAssistStateHolder.latestAiAccessStatus)
+        ScreenAssistStateHolder.setSelectedModel(initialModel)
         clearStagedSelection(refreshUi = false)
         ScreenAssistStateHolder.update {
             it.copy(
@@ -277,7 +287,8 @@ class ScreenAssistService : Service() {
                 isAnalyzing = false,
                 hasCustomRegion = false,
                 statusText = "Ready — tap Circle, then press Ask",
-                errorMessage = null
+                errorMessage = null,
+                selectedModel = initialModel
             )
         }
 
@@ -478,7 +489,7 @@ class ScreenAssistService : Service() {
                 }
 
                 val selectedModel = loadSelectedAiModel(this@ScreenAssistService).effectiveFor(access)
-                ScreenAssistStateHolder.latestSelectedModel = selectedModel
+                ScreenAssistStateHolder.setSelectedModel(selectedModel)
 
                 val (answer, usedModel) = withContext(Dispatchers.IO) {
                     studyAssistant.analyzeScreenFrame(
@@ -513,7 +524,12 @@ class ScreenAssistService : Service() {
                         latestAnswer = answer,
                         errorMessage = null,
                         updatedAtMillis = System.currentTimeMillis(),
-                        statusText = if (isCropped) "Solved circled area" else "Solved full screen"
+                        lastUsedModel = usedModel,
+                        statusText = if (isCropped) {
+                            "Solved circled area · ${usedModel.shortLabel}"
+                        } else {
+                            "Solved full screen · ${usedModel.shortLabel}"
+                        }
                     )
                 }
                 val summaryLine = toCleanPlainText(answer)
@@ -892,6 +908,94 @@ class ScreenAssistService : Service() {
         controls.addView(copyBtn)
         controls.addView(openAppChip)
 
+        // Compact Model Selector Row (Auto, 4 Neon, 4 Hydrogen, 3.8 Flash)
+        val modelScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(8)
+            }
+        }
+        val modelRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        modelPillViews.clear()
+        AiModelChoice.entries.forEachIndexed { idx, choice ->
+            val pill = TextView(this).apply {
+                text = choice.shortLabel
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                minHeight = dp(28)
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (idx > 0) marginStart = dp(6)
+                }
+                setOnClickListener {
+                    handleOverlayModelSelect(choice)
+                }
+            }
+            modelPillViews[choice] = pill
+            modelRow.addView(pill)
+        }
+        modelScroll.addView(modelRow)
+        modelPickerScroll = modelScroll
+
+        // Smart Model Recommendation Strip for Circle to Search
+        val tipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(6), dp(8), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(46, 56, 189, 248))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.argb(95, 96, 165, 250))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(6)
+            }
+        }
+        val tipTv = TextView(this).apply {
+            setTextColor(Color.rgb(219, 234, 254))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        modelTipText = tipTv
+        val tipBtn = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            minHeight = dp(26)
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(37, 99, 235))
+                cornerRadius = dp(999).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(8)
+            }
+            visibility = View.GONE
+        }
+        modelTipActionBtn = tipBtn
+        tipRow.addView(tipTv)
+        tipRow.addView(tipBtn)
+        modelTipRow = tipRow
+
         // Staged Circled Area Preview Row (shown after circling while waiting for student to press Ask)
         val previewRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1049,6 +1153,7 @@ class ScreenAssistService : Service() {
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
                 override fun afterTextChanged(s: Editable?) {
                     updateAskSubmitButtonStyle()
+                    refreshModelSelectorUi()
                 }
             })
         }
@@ -1064,6 +1169,8 @@ class ScreenAssistService : Service() {
 
         inner.addView(header)
         inner.addView(controls)
+        inner.addView(modelScroll)
+        inner.addView(tipRow)
         inner.addView(previewRow)
         inner.addView(scroll)
         inner.addView(askRow)
@@ -1334,6 +1441,111 @@ class ScreenAssistService : Service() {
         }
     }
 
+    private fun handleOverlayModelSelect(choice: AiModelChoice) {
+        val access = ScreenAssistStateHolder.latestAiAccessStatus
+        if (!choice.isAllowedFor(access)) {
+            val reqOpt = choice.requiredPaymentOption()
+            Toast.makeText(
+                this,
+                "${choice.fullLabel} requires ${reqOpt.displayName} (HK$${reqOpt.priceHkd}). Open DueToday to add it.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        saveSelectedAiModel(this, choice)
+        ScreenAssistStateHolder.setSelectedModel(choice)
+        refreshModelSelectorUi()
+        Toast.makeText(this, "Circle to Search model: ${choice.shortLabel}", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun refreshModelSelectorUi() {
+        val access = ScreenAssistStateHolder.latestAiAccessStatus
+        val currentSelected = loadSelectedAiModel(this).effectiveFor(access)
+        val typedQuestion = askInputView?.text?.toString().orEmpty()
+        val rec = recommendCircleToSearchModel(
+            selectedModel = currentSelected,
+            accessStatus = access,
+            questionText = typedQuestion
+        )
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).roundToInt()
+
+        for ((choice, pill) in modelPillViews) {
+            val allowed = choice.isAllowedFor(access)
+            val isSelected = choice == currentSelected
+            val isRecommended = rec.isUpgradeTip && choice == rec.recommendedChoice && !isSelected
+            val prefix = when {
+                !allowed -> "🔒 "
+                isRecommended -> "★ "
+                choice == AiModelChoice.AUTO && isSelected -> "✦ "
+                else -> ""
+            }
+            pill.text = "$prefix${choice.shortLabel}"
+            pill.setTextColor(
+                when {
+                    isSelected -> Color.WHITE
+                    !allowed -> Color.rgb(120, 134, 160)
+                    isRecommended -> Color.rgb(186, 230, 253)
+                    else -> Color.rgb(203, 213, 225)
+                }
+            )
+            pill.background = GradientDrawable().apply {
+                setColor(
+                    when {
+                        isSelected -> Color.rgb(37, 99, 235)
+                        !allowed -> Color.argb(40, 148, 163, 184)
+                        isRecommended -> Color.argb(72, 14, 165, 233)
+                        else -> Color.rgb(28, 36, 52)
+                    }
+                )
+                cornerRadius = dp(999).toFloat()
+                if (isSelected) {
+                    setStroke(dp(1), Color.rgb(147, 197, 253))
+                } else if (isRecommended) {
+                    setStroke(dp(1), Color.argb(175, 56, 189, 248))
+                } else {
+                    setStroke(dp(1), Color.argb(45, 255, 255, 255))
+                }
+            }
+        }
+
+        modelTipText?.text = "✦ ${rec.message}"
+        modelTipRow?.background = GradientDrawable().apply {
+            setColor(
+                if (rec.isUpgradeTip) {
+                    Color.argb(58, 14, 165, 233)
+                } else {
+                    Color.argb(38, 99, 102, 241)
+                }
+            )
+            cornerRadius = dp(12).toFloat()
+            setStroke(
+                dp(1),
+                if (rec.isUpgradeTip) Color.argb(130, 56, 189, 248) else Color.argb(85, 129, 140, 248)
+            )
+        }
+        val actionLabel = rec.actionLabel
+        val tipBtn = modelTipActionBtn
+        if (tipBtn != null) {
+            if (!actionLabel.isNullOrBlank()) {
+                val targetChoice = when (actionLabel) {
+                    "Use Auto" -> AiModelChoice.AUTO
+                    "4 Neon", "Use 4 Neon" -> AiModelChoice.NEON
+                    "Use 4 Hydrogen" -> AiModelChoice.HYDROGEN
+                    "Use 3.8 Flash" -> AiModelChoice.FLASH_38
+                    else -> rec.recommendedChoice
+                }
+                tipBtn.text = actionLabel
+                tipBtn.visibility = View.VISIBLE
+                tipBtn.setOnClickListener {
+                    handleOverlayModelSelect(targetChoice)
+                }
+            } else {
+                tipBtn.visibility = View.GONE
+            }
+        }
+    }
+
     private fun refreshOverlayUi() {
         val state = ScreenAssistStateHolder.state.value
         val density = resources.displayMetrics.density
@@ -1344,6 +1556,8 @@ class ScreenAssistService : Service() {
         statusView?.text = state.statusText.ifBlank { "Ready — tap Circle, then press Ask" }
         collapseButtonView?.text = if (isOverlayCollapsed) "Expand" else "Mini"
         controlsRow?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
+        modelPickerScroll?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
+        modelTipRow?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
         stagedPreviewRow?.visibility = if (!isOverlayCollapsed && isPendingCircle) View.VISIBLE else View.GONE
         answerScroll?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
         askBarRow?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
@@ -1373,6 +1587,7 @@ class ScreenAssistService : Service() {
             View.GONE
         }
 
+        refreshModelSelectorUi()
         updateAskSubmitButtonStyle()
         populateAnswerViews(state)
 
@@ -1397,6 +1612,11 @@ class ScreenAssistService : Service() {
         answerContainer = null
         answerScroll = null
         controlsRow = null
+        modelPickerScroll = null
+        modelPillViews.clear()
+        modelTipRow = null
+        modelTipText = null
+        modelTipActionBtn = null
         stagedPreviewRow = null
         stagedPreviewImage = null
         askBarRow = null

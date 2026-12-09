@@ -1980,7 +1980,11 @@ class CanvasRepository(
         }
     }
 
-    suspend fun submitAiPaymentRequest(option: AiPaymentOption, alipayNote: String): Result<Unit> {
+    suspend fun submitAiPaymentRequest(
+        option: AiPaymentOption,
+        alipayNote: String,
+        alipayPhone: String
+    ): Result<Unit> {
         val uid = signedInUserId?.takeIf { it.isNotBlank() }
             ?: return Result.failure(IOException("Please sign in first."))
         val syncRepo = cloudSync
@@ -1990,7 +1994,8 @@ class CanvasRepository(
             email = signedInEmail,
             displayName = effectiveDisplayName(),
             requestedOption = option,
-            alipayNote = alipayNote
+            alipayNote = alipayNote,
+            alipayPhone = alipayPhone
         )
     }
 

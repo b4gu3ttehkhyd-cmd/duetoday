@@ -135,24 +135,43 @@ class GeminiStudyAssistant(private val appContext: Context) {
         RegexOption.IGNORE_CASE
     )
 
-    private fun isHardOrMathStudyPrompt(
+    private enum class AutoRouteTier {
+        DEEP_REASONING,
+        MATH_STEM_VISUAL,
+        EVERYDAY_FAST
+    }
+
+    private val deepReasoningRegex = Regex(
+        """\b(?:proof|prove|derive|derivation|theorem|calculus|derivative|derivatives|integral|integrals|differential|limit|limits|matrix|matrices|eigenvalue|vector|vectors|thermodynamics|quantum|organic chemistry|stoichiometry|electromagnetism|algorithm|algorithms|recursion|dynamic programming|complexity|debug|debugging|python|java|javascript|typescript|kotlin|c\+\+|sql|code|coding|ap\s|ib\s|hl\s|olympiad|hard|complex|difficult|deep analysis|critique)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun classifyStudyPromptTier(
         userPrompt: String,
         attachedFiles: List<GeminiAttachment>,
         priorMessages: List<GeminiChatMessage>
-    ): Boolean {
-        if (attachedFiles.isNotEmpty()) return true
+    ): AutoRouteTier {
         val text = userPrompt.trim()
-        if (text.isEmpty()) return false
-        if (mathOrHardRegex.containsMatchIn(text)) return true
-        if (text.length > 320 && !simpleEnglishOnlyRegex.containsMatchIn(text)) return true
+        if (deepReasoningRegex.containsMatchIn(text)) return AutoRouteTier.DEEP_REASONING
+        if (attachedFiles.size >= 2) return AutoRouteTier.DEEP_REASONING
+        if (text.length > 420 && !simpleEnglishOnlyRegex.containsMatchIn(text)) {
+            return AutoRouteTier.DEEP_REASONING
+        }
+        if (attachedFiles.isNotEmpty()) return AutoRouteTier.MATH_STEM_VISUAL
+        if (text.isEmpty()) return AutoRouteTier.EVERYDAY_FAST
+        if (mathOrHardRegex.containsMatchIn(text)) return AutoRouteTier.MATH_STEM_VISUAL
+        if (text.length > 260 && !simpleEnglishOnlyRegex.containsMatchIn(text)) {
+            return AutoRouteTier.MATH_STEM_VISUAL
+        }
         if (text.length <= 80 && priorMessages.isNotEmpty()) {
             for (msg in priorMessages.takeLast(2)) {
+                if (deepReasoningRegex.containsMatchIn(msg.text)) return AutoRouteTier.DEEP_REASONING
                 if (msg.attachments.isNotEmpty() || mathOrHardRegex.containsMatchIn(msg.text)) {
-                    return true
+                    return AutoRouteTier.MATH_STEM_VISUAL
                 }
             }
         }
-        return false
+        return AutoRouteTier.EVERYDAY_FAST
     }
 
     private fun isSimpleEnglishScreenQuestion(customQuestion: String): Boolean {
@@ -344,7 +363,7 @@ class GeminiStudyAssistant(private val appContext: Context) {
     }
 
     private suspend fun <T> runWithFallback(
-        hardOrMath: Boolean,
+        routeTier: AutoRouteTier,
         accessStatus: AiAccessStatus,
         preferredModel: AiModelChoice = AiModelChoice.AUTO,
         block: suspend (GenerativeModel, AiModelChoice) -> T
@@ -357,20 +376,29 @@ class GeminiStudyAssistant(private val appContext: Context) {
         val allowNeon = AiModelChoice.NEON.isAllowedFor(accessStatus)
         val allowHydrogen = AiModelChoice.HYDROGEN.isAllowedFor(accessStatus)
         val allowFlash = AiModelChoice.FLASH_38.isAllowedFor(accessStatus)
+        val hardOrMath = routeTier != AutoRouteTier.EVERYDAY_FAST
 
         val candidates: List<ModelCandidate> = when (effectivePref) {
             AiModelChoice.NEON -> listOf(candidateFor(AiModelChoice.NEON, hardOrMath))
             AiModelChoice.HYDROGEN -> listOf(candidateFor(AiModelChoice.HYDROGEN, hardOrMath))
             AiModelChoice.FLASH_38 -> listOf(candidateFor(AiModelChoice.FLASH_38, hardOrMath))
             AiModelChoice.AUTO -> buildList {
-                if (hardOrMath) {
-                    if (allowNeon) add(candidateFor(AiModelChoice.NEON, true))
-                    if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, true))
-                    if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, true))
-                } else {
-                    if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, false))
-                    if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, false))
-                    if (allowNeon) add(candidateFor(AiModelChoice.NEON, false))
+                when (routeTier) {
+                    AutoRouteTier.DEEP_REASONING -> {
+                        if (allowNeon) add(candidateFor(AiModelChoice.NEON, true))
+                        if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, true))
+                        if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, true))
+                    }
+                    AutoRouteTier.MATH_STEM_VISUAL -> {
+                        if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, true))
+                        if (allowNeon) add(candidateFor(AiModelChoice.NEON, true))
+                        if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, true))
+                    }
+                    AutoRouteTier.EVERYDAY_FAST -> {
+                        if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, false))
+                        if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, false))
+                        if (allowNeon) add(candidateFor(AiModelChoice.NEON, false))
+                    }
                 }
             }
         }
@@ -528,10 +556,10 @@ class GeminiStudyAssistant(private val appContext: Context) {
             }
         }
 
-        val hardOrMath = isHardOrMathStudyPrompt(userPrompt, attachedFiles, validPrior)
+        val routeTier = classifyStudyPromptTier(userPrompt, attachedFiles, validPrior)
 
         return runWithFallback(
-            hardOrMath = hardOrMath,
+            routeTier = routeTier,
             accessStatus = accessStatus,
             preferredModel = preferredModel
         ) { model, _ ->
@@ -616,9 +644,16 @@ class GeminiStudyAssistant(private val appContext: Context) {
             }
         }
 
-        val simpleEnglish = isSimpleEnglishScreenQuestion(trimmedQuestion)
+        val routeTier = when {
+            trimmedQuestion.isNotEmpty() && deepReasoningRegex.containsMatchIn(trimmedQuestion) ->
+                AutoRouteTier.DEEP_REASONING
+            isSimpleEnglishScreenQuestion(trimmedQuestion) ->
+                AutoRouteTier.EVERYDAY_FAST
+            else ->
+                AutoRouteTier.MATH_STEM_VISUAL
+        }
         return runWithFallback(
-            hardOrMath = !simpleEnglish,
+            routeTier = routeTier,
             accessStatus = accessStatus,
             preferredModel = preferredModel
         ) { model, _ ->

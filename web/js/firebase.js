@@ -1103,7 +1103,7 @@ export async function consumeAiRequestQuotaCloud(uid, currentSubscription, usedM
   };
 }
 
-export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayNote = '' }) {
+export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayNote = '', alipayPhone = '' }) {
   if (!user?.uid) throw new Error('Sign in required before requesting Gemini access.');
   const rawPlan = String(requestedPlan || '').trim().toUpperCase();
   const planPriceMap = {
@@ -1116,8 +1116,13 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
   const plan = Object.prototype.hasOwnProperty.call(planPriceMap, rawPlan) ? rawPlan : 'BUNDLE_ALL';
   const amountHkd = planPriceMap[plan];
   const cleanNote = String(alipayNote || '').trim().slice(0, 160);
+  const cleanPhone = String(alipayPhone || '').trim().slice(0, 40);
+  const phoneDigits = cleanPhone.replace(/\D/g, '');
   if (!cleanNote) {
     throw new Error('Please enter your AlipayHK name before requesting access.');
+  }
+  if (phoneDigits.length < 6) {
+    throw new Error('Please enter the phone number linked to the AlipayHK account you paid from.');
   }
   const cleanEmail = String(user.email || '').trim().slice(0, 200);
   const cleanName = String(user.displayName || '').trim().slice(0, 120);
@@ -1136,6 +1141,7 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
             requestedPlan: plan,
             amountHkd,
             alipayNote: cleanNote,
+            alipayPhone: cleanPhone,
             status: 'PENDING',
             adminNote: '',
             updatedAtMillis: nowMs,
@@ -1153,6 +1159,7 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
             requestedPlan: plan,
             amountHkd,
             alipayNote: cleanNote,
+            alipayPhone: cleanPhone,
             status: 'PENDING',
             adminNote: '',
             createdAtMillis: nowMs,
@@ -1179,6 +1186,7 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
                 requestedPlan: plan,
                 amountHkd,
                 alipayNote: cleanNote,
+                alipayPhone: cleanPhone,
                 status: 'PENDING',
                 adminNote: '',
                 updatedAtMillis: nowMs,
@@ -1187,7 +1195,7 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
               exists: true,
               updateOnlyFields: [
                 'email', 'displayName', 'requestedPlan', 'amountHkd',
-                'alipayNote', 'status', 'adminNote', 'updatedAtMillis'
+                'alipayNote', 'alipayPhone', 'status', 'adminNote', 'updatedAtMillis'
               ]
             })
           ],
@@ -1205,6 +1213,7 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
                 requestedPlan: plan,
                 amountHkd,
                 alipayNote: cleanNote,
+                alipayPhone: cleanPhone,
                 status: 'PENDING',
                 adminNote: '',
                 createdAtMillis: nowMs,

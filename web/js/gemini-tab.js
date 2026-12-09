@@ -9,8 +9,9 @@ import {
   isModelChoiceAllowed,
   normalizeAiModelChoice,
   prepareChatFileAttachment,
+  recommendCircleToSearchModel,
   renderFormattedAiText
-} from './ai.js?v=58';
+} from './ai.js?v=65';
 import { ALIPAY_QR_DATA_URL } from './alipayhk-qr-data.js?v=51';
 
 const MAX_CHAT_ATTACHMENTS = 5;
@@ -261,6 +262,105 @@ function formatShortExpiryDate(ms) {
   return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+function renderAutoRoutingGuideCard(aiAccess, activeModelChoice) {
+  let expanded = activeModelChoice === 'AUTO';
+  const hydrogenUnlocked = isModelChoiceAllowed('HYDROGEN', aiAccess);
+  const neonUnlocked = isModelChoiceAllowed('NEON', aiAccess);
+  const flashUnlocked = isModelChoiceAllowed('FLASH_38', aiAccess);
+
+  const rules = [
+    {
+      model: '4 Hydrogen',
+      title: 'Math, Worksheets & Photos',
+      desc: 'Algebra, equations, geometry, science homework, essays & screenshots.',
+      tierClass: 'is-hydrogen',
+      unlocked: hydrogenUnlocked
+    },
+    {
+      model: '4 Neon',
+      title: 'Hard Proofs, Calculus & Coding',
+      desc: 'AP/IB/DSE exams, derivations, physics, programming, multi-file & deep analysis.',
+      tierClass: 'is-neon',
+      unlocked: neonUnlocked
+    },
+    {
+      model: '3.8 Flash',
+      title: 'Quick Q&A & Study Plans',
+      desc: 'Canvas deadlines, summaries, vocab, grammar & everyday study chats.',
+      tierClass: 'is-flash',
+      unlocked: flashUnlocked
+    }
+  ];
+
+  const chevronEl = el('span', { className: 'ai-auto-guide-chevron', 'aria-hidden': 'true' }, expanded ? '▲' : '▼');
+  const summaryEl = el(
+    'span',
+    { className: 'ai-auto-guide-summary', style: { display: expanded ? 'none' : 'block' } },
+    'Math → 4 Hydrogen · Proofs & Code → 4 Neon · Quick Q&A → 3.8 Flash'
+  );
+  const bodyEl = el(
+    'div',
+    { className: 'ai-auto-guide-body', style: { display: expanded ? 'flex' : 'none' } },
+    el(
+      'p',
+      { className: 'muted', style: { margin: '0', fontSize: '12.5px', lineHeight: '1.45' } },
+      'Auto switches models per question from your unlocked packs so you get top accuracy without wasting higher-tier requests.'
+    ),
+    el(
+      'div',
+      { className: 'ai-auto-rule-list' },
+      ...rules.map((r) =>
+        el(
+          'div',
+          { className: `ai-auto-rule-row ${r.tierClass}${r.unlocked ? '' : ' is-locked'}` },
+          el(
+            'div',
+            { className: 'ai-auto-rule-head' },
+            el('strong', {}, r.title),
+            el(
+              'span',
+              { className: `ai-auto-rule-badge ${r.tierClass}${r.unlocked ? '' : ' is-locked'}` },
+              r.unlocked ? r.model : `${r.model} · Locked`
+            )
+          ),
+          el('span', { className: 'ai-auto-rule-desc' }, r.desc)
+        )
+      )
+    ),
+    el(
+      'span',
+      { className: 'muted', style: { fontSize: '11.5px' } },
+      'Only uses packs you own — automatically falls back if a model is locked or out of requests.'
+    )
+  );
+
+  const toggleBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'ai-auto-guide-toggle',
+      'aria-expanded': String(expanded),
+      onClick: () => {
+        expanded = !expanded;
+        toggleBtn.setAttribute('aria-expanded', String(expanded));
+        bodyEl.style.display = expanded ? 'flex' : 'none';
+        summaryEl.style.display = expanded ? 'none' : 'block';
+        chevronEl.textContent = expanded ? '▲' : '▼';
+      }
+    },
+    el('span', { className: 'ai-auto-guide-icon' }, icon('sparkle', 16)),
+    el(
+      'div',
+      { className: 'ai-auto-guide-heading' },
+      el('strong', {}, 'How Auto Smart Routing Works'),
+      summaryEl
+    ),
+    chevronEl
+  );
+
+  return el('div', { className: 'ai-auto-guide-card' }, toggleBtn, bodyEl);
+}
+
 function renderAiPaywallView({
   aiAccess,
   aiPaymentRequest,
@@ -289,20 +389,20 @@ function renderAiPaywallView({
   const activeBuckets = Array.isArray(aiAccess?.activeModelBuckets) ? aiAccess.activeModelBuckets : [];
 
   const headerTitle = isAddMode
-    ? 'Add Models or Top Up'
+    ? 'Upgrade Models or Top Up'
     : isQuotaReached
       ? 'Request Limit Reached'
       : isExpired
         ? 'Your Gemini Pack Expired'
-        : 'Unlock Gemini Study Helper';
+        : 'Gemini Study Shop';
 
   const headerDesc = isAddMode
-    ? 'Buy any model pack separately (each model keeps its own request counter), grab the All-in-One Bundle, or top up Flash 3.8 / Hydrogen below.'
+    ? 'Buy any model pack separately (each keeps its own request counter), unlock all 3 with the HK$50 Bundle, or boost Flash 3.8 / Hydrogen (+100 for HK$5).'
     : isQuotaReached
       ? `You used all ${aiAccess.monthlyLimit} active requests. Add another model pack, grab the All-in-One Bundle, or top up Flash/Hydrogen (+100 for HK$5) below.`
       : isExpired
-        ? 'Your 30-day access has ended. Pick any model pack or the All-in-One Bundle via AlipayHK below. Your planner, Canvas sync, notes, and schedule remain completely free.'
-        : 'Pick any model pack or the All-in-One Bundle (30 days). You can buy models separately with separate request counters. Pay via AlipayHK, enter your AlipayHK name, and tap Request Access.';
+        ? 'Your 30-day access has ended. Pick any model pack or the HK$50 All-in-One Bundle via AlipayHK below. Your planner, Canvas sync, notes, and schedule remain free.'
+        : 'A normal Gemini 4 Neon subscription costs HK$158/month. Unlock student 30-day passes from HK$8 via AlipayHK — buy models separately or grab all 3 together.';
 
   const pendingReqLabelMap = {
     BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
@@ -337,13 +437,25 @@ function renderAiPaywallView({
     reqStatus === 'PENDING'
       ? el(
           'div',
-          { className: 'info-callout' },
+          { className: 'info-callout', style: { flexDirection: 'column', alignItems: 'flex-start', gap: '4px' } },
           el('strong', {}, `Request pending for ${pendingReqLabel}`),
           el(
             'span',
             { className: 'muted' },
             'Your AlipayHK request was sent. Your model packs update automatically the moment the admin approves it.'
-          )
+          ),
+          aiPaymentRequest?.alipayNote || aiPaymentRequest?.alipayPhone
+            ? el(
+                'span',
+                { className: 'muted', style: { fontSize: '12px' } },
+                [
+                  aiPaymentRequest?.alipayNote ? `AlipayHK Name: ${aiPaymentRequest.alipayNote}` : '',
+                  aiPaymentRequest?.alipayPhone ? `Phone: ${aiPaymentRequest.alipayPhone}` : ''
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              )
+            : null
         )
       : reqStatus === 'REJECTED'
         ? el(
@@ -353,58 +465,108 @@ function renderAiPaywallView({
             el(
               'span',
               {},
-              aiPaymentRequest.adminNote || 'Please double-check your AlipayHK transfer and resubmit with your sender name.'
+              aiPaymentRequest.adminNote || 'Please double-check your AlipayHK transfer and resubmit with your sender name and phone number.'
             )
           )
         : null;
+
+  const priceCompareBanner = el(
+    'div',
+    { className: 'ai-shop-compare-hero' },
+    el('span', { className: 'ai-shop-compare-eyebrow' }, 'WHY PAY HK$158 / MONTH?'),
+    el('strong', { className: 'ai-shop-compare-title' }, 'A normal Gemini 4 Neon subscription is HK$158/month'),
+    el(
+      'p',
+      { className: 'ai-shop-compare-desc' },
+      'Get flagship Neon 4 here for HK$20 (save 87%) — or unlock Neon 4 + Hydrogen 4 + Flash 3.8 together for HK$50 (save HK$108+).'
+    ),
+    el(
+      'div',
+      { className: 'ai-shop-compare-grid' },
+      el(
+        'div',
+        { className: 'ai-shop-compare-pill is-normal' },
+        el('span', { className: 'ai-shop-compare-label' }, 'Normal Neon'),
+        el('span', { className: 'ai-shop-compare-strike' }, 'HK$158/mo')
+      ),
+      el(
+        'div',
+        { className: 'ai-shop-compare-pill is-highlight' },
+        el('span', { className: 'ai-shop-compare-label' }, 'Here · Neon 4'),
+        el('span', { className: 'ai-shop-compare-deal' }, 'HK$20 · -87%')
+      ),
+      el(
+        'div',
+        { className: 'ai-shop-compare-pill is-bundle' },
+        el('span', { className: 'ai-shop-compare-label' }, 'All 3 Models'),
+        el('span', { className: 'ai-shop-compare-deal' }, 'HK$50 · -68%')
+      )
+    )
+  );
 
   const plans = [
     {
       id: 'BUNDLE_ALL',
       name: 'All-in-One Bundle',
       price: 'HK$50',
+      originalPrice: 'HK$158/mo',
       period: '/ 30 days',
       badge: 'Best Value',
+      savingsTag: 'Save HK$108+ (68%)',
+      tagline: 'Every Gemini model unlocked with 3 separate counters — all for a fraction of a HK$158/mo subscription.',
+      featured: true,
       features: [
-        '80 Neon + 100 Hydrogen + 100 Flash 3.8 (280 total)',
-        '3 separate request counters — one for each model',
-        '30 days access via AlipayHK approval'
+        '80 Neon 4 + 100 Hydrogen 4 + 100 Flash 3.8 (280 total)',
+        '3 separate request counters + full 3-tier Auto Smart Routing',
+        'Circle to Search + Canvas & schedule tutoring for 30 days'
       ]
     },
     {
       id: 'NEON',
       name: 'Neon 4',
       price: 'HK$20',
+      originalPrice: 'HK$158/mo',
       period: '/ 30 days',
       badge: 'Flagship',
+      savingsTag: 'Save 87%',
+      tagline: 'Normally HK$158/month — get flagship Gemini 4 Neon deep reasoning for the hardest exams and proofs.',
+      featured: false,
       features: [
-        '50 Gemini 4 Neon requests (Medium thinking)',
-        'Hardest math, STEM, coding & exam prep',
-        'Stacks separately alongside any other model pack'
+        '50 Gemini 4 Neon requests (Medium thinking · HK$0.40/req)',
+        'Built for AP/IB/DSE exams, hard proofs, calculus & coding',
+        'Stacks separately alongside Hydrogen 4 or Flash 3.8'
       ]
     },
     {
       id: 'HYDROGEN',
       name: 'Hydrogen 4',
       price: 'HK$15',
+      originalPrice: '',
       period: '/ 30 days',
-      badge: '100 req / 30d',
+      badge: 'Most Popular',
+      savingsTag: 'HK$0.15 / req',
+      tagline: 'The everyday sweet spot for math homework, science worksheets, essays & Circle to Search.',
+      featured: false,
       features: [
-        '100 Gemini 4 Hydrogen requests (30 days)',
-        'Strong STEM, essays & Circle to Search reasoning',
-        'Stacks separately alongside any other model pack'
+        '100 Gemini 4 Hydrogen requests for 30 days',
+        'Sharp accuracy on algebra, geometry, diagrams, photos & essays',
+        'Auto-picked for math & Circle to Search + HK$5 top-up eligible'
       ]
     },
     {
       id: 'FLASH_38',
       name: 'Flash 3.8',
       price: 'HK$8',
+      originalPrice: '',
       period: '/ 30 days',
-      badge: '100 req / 30d',
+      badge: 'Starter',
+      savingsTag: 'HK$0.08 / req',
+      tagline: 'Fastest budget pass for quick everyday Q&A, Canvas study plans, summaries & grammar.',
+      featured: false,
       features: [
-        '100 Gemini 3.8 Flash requests (30 days)',
-        'Fast everyday homework, math & screenshot helper',
-        'Stacks separately alongside any other model pack'
+        '100 Gemini 3.8 Flash requests for 30 days',
+        'Instant replies for deadlines, vocab, grammar & everyday chats',
+        'Stacks separately + eligible for HK$5 (+100 req) top-ups'
       ]
     }
   ];
@@ -413,25 +575,31 @@ function renderAiPaywallView({
       id: 'TOPUP_100',
       name: '+100 Requests Top-Up',
       price: 'HK$5',
+      originalPrice: '',
       period: '· 30 days',
       badge: 'Flash / Hydrogen',
+      savingsTag: 'HK$0.05 / req',
+      tagline: 'Running low? Instantly add +100 extra requests to your active Flash 3.8 or Hydrogen 4 pack.',
+      featured: false,
       features: [
-        'Adds +100 extra requests to your active Flash 3.8 or Hydrogen pack',
-        'Does not add requests to Neon 4',
-        'Resets in 30 days via AlipayHK approval'
+        'Adds +100 extra requests to active Flash 3.8 or Hydrogen 4',
+        'Just HK$0.05 per request (does not add to Neon 4)',
+        'Resets in 30 days right after AlipayHK approval'
       ]
     });
   }
 
   const planCards = new Map();
   let hasEditedName = false;
+  let hasEditedPhone = false;
+
   const noteInput = el('input', {
     type: 'text',
     className: 'input',
     maxlength: '160',
     required: true,
     value: aiPaymentRequest?.alipayNote || '',
-    placeholder: 'e.g. Chan Tai Man (required to verify payment)',
+    placeholder: 'e.g. Chan Tai Man',
     'aria-label': 'Your AlipayHK name (required)',
     onInput: () => {
       hasEditedName = true;
@@ -445,18 +613,44 @@ function renderAiPaywallView({
     'Required so the admin can match your AlipayHK transfer.'
   );
 
+  const phoneInput = el('input', {
+    type: 'tel',
+    className: 'input',
+    maxlength: '40',
+    required: true,
+    autocomplete: 'tel',
+    value: aiPaymentRequest?.alipayPhone || '',
+    placeholder: 'e.g. 9123 4567',
+    'aria-label': 'AlipayHK phone number you paid from (required)',
+    onInput: () => {
+      hasEditedPhone = true;
+      syncSelectionUi();
+    }
+  });
+
+  const phoneHintEl = el(
+    'span',
+    { className: 'muted', style: { fontSize: '12px' } },
+    'Phone number linked to the AlipayHK account you paid from.'
+  );
+
+  const checkoutPlanTitleEl = el('strong', { style: { fontSize: '14px' } });
+  const checkoutPricePillEl = el('span', { className: 'ai-checkout-price-pill' });
+
   const submitBtn = el('button', {
     type: 'submit',
     className: 'btn btn-primary ai-paywall-submit'
   });
 
   const planMeta = {
-    BUNDLE_ALL: { priceLabel: 'HK$50', planLabel: 'All-in-One Bundle' },
-    NEON: { priceLabel: 'HK$20', planLabel: 'Neon 4 (50 req)' },
-    HYDROGEN: { priceLabel: 'HK$15', planLabel: 'Hydrogen 4 (100 req)' },
-    FLASH_38: { priceLabel: 'HK$8', planLabel: 'Flash 3.8 (100 req)' },
-    TOPUP_100: { priceLabel: 'HK$5', planLabel: '+100 Requests Top-Up' }
+    BUNDLE_ALL: { priceLabel: 'HK$50', planLabel: 'All-in-One Bundle (80N + 100H + 100F)' },
+    NEON: { priceLabel: 'HK$20', planLabel: 'Neon 4 (50 req · 30d)' },
+    HYDROGEN: { priceLabel: 'HK$15', planLabel: 'Hydrogen 4 (100 req · 30d)' },
+    FLASH_38: { priceLabel: 'HK$8', planLabel: 'Flash 3.8 (100 req · 30d)' },
+    TOPUP_100: { priceLabel: 'HK$5', planLabel: '+100 Requests Top-Up (Flash / Hydrogen)' }
   };
+
+  const countDigits = (s) => String(s || '').replace(/\D/g, '').length;
 
   const syncSelectionUi = () => {
     for (const [planId, cardEl] of planCards.entries()) {
@@ -464,20 +658,33 @@ function renderAiPaywallView({
       cardEl.setAttribute('aria-pressed', String(planId === selectedPlan));
     }
     const hasName = noteInput.value.trim().length > 0;
+    const hasPhone = countDigits(phoneInput.value) >= 6;
     const showNameError = hasEditedName && !hasName;
+    const showPhoneError = hasEditedPhone && !hasPhone;
+
     nameHintEl.textContent = showNameError
       ? 'Please enter your AlipayHK name before requesting access.'
       : 'Required so the admin can match your AlipayHK transfer.';
     nameHintEl.style.color = showNameError ? 'var(--danger, #e5534b)' : '';
     noteInput.setAttribute('aria-invalid', String(showNameError));
+
+    phoneHintEl.textContent = showPhoneError
+      ? 'Please enter the phone number you paid from on AlipayHK (at least 6 digits).'
+      : 'Phone number linked to the AlipayHK account you paid from.';
+    phoneHintEl.style.color = showPhoneError ? 'var(--danger, #e5534b)' : '';
+    phoneInput.setAttribute('aria-invalid', String(showPhoneError));
+
     const { priceLabel, planLabel } = planMeta[selectedPlan] || planMeta.BUNDLE_ALL;
-    submitBtn.disabled = busy || !hasName;
+    checkoutPlanTitleEl.textContent = planLabel;
+    checkoutPricePillEl.textContent = `Pay ${priceLabel}`;
+
+    submitBtn.disabled = busy || !hasName || !hasPhone;
     submitBtn.replaceChildren(
       icon('check', 16),
       busy
         ? 'Sending Request…'
         : reqStatus === 'PENDING'
-          ? `Update Request (${priceLabel} · ${planLabel})`
+          ? `Update Request (${priceLabel})`
           : selectedPlan === 'TOPUP_100'
             ? 'I Paid HK$5 via AlipayHK — Request +100 Requests'
             : `I Paid ${priceLabel} via AlipayHK — Request Access`
@@ -492,7 +699,7 @@ function renderAiPaywallView({
         'button',
         {
           type: 'button',
-          className: `ai-plan-card${p.id === selectedPlan ? ' is-selected' : ''}`,
+          className: `ai-plan-card${p.featured ? ' is-featured' : ''}${p.id === selectedPlan ? ' is-selected' : ''}`,
           'aria-pressed': String(p.id === selectedPlan),
           onClick: () => {
             selectedPlan = p.id;
@@ -501,16 +708,23 @@ function renderAiPaywallView({
         },
         el(
           'div',
-          { className: 'row-between', style: { width: '100%', gap: '8px' } },
-          el('strong', { className: 'heading-sm' }, p.name),
+          { className: 'row-between', style: { width: '100%', gap: '8px', alignItems: 'flex-start' } },
+          el(
+            'div',
+            { className: 'stack-sm', style: { gap: '2px' } },
+            el('strong', { className: 'heading-sm' }, p.name),
+            p.savingsTag ? el('span', { className: 'ai-plan-savings-tag' }, p.savingsTag) : null
+          ),
           el('span', { className: p.id === 'BUNDLE_ALL' || p.id === 'NEON' ? 'badge badge-primary' : 'badge badge-neutral' }, p.badge)
         ),
         el(
           'div',
           { className: 'ai-plan-price-row' },
+          p.originalPrice ? el('span', { className: 'ai-plan-strike' }, p.originalPrice) : null,
           el('span', { className: 'ai-plan-price' }, p.price),
-          el('span', { className: 'muted', style: { fontSize: '13px' } }, p.period)
+          el('span', { className: 'muted', style: { fontSize: '12.5px' } }, p.period)
         ),
+        p.tagline ? el('p', { className: 'ai-plan-tagline' }, p.tagline) : null,
         el(
           'ul',
           { className: 'ai-plan-features' },
@@ -530,6 +744,7 @@ function renderAiPaywallView({
         e.preventDefault();
         if (busy || !onSubmitPaymentRequest) return;
         const cleanNameNote = noteInput.value.trim();
+        const cleanPhone = phoneInput.value.trim();
         if (!cleanNameNote) {
           hasEditedName = true;
           syncSelectionUi();
@@ -537,12 +752,20 @@ function renderAiPaywallView({
           noteInput.focus();
           return;
         }
+        if (countDigits(cleanPhone) < 6) {
+          hasEditedPhone = true;
+          syncSelectionUi();
+          onToast?.('Please enter the phone number you paid from on AlipayHK.');
+          phoneInput.focus();
+          return;
+        }
         busy = true;
         syncSelectionUi();
         try {
           await onSubmitPaymentRequest({
             requestedPlan: selectedPlan,
-            alipayNote: cleanNameNote
+            alipayNote: cleanNameNote,
+            alipayPhone: cleanPhone
           });
         } catch (err) {
           onToast?.(err?.message || 'Could not send payment request. Please try again.');
@@ -553,11 +776,22 @@ function renderAiPaywallView({
       }
     },
     el(
-      'label',
-      { className: 'field' },
-      el('span', { className: 'field-label' }, 'Your AlipayHK Name (Required)'),
-      noteInput,
-      nameHintEl
+      'div',
+      { className: 'ai-paywall-fields-row' },
+      el(
+        'label',
+        { className: 'field' },
+        el('span', { className: 'field-label' }, 'Your AlipayHK Name (Required)'),
+        noteInput,
+        nameHintEl
+      ),
+      el(
+        'label',
+        { className: 'field' },
+        el('span', { className: 'field-label' }, 'AlipayHK Phone Number (Required)'),
+        phoneInput,
+        phoneHintEl
+      )
     ),
     submitBtn
   );
@@ -586,15 +820,16 @@ function renderAiPaywallView({
             )
           )
         : null,
-      el('div', { className: 'ai-welcome-icon' }, icon('sparkle', 24)),
+      el('span', { className: 'badge badge-primary' }, 'STUDENT ALIPAYHK SHOP · SAVE UP TO 87%'),
       el('h2', { className: 'heading-md', style: { margin: '0', textAlign: 'center' } }, headerTitle),
       el(
         'p',
-        { className: 'muted', style: { margin: '0', fontSize: '13.5px', textAlign: 'center', maxWidth: '540px' } },
+        { className: 'muted', style: { margin: '0', fontSize: '13.5px', textAlign: 'center', maxWidth: '560px' } },
         headerDesc
       ),
       activePacksBanner,
       statusBanner,
+      priceCompareBanner,
       planGrid,
       el(
         'div',
@@ -616,17 +851,24 @@ function renderAiPaywallView({
         el(
           'div',
           { className: 'ai-qr-instructions' },
+          el(
+            'div',
+            { className: 'ai-checkout-summary' },
+            el(
+              'div',
+              { className: 'stack-sm', style: { gap: '2px' } },
+              el('span', { className: 'ai-checkout-eyebrow' }, 'SELECTED PACK'),
+              checkoutPlanTitleEl
+            ),
+            checkoutPricePillEl
+          ),
           el('strong', { style: { fontSize: '14.5px' } }, 'How to unlock in 30 seconds'),
           el(
             'ol',
             { className: 'ai-qr-steps' },
             el('li', {}, 'Open AlipayHK and scan this QR code (or screenshot it and scan from Photos).'),
-            el(
-              'li',
-              {},
-              'Pay HK$50 (Bundle: 80N+100H+100F), HK$20 (Neon 50 req), HK$15 (Hydrogen 100 req), HK$8 (Flash 3.8 100 req), or HK$5 (+100 Flash/Hydrogen top-up).'
-            ),
-            el('li', {}, 'Enter your AlipayHK name below (required) and tap Request Access — updates automatically once verified.')
+            el('li', {}, 'Transfer the exact amount shown above for your selected pack.'),
+            el('li', {}, 'Enter your AlipayHK Name AND Phone Number below (both required so we verify your payment), then tap Request Access.')
           ),
           form
         )
@@ -892,40 +1134,67 @@ export function renderGeminiTab(container, {
 
   if (!messages.length) {
     seenMessageIds.clear();
+    const activeModelLabel =
+      activeModelChoice === 'AUTO'
+        ? 'Auto Smart Routing'
+        : AI_MODEL_OPTIONS.find((m) => m.id === activeModelChoice)?.label || activeModelChoice;
+    const syncPills = [];
+    if (digest.overdueCount > 0) syncPills.push(el('span', { className: 'ai-hero-stat is-alert' }, `${digest.overdueCount} overdue`));
+    if (digest.dueTodayCount > 0) syncPills.push(el('span', { className: 'ai-hero-stat' }, `${digest.dueTodayCount} due today`));
+    if (digest.classesTodayCount > 0) {
+      syncPills.push(
+        el(
+          'span',
+          { className: 'ai-hero-stat' },
+          `${digest.classesTodayCount} ${digest.classesTodayCount === 1 ? 'class' : 'classes'} today`
+        )
+      );
+    }
+    if (digest.courseCount > 0) syncPills.push(el('span', { className: 'ai-hero-stat' }, `${digest.courseCount} courses synced`));
+
     feed.appendChild(
       el(
         'div',
         { className: 'ai-welcome-card' },
         el(
           'div',
-          { className: 'ai-welcome-icon' },
-          icon('sparkle', 24)
+          { className: 'ai-welcome-hero-top' },
+          el('div', { className: 'ai-welcome-icon' }, icon('sparkle', 24)),
+          el(
+            'span',
+            { className: 'ai-welcome-mode-pill' },
+            icon('sparkle', 13),
+            el('span', {}, activeModelLabel)
+          )
         ),
-        el('h2', { className: 'heading-md' }, 'Your Canvas & schedule-aware tutor'),
+        el('h2', { className: 'heading-md ai-welcome-title' }, 'Your Canvas & schedule-aware tutor'),
         el(
           'p',
-          { className: 'muted', style: { margin: '0', fontSize: '14px', maxWidth: '520px' } },
-          'Ask Gemini to plan study blocks around today’s classes, break down tough assignments, review drafts, or drag and drop photos, PDFs, or notes right into the message bar.'
+          { className: 'muted ai-welcome-body' },
+          'Plan study blocks around today’s classes, solve math & science worksheets step by step, or drop photos, PDFs, and notes right into the bar below.'
         ),
+        syncPills.length ? el('div', { className: 'ai-hero-stats-row' }, ...syncPills) : null,
         el(
           'div',
           { className: 'ai-suggestion-grid' },
-          ...suggestions.slice(0, 4).map((promptText) =>
+          ...suggestions.slice(0, 4).map((promptText, idx) =>
             el(
               'button',
               {
                 type: 'button',
-                className: 'ai-suggestion-chip',
+                className: `ai-suggestion-chip is-tone-${idx % 3}`,
                 disabled: isStreaming || !aiAvailable,
                 onClick: () => onSendPrompt(promptText)
               },
-              icon('sparkle', 15),
+              el('span', { className: 'ai-suggestion-icon' }, icon('sparkle', 15)),
               el('span', {}, promptText)
             )
           )
         )
       )
     );
+
+    feed.appendChild(renderAutoRoutingGuideCard(aiAccess, activeModelChoice));
 
     if (savedChats.length > 0) {
       const recentSlice = savedChats.slice(0, 4);
@@ -1166,13 +1435,36 @@ export function renderGeminiTab(container, {
       circleHint
     );
 
+    const circleRecBar = el('div', { className: 'ai-circle-rec-bar' });
+    const renderCircleRecBar = (questionText = '') => {
+      const rec = recommendCircleToSearchModel(activeModelChoice, aiAccess, questionText);
+      circleRecBar.className = `ai-circle-rec-bar${rec.isUpgradeTip ? ' is-upgrade' : ''}`;
+      circleRecBar.replaceChildren(
+        icon('sparkle', 14),
+        el('span', { className: 'ai-circle-rec-text' }, rec.message),
+        rec.actionLabel && rec.targetChoice
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-primary btn-sm ai-circle-rec-btn',
+                onClick: () => onSelectModel?.(rec.targetChoice)
+              },
+              rec.actionLabel
+            )
+          : null
+      );
+    };
+
     const circleAskInput = el('input', {
       type: 'text',
       className: 'input',
       style: { flex: '1', minWidth: '0', padding: '8px 12px', fontSize: '13px' },
       placeholder: 'Add a question for this circled area (optional), or press Ask…',
-      'aria-label': 'Optional question for circled screen area'
+      'aria-label': 'Optional question for circled screen area',
+      onInput: (e) => renderCircleRecBar(e.target.value)
     });
+    renderCircleRecBar('');
     const circleAskForm = el(
       'form',
       {
@@ -1509,6 +1801,7 @@ export function renderGeminiTab(container, {
           'Save to Chat'
         )
       ),
+      circleRecBar,
       circlePickerWrap,
       answerBody
     );

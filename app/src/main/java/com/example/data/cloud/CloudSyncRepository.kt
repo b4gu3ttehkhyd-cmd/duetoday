@@ -1786,7 +1786,8 @@ class CloudSyncRepository(
         email: String,
         displayName: String,
         requestedOption: AiPaymentOption,
-        alipayNote: String
+        alipayNote: String,
+        alipayPhone: String
     ): Result<Unit> {
         val path = "ai_payment_requests/$userId"
         return try {
@@ -1795,8 +1796,13 @@ class CloudSyncRepository(
             val cleanEmail = email.trim().take(200)
             val cleanName = displayName.trim().take(120)
             val cleanNote = alipayNote.trim().take(160)
+            val cleanPhone = alipayPhone.trim().take(40)
+            val phoneDigits = cleanPhone.count { it.isDigit() }
             if (cleanNote.isEmpty()) {
                 return Result.failure(IOException("Please enter your AlipayHK name before requesting access."))
+            }
+            if (phoneDigits < 6) {
+                return Result.failure(IOException("Please enter the phone number linked to the AlipayHK account you paid from."))
             }
             val nowMs = System.currentTimeMillis()
             val ref = aiPaymentRequestDocRef(uid)
@@ -1811,6 +1817,7 @@ class CloudSyncRepository(
                             "requestedPlan" to requestedOption.cloudValue,
                             "amountHkd" to amountHkd,
                             "alipayNote" to cleanNote,
+                            "alipayPhone" to cleanPhone,
                             "status" to "PENDING",
                             "adminNote" to "",
                             "updatedAtMillis" to nowMs,
@@ -1826,6 +1833,7 @@ class CloudSyncRepository(
                             "requestedPlan" to requestedOption.cloudValue,
                             "amountHkd" to amountHkd,
                             "alipayNote" to cleanNote,
+                            "alipayPhone" to cleanPhone,
                             "status" to "PENDING",
                             "adminNote" to "",
                             "createdAtMillis" to nowMs,
