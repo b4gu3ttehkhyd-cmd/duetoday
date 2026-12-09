@@ -480,13 +480,13 @@ class ScreenAssistService : Service() {
                 val selectedModel = loadSelectedAiModel(this@ScreenAssistService).effectiveFor(access)
                 ScreenAssistStateHolder.latestSelectedModel = selectedModel
 
-                val answer = withContext(Dispatchers.IO) {
+                val (answer, usedModel) = withContext(Dispatchers.IO) {
                     studyAssistant.analyzeScreenFrame(
                         bitmap = bitmap,
                         syncedWorkspaceContext = ScreenAssistStateHolder.latestWorkspaceContext,
                         isCroppedRegion = isCropped,
                         customQuestion = trimmedQuestion,
-                        allowedTier = access.plan,
+                        accessStatus = access,
                         preferredModel = selectedModel
                     )
                 }
@@ -494,7 +494,11 @@ class ScreenAssistService : Service() {
 
                 if (!access.isAdmin && currentUser != null && answer.isNotBlank()) {
                     val updatedSub = withContext(Dispatchers.IO) {
-                        cloudSyncRepository.consumeAiRequestQuota(currentUser.uid, liveSub).getOrNull()
+                        cloudSyncRepository.consumeAiRequestQuota(
+                            userId = currentUser.uid,
+                            usedModel = usedModel,
+                            cachedSubscription = liveSub
+                        ).getOrNull()
                     }
                     if (updatedSub != null) {
                         ScreenAssistStateHolder.latestAiSubscription = updatedSub

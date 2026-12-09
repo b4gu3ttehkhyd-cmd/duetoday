@@ -96,69 +96,127 @@ fun AiPlanStatusRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val statusLabel = when {
-            accessStatus.isAdmin -> stringResource(R.string.ai_badge_admin)
-            accessStatus.allowed -> {
-                val exp = formatShortExpiryDate(accessStatus.expiresAtMillis)
-                if (exp.isNotBlank()) {
-                    stringResource(
-                        R.string.ai_badge_active_exp,
-                        accessStatus.planLabel,
-                        accessStatus.requestsRemaining,
-                        accessStatus.monthlyLimit,
-                        exp
-                    )
-                } else {
-                    stringResource(
-                        R.string.ai_badge_active_quota,
-                        accessStatus.planLabel,
-                        accessStatus.requestsRemaining,
-                        accessStatus.monthlyLimit
-                    )
+        val activeBuckets = accessStatus.activeModelBuckets
+        if (!accessStatus.isAdmin && activeBuckets.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                activeBuckets.forEach { bucket ->
+                    val exp = formatShortExpiryDate(bucket.expiresAtMillis)
+                    val countLabel = if (activeBuckets.size == 1 && exp.isNotBlank()) {
+                        "${bucket.shortLabel} ${bucket.remaining}/${bucket.limit} · Exp $exp"
+                    } else {
+                        "${bucket.shortLabel} ${bucket.remaining}/${bucket.limit}"
+                    }
+                    val hasRemaining = bucket.remaining > 0
+                    val chipContainer = when {
+                        !hasRemaining -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                        bucket.model == AiModelChoice.NEON -> MaterialTheme.colorScheme.tertiaryContainer
+                        bucket.model == AiModelChoice.HYDROGEN -> MaterialTheme.colorScheme.secondaryContainer
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    }
+                    val chipContent = when {
+                        !hasRemaining -> MaterialTheme.colorScheme.onErrorContainer
+                        bucket.model == AiModelChoice.NEON -> MaterialTheme.colorScheme.onTertiaryContainer
+                        bucket.model == AiModelChoice.HYDROGEN -> MaterialTheme.colorScheme.onSecondaryContainer
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = chipContainer,
+                        modifier = Modifier.testTag("ai_bucket_badge_${bucket.model.storageValue.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (hasRemaining) Icons.Outlined.AutoAwesome else Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = chipContent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = countLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = chipContent,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
-            accessStatus.reason == AiAccessReason.QUOTA_REACHED ->
-                "${accessStatus.planLabel} · 0/${accessStatus.monthlyLimit} left"
-            accessStatus.reason == AiAccessReason.EXPIRED ->
-                "${accessStatus.planLabel} · Expired"
-            else -> "AlipayHK Plan Required"
-        }
+        } else {
+            val statusLabel = when {
+                accessStatus.isAdmin -> stringResource(R.string.ai_badge_admin)
+                accessStatus.allowed -> {
+                    val exp = formatShortExpiryDate(accessStatus.expiresAtMillis)
+                    if (exp.isNotBlank()) {
+                        stringResource(
+                            R.string.ai_badge_active_exp,
+                            accessStatus.planLabel,
+                            accessStatus.requestsRemaining,
+                            accessStatus.monthlyLimit,
+                            exp
+                        )
+                    } else {
+                        stringResource(
+                            R.string.ai_badge_active_quota,
+                            accessStatus.planLabel,
+                            accessStatus.requestsRemaining,
+                            accessStatus.monthlyLimit
+                        )
+                    }
+                }
+                accessStatus.reason == AiAccessReason.QUOTA_REACHED ->
+                    "${accessStatus.planLabel} · 0/${accessStatus.monthlyLimit} left"
+                accessStatus.reason == AiAccessReason.EXPIRED ->
+                    "${accessStatus.planLabel} · Expired"
+                else -> "AlipayHK Plan Required"
+            }
 
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = when {
-                accessStatus.isAdmin || accessStatus.allowed ->
-                    MaterialTheme.colorScheme.secondaryContainer
-                else -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
-            },
-            modifier = Modifier.weight(1f, fill = false)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = when {
+                    accessStatus.isAdmin || accessStatus.allowed ->
+                        MaterialTheme.colorScheme.secondaryContainer
+                    else -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                },
+                modifier = Modifier.weight(1f, fill = false)
             ) {
-                Icon(
-                    imageVector = if (accessStatus.allowed) Icons.Outlined.AutoAwesome else Icons.Outlined.Lock,
-                    contentDescription = null,
-                    tint = if (accessStatus.allowed) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    },
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (accessStatus.allowed) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = if (accessStatus.allowed) Icons.Outlined.AutoAwesome else Icons.Outlined.Lock,
+                        contentDescription = null,
+                        tint = if (accessStatus.allowed) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        },
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (accessStatus.allowed) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -195,14 +253,14 @@ fun AiPlanStatusRow(
                     )
                 }
             }
-        } else if (accessStatus.canRequestTopUp && accessStatus.allowed) {
+        } else if (accessStatus.canAddModels && accessStatus.allowed) {
             Spacer(modifier = Modifier.width(8.dp))
             Surface(
                 onClick = onOpenTopUp,
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                modifier = Modifier.testTag("gemini_topup_pill_button")
+                modifier = Modifier.testTag("gemini_add_model_pill_button")
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -211,12 +269,12 @@ fun AiPlanStatusRow(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Add,
-                        contentDescription = stringResource(R.string.ai_plan_topup_title),
+                        contentDescription = stringResource(R.string.ai_add_model_pill_cta),
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = stringResource(R.string.ai_topup_pill_cta),
+                        text = stringResource(R.string.ai_add_model_pill_cta),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -254,6 +312,12 @@ fun AiModelSelectorRow(
         AiModelChoice.entries.forEach { choice ->
             val allowed = choice.isAllowedFor(accessStatus)
             val isSelected = effectiveSelected == choice
+            val bucket = if (!accessStatus.isAdmin) accessStatus.quotaFor(choice) else null
+            val chipLabel = if (bucket != null && bucket.isOwned) {
+                "${choice.shortLabel} (${bucket.remaining})"
+            } else {
+                choice.shortLabel
+            }
             Surface(
                 onClick = { if (enabled) onSelectModel(choice) },
                 enabled = enabled,
@@ -295,7 +359,7 @@ fun AiModelSelectorRow(
                         )
                     }
                     Text(
-                        text = choice.shortLabel,
+                        text = chipLabel,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                         color = when {
@@ -324,13 +388,13 @@ fun AiPaywallContent(
     val canTopUp = accessStatus.canRequestTopUp
     val defaultOption = when {
         initialOption != null && (initialOption != AiPaymentOption.TOPUP_100 || canTopUp) -> initialOption
-        canTopUp && (
-            accessStatus.reason == AiAccessReason.QUOTA_REACHED ||
-                accessStatus.allowed ||
-                paymentRequest?.requestedPlan == AiPaymentOption.TOPUP_100.cloudValue
-            ) -> AiPaymentOption.TOPUP_100
+        paymentRequest?.requestedPlan == AiPaymentOption.BUNDLE_ALL.cloudValue -> AiPaymentOption.BUNDLE_ALL
+        paymentRequest?.requestedPlan == AiPaymentOption.NEON.cloudValue -> AiPaymentOption.NEON
         paymentRequest?.requestedPlan == AiPaymentOption.FLASH_38.cloudValue -> AiPaymentOption.FLASH_38
-        else -> AiPaymentOption.HYDROGEN
+        canTopUp && accessStatus.reason == AiAccessReason.QUOTA_REACHED -> AiPaymentOption.TOPUP_100
+        accessStatus.allowed && !accessStatus.neonQuota.isOwned -> AiPaymentOption.NEON
+        accessStatus.allowed && !accessStatus.hydrogenQuota.isOwned -> AiPaymentOption.HYDROGEN
+        else -> AiPaymentOption.BUNDLE_ALL
     }
     var selectedOptionName by rememberSaveable(paymentRequest?.requestedPlan, initialOption, canTopUp) {
         mutableStateOf(defaultOption.cloudValue)
@@ -343,7 +407,7 @@ fun AiPaywallContent(
     val isAlipayNameValid = trimmedAlipayName.isNotEmpty()
     val showAlipayNameError = hasEditedAlipayName && !isAlipayNameValid
     val selectedOption = AiPaymentOption.fromCloudValue(selectedOptionName).let { opt ->
-        if (opt == AiPaymentOption.TOPUP_100 && !canTopUp) AiPaymentOption.HYDROGEN else opt
+        if (opt == AiPaymentOption.TOPUP_100 && !canTopUp) AiPaymentOption.BUNDLE_ALL else opt
     }
 
     val scrollState = rememberScrollState()
@@ -395,7 +459,7 @@ fun AiPaywallContent(
 
             Text(
                 text = when {
-                    accessStatus.allowed && canTopUp -> stringResource(R.string.ai_paywall_title_topup)
+                    accessStatus.allowed -> stringResource(R.string.ai_paywall_title_topup)
                     accessStatus.reason == AiAccessReason.EXPIRED -> stringResource(R.string.ai_paywall_title_expired)
                     accessStatus.reason == AiAccessReason.QUOTA_REACHED -> stringResource(R.string.ai_paywall_title_quota)
                     else -> stringResource(R.string.ai_paywall_title)
@@ -407,10 +471,7 @@ fun AiPaywallContent(
 
             Text(
                 text = when {
-                    accessStatus.allowed && canTopUp -> stringResource(
-                        R.string.ai_paywall_subtitle_topup,
-                        accessStatus.planLabel
-                    )
+                    accessStatus.allowed -> stringResource(R.string.ai_paywall_subtitle_topup)
                     accessStatus.reason == AiAccessReason.EXPIRED -> stringResource(R.string.ai_paywall_subtitle_expired)
                     accessStatus.reason == AiAccessReason.QUOTA_REACHED -> stringResource(
                         R.string.ai_paywall_subtitle_quota,
@@ -423,6 +484,22 @@ fun AiPaywallContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
+
+            if (accessStatus.activeModelBuckets.isNotEmpty()) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Active packs: ${accessStatus.compactSummary()}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
 
             // Live Pending / Rejected Request Banner
             if (paymentRequest != null && paymentRequest.status.equals("PENDING", ignoreCase = true)) {
@@ -507,27 +584,34 @@ fun AiPaywallContent(
                 }
             }
 
-            // Plan & Top-Up Picker Cards
+            // Plan, Model Add-On & Top-Up Picker Cards
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (canTopUp) {
-                    AiPlanChoiceCard(
-                        title = stringResource(R.string.ai_plan_topup_title),
-                        price = stringResource(R.string.ai_plan_topup_price),
-                        description = stringResource(R.string.ai_plan_topup_desc),
-                        badge = stringResource(R.string.ai_plan_topup_badge),
-                        selected = selectedOption == AiPaymentOption.TOPUP_100,
-                        onClick = { selectedOptionName = AiPaymentOption.TOPUP_100.cloudValue },
-                        modifier = Modifier.testTag("ai_plan_card_topup")
-                    )
-                }
+                AiPlanChoiceCard(
+                    title = stringResource(R.string.ai_plan_bundle_title),
+                    price = stringResource(R.string.ai_plan_bundle_price),
+                    description = stringResource(R.string.ai_plan_bundle_desc),
+                    badge = stringResource(R.string.ai_plan_recommended),
+                    selected = selectedOption == AiPaymentOption.BUNDLE_ALL,
+                    onClick = { selectedOptionName = AiPaymentOption.BUNDLE_ALL.cloudValue },
+                    modifier = Modifier.testTag("ai_plan_card_bundle")
+                )
+                AiPlanChoiceCard(
+                    title = stringResource(R.string.ai_plan_neon_title),
+                    price = stringResource(R.string.ai_plan_neon_price),
+                    description = stringResource(R.string.ai_plan_neon_desc),
+                    badge = stringResource(R.string.ai_plan_neon_badge),
+                    selected = selectedOption == AiPaymentOption.NEON,
+                    onClick = { selectedOptionName = AiPaymentOption.NEON.cloudValue },
+                    modifier = Modifier.testTag("ai_plan_card_neon")
+                )
                 AiPlanChoiceCard(
                     title = stringResource(R.string.ai_plan_hydrogen_title),
                     price = stringResource(R.string.ai_plan_hydrogen_price),
                     description = stringResource(R.string.ai_plan_hydrogen_desc),
-                    badge = stringResource(R.string.ai_plan_recommended),
+                    badge = null,
                     selected = selectedOption == AiPaymentOption.HYDROGEN,
                     onClick = { selectedOptionName = AiPaymentOption.HYDROGEN.cloudValue },
                     modifier = Modifier.testTag("ai_plan_card_hydrogen")
@@ -541,6 +625,17 @@ fun AiPaywallContent(
                     onClick = { selectedOptionName = AiPaymentOption.FLASH_38.cloudValue },
                     modifier = Modifier.testTag("ai_plan_card_flash")
                 )
+                if (canTopUp) {
+                    AiPlanChoiceCard(
+                        title = stringResource(R.string.ai_plan_topup_title),
+                        price = stringResource(R.string.ai_plan_topup_price),
+                        description = stringResource(R.string.ai_plan_topup_desc),
+                        badge = stringResource(R.string.ai_plan_topup_badge),
+                        selected = selectedOption == AiPaymentOption.TOPUP_100,
+                        onClick = { selectedOptionName = AiPaymentOption.TOPUP_100.cloudValue },
+                        modifier = Modifier.testTag("ai_plan_card_topup")
+                    )
+                }
             }
 
             // AlipayHK QR Code Card
@@ -745,6 +840,7 @@ private fun AiPlanChoiceCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccountAiSubscriptionCard(
     accessStatus: AiAccessStatus,
@@ -811,24 +907,47 @@ fun AccountAiSubscriptionCard(
                         accessStatus.isAdmin -> stringResource(R.string.account_ai_admin_desc)
                         accessStatus.allowed -> {
                             val exp = formatShortExpiryDate(accessStatus.expiresAtMillis)
-                            val expSuffix = if (exp.isNotBlank()) " · Expires $exp" else ""
-                            "${accessStatus.planLabel} · ${accessStatus.requestsRemaining}/${accessStatus.monthlyLimit} requests left$expSuffix"
+                            val expSuffix = if (exp.isNotBlank()) " · Exp $exp" else ""
+                            "${accessStatus.compactSummary()}$expSuffix"
                         }
                         paymentRequest?.status.equals("PENDING", ignoreCase = true) -> {
                             val reqOpt = AiPaymentOption.fromCloudValue(paymentRequest?.requestedPlan)
                             "AlipayHK request pending (${reqOpt.displayName} · HK$${paymentRequest?.amountHkd ?: reqOpt.priceHkd})."
                         }
                         accessStatus.reason == AiAccessReason.QUOTA_REACHED ->
-                            "Used ${accessStatus.requestsUsed}/${accessStatus.monthlyLimit} requests. Add +100 requests for HK$5 (resets in 30 days)."
+                            "Used ${accessStatus.requestsUsed}/${accessStatus.monthlyLimit} requests. Add a model pack or top up below."
                         accessStatus.reason == AiAccessReason.EXPIRED ->
-                            "Your 30-day plan expired. Renew via AlipayHK anytime."
-                        else -> "HK$8/mo (Flash 3.8) or HK$15/mo (Hydrogen Pro) · 100 req/mo (+100 top-up for HK$5)."
+                            "Your 30-day pack expired. Renew or add models via AlipayHK anytime."
+                        else -> "Flash 3.8 (HK$8), Hydrogen (HK$15), Neon (HK$20 · 50 req), or All-in-One Bundle (HK$50)."
                     }
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            if (!accessStatus.isAdmin && accessStatus.activeModelBuckets.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    accessStatus.activeModelBuckets.forEach { bucket ->
+                        val exp = formatShortExpiryDate(bucket.expiresAtMillis)
+                        val expPart = if (exp.isNotBlank()) " · Exp $exp" else ""
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        ) {
+                            Text(
+                                text = "${bucket.shortLabel}: ${bucket.remaining}/${bucket.limit} left$expPart",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -868,14 +987,14 @@ fun AccountAiSubscriptionCard(
                             }
                         )
                     }
-                    if (accessStatus.canRequestTopUp) {
+                    if (accessStatus.allowed && accessStatus.canAddModels) {
                         OutlinedButton(
                             onClick = onOpenTopUp,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .testTag("account_ai_topup_button")
+                                .testTag("account_ai_add_model_button")
                         ) {
-                            Text(stringResource(R.string.account_ai_topup_cta))
+                            Text(stringResource(R.string.account_ai_add_model_cta))
                         }
                     }
                 }
@@ -1135,12 +1254,19 @@ fun AdminAiAccessDialog(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
 
-                                    val subSummary = if (hasPlan) {
+                                    val subSummary = if (subEval.activeModelBuckets.isNotEmpty()) {
+                                        val bucketText = subEval.activeModelBuckets.joinToString(" · ") { b ->
+                                            val bExp = formatShortExpiryDate(b.expiresAtMillis)
+                                            val expTag = if (bExp.isNotBlank()) " ($bExp)" else ""
+                                            "${b.shortLabel} ${b.used}/${b.limit}$expTag"
+                                        }
+                                        "Active Packs: $bucketText"
+                                    } else if (hasPlan) {
                                         val exp = formatShortExpiryDate(subEval.expiresAtMillis)
                                         "Active Plan: ${subEval.planLabel} · Used ${subEval.requestsUsed}/${subEval.monthlyLimit}" +
                                             if (exp.isNotBlank()) " · Exp $exp" else ""
                                     } else {
-                                        "Active Plan: None"
+                                        "Active Packs: None"
                                     }
                                     Text(
                                         text = subSummary,
@@ -1148,12 +1274,20 @@ fun AdminAiAccessDialog(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
 
+                                    val canTopUpStudent = subEval.canRequestTopUp
                                     FlowRow(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        if (hasPlan && isTopUpReq) {
+                                        // Highlight the exact requested pack as the primary filled button
+                                        val approveOptions = listOf(
+                                            AiPaymentOption.BUNDLE_ALL to Pair(AiPlanTier.BUNDLE_ALL, R.string.ai_admin_approve_bundle),
+                                            AiPaymentOption.NEON to Pair(AiPlanTier.NEON, R.string.ai_admin_approve_neon),
+                                            AiPaymentOption.HYDROGEN to Pair(AiPlanTier.HYDROGEN, R.string.ai_admin_approve_hydrogen),
+                                            AiPaymentOption.FLASH_38 to Pair(AiPlanTier.FLASH_38, R.string.ai_admin_approve_flash)
+                                        )
+                                        if (canTopUpStudent && isTopUpReq) {
                                             Button(
                                                 onClick = { onApproveTopUp(item) },
                                                 enabled = !isBusy,
@@ -1165,40 +1299,34 @@ fun AdminAiAccessDialog(
                                                 )
                                             }
                                         }
-                                        if (isTopUpReq && hasPlan) {
-                                            FilledTonalButton(
-                                                onClick = { onApprovePlan(item, AiPlanTier.HYDROGEN) },
-                                                enabled = !isBusy,
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                            ) {
-                                                Text(
-                                                    stringResource(R.string.ai_admin_approve_hydrogen),
-                                                    style = MaterialTheme.typography.labelMedium
-                                                )
-                                            }
-                                        } else {
-                                            Button(
-                                                onClick = { onApprovePlan(item, AiPlanTier.HYDROGEN) },
-                                                enabled = !isBusy,
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                            ) {
-                                                Text(
-                                                    stringResource(R.string.ai_admin_approve_hydrogen),
-                                                    style = MaterialTheme.typography.labelMedium
-                                                )
+                                        approveOptions.forEach { (opt, tierAndRes) ->
+                                            val (tier, labelRes) = tierAndRes
+                                            val isPrimary = reqOption == opt && !(canTopUpStudent && isTopUpReq)
+                                            if (isPrimary) {
+                                                Button(
+                                                    onClick = { onApprovePlan(item, tier) },
+                                                    enabled = !isBusy,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text(
+                                                        stringResource(labelRes),
+                                                        style = MaterialTheme.typography.labelMedium
+                                                    )
+                                                }
+                                            } else {
+                                                FilledTonalButton(
+                                                    onClick = { onApprovePlan(item, tier) },
+                                                    enabled = !isBusy,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text(
+                                                        stringResource(labelRes),
+                                                        style = MaterialTheme.typography.labelMedium
+                                                    )
+                                                }
                                             }
                                         }
-                                        FilledTonalButton(
-                                            onClick = { onApprovePlan(item, AiPlanTier.FLASH_38) },
-                                            enabled = !isBusy,
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(
-                                                stringResource(R.string.ai_admin_approve_flash),
-                                                style = MaterialTheme.typography.labelMedium
-                                            )
-                                        }
-                                        if (hasPlan && !isTopUpReq) {
+                                        if (canTopUpStudent && !isTopUpReq) {
                                             FilledTonalButton(
                                                 onClick = { onApproveTopUp(item) },
                                                 enabled = !isBusy,
@@ -1210,7 +1338,7 @@ fun AdminAiAccessDialog(
                                                 )
                                             }
                                         }
-                                        if (hasPlan) {
+                                        if (hasPlan || subEval.activeModelBuckets.isNotEmpty()) {
                                             OutlinedButton(
                                                 onClick = { onResetUsage(item) },
                                                 enabled = !isBusy,

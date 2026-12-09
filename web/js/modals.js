@@ -12,7 +12,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=27';
-import { resizeImageFileToAttachment } from './ai.js?v=56';
+import { resizeImageFileToAttachment } from './ai.js?v=57';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -1762,11 +1762,27 @@ export function renderAdminAiModal({
     return new Date(n).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   };
 
+  const nowMs = Date.now();
+  const hasAnyActiveBucket = (sub) => {
+    if (!sub) return false;
+    const explicit =
+      (Number(sub.neonLimit || 0) > 0 && Number(sub.neonExpiresAtMillis || 0) > nowMs) ||
+      (Number(sub.hydrogenLimit || 0) > 0 && Number(sub.hydrogenExpiresAtMillis || 0) > nowMs) ||
+      (Number(sub.flashLimit || 0) > 0 && Number(sub.flashExpiresAtMillis || 0) > nowMs);
+    if (explicit) return true;
+    const hasBucketFields =
+      Number(sub.neonLimit || 0) > 0 ||
+      Number(sub.hydrogenLimit || 0) > 0 ||
+      Number(sub.flashLimit || 0) > 0;
+    if (hasBucketFields) return false;
+    return (
+      ['BUNDLE_ALL', 'NEON', 'HYDROGEN', 'FLASH_38'].includes(sub.plan) &&
+      (!sub.expiresAtMillis || Number(sub.expiresAtMillis) > nowMs)
+    );
+  };
+
   const pendingCount = requests.filter((r) => r.status === 'PENDING').length;
-  const activeCount = requests.filter((r) => {
-    const sub = r.subscription;
-    return sub && (sub.plan === 'HYDROGEN' || sub.plan === 'FLASH_38') && (!sub.expiresAtMillis || sub.expiresAtMillis > Date.now());
-  }).length;
+  const activeCount = requests.filter((r) => hasAnyActiveBucket(r.subscription)).length;
 
   const summaryRow = el(
     'div',
@@ -1847,18 +1863,22 @@ export function renderAdminAiModal({
       )
     );
   } else {
+    const reqPlanLabels = {
+      BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
+      NEON: 'Neon 4 (HK$20 · 50 req / 30d)',
+      HYDROGEN: 'Hydrogen 4 (HK$15 · 100 req / 30d)',
+      FLASH_38: 'Flash 3.8 (HK$8 · 100 req / 30d)',
+      TOPUP_100: '+100 Requests Top-Up (HK$5 · Flash / Hydrogen)'
+    };
+
     for (const req of requests) {
       const uid = req.studentUid || req.userId || req.docId;
       const sub = req.subscription || null;
       const subPlan = sub?.plan || 'NONE';
-      const hasPlan = subPlan === 'HYDROGEN' || subPlan === 'FLASH_38';
-      const subActive = hasPlan && (!sub?.expiresAtMillis || sub.expiresAtMillis > Date.now());
-      const isTopUpReq = req.requestedPlan === 'TOPUP_100';
-      const reqPlanLabel = isTopUpReq
-        ? '+100 Requests Top-Up (HK$5 · 30d)'
-        : req.requestedPlan === 'FLASH_38'
-          ? 'Flash 3.8 (HK$8)'
-          : 'Hydrogen Pro (HK$15)';
+      const subActive = hasAnyActiveBucket(sub);
+      const reqPlan = String(req.requestedPlan || 'BUNDLE_ALL').toUpperCase();
+      const isTopUpReq = reqPlan === 'TOPUP_100';
+      const reqPlanLabel = reqPlanLabels[reqPlan] || reqPlanLabels.BUNDLE_ALL;
       const statusBadgeClass =
         req.status === 'PENDING'
           ? 'badge badge-warn'
@@ -1876,11 +1896,42 @@ export function renderAdminAiModal({
         }
       };
 
-      const subLine = subActive
-        ? `Active: ${subPlan === 'HYDROGEN' ? 'Hydrogen Pro' : 'Flash 3.8'} · ${sub.requestsUsed || 0}/${sub.monthlyLimit || 100} used (${sub.cycleKey || ''}) · Exp ${formatDate(sub.expiresAtMillis)}`
-        : subPlan !== 'NONE'
-          ? `Expired / Inactive (${subPlan})`
-          : 'No active AI plan';
+      const activeBucketParts = [];
+      let canTopUpStudent = false;
+      if (sub) {
+        const neonActive = Number(sub.neonLimit || 0) > 0 && Number(sub.neonExpiresAtMillis || 0) > nowMs;
+        const hydActive = Number(sub.hydrogenLimit || 0) > 0 && Number(sub.hydrogenExpiresAtMillis || 0) > nowMs;
+        const flashActive = Number(sub.flashLimit || 0) > 0 && Number(sub.flashExpiresAtMillis || 0) > nowMs;
+        if (neonActive) {
+          activeBucketParts.push(`Neon ${Number(sub.neonUsed || 0)}/${Number(sub.neonLimit || 0)}`);
+        }
+        if (hydActive) {
+          activeBucketParts.push(`Hydrogen ${Number(sub.hydrogenUsed || 0)}/${Number(sub.hydrogenLimit || 0)}`);
+          canTopUpStudent = true;
+        }
+        if (flashActive) {
+          activeBucketParts.push(`Flash 3.8 ${Number(sub.flashUsed || 0)}/${Number(sub.flashLimit || 0)}`);
+          canTopUpStudent = true;
+        }
+        if (!activeBucketParts.length && subActive) {
+          canTopUpStudent = subPlan === 'HYDROGEN' || subPlan === 'FLASH_38';
+        }
+      }
+
+      const subLine = activeBucketParts.length
+        ? `Active: ${activeBucketParts.join(' · ')} · Exp ${formatDate(sub.expiresAtMillis)}`
+        : subActive
+          ? `Active: ${subPlan === 'HYDROGEN' ? 'Hydrogen 4' : subPlan === 'NEON' ? 'Neon 4' : subPlan === 'BUNDLE_ALL' ? 'All-in-One Bundle' : 'Flash 3.8'} · ${sub.requestsUsed || 0}/${sub.monthlyLimit || 100} used · Exp ${formatDate(sub.expiresAtMillis)}`
+          : subPlan !== 'NONE'
+            ? `Expired / Inactive (${subPlan})`
+            : 'No active AI plan';
+
+      const packButtons = [
+        { plan: 'BUNDLE_ALL', label: 'Approve HK$50 Bundle (80N+100H+100F)' },
+        { plan: 'NEON', label: 'Approve HK$20 Neon (50)' },
+        { plan: 'HYDROGEN', label: 'Approve HK$15 Hydrogen' },
+        { plan: 'FLASH_38', label: 'Approve HK$8 Flash 3.8' }
+      ];
 
       listHost.appendChild(
         el(
@@ -1912,7 +1963,7 @@ export function renderAdminAiModal({
           el(
             'div',
             { className: 'row-wrap', style: { gap: '6px', marginTop: '4px' } },
-            hasPlan && isTopUpReq
+            canTopUpStudent && isTopUpReq
               ? el(
                   'button',
                   {
@@ -1924,27 +1975,19 @@ export function renderAdminAiModal({
                   'Approve +100 Req (HK$5)'
                 )
               : null,
-            el(
-              'button',
-              {
-                type: 'button',
-                className: hasPlan && isTopUpReq ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
-                disabled: loading,
-                onClick: () => runAction(() => onApprove?.(req, 'HYDROGEN'))
-              },
-              'Approve HK$15 Hydrogen'
+            ...packButtons.map((btn) =>
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: !isTopUpReq && reqPlan === btn.plan ? 'btn btn-primary btn-sm' : 'btn btn-tonal btn-sm',
+                  disabled: loading,
+                  onClick: () => runAction(() => onApprove?.(req, btn.plan))
+                },
+                btn.label
+              )
             ),
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-tonal btn-sm',
-                disabled: loading,
-                onClick: () => runAction(() => onApprove?.(req, 'FLASH_38'))
-              },
-              'Approve HK$8 Flash 3.8'
-            ),
-            hasPlan && !isTopUpReq
+            canTopUpStudent && !isTopUpReq
               ? el(
                   'button',
                   {
@@ -1965,7 +2008,7 @@ export function renderAdminAiModal({
                     disabled: loading,
                     onClick: () => runAction(() => onResetUsage?.(req))
                   },
-                  'Reset 100/mo'
+                  'Reset Usage'
                 )
               : null,
             el(

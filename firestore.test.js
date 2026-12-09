@@ -1100,4 +1100,113 @@ test("AiPaymentRequests: student submits PENDING request; only admin lists and a
       updatedAt: new Date(Date.now() - 10),
     })
   );
+
+  // Student cannot submit NEON or BUNDLE_ALL with mismatched HKD price
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "NEON",
+      amountHkd: 10,
+      alipayNote: "Alice W.",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 8,
+      updatedAt: new Date(Date.now() - 8),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "BUNDLE_ALL",
+      amountHkd: 30,
+      alipayNote: "Alice W.",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 7,
+      updatedAt: new Date(Date.now() - 7),
+    })
+  );
+
+  // Student submits valid HK$20 NEON add-on and HK$50 BUNDLE_ALL request
+  await assertSucceeds(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "NEON",
+      amountHkd: 20,
+      alipayNote: "Alice W. Neon HK$20",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 6,
+      updatedAt: new Date(Date.now() - 6),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "BUNDLE_ALL",
+      amountHkd: 50,
+      alipayNote: "Alice W. Bundle HK$50",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 5,
+      updatedAt: new Date(Date.now() - 5),
+    })
+  );
+
+  // Admin grants All-in-One Bundle (80 Neon + 100 Hydrogen + 100 Flash 3.8 = 280 total, 30 days)
+  const exp30 = Date.now() + 30 * 86400 * 1000;
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set({
+      userId: ALICE_UID,
+      email: "alice@gmail.com",
+      displayName: "Alice Student",
+      plan: "BUNDLE_ALL",
+      monthlyLimit: 280,
+      requestsUsed: 0,
+      cycleKey: cycle,
+      expiresAtMillis: exp30,
+      neonLimit: 80,
+      neonUsed: 0,
+      neonExpiresAtMillis: exp30,
+      hydrogenLimit: 100,
+      hydrogenUsed: 0,
+      hydrogenExpiresAtMillis: exp30,
+      flashLimit: 100,
+      flashUsed: 0,
+      flashExpiresAtMillis: exp30,
+      approvedBy: "jeffreythepie@gmail.com",
+      createdAt: created,
+      updatedAt: new Date(Date.now() - 4),
+    })
+  );
+
+  // Student consumes 1 Neon request independently without touching Hydrogen/Flash
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      neonUsed: 1,
+      requestsUsed: 1,
+      updatedAt: new Date(Date.now() - 3),
+    })
+  );
+
+  // Student consumes 1 Hydrogen request independently
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      hydrogenUsed: 1,
+      requestsUsed: 2,
+      updatedAt: new Date(Date.now() - 2),
+    })
+  );
+
+  // Student CANNOT tamper with neonLimit or increment two buckets at once
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      neonLimit: 500,
+      updatedAt: new Date(Date.now() - 1),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      neonUsed: 2,
+      hydrogenUsed: 2,
+      requestsUsed: 3,
+      updatedAt: new Date(Date.now() - 1),
+    })
+  );
 });

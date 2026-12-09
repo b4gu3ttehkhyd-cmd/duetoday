@@ -102,6 +102,7 @@ sealed interface ScreenshotImportUiState {
 data class GeminiStudyUiState(
     val isOpen: Boolean = false,
     val openToTopUp: Boolean = false,
+    val paywallPreselectOption: AiPaymentOption? = null,
     val isStreaming: Boolean = false,
     val activeChatId: String? = null,
     val activeChatTitle: String = "",
@@ -1596,8 +1597,17 @@ class MainViewModel(
 
     // --- Gemini Study Helper (Live Synced with Courses, Grades, Deadlines, Classes & Notes) ---
 
-    fun openGeminiHelper(openTopUp: Boolean = false) {
-        _geminiState.update { it.copy(isOpen = true, openToTopUp = openTopUp) }
+    fun openGeminiHelper(
+        openTopUp: Boolean = false,
+        preselectOption: AiPaymentOption? = null
+    ) {
+        _geminiState.update {
+            it.copy(
+                isOpen = true,
+                openToTopUp = openTopUp,
+                paywallPreselectOption = preselectOption
+            )
+        }
     }
 
     fun consumeGeminiTopUpFlag() {
@@ -1605,7 +1615,13 @@ class MainViewModel(
     }
 
     fun closeGeminiHelper() {
-        _geminiState.update { it.copy(isOpen = false, openToTopUp = false) }
+        _geminiState.update {
+            it.copy(
+                isOpen = false,
+                openToTopUp = false,
+                paywallPreselectOption = null
+            )
+        }
     }
 
     fun openGeminiForAssignment(item: AcademicItemEntity) {
@@ -1669,10 +1685,13 @@ class MainViewModel(
             _geminiState.update { it.copy(isSubmittingPaymentRequest = false) }
             result.fold(
                 onSuccess = {
-                    val msg = if (option == AiPaymentOption.TOPUP_100) {
-                        "Top-up request (+100 requests · HK$5) sent! Adds automatically once approved."
-                    } else {
-                        "AlipayHK request sent! Unlocks automatically once approved."
+                    val msg = when (option) {
+                        AiPaymentOption.TOPUP_100 ->
+                            "Top-up request (+100 requests · HK$5) sent! Adds automatically once approved."
+                        AiPaymentOption.BUNDLE_ALL ->
+                            "All-in-One Bundle (HK$50) request sent! Unlocks 80 Neon + 100 Hydrogen + 100 Flash 3.8 once approved."
+                        else ->
+                            "${option.displayName} (HK$${option.priceHkd}) request sent! Unlocks automatically once approved."
                     }
                     showSnackbar(msg)
                 },
@@ -1769,12 +1788,19 @@ class MainViewModel(
                 studentDisplayName = item.request.displayName,
                 plan = plan,
                 durationDays = 30,
-                resetUsage = true
+                resetUsage = false
             )
             _geminiState.update { it.copy(adminAiBusyUid = null) }
             res.fold(
                 onSuccess = {
-                    showSnackbar("Approved ${plan.displayName} (30 days · 100/mo)")
+                    val detail = when (plan) {
+                        AiPlanTier.BUNDLE_ALL -> "80 Neon + 100 Hydrogen + 100 Flash 3.8 · 30d"
+                        AiPlanTier.NEON -> "50 Neon req · 30d"
+                        AiPlanTier.HYDROGEN -> "100 Hydrogen req · 30d"
+                        AiPlanTier.FLASH_38 -> "100 Flash 3.8 req · 30d"
+                        AiPlanTier.NONE -> "30d"
+                    }
+                    showSnackbar("Approved ${plan.displayName} ($detail)")
                     refreshAdminAiRequests(silent = true)
                 },
                 onFailure = { err ->
@@ -1830,7 +1856,7 @@ class MainViewModel(
             _geminiState.update { it.copy(adminAiBusyUid = null) }
             res.fold(
                 onSuccess = {
-                    showSnackbar("Reset monthly usage to 0/100")
+                    showSnackbar("Reset all active usage counters to 0")
                     refreshAdminAiRequests(silent = true)
                 },
                 onFailure = { err ->
@@ -2355,7 +2381,21 @@ class MainViewModel(
     fun selectAiModel(choice: AiModelChoice) {
         val currentAccess = _geminiState.value.aiAccessStatus
         if (!choice.isAllowedFor(currentAccess)) {
-            showSnackbar(appContext.getString(com.example.R.string.ai_model_hydrogen_locked))
+            val requiredOption = choice.requiredPaymentOption()
+            showSnackbar(
+                appContext.getString(
+                    R.string.ai_model_locked_message,
+                    choice.fullLabel,
+                    requiredOption.displayName,
+                    requiredOption.priceHkd
+                )
+            )
+            _geminiState.update {
+                it.copy(
+                    openToTopUp = true,
+                    paywallPreselectOption = requiredOption
+                )
+            }
             return
         }
         saveSelectedAiModel(appContext, choice)
@@ -2481,12 +2521,12 @@ class MainViewModel(
         geminiStreamJob = viewModelScope.launch {
             try {
                 val selectedModel = _geminiState.value.selectedAiModel.effectiveFor(accessAtSend)
-                val finalReply = studyAssistant.streamReply(
+                val (finalReply, usedModel) = studyAssistant.streamReply(
                     syncedWorkspaceContext = snapshotContext,
                     priorMessages = priorHistory,
                     userPrompt = userPrompt,
                     attachedFiles = attachedFiles,
-                    allowedTier = accessAtSend.plan,
+                    accessStatus = accessAtSend,
                     preferredModel = selectedModel,
                     onStreamingText = { partialText ->
                         _geminiState.update { state ->
@@ -2527,7 +2567,7 @@ class MainViewModel(
                     )
                 }
                 if (finalReply.isNotBlank() && !accessAtSend.isAdmin) {
-                    repository.consumeAiRequestQuota()
+                    repository.consumeAiRequestQuota(usedModel)
                 }
                 persistActiveGeminiChat(chatId, settledMessages, preferredTitle)
             } catch (e: TimeoutCancellationException) {

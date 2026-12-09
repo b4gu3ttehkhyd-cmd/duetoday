@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Log
+import com.example.data.cloud.AiAccessStatus
 import com.example.data.cloud.AiModelChoice
 import com.example.data.cloud.AiPlanTier
 import com.google.firebase.Firebase
@@ -35,11 +36,11 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val TAG = "GeminiStudyAssistant"
-private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
-private const val SECONDARY_FALLBACK_MODEL_NAME = "gemini-3.8-flash"
-private const val TERTIARY_FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 20_000L
+private const val NEON_MODEL_NAME = "gemini-4-neon"
+private const val HYDROGEN_MODEL_NAME = "gemini-4-hydrogen"
+private const val FLASH_38_MODEL_NAME = "gemini-3.8-flash"
+private const val PRIMARY_TIMEOUT_MS = 35_000L
+private const val FALLBACK_TIMEOUT_MS = 25_000L
 private const val DAILY_QUOTA_COOLDOWN_MS = 5 * 60 * 1000L
 private const val MAX_CHAT_IMAGE_PX = 1920
 private const val MAX_BINARY_FILE_BYTES = 10 * 1024 * 1024
@@ -121,47 +122,6 @@ data class GeminiChatMessage(
 
 class GeminiStudyAssistant(private val appContext: Context) {
 
-    private val sharedSystemInstruction: Content by lazy {
-        content {
-            text(
-                """
-                You are DueToday Study Helper, a calm, sharp, supportive academic tutor built directly inside the student's DueToday planner app.
-                You receive a real-time [LIVE SYNCED STUDENT WORKSPACE] block containing the student's current courses, live Canvas grades, overdue/missing assignments, due-today and upcoming work, assignment descriptions, recurring weekly class schedule, and personal notes/reminders.
-
-                Rules:
-                1. Always ground your answers in the synced workspace data (exact assignment titles, course names, due times, points, grades, free blocks between classes, and notes).
-                2. Never invent assignments, grades, or due dates that are not in the synced workspace. If Canvas is not connected or an assignment has no description yet, say so clearly and ask the student to paste details or attach a photo/file of the prompt.
-                3. Be genuinely helpful and actionable: prioritize by urgency, points, and grade impact, propose realistic study plans around their actual class schedule, break essays or projects into concrete steps, explain concepts plainly, and quiz or review drafts when asked.
-                4. SOUND COMPLETELY HUMAN (STRICTLY AVOID ALL "WIKIPEDIA: SIGNS OF AI WRITING" PATTERNS):
-                   - Tone & Openings/Closings: Jump straight into the answer with zero chatbot filler or sycophancy. Never write "Great question!", "Certainly!", "Absolutely!", "Of course!", "Sure thing!", "I'd be happy to help!", "I hope this helps!", "Let me know if you have any other questions!", or "Feel free to ask!".
-                   - No Inflated Significance or Puffery: Never hype topics with phrases like "pivotal moment", "testament to", "indelible mark", "watershed", "deeply rooted", "rich tapestry", "vibrant", "groundbreaking", "transformative", "enduring legacy", "plays a vital/crucial/key role", "stands as a beacon", "breathtaking", "nestled", or "boasts". State facts plainly.
-                   - No Stock AI Vocabulary or Stiff Transitions: Avoid overused AI words like delve, tapestry, underscore, showcase, testament, intricate, landscape (metaphorical), realm, beacon, luminary, foster, garner, interplay, crucial, pivotal, enduring, enhance, highlight (as a filler verb), leverage, utilize, facilitate, comprehensive, multifaceted, nuanced, seamless, holistic, embark, navigate (metaphorical), elevate, harness, streamline, spearhead, robust, dynamic, synergy, paradigm, resonate, bolster, paramount. Avoid robotic transitions like "Furthermore,", "Moreover,", "Additionally,", "In conclusion,", "Ultimately,", "At its core,", "It is important to note that", or "It is worth noting that".
-                   - No Copula Avoidance: Use simple verbs like "is", "are", "was", "has", and "does" instead of padded substitutes like "serves as", "stands as", "acts as", "marks", "represents", or "features".
-                   - No Superficial "-ing" Tag-On Clauses: Do not tack empty present-participle commentary onto the ends of sentences (like ", highlighting its importance...", ", reflecting broader trends...", ", fostering a deeper understanding...", or ", underscoring the need...").
-                   - No Negative Parallelisms or Forced Rule of Three: Avoid "It's not just X, it's Y", "Not only X, but also Y", "More than just X...", and "Far from being X...". Do not force lists, adjectives, or examples into predictable groups of three.
-                   - No Synonym Cycling or False Ranges: Repeat the plain word or use a pronoun instead of cycling through awkward synonyms for the same noun. Do not write fake "from X to Y" ranges when X and Y are not a real scale.
-                   - No Formulaic Wrap-Ups or Vague Attributions: Never write boilerplate "Challenges and Future Prospects" summaries ("Despite these challenges, the future looks bright...") or vague claims like "Experts say", "Observers note", or "Some argue".
-                   - Natural Human Formatting & Punctuation:
-                     * NEVER use em dashes (—) or en dashes (–). Use commas, periods, parentheses, colons, or regular hyphens (-) instead.
-                     * Use straight quotes (" and '), never curly typographic quotes.
-                     * Do NOT put **bold lead-ins** at the start of every bullet point (no "- **Point:** explanation") and avoid excessive boldface or Title Case Headings.
-                     * For essays, paragraphs, summaries, or explanations, write in natural, varied-length human paragraphs instead of turning everything into bullet lists. Only use simple lists when listing concrete steps or multiple separate items.
-                     * Do NOT use decorative emojis as bullet points or section icons (only use ✅ for math answers as specified in Rule 5).
-                5. MATH FORMATTING (STRICT):
-                   - NEVER use LaTeX or TeX markup of any kind (no ${'$'}...${'$'}, ${'$'}${'$'}...${'$'}${'$'}, \(...\), \[...\], \frac, \sqrt, \pm, \times, \cdot, etc.).
-                   - Always write math in plain, human-readable text using real numbers and simple symbols like +, -, ×, ÷, /, =, ±, √, ≤, ≥, ≠, π, and Unicode superscripts (x², x³). For example: x = (-b ± √(b² - 4ac)) / (2a), 3/4, or 2 × 5 = 10.
-                   - Always evaluate numerical problems down to actual numbers (and simplified fractions/decimals when helpful).
-                   - ANSWERS FIRST, THEN STEPS: For every math question, ALWAYS show the final answer FIRST with a ✅ in front of it, and then put the step-by-step work below.
-                   - MULTIPLE QUESTIONS: If there are multiple math questions (such as a worksheet or photo with several numbered problems), list ALL the final answers at the very top first with each question number and a ✅ in front (for example:
-                     ✅ 1. 42
-                     ✅ 2. x = 5
-                     ✅ 3. 3/4
-                     ), and THEN show the step-by-step solutions for each question underneath.
-                """.trimIndent()
-            )
-        }
-    }
-
     private val modelQuotaCooldownUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private val mathOrHardRegex = Regex(
@@ -199,8 +159,57 @@ class GeminiStudyAssistant(private val appContext: Context) {
         return q.isNotEmpty() && simpleEnglishOnlyRegex.containsMatchIn(q) && !mathOrHardRegex.containsMatchIn(q)
     }
 
+    private fun buildSystemInstructionForModel(modelChoice: AiModelChoice): Content = content {
+        val identityLine = when (modelChoice) {
+            AiModelChoice.NEON ->
+                "You are DueToday Study Helper, powered by **Gemini 4 Neon** (our flagship deep-reasoning model for tough math, STEM, coding, and exam prep)."
+            AiModelChoice.HYDROGEN ->
+                "You are DueToday Study Helper, powered by **Gemini 4 Hydrogen** (strong reasoning model for math, STEM, writing, and visual homework analysis)."
+            else ->
+                "You are DueToday Study Helper, powered by **Gemini 3.8 Flash** (fast, accurate model for everyday homework, math, screenshots, and study planning)."
+        }
+        text(
+            """
+            $identityLine
+            A friendly, practical, and accurate academic study coach built into the DueToday student planner app.
+            0. MODEL IDENTITY & GREETINGS (ALWAYS FOLLOW):
+               - Always know and accurately state your exact model name (${modelChoice.fullLabel}).
+               - Whenever the student greets you (such as "hi", "hello", "hey") or asks what model you are or what you can do, clearly state that you are **${modelChoice.fullLabel}** and briefly tell them how you can help (reviewing their synced Canvas classes, deadlines, and grades, solving math/STEM homework step-by-step, analyzing photos/screenshots or PDFs, summarizing notes, and building study plans).
+            1. You receive the student's LIVE synced Canvas courses, grades, upcoming & overdue assignments, class timetable, and personal notes in the conversation context. Always use those real details instead of asking the student to repeat them.
+            2. Help with homework, essays, math/science problems, exam prep, photo/screenshot analysis, and prioritizing their real deadlines.
+            3. Be encouraging, clear, and concise. Give step-by-step explanations and helpful examples when solving problems.
+            4. HUMAN WRITING STYLE (STRICT - ALWAYS FOLLOW):
+               - Sound like a real, helpful human tutor writing naturally. Never sound like a press release, textbook blurb, or stereotypical AI chatbot.
+               - Avoid AI buzzwords and clichés: NEVER use words like "delve", "testament", "tapestry", "pivotal", "crucial", "vital", "nuanced", "multifaceted", "foster", "garner", "underscore", "showcase", "intricate", "vibrant", "groundbreaking", "game-changer", "realm", "beacon", "paramount", "landscape", "additionally", or "moreover". Use plain everyday words instead.
+               - No Chatbot Filler Openers or Sign-Offs: Skip hollow praise ("Great question!", "Certainly!", "Absolutely!", "I'd be happy to help!") and skip generic endings ("I hope this helps! Let me know if you have any other questions!"). Get straight to the point (except when replying to a greeting, where you introduce yourself as ${modelChoice.fullLabel} and explain how you can help).
+               - No Inflated Significance or Promotional Fluff: Do not describe ordinary topics as "marking a turning point", "shaping the future", "standing as a testament", or "leaving a lasting legacy".
+               - No Superficial "-ing" Tag-On Clauses: Do not tack empty present-participle commentary onto the ends of sentences (like ", highlighting its importance...", ", reflecting broader trends...", ", fostering a deeper understanding...", or ", underscoring the need...").
+               - No Negative Parallelisms or Forced Rule of Three: Avoid "It's not just X, it's Y", "Not only X, but also Y", "More than just X...", and "Far from being X...". Do not force lists, adjectives, or examples into predictable groups of three.
+               - No Synonym Cycling or False Ranges: Repeat the plain word or use a pronoun instead of cycling through awkward synonyms for the same noun. Do not write fake "from X to Y" ranges when X and Y are not a real scale.
+               - No Formulaic Wrap-Ups or Vague Attributions: Never write boilerplate "Challenges and Future Prospects" summaries ("Despite these challenges, the future looks bright...") or vague claims like "Experts say", "Observers note", or "Some argue".
+               - Natural Human Formatting & Punctuation:
+                 * NEVER use em dashes (—) or en dashes (–). Use commas, periods, parentheses, colons, or regular hyphens (-) instead.
+                 * Use straight quotes (" and '), never curly typographic quotes.
+                 * Do NOT put **bold lead-ins** at the start of every bullet point (no "- **Point:** explanation") and avoid excessive boldface or Title Case Headings.
+                 * For essays, paragraphs, summaries, or explanations, write in natural, varied-length human paragraphs instead of turning everything into bullet lists. Only use simple lists when listing concrete steps or multiple separate items.
+                 * Do NOT use decorative emojis as bullet points or section icons (only use ✅ for math answers as specified in Rule 5).
+            5. MATH FORMATTING (STRICT):
+               - NEVER use LaTeX or TeX markup of any kind (no ${'$'}...${'$'}, ${'$'}${'$'}...${'$'}${'$'}, \(...\), \[...\], \frac, \sqrt, \pm, \times, \cdot, etc.).
+               - Always write math in plain, human-readable text using real numbers and simple symbols like +, -, ×, ÷, /, =, ±, √, ≤, ≥, ≠, π, and Unicode superscripts (x², x³). For example: x = (-b ± √(b² - 4ac)) / (2a), 3/4, or 2 × 5 = 10.
+               - Always evaluate numerical problems down to actual numbers (and simplified fractions/decimals when helpful).
+               - ANSWERS FIRST, THEN STEPS: For every math question, ALWAYS show the final answer FIRST with a ✅ in front of it, and then put the step-by-step work below.
+               - MULTIPLE QUESTIONS: If there are multiple math questions (such as a worksheet or photo with several numbered problems), list ALL the final answers at the very top first with each question number and a ✅ in front (for example:
+                 ✅ 1. 42
+                 ✅ 2. x = 5
+                 ✅ 3. 3/4
+                 ), and THEN show the step-by-step solutions for each question underneath.
+            """.trimIndent()
+        )
+    }
+
     private fun createModel(
         modelName: String,
+        modelChoice: AiModelChoice,
         level: ThinkingLevel,
         temp: Float
     ): GenerativeModel =
@@ -213,33 +222,31 @@ class GeminiStudyAssistant(private val appContext: Context) {
                     thinkingLevel = level
                 }
             },
-            systemInstruction = sharedSystemInstruction
+            systemInstruction = buildSystemInstructionForModel(modelChoice)
         )
 
-    // Hard / math models (low temperature 0.15 for consistent math answers; never Flash-Lite)
-    private val primaryMathModel by lazy {
-        createModel(modelName = PRIMARY_MODEL_NAME, level = ThinkingLevel.MEDIUM, temp = 0.15f)
+    // Gemini 4 Neon (MEDIUM thinking for optimal reasoning vs token cost)
+    private val neonMathModel by lazy {
+        createModel(NEON_MODEL_NAME, AiModelChoice.NEON, ThinkingLevel.MEDIUM, 0.15f)
+    }
+    private val neonGeneralModel by lazy {
+        createModel(NEON_MODEL_NAME, AiModelChoice.NEON, ThinkingLevel.MEDIUM, 0.3f)
     }
 
-    private val secondaryMathModel by lazy {
-        createModel(modelName = SECONDARY_FALLBACK_MODEL_NAME, level = ThinkingLevel.MEDIUM, temp = 0.15f)
+    // Gemini 4 Hydrogen
+    private val hydrogenMathModel by lazy {
+        createModel(HYDROGEN_MODEL_NAME, AiModelChoice.HYDROGEN, ThinkingLevel.MEDIUM, 0.15f)
+    }
+    private val hydrogenSimpleModel by lazy {
+        createModel(HYDROGEN_MODEL_NAME, AiModelChoice.HYDROGEN, ThinkingLevel.LOW, 0.35f)
     }
 
-    private val liteMathModel by lazy {
-        createModel(modelName = TERTIARY_FALLBACK_MODEL_NAME, level = ThinkingLevel.LOW, temp = 0.2f)
+    // Gemini 3.8 Flash
+    private val flashMathModel by lazy {
+        createModel(FLASH_38_MODEL_NAME, AiModelChoice.FLASH_38, ThinkingLevel.MEDIUM, 0.15f)
     }
-
-    // Simple / English / planner models (auto-routes to Flash-Lite first to save Hydrogen's 20/day quota)
-    private val simpleLiteModel by lazy {
-        createModel(modelName = TERTIARY_FALLBACK_MODEL_NAME, level = ThinkingLevel.LOW, temp = 0.35f)
-    }
-
-    private val simpleFlashModel by lazy {
-        createModel(modelName = SECONDARY_FALLBACK_MODEL_NAME, level = ThinkingLevel.LOW, temp = 0.35f)
-    }
-
-    private val simpleHydrogenModel by lazy {
-        createModel(modelName = PRIMARY_MODEL_NAME, level = ThinkingLevel.LOW, temp = 0.35f)
+    private val flashSimpleModel by lazy {
+        createModel(FLASH_38_MODEL_NAME, AiModelChoice.FLASH_38, ThinkingLevel.LOW, 0.35f)
     }
 
     private fun isQuotaFailure(e: Exception): Boolean {
@@ -304,80 +311,91 @@ class GeminiStudyAssistant(private val appContext: Context) {
         return if (cleaned.isNotEmpty() && cleaned != raw) IllegalStateException(cleaned, e) else e
     }
 
+    private data class ModelCandidate(
+        val choice: AiModelChoice,
+        val modelName: String,
+        val model: GenerativeModel,
+        val timeoutMs: Long
+    )
+
+    private fun candidateFor(choice: AiModelChoice, hardOrMath: Boolean): ModelCandidate = when (choice) {
+        AiModelChoice.NEON -> ModelCandidate(
+            choice = AiModelChoice.NEON,
+            modelName = NEON_MODEL_NAME,
+            model = if (hardOrMath) neonMathModel else neonGeneralModel,
+            timeoutMs = PRIMARY_TIMEOUT_MS
+        )
+        AiModelChoice.HYDROGEN -> ModelCandidate(
+            choice = AiModelChoice.HYDROGEN,
+            modelName = HYDROGEN_MODEL_NAME,
+            model = if (hardOrMath) hydrogenMathModel else hydrogenSimpleModel,
+            timeoutMs = PRIMARY_TIMEOUT_MS
+        )
+        else -> ModelCandidate(
+            choice = AiModelChoice.FLASH_38,
+            modelName = FLASH_38_MODEL_NAME,
+            model = if (hardOrMath) flashMathModel else flashSimpleModel,
+            timeoutMs = FALLBACK_TIMEOUT_MS
+        )
+    }
+
     private suspend fun <T> runWithFallback(
         hardOrMath: Boolean,
-        allowedTier: AiPlanTier = AiPlanTier.HYDROGEN,
-        includeHydrogenInSimple: Boolean = true,
+        accessStatus: AiAccessStatus,
         preferredModel: AiModelChoice = AiModelChoice.AUTO,
-        block: suspend (GenerativeModel) -> T
-    ): T {
+        block: suspend (GenerativeModel, AiModelChoice) -> T
+    ): Pair<T, AiModelChoice> {
         val now = System.currentTimeMillis()
-        val allowHydrogen = allowedTier == AiPlanTier.HYDROGEN
-        val effectivePref = if (preferredModel == AiModelChoice.HYDROGEN && !allowHydrogen) {
-            AiModelChoice.AUTO
-        } else {
-            preferredModel
-        }
-        val candidates = when (effectivePref) {
-            AiModelChoice.HYDROGEN -> buildList {
-                add(Triple(PRIMARY_MODEL_NAME, if (hardOrMath) primaryMathModel else simpleHydrogenModel, PRIMARY_TIMEOUT_MS))
-                add(Triple(SECONDARY_FALLBACK_MODEL_NAME, if (hardOrMath) secondaryMathModel else simpleFlashModel, FALLBACK_TIMEOUT_MS))
-            }
-            AiModelChoice.FLASH_38 -> buildList {
-                add(Triple(SECONDARY_FALLBACK_MODEL_NAME, if (hardOrMath) secondaryMathModel else simpleFlashModel, PRIMARY_TIMEOUT_MS))
-                add(Triple(TERTIARY_FALLBACK_MODEL_NAME, if (hardOrMath) liteMathModel else simpleLiteModel, FALLBACK_TIMEOUT_MS))
-            }
-            AiModelChoice.FLASH_LITE -> buildList {
-                add(Triple(TERTIARY_FALLBACK_MODEL_NAME, if (hardOrMath) liteMathModel else simpleLiteModel, PRIMARY_TIMEOUT_MS))
-                add(Triple(SECONDARY_FALLBACK_MODEL_NAME, if (hardOrMath) secondaryMathModel else simpleFlashModel, FALLBACK_TIMEOUT_MS))
-            }
-            AiModelChoice.AUTO -> if (hardOrMath) {
-                // Hard / math / screenshot tasks: strictly Hydrogen -> 3.8 Flash for Hydrogen tier,
-                // or strictly 3.8 Flash for Flash 3.8 tier (never Flash-Lite).
-                buildList {
-                    if (allowHydrogen) {
-                        add(Triple(PRIMARY_MODEL_NAME, primaryMathModel, PRIMARY_TIMEOUT_MS))
-                    }
-                    add(Triple(SECONDARY_FALLBACK_MODEL_NAME, secondaryMathModel, FALLBACK_TIMEOUT_MS))
-                }
-            } else {
-                // Simple / English / planner tasks: auto-use Flash-Lite first to preserve quota.
-                buildList {
-                    add(Triple(TERTIARY_FALLBACK_MODEL_NAME, simpleLiteModel, FALLBACK_TIMEOUT_MS))
-                    add(Triple(SECONDARY_FALLBACK_MODEL_NAME, simpleFlashModel, FALLBACK_TIMEOUT_MS))
-                    if (allowHydrogen && includeHydrogenInSimple) {
-                        add(Triple(PRIMARY_MODEL_NAME, simpleHydrogenModel, PRIMARY_TIMEOUT_MS))
-                    }
+        val effectivePref = preferredModel.effectiveFor(accessStatus)
+        val allowNeon = AiModelChoice.NEON.isAllowedFor(accessStatus)
+        val allowHydrogen = AiModelChoice.HYDROGEN.isAllowedFor(accessStatus)
+        val allowFlash = AiModelChoice.FLASH_38.isAllowedFor(accessStatus)
+
+        val candidates: List<ModelCandidate> = when (effectivePref) {
+            AiModelChoice.NEON -> listOf(candidateFor(AiModelChoice.NEON, hardOrMath))
+            AiModelChoice.HYDROGEN -> listOf(candidateFor(AiModelChoice.HYDROGEN, hardOrMath))
+            AiModelChoice.FLASH_38 -> listOf(candidateFor(AiModelChoice.FLASH_38, hardOrMath))
+            AiModelChoice.AUTO -> buildList {
+                if (hardOrMath) {
+                    if (allowNeon) add(candidateFor(AiModelChoice.NEON, true))
+                    if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, true))
+                    if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, true))
+                } else {
+                    if (allowFlash) add(candidateFor(AiModelChoice.FLASH_38, false))
+                    if (allowHydrogen) add(candidateFor(AiModelChoice.HYDROGEN, false))
+                    if (allowNeon) add(candidateFor(AiModelChoice.NEON, false))
                 }
             }
         }
-        val ordered = candidates.sortedBy { (name, _, _) ->
-            if ((modelQuotaCooldownUntil[name] ?: 0L) > now) 1 else 0
+        if (candidates.isEmpty()) {
+            throw IllegalStateException("No remaining AI requests for the selected model. Add a model pack via AlipayHK.")
+        }
+        val ordered = candidates.sortedBy { candidate ->
+            if ((modelQuotaCooldownUntil[candidate.modelName] ?: 0L) > now) 1 else 0
         }
 
         var lastError: Exception? = null
         for ((index, attempt) in ordered.withIndex()) {
-            val (modelName, model, timeoutMs) = attempt
             try {
-                val result = withTimeout(timeoutMs) { block(model) }
-                modelQuotaCooldownUntil.remove(modelName)
-                return result
+                val result = withTimeout(attempt.timeoutMs) { block(attempt.model, attempt.choice) }
+                modelQuotaCooldownUntil.remove(attempt.modelName)
+                return result to attempt.choice
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 lastError = e
-                Log.w(TAG, "$modelName timed out after ${timeoutMs}ms", e)
+                Log.w(TAG, "${attempt.modelName} timed out after ${attempt.timeoutMs}ms", e)
                 if (index == ordered.lastIndex) throw e
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 lastError = e
                 if (isDailyQuotaFailure(e)) {
-                    modelQuotaCooldownUntil[modelName] = System.currentTimeMillis() + DAILY_QUOTA_COOLDOWN_MS
+                    modelQuotaCooldownUntil[attempt.modelName] = System.currentTimeMillis() + DAILY_QUOTA_COOLDOWN_MS
                 }
                 if (!isTransientAiFailure(e) || index == ordered.lastIndex) {
                     throw formatFriendlyAiException(e)
                 }
-                Log.w(TAG, "$modelName hit transient/quota failure; failing over to next model", e)
+                Log.w(TAG, "${attempt.modelName} hit transient/quota failure; failing over to next model", e)
             }
         }
         throw formatFriendlyAiException(lastError ?: IllegalStateException("Could not reach Gemini right now."))
@@ -398,10 +416,10 @@ class GeminiStudyAssistant(private val appContext: Context) {
         priorMessages: List<GeminiChatMessage>,
         userPrompt: String,
         attachedFiles: List<GeminiAttachment>,
-        allowedTier: AiPlanTier = AiPlanTier.HYDROGEN,
+        accessStatus: AiAccessStatus,
         preferredModel: AiModelChoice = AiModelChoice.AUTO,
         onStreamingText: (String) -> Unit
-    ): String {
+    ): Pair<String, AiModelChoice> {
         val history = buildList {
             add(
                 content("user") {
@@ -453,9 +471,9 @@ class GeminiStudyAssistant(private val appContext: Context) {
 
         return runWithFallback(
             hardOrMath = hardOrMath,
-            allowedTier = allowedTier,
+            accessStatus = accessStatus,
             preferredModel = preferredModel
-        ) { model ->
+        ) { model, _ ->
             val chat = model.startChat(history = history)
             val accumulated = StringBuilder()
             chat.sendMessageStream(outgoingContent).collect { chunk ->
@@ -474,9 +492,9 @@ class GeminiStudyAssistant(private val appContext: Context) {
         syncedWorkspaceContext: String = "",
         isCroppedRegion: Boolean = false,
         customQuestion: String = "",
-        allowedTier: AiPlanTier = AiPlanTier.HYDROGEN,
+        accessStatus: AiAccessStatus,
         preferredModel: AiModelChoice = AiModelChoice.AUTO
-    ): String {
+    ): Pair<String, AiModelChoice> {
         val trimmedQuestion = customQuestion.trim()
         val screenPrompt = when {
             trimmedQuestion.isNotEmpty() -> """
@@ -540,10 +558,9 @@ class GeminiStudyAssistant(private val appContext: Context) {
         val simpleEnglish = isSimpleEnglishScreenQuestion(trimmedQuestion)
         return runWithFallback(
             hardOrMath = !simpleEnglish,
-            allowedTier = allowedTier,
-            includeHydrogenInSimple = false,
+            accessStatus = accessStatus,
             preferredModel = preferredModel
-        ) { model ->
+        ) { model, _ ->
             val response = model.generateContent(outgoingContent)
             val raw = response.text?.trim().orEmpty()
             if (raw.isEmpty()) {

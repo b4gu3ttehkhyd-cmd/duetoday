@@ -687,33 +687,58 @@ async function commitWriteWithTimeout(promise, ms = 8000, label = 'Cloud save') 
 export const ADMIN_EMAILS = ['jeffreythepie@gmail.com', 'jeffrey.ho@hkaa.edu.hk'];
 export const ADMIN_EMAIL = ADMIN_EMAILS[0];
 export const DEFAULT_MONTHLY_AI_LIMIT = 100;
+export const FLASH_PACK_REQUESTS = 100;
+export const FLASH_PACK_PRICE_HKD = 8;
+export const HYDROGEN_PACK_REQUESTS = 100;
+export const HYDROGEN_PACK_PRICE_HKD = 15;
+export const NEON_PACK_REQUESTS = 50;
+export const NEON_PACK_PRICE_HKD = 20;
+export const BUNDLE_ALL_NEON_REQUESTS = 80;
+export const BUNDLE_ALL_PRICE_HKD = 50;
+export const BUNDLE_ALL_TOTAL_REQUESTS = BUNDLE_ALL_NEON_REQUESTS + HYDROGEN_PACK_REQUESTS + FLASH_PACK_REQUESTS;
 export const TOPUP_REQUESTS_AMOUNT = 100;
 export const TOPUP_PRICE_HKD = 5;
 
 export const AI_PLAN_CATALOG = {
-  TOPUP_100: {
-    id: 'TOPUP_100',
-    name: '+100 Requests Top-Up',
-    priceHkd: 5,
-    bonusRequests: 100,
-    subtitle: '+100 extra requests · Resets in 30 days',
-    summary: 'Adds +100 requests to your active Flash 3.8 or Hydrogen Pro plan.'
+  BUNDLE_ALL: {
+    id: 'BUNDLE_ALL',
+    name: 'All-in-One Bundle',
+    priceHkd: BUNDLE_ALL_PRICE_HKD,
+    monthlyLimit: BUNDLE_ALL_TOTAL_REQUESTS,
+    subtitle: '80 Neon + 100 Hydrogen + 100 Flash 3.8 · 30 days',
+    summary: 'All 3 models unlocked for 30 days with separate request counters (280 total).'
+  },
+  NEON: {
+    id: 'NEON',
+    name: 'Neon 4',
+    priceHkd: NEON_PACK_PRICE_HKD,
+    monthlyLimit: NEON_PACK_REQUESTS,
+    subtitle: 'Gemini 4 Neon · 50 requests / 30 days',
+    summary: 'Flagship reasoning for hardest math, STEM, coding & exam prep.'
+  },
+  HYDROGEN: {
+    id: 'HYDROGEN',
+    name: 'Hydrogen 4',
+    priceHkd: HYDROGEN_PACK_PRICE_HKD,
+    monthlyLimit: HYDROGEN_PACK_REQUESTS,
+    subtitle: 'Gemini 4 Hydrogen · 100 requests / 30 days',
+    summary: 'Strong STEM, essays, math & Circle to Search reasoning.'
   },
   FLASH_38: {
     id: 'FLASH_38',
     name: 'Flash 3.8',
-    priceHkd: 8,
-    monthlyLimit: 100,
-    subtitle: 'Gemini 3.8 Flash · 100 requests/mo',
-    summary: 'Great for daily homework, essays, worksheets & Live Screen.'
+    priceHkd: FLASH_PACK_PRICE_HKD,
+    monthlyLimit: FLASH_PACK_REQUESTS,
+    subtitle: 'Gemini 3.8 Flash · 100 requests / 30 days',
+    summary: 'Fast everyday homework, worksheets & Live Screen help.'
   },
-  HYDROGEN: {
-    id: 'HYDROGEN',
-    name: 'Hydrogen Pro',
-    priceHkd: 15,
-    monthlyLimit: 100,
-    subtitle: 'Gemini 4 Hydrogen + 3.8 Flash · 100 requests/mo',
-    summary: 'Maximum accuracy for hard math, STEM, graphs & Circle to Search.'
+  TOPUP_100: {
+    id: 'TOPUP_100',
+    name: '+100 Requests Top-Up',
+    priceHkd: TOPUP_PRICE_HKD,
+    bonusRequests: TOPUP_REQUESTS_AMOUNT,
+    subtitle: '+100 extra requests (Flash 3.8 / Hydrogen) · 30 days',
+    summary: 'Adds +100 requests to your active Flash 3.8 or Hydrogen pack.'
   }
 };
 
@@ -729,52 +754,193 @@ function currentActorEmail() {
 
 export function currentCycleKey(nowMs = Date.now()) {
   const d = new Date(nowMs);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
   return `${y}-${m}`;
+}
+
+function hasExplicitBuckets(sub) {
+  if (!sub) return false;
+  return (
+    Number(sub.neonLimit || 0) > 0 ||
+    Number(sub.hydrogenLimit || 0) > 0 ||
+    Number(sub.flashLimit || 0) > 0
+  );
+}
+
+function buildModelBucket(model, shortLabel, limitRaw, usedRaw, expRaw, nowMs) {
+  const limit = Math.max(0, Math.min(10000, Math.round(Number(limitRaw || 0))));
+  const used = Math.max(0, Math.min(limit, Math.round(Number(usedRaw || 0))));
+  const expiresAtMillis = Math.max(0, Number(expRaw || 0));
+  const isActiveWindow = limit > 0 && expiresAtMillis > nowMs;
+  const activeLimit = isActiveWindow ? limit : 0;
+  const activeUsed = isActiveWindow ? used : 0;
+  const remaining = isActiveWindow ? Math.max(0, activeLimit - activeUsed) : 0;
+  return {
+    model,
+    shortLabel,
+    limit: activeLimit,
+    used: activeUsed,
+    remaining,
+    expiresAtMillis,
+    isActiveWindow,
+    isOwned: activeLimit > 0 && isActiveWindow,
+    isUsable: activeLimit > 0 && isActiveWindow && remaining > 0
+  };
 }
 
 export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
   if (isAdminUser(user)) {
+    const unlimitedBucket = (model, shortLabel) => ({
+      model,
+      shortLabel,
+      limit: Infinity,
+      used: 0,
+      remaining: Infinity,
+      expiresAtMillis: 0,
+      isActiveWindow: true,
+      isOwned: true,
+      isUsable: true
+    });
     return {
       allowed: true,
       isAdmin: true,
-      plan: 'HYDROGEN',
-      effectiveTier: 'HYDROGEN',
+      plan: 'BUNDLE_ALL',
+      effectiveTier: 'BUNDLE_ALL',
       planLabel: 'Admin · Unlimited',
       requestsUsed: 0,
       monthlyLimit: Infinity,
       remaining: Infinity,
       expiresAtMillis: 0,
       reason: 'admin',
-      canRequestTopUp: false
+      usesPerModelBuckets: true,
+      neonQuota: unlimitedBucket('NEON', 'Neon'),
+      hydrogenQuota: unlimitedBucket('HYDROGEN', 'Hydrogen'),
+      flashQuota: unlimitedBucket('FLASH_38', 'Flash 3.8'),
+      activeModelBuckets: [],
+      canRequestTopUp: false,
+      canAddModels: false
     };
   }
 
   const rawPlan = String(subscription?.plan || 'NONE').toUpperCase();
-  const validPlan = rawPlan === 'HYDROGEN' || rawPlan === 'FLASH_38' ? rawPlan : 'NONE';
+  const validPlan =
+    rawPlan === 'BUNDLE_ALL' || rawPlan === 'NEON' || rawPlan === 'HYDROGEN' || rawPlan === 'FLASH_38'
+      ? rawPlan
+      : 'NONE';
+
+  const emptyNeon = buildModelBucket('NEON', 'Neon', 0, 0, 0, nowMs);
+  const emptyHydrogen = buildModelBucket('HYDROGEN', 'Hydrogen', 0, 0, 0, nowMs);
+  const emptyFlash = buildModelBucket('FLASH_38', 'Flash 3.8', 0, 0, 0, nowMs);
+
+  if (!subscription || (validPlan === 'NONE' && !hasExplicitBuckets(subscription))) {
+    return {
+      allowed: false,
+      isAdmin: false,
+      plan: 'NONE',
+      effectiveTier: 'NONE',
+      planLabel: 'No Active Pack',
+      requestsUsed: 0,
+      monthlyLimit: DEFAULT_MONTHLY_AI_LIMIT,
+      remaining: 0,
+      expiresAtMillis: 0,
+      reason: 'no_plan',
+      usesPerModelBuckets: false,
+      neonQuota: emptyNeon,
+      hydrogenQuota: emptyHydrogen,
+      flashQuota: emptyFlash,
+      activeModelBuckets: [],
+      canRequestTopUp: false,
+      canAddModels: true
+    };
+  }
+
+  if (hasExplicitBuckets(subscription)) {
+    const neonQuota = buildModelBucket(
+      'NEON', 'Neon',
+      subscription.neonLimit, subscription.neonUsed, subscription.neonExpiresAtMillis, nowMs
+    );
+    const hydrogenQuota = buildModelBucket(
+      'HYDROGEN', 'Hydrogen',
+      subscription.hydrogenLimit, subscription.hydrogenUsed, subscription.hydrogenExpiresAtMillis, nowMs
+    );
+    const flashQuota = buildModelBucket(
+      'FLASH_38', 'Flash 3.8',
+      subscription.flashLimit, subscription.flashUsed, subscription.flashExpiresAtMillis, nowMs
+    );
+    const activeModelBuckets = [neonQuota, hydrogenQuota, flashQuota].filter((b) => b.isOwned);
+    const maxExp = Math.max(
+      Number(subscription.expiresAtMillis || 0),
+      Number(subscription.neonExpiresAtMillis || 0),
+      Number(subscription.hydrogenExpiresAtMillis || 0),
+      Number(subscription.flashExpiresAtMillis || 0)
+    );
+    if (activeModelBuckets.length === 0) {
+      return {
+        allowed: false,
+        isAdmin: false,
+        plan: validPlan,
+        effectiveTier: 'NONE',
+        planLabel: 'Expired',
+        requestsUsed: Math.max(0, Number(subscription.requestsUsed || 0)),
+        monthlyLimit: Math.max(0, Number(subscription.monthlyLimit || 0)),
+        remaining: 0,
+        expiresAtMillis: maxExp,
+        reason: 'expired',
+        usesPerModelBuckets: true,
+        neonQuota,
+        hydrogenQuota,
+        flashQuota,
+        activeModelBuckets: [],
+        canRequestTopUp: false,
+        canAddModels: true
+      };
+    }
+    const totalLimit = activeModelBuckets.reduce((sum, b) => sum + b.limit, 0);
+    const totalUsed = activeModelBuckets.reduce((sum, b) => sum + b.used, 0);
+    const totalRemaining = activeModelBuckets.reduce((sum, b) => sum + b.remaining, 0);
+    const derivedPlan =
+      activeModelBuckets.length === 3
+        ? 'BUNDLE_ALL'
+        : neonQuota.isOwned
+          ? 'NEON'
+          : hydrogenQuota.isOwned
+            ? 'HYDROGEN'
+            : 'FLASH_38';
+    const planLabel =
+      activeModelBuckets.length === 3
+        ? 'All-in-One Bundle'
+        : activeModelBuckets.map((b) => b.shortLabel).join(' + ');
+    return {
+      allowed: totalRemaining > 0,
+      isAdmin: false,
+      plan: derivedPlan,
+      effectiveTier: totalRemaining > 0 ? derivedPlan : 'NONE',
+      planLabel,
+      requestsUsed: totalUsed,
+      monthlyLimit: totalLimit,
+      remaining: totalRemaining,
+      expiresAtMillis: maxExp,
+      reason: totalRemaining > 0 ? 'active' : 'quota_reached',
+      usesPerModelBuckets: true,
+      neonQuota,
+      hydrogenQuota,
+      flashQuota,
+      activeModelBuckets,
+      canRequestTopUp: hydrogenQuota.isOwned || flashQuota.isOwned,
+      canAddModels: true
+    };
+  }
+
+  // Backwards-compatible legacy single-pool subscription
   const monthlyLimit = Math.max(0, Number(subscription?.monthlyLimit ?? DEFAULT_MONTHLY_AI_LIMIT) || 0);
   const expiresAtMillis = Number(subscription?.expiresAtMillis || 0);
   const cycleNow = currentCycleKey(nowMs);
   const subCycle = String(subscription?.cycleKey || '');
   const requestsUsed = subCycle === cycleNow ? Math.max(0, Number(subscription?.requestsUsed || 0)) : 0;
   const remaining = Math.max(0, monthlyLimit - requestsUsed);
-
-  if (validPlan === 'NONE') {
-    return {
-      allowed: false,
-      isAdmin: false,
-      plan: 'NONE',
-      effectiveTier: 'NONE',
-      planLabel: 'No Active Plan',
-      requestsUsed: 0,
-      monthlyLimit: DEFAULT_MONTHLY_AI_LIMIT,
-      remaining: 0,
-      expiresAtMillis: 0,
-      reason: 'no_plan',
-      canRequestTopUp: false
-    };
-  }
+  const legacyPlanName =
+    validPlan === 'NEON' ? 'Neon 4' : validPlan === 'HYDROGEN' ? 'Hydrogen 4' : 'Flash 3.8';
 
   if (expiresAtMillis > 0 && nowMs > expiresAtMillis) {
     return {
@@ -782,50 +948,117 @@ export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
       isAdmin: false,
       plan: validPlan,
       effectiveTier: 'NONE',
-      planLabel: validPlan === 'HYDROGEN' ? 'Hydrogen Pro (Expired)' : 'Flash 3.8 (Expired)',
+      planLabel: `${legacyPlanName} (Expired)`,
       requestsUsed,
       monthlyLimit,
       remaining: 0,
       expiresAtMillis,
       reason: 'expired',
-      canRequestTopUp: false
+      usesPerModelBuckets: false,
+      neonQuota: emptyNeon,
+      hydrogenQuota: emptyHydrogen,
+      flashQuota: emptyFlash,
+      activeModelBuckets: [],
+      canRequestTopUp: false,
+      canAddModels: true
     };
   }
 
-  if (requestsUsed >= monthlyLimit) {
-    return {
-      allowed: false,
-      isAdmin: false,
-      plan: validPlan,
-      effectiveTier: 'NONE',
-      planLabel: validPlan === 'HYDROGEN' ? 'Hydrogen Pro' : 'Flash 3.8',
-      requestsUsed,
-      monthlyLimit,
-      remaining: 0,
-      expiresAtMillis,
-      reason: 'quota_reached',
-      canRequestTopUp: true
-    };
-  }
+  const neonQuota =
+    validPlan === 'NEON'
+      ? buildModelBucket('NEON', 'Neon', monthlyLimit, requestsUsed, expiresAtMillis || nowMs + 86400000, nowMs)
+      : emptyNeon;
+  const hydrogenQuota =
+    validPlan === 'HYDROGEN'
+      ? buildModelBucket('HYDROGEN', 'Hydrogen', monthlyLimit, requestsUsed, expiresAtMillis || nowMs + 86400000, nowMs)
+      : emptyHydrogen;
+  const flashQuota =
+    validPlan === 'FLASH_38'
+      ? buildModelBucket('FLASH_38', 'Flash 3.8', monthlyLimit, requestsUsed, expiresAtMillis || nowMs + 86400000, nowMs)
+      : emptyFlash;
+  const activeModelBuckets = [neonQuota, hydrogenQuota, flashQuota].filter((b) => b.isOwned);
 
   return {
-    allowed: true,
+    allowed: remaining > 0,
     isAdmin: false,
     plan: validPlan,
-    effectiveTier: validPlan,
-    planLabel: validPlan === 'HYDROGEN' ? 'Hydrogen Pro' : 'Flash 3.8',
+    effectiveTier: remaining > 0 ? validPlan : 'NONE',
+    planLabel: legacyPlanName,
     requestsUsed,
     monthlyLimit,
     remaining,
     expiresAtMillis,
-    reason: 'active',
-    canRequestTopUp: true
+    reason: remaining > 0 ? 'active' : 'quota_reached',
+    usesPerModelBuckets: false,
+    neonQuota,
+    hydrogenQuota,
+    flashQuota,
+    activeModelBuckets,
+    canRequestTopUp: validPlan === 'FLASH_38' || validPlan === 'HYDROGEN',
+    canAddModels: true
   };
 }
 
-export async function consumeAiRequestQuotaCloud(uid, currentSubscription) {
+export async function consumeAiRequestQuotaCloud(uid, currentSubscription, usedModel = 'FLASH_38') {
   if (!uid || !currentSubscription) return null;
-  const cycleNow = currentCycleKey();
+  const nowMs = Date.now();
+
+  if (hasExplicitBuckets(currentSubscription)) {
+    const normalizedModel = String(usedModel || 'FLASH_38').toUpperCase();
+    const spec =
+      normalizedModel === 'NEON'
+        ? { usedField: 'neonUsed', limitField: 'neonLimit', expField: 'neonExpiresAtMillis' }
+        : normalizedModel === 'HYDROGEN'
+          ? { usedField: 'hydrogenUsed', limitField: 'hydrogenLimit', expField: 'hydrogenExpiresAtMillis' }
+          : { usedField: 'flashUsed', limitField: 'flashLimit', expField: 'flashExpiresAtMillis' };
+    const limit = Math.max(0, Number(currentSubscription[spec.limitField] || 0));
+    const currentUsed = Math.max(0, Number(currentSubscription[spec.usedField] || 0));
+    const exp = Number(currentSubscription[spec.expField] || 0);
+    if (limit <= 0 || exp <= nowMs || currentUsed >= limit) {
+      return currentSubscription;
+    }
+    const nextBucketUsed = currentUsed + 1;
+    const nextTotalUsed = Math.max(0, Number(currentSubscription.requestsUsed || 0)) + 1;
+
+    await runSdkOrRest(
+      async () => {
+        const { fsMod } = firebaseModules;
+        const ref = fsMod.doc(dbInstance, 'users', uid, 'ai_access', 'subscription');
+        await commitWriteWithTimeout(
+          fsMod.updateDoc(ref, {
+            [spec.usedField]: nextBucketUsed,
+            requestsUsed: nextTotalUsed,
+            updatedAt: fsMod.serverTimestamp()
+          }),
+          8000,
+          'AI quota update'
+        );
+      },
+      async () => {
+        await restCommitWrites([
+          buildRestWrite({
+            relPath: `users/${uid}/ai_access/subscription`,
+            fields: {
+              [spec.usedField]: nextBucketUsed,
+              requestsUsed: nextTotalUsed,
+              updatedAt: SERVER_TIMESTAMP_SENTINEL
+            },
+            exists: true,
+            updateOnlyFields: [spec.usedField, 'requestsUsed']
+          })
+        ]);
+      }
+    );
+
+    return {
+      ...currentSubscription,
+      [spec.usedField]: nextBucketUsed,
+      requestsUsed: nextTotalUsed
+    };
+  }
+
+  // Legacy single-pool decrement
+  const cycleNow = currentCycleKey(nowMs);
   const prevCycle = String(currentSubscription.cycleKey || '');
   const isNewCycle = prevCycle !== cycleNow && cycleNow > prevCycle;
   const nextUsed = isNewCycle
@@ -873,9 +1106,15 @@ export async function consumeAiRequestQuotaCloud(uid, currentSubscription) {
 export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayNote = '' }) {
   if (!user?.uid) throw new Error('Sign in required before requesting Gemini access.');
   const rawPlan = String(requestedPlan || '').trim().toUpperCase();
-  const plan =
-    rawPlan === 'TOPUP_100' ? 'TOPUP_100' : rawPlan === 'FLASH_38' ? 'FLASH_38' : 'HYDROGEN';
-  const amountHkd = plan === 'TOPUP_100' ? TOPUP_PRICE_HKD : plan === 'HYDROGEN' ? 15 : 8;
+  const planPriceMap = {
+    BUNDLE_ALL: BUNDLE_ALL_PRICE_HKD,
+    NEON: NEON_PACK_PRICE_HKD,
+    HYDROGEN: HYDROGEN_PACK_PRICE_HKD,
+    FLASH_38: FLASH_PACK_PRICE_HKD,
+    TOPUP_100: TOPUP_PRICE_HKD
+  };
+  const plan = Object.prototype.hasOwnProperty.call(planPriceMap, rawPlan) ? rawPlan : 'BUNDLE_ALL';
+  const amountHkd = planPriceMap[plan];
   const cleanNote = String(alipayNote || '').trim().slice(0, 160);
   if (!cleanNote) {
     throw new Error('Please enter your AlipayHK name before requesting access.');
@@ -1067,25 +1306,112 @@ export async function fetchAllAiPaymentRequestsAdmin() {
   });
 }
 
+function seedBucketsFromExisting(existingSub, nowMs, cycleKey) {
+  let neonLimit = 0;
+  let neonUsed = 0;
+  let neonExp = 0;
+  let hydrogenLimit = 0;
+  let hydrogenUsed = 0;
+  let hydrogenExp = 0;
+  let flashLimit = 0;
+  let flashUsed = 0;
+  let flashExp = 0;
+
+  if (!existingSub) {
+    return {
+      neonLimit, neonUsed, neonExp,
+      hydrogenLimit, hydrogenUsed, hydrogenExp,
+      flashLimit, flashUsed, flashExp
+    };
+  }
+
+  if (hasExplicitBuckets(existingSub)) {
+    if (Number(existingSub.neonExpiresAtMillis || 0) > nowMs && Number(existingSub.neonLimit || 0) > 0) {
+      neonLimit = Math.round(Number(existingSub.neonLimit || 0));
+      neonUsed = Math.max(0, Math.min(neonLimit, Math.round(Number(existingSub.neonUsed || 0))));
+      neonExp = Number(existingSub.neonExpiresAtMillis || 0);
+    }
+    if (Number(existingSub.hydrogenExpiresAtMillis || 0) > nowMs && Number(existingSub.hydrogenLimit || 0) > 0) {
+      hydrogenLimit = Math.round(Number(existingSub.hydrogenLimit || 0));
+      hydrogenUsed = Math.max(0, Math.min(hydrogenLimit, Math.round(Number(existingSub.hydrogenUsed || 0))));
+      hydrogenExp = Number(existingSub.hydrogenExpiresAtMillis || 0);
+    }
+    if (Number(existingSub.flashExpiresAtMillis || 0) > nowMs && Number(existingSub.flashLimit || 0) > 0) {
+      flashLimit = Math.round(Number(existingSub.flashLimit || 0));
+      flashUsed = Math.max(0, Math.min(flashLimit, Math.round(Number(existingSub.flashUsed || 0))));
+      flashExp = Number(existingSub.flashExpiresAtMillis || 0);
+    }
+  } else {
+    // Migrate active legacy single-pool subscription
+    const legacyExp = Number(existingSub.expiresAtMillis || 0);
+    const legacyPlan = String(existingSub.plan || 'NONE').toUpperCase();
+    if (legacyExp > nowMs && legacyPlan !== 'NONE') {
+      const legacyLim = Math.max(1, Math.min(10000, Math.round(Number(existingSub.monthlyLimit || DEFAULT_MONTHLY_AI_LIMIT))));
+      const legacyUsed =
+        String(existingSub.cycleKey || '') === cycleKey
+          ? Math.max(0, Math.min(legacyLim, Math.round(Number(existingSub.requestsUsed || 0))))
+          : 0;
+      if (legacyPlan === 'NEON') {
+        neonLimit = legacyLim;
+        neonUsed = legacyUsed;
+        neonExp = legacyExp;
+      } else if (legacyPlan === 'HYDROGEN') {
+        hydrogenLimit = legacyLim;
+        hydrogenUsed = legacyUsed;
+        hydrogenExp = legacyExp;
+      } else if (legacyPlan === 'FLASH_38') {
+        flashLimit = legacyLim;
+        flashUsed = legacyUsed;
+        flashExp = legacyExp;
+      }
+    }
+  }
+
+  return {
+    neonLimit, neonUsed, neonExp,
+    hydrogenLimit, hydrogenUsed, hydrogenExp,
+    flashLimit, flashUsed, flashExp
+  };
+}
+
 export async function approveAiAccessAdmin({
   studentUid,
   email = '',
   displayName = '',
   plan = 'HYDROGEN',
   durationDays = 30,
-  monthlyLimit = DEFAULT_MONTHLY_AI_LIMIT,
-  resetUsage = true,
+  resetUsage = false,
   adminNote = ''
 }) {
   if (!studentUid) throw new Error('Missing student user ID.');
-  const safePlan = plan === 'FLASH_38' ? 'FLASH_38' : 'HYDROGEN';
-  const amountHkd = safePlan === 'HYDROGEN' ? 15 : 8;
+  await ensureVerifiedAdminSession();
+  const rawPlan = String(plan || 'HYDROGEN').toUpperCase();
+  const safePlan =
+    rawPlan === 'BUNDLE_ALL' || rawPlan === 'NEON' || rawPlan === 'HYDROGEN' || rawPlan === 'FLASH_38'
+      ? rawPlan
+      : 'HYDROGEN';
+  const amountHkd =
+    safePlan === 'BUNDLE_ALL'
+      ? BUNDLE_ALL_PRICE_HKD
+      : safePlan === 'NEON'
+        ? NEON_PACK_PRICE_HKD
+        : safePlan === 'HYDROGEN'
+          ? HYDROGEN_PACK_PRICE_HKD
+          : FLASH_PACK_PRICE_HKD;
   const nowMs = Date.now();
-  const expiresAtMillis = nowMs + Math.max(1, Number(durationDays) || 30) * 86400000;
+  const packExpiry = nowMs + Math.max(1, Number(durationDays) || 30) * 86400000;
   const cycleKey = currentCycleKey(nowMs);
   const cleanEmail = String(email || '').trim().slice(0, 200);
   const cleanName = String(displayName || '').trim().slice(0, 120);
-  const cleanNote = String(adminNote || `Approved ${safePlan === 'HYDROGEN' ? 'Hydrogen Pro (HK$15)' : 'Flash 3.8 (HK$8)'}`).trim().slice(0, 200);
+  const defaultNote =
+    safePlan === 'BUNDLE_ALL'
+      ? 'Approved All-in-One Bundle (HK$50 · 50N + 100H + 100F · 30d)'
+      : safePlan === 'NEON'
+        ? 'Approved Neon 4 (HK$20 · 50 req · 30d)'
+        : safePlan === 'HYDROGEN'
+          ? 'Approved Hydrogen 4 (HK$15 · 100 req · 30d)'
+          : 'Approved Flash 3.8 (HK$8 · 100 req · 30d)';
+  const cleanNote = String(adminNote || defaultNote).trim().slice(0, 200);
 
   const headers = await getAuthHeaders();
   const [existingSub, existingReq] = await Promise.all([
@@ -1093,32 +1419,74 @@ export async function approveAiAccessAdmin({
     restGetDoc(`ai_payment_requests/${studentUid}`, headers).catch(() => null)
   ]);
 
-  const writes = [];
-  const nextRequestsUsed = resetUsage
-    ? 0
-    : existingSub?.cycleKey === cycleKey
-      ? Math.max(0, Number(existingSub?.requestsUsed || 0))
-      : 0;
+  const b = seedBucketsFromExisting(existingSub, nowMs, cycleKey);
+  const addToBucket = (curLim, curUsed, curExp, addCount) => {
+    const active = curExp > nowMs && curLim > 0;
+    const nextLim = Math.min(10000, (active ? curLim : 0) + addCount);
+    const nextUsed = resetUsage || !active ? 0 : Math.min(nextLim, curUsed);
+    const nextExp = Math.max(active ? curExp : 0, packExpiry);
+    return [nextLim, nextUsed, nextExp];
+  };
 
+  if (safePlan === 'BUNDLE_ALL') {
+    [b.neonLimit, b.neonUsed, b.neonExp] = addToBucket(b.neonLimit, b.neonUsed, b.neonExp, BUNDLE_ALL_NEON_REQUESTS);
+    [b.hydrogenLimit, b.hydrogenUsed, b.hydrogenExp] = addToBucket(b.hydrogenLimit, b.hydrogenUsed, b.hydrogenExp, HYDROGEN_PACK_REQUESTS);
+    [b.flashLimit, b.flashUsed, b.flashExp] = addToBucket(b.flashLimit, b.flashUsed, b.flashExp, FLASH_PACK_REQUESTS);
+  } else if (safePlan === 'NEON') {
+    [b.neonLimit, b.neonUsed, b.neonExp] = addToBucket(b.neonLimit, b.neonUsed, b.neonExp, NEON_PACK_REQUESTS);
+  } else if (safePlan === 'HYDROGEN') {
+    [b.hydrogenLimit, b.hydrogenUsed, b.hydrogenExp] = addToBucket(b.hydrogenLimit, b.hydrogenUsed, b.hydrogenExp, HYDROGEN_PACK_REQUESTS);
+  } else {
+    [b.flashLimit, b.flashUsed, b.flashExp] = addToBucket(b.flashLimit, b.flashUsed, b.flashExp, FLASH_PACK_REQUESTS);
+  }
+
+  const totalLimit = Math.max(1, Math.min(10000, b.neonLimit + b.hydrogenLimit + b.flashLimit));
+  const totalUsed = Math.max(0, Math.min(totalLimit, b.neonUsed + b.hydrogenUsed + b.flashUsed));
+  const maxExp = Math.max(b.neonExp, b.hydrogenExp, b.flashExp, packExpiry);
+  const activeCount = [b.neonLimit, b.hydrogenLimit, b.flashLimit].filter((n) => n > 0).length;
+  const storedPlan =
+    activeCount === 3
+      ? 'BUNDLE_ALL'
+      : b.neonLimit > 0
+        ? 'NEON'
+        : b.hydrogenLimit > 0
+          ? 'HYDROGEN'
+          : 'FLASH_38';
+
+  const subFields = {
+    email: cleanEmail || String(existingSub?.email || ''),
+    displayName: cleanName || String(existingSub?.displayName || ''),
+    plan: storedPlan,
+    monthlyLimit: totalLimit,
+    requestsUsed: totalUsed,
+    cycleKey,
+    expiresAtMillis: maxExp,
+    neonLimit: b.neonLimit,
+    neonUsed: b.neonUsed,
+    neonExpiresAtMillis: b.neonExp,
+    hydrogenLimit: b.hydrogenLimit,
+    hydrogenUsed: b.hydrogenUsed,
+    hydrogenExpiresAtMillis: b.hydrogenExp,
+    flashLimit: b.flashLimit,
+    flashUsed: b.flashUsed,
+    flashExpiresAtMillis: b.flashExp,
+    approvedBy: currentActorEmail(),
+    updatedAt: SERVER_TIMESTAMP_SENTINEL
+  };
+
+  const writes = [];
   if (existingSub) {
     writes.push(
       buildRestWrite({
         relPath: `users/${studentUid}/ai_access/subscription`,
-        fields: {
-          email: cleanEmail || String(existingSub.email || ''),
-          displayName: cleanName || String(existingSub.displayName || ''),
-          plan: safePlan,
-          monthlyLimit: Math.max(1, Math.min(10000, Math.round(Number(monthlyLimit) || DEFAULT_MONTHLY_AI_LIMIT))),
-          requestsUsed: nextRequestsUsed,
-          cycleKey,
-          expiresAtMillis,
-          approvedBy: currentActorEmail(),
-          updatedAt: SERVER_TIMESTAMP_SENTINEL
-        },
+        fields: subFields,
         exists: true,
         updateOnlyFields: [
-          'email', 'displayName', 'plan', 'monthlyLimit',
-          'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy'
+          'email', 'displayName', 'plan', 'monthlyLimit', 'requestsUsed', 'cycleKey', 'expiresAtMillis',
+          'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
+          'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
+          'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
+          'approvedBy'
         ]
       })
     );
@@ -1128,16 +1496,8 @@ export async function approveAiAccessAdmin({
         relPath: `users/${studentUid}/ai_access/subscription`,
         fields: {
           userId: studentUid,
-          email: cleanEmail,
-          displayName: cleanName,
-          plan: safePlan,
-          monthlyLimit: Math.max(1, Math.min(10000, Math.round(Number(monthlyLimit) || DEFAULT_MONTHLY_AI_LIMIT))),
-          requestsUsed: 0,
-          cycleKey,
-          expiresAtMillis,
-          approvedBy: currentActorEmail(),
-          createdAt: SERVER_TIMESTAMP_SENTINEL,
-          updatedAt: SERVER_TIMESTAMP_SENTINEL
+          ...subFields,
+          createdAt: SERVER_TIMESTAMP_SENTINEL
         },
         exists: false
       })
@@ -1183,23 +1543,39 @@ export async function approveAiTopUpAdmin({
     restGetDoc(`ai_payment_requests/${studentUid}`, headers).catch(() => null)
   ]);
 
-  const existingPlan = String(existingSub?.plan || 'NONE').toUpperCase();
-  if (!existingSub || (existingPlan !== 'FLASH_38' && existingPlan !== 'HYDROGEN')) {
-    throw new Error('Student needs an active Flash 3.8 or Hydrogen Pro plan before topping up.');
+  if (!existingSub) {
+    throw new Error('Student needs an active Flash 3.8 or Hydrogen pack before topping up.');
   }
 
-  const existingExpiry = Number(existingSub.expiresAtMillis || 0);
-  const isActiveWindow = existingExpiry > nowMs;
-  const isSameCycle = isActiveWindow && String(existingSub.cycleKey || '') === cycleKey;
-  const baseLimit = isSameCycle
-    ? Math.max(DEFAULT_MONTHLY_AI_LIMIT, Number(existingSub.monthlyLimit || DEFAULT_MONTHLY_AI_LIMIT))
-    : DEFAULT_MONTHLY_AI_LIMIT;
-  const nextLimit = Math.max(1, Math.min(10000, Math.round(baseLimit + Math.max(1, Number(bonusRequests) || TOPUP_REQUESTS_AMOUNT))));
-  const nextRequestsUsed = isSameCycle
-    ? Math.max(0, Math.min(nextLimit, Number(existingSub.requestsUsed || 0)))
-    : 0;
+  const b = seedBucketsFromExisting(existingSub, nowMs, cycleKey);
+  const hasActiveHydrogen = b.hydrogenLimit > 0 && b.hydrogenExp > nowMs;
+  const hasActiveFlash = b.flashLimit > 0 && b.flashExp > nowMs;
+  if (!hasActiveHydrogen && !hasActiveFlash) {
+    throw new Error('+100 top-up (HK$5) applies only to active Flash 3.8 or Hydrogen packs. Approve a Neon 4 pack (HK$20 / 50 req) for Neon.');
+  }
+
+  const bonus = Math.max(1, Math.round(Number(bonusRequests) || TOPUP_REQUESTS_AMOUNT));
   const thirtyDaysFromNow = nowMs + Math.max(1, Number(durationDays) || 30) * 86400000;
-  const newExpiry = Math.max(existingExpiry, thirtyDaysFromNow);
+  if (hasActiveHydrogen) {
+    b.hydrogenLimit = Math.min(10000, b.hydrogenLimit + bonus);
+    b.hydrogenExp = Math.max(b.hydrogenExp, thirtyDaysFromNow);
+  } else {
+    b.flashLimit = Math.min(10000, b.flashLimit + bonus);
+    b.flashExp = Math.max(b.flashExp, thirtyDaysFromNow);
+  }
+
+  const totalLimit = Math.max(1, Math.min(10000, b.neonLimit + b.hydrogenLimit + b.flashLimit));
+  const totalUsed = Math.max(0, Math.min(totalLimit, b.neonUsed + b.hydrogenUsed + b.flashUsed));
+  const newExpiry = Math.max(b.neonExp, b.hydrogenExp, b.flashExp, thirtyDaysFromNow);
+  const activeCount = [b.neonLimit, b.hydrogenLimit, b.flashLimit].filter((n) => n > 0).length;
+  const storedPlan =
+    activeCount === 3
+      ? 'BUNDLE_ALL'
+      : b.neonLimit > 0
+        ? 'NEON'
+        : b.hydrogenLimit > 0
+          ? 'HYDROGEN'
+          : 'FLASH_38';
   const cleanEmail = String(email || existingSub.email || '').trim().slice(0, 200);
   const cleanName = String(displayName || existingSub.displayName || '').trim().slice(0, 120);
   const cleanNote = String(adminNote || 'Approved +100 requests (HK$5 · resets in 30 days)').trim().slice(0, 200);
@@ -1210,18 +1586,30 @@ export async function approveAiTopUpAdmin({
       fields: {
         email: cleanEmail,
         displayName: cleanName,
-        plan: existingPlan,
-        monthlyLimit: nextLimit,
-        requestsUsed: nextRequestsUsed,
+        plan: storedPlan,
+        monthlyLimit: totalLimit,
+        requestsUsed: totalUsed,
         cycleKey,
         expiresAtMillis: newExpiry,
+        neonLimit: b.neonLimit,
+        neonUsed: b.neonUsed,
+        neonExpiresAtMillis: b.neonExp,
+        hydrogenLimit: b.hydrogenLimit,
+        hydrogenUsed: b.hydrogenUsed,
+        hydrogenExpiresAtMillis: b.hydrogenExp,
+        flashLimit: b.flashLimit,
+        flashUsed: b.flashUsed,
+        flashExpiresAtMillis: b.flashExp,
         approvedBy: currentActorEmail(),
         updatedAt: SERVER_TIMESTAMP_SENTINEL
       },
       exists: true,
       updateOnlyFields: [
-        'email', 'displayName', 'plan', 'monthlyLimit',
-        'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy'
+        'email', 'displayName', 'plan', 'monthlyLimit', 'requestsUsed', 'cycleKey', 'expiresAtMillis',
+        'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
+        'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
+        'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
+        'approvedBy'
       ]
     })
   ];
@@ -1249,6 +1637,7 @@ export async function approveAiTopUpAdmin({
 
 export async function resetStudentUsageAdmin(studentUid) {
   if (!studentUid) throw new Error('Missing student user ID.');
+  await ensureVerifiedAdminSession();
   const headers = await getAuthHeaders();
   const cycleKey = currentCycleKey();
   await restCommitWrites(
@@ -1257,11 +1646,14 @@ export async function resetStudentUsageAdmin(studentUid) {
         relPath: `users/${studentUid}/ai_access/subscription`,
         fields: {
           requestsUsed: 0,
+          neonUsed: 0,
+          hydrogenUsed: 0,
+          flashUsed: 0,
           cycleKey,
           updatedAt: SERVER_TIMESTAMP_SENTINEL
         },
         exists: true,
-        updateOnlyFields: ['requestsUsed', 'cycleKey']
+        updateOnlyFields: ['requestsUsed', 'neonUsed', 'hydrogenUsed', 'flashUsed', 'cycleKey']
       })
     ],
     headers
@@ -1275,6 +1667,7 @@ export async function revokeAiAccessAdmin({
   adminNote = 'Payment not verified or access revoked.'
 }) {
   if (!studentUid) throw new Error('Missing student user ID.');
+  await ensureVerifiedAdminSession();
   const nowMs = Date.now();
   const headers = await getAuthHeaders();
   const [existingSub, existingReq] = await Promise.all([
@@ -1291,12 +1684,29 @@ export async function revokeAiAccessAdmin({
           email: String(email || existingSub.email || '').trim().slice(0, 200),
           displayName: String(displayName || existingSub.displayName || '').trim().slice(0, 120),
           plan: 'NONE',
+          monthlyLimit: 0,
+          requestsUsed: 0,
           expiresAtMillis: 0,
+          neonLimit: 0,
+          neonUsed: 0,
+          neonExpiresAtMillis: 0,
+          hydrogenLimit: 0,
+          hydrogenUsed: 0,
+          hydrogenExpiresAtMillis: 0,
+          flashLimit: 0,
+          flashUsed: 0,
+          flashExpiresAtMillis: 0,
           approvedBy: currentActorEmail(),
           updatedAt: SERVER_TIMESTAMP_SENTINEL
         },
         exists: true,
-        updateOnlyFields: ['email', 'displayName', 'plan', 'expiresAtMillis', 'approvedBy']
+        updateOnlyFields: [
+          'email', 'displayName', 'plan', 'monthlyLimit', 'requestsUsed', 'expiresAtMillis',
+          'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
+          'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
+          'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
+          'approvedBy'
+        ]
       })
     );
   }

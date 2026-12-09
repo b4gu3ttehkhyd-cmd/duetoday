@@ -15,6 +15,15 @@ import java.util.TimeZone
 val ADMIN_AI_EMAILS = setOf("jeffreythepie@gmail.com", "jeffrey.ho@hkaa.edu.hk")
 const val ADMIN_AI_EMAIL = "jeffreythepie@gmail.com"
 const val DEFAULT_MONTHLY_AI_LIMIT = 100
+const val FLASH_PACK_REQUESTS = 100
+const val FLASH_PACK_PRICE_HKD = 8
+const val HYDROGEN_PACK_REQUESTS = 100
+const val HYDROGEN_PACK_PRICE_HKD = 15
+const val NEON_PACK_REQUESTS = 50
+const val NEON_PACK_PRICE_HKD = 20
+const val BUNDLE_ALL_NEON_REQUESTS = 80
+const val BUNDLE_ALL_PRICE_HKD = 50
+const val BUNDLE_ALL_TOTAL_REQUESTS = BUNDLE_ALL_NEON_REQUESTS + HYDROGEN_PACK_REQUESTS + FLASH_PACK_REQUESTS
 const val TOPUP_REQUESTS_AMOUNT = 100
 const val TOPUP_PRICE_HKD = 5
 
@@ -35,21 +44,37 @@ enum class AiPlanTier(
     FLASH_38(
         cloudValue = "FLASH_38",
         displayName = "Flash 3.8",
-        priceHkd = 8,
-        monthlyLimit = DEFAULT_MONTHLY_AI_LIMIT,
-        summary = "100 requests/month • Gemini 3.8 Flash for math & screenshots + Flash-Lite for quick help."
+        priceHkd = FLASH_PACK_PRICE_HKD,
+        monthlyLimit = FLASH_PACK_REQUESTS,
+        summary = "100 requests (30 days) • Fast everyday homework, math & screenshot helper."
     ),
     HYDROGEN(
         cloudValue = "HYDROGEN",
-        displayName = "Hydrogen Pro",
-        priceHkd = 15,
-        monthlyLimit = DEFAULT_MONTHLY_AI_LIMIT,
-        summary = "100 requests/month • Gemini 4 Hydrogen for hard math & Circle to Search + 3.8 Flash."
+        displayName = "Hydrogen 4",
+        priceHkd = HYDROGEN_PACK_PRICE_HKD,
+        monthlyLimit = HYDROGEN_PACK_REQUESTS,
+        summary = "100 requests (30 days) • Strong STEM, essays & Circle to Search reasoning."
+    ),
+    NEON(
+        cloudValue = "NEON",
+        displayName = "Neon 4",
+        priceHkd = NEON_PACK_PRICE_HKD,
+        monthlyLimit = NEON_PACK_REQUESTS,
+        summary = "50 requests (30 days) • Flagship Gemini 4 Neon reasoning for hard math, coding & exams."
+    ),
+    BUNDLE_ALL(
+        cloudValue = "BUNDLE_ALL",
+        displayName = "All-in-One Bundle",
+        priceHkd = BUNDLE_ALL_PRICE_HKD,
+        monthlyLimit = BUNDLE_ALL_TOTAL_REQUESTS,
+        summary = "80 Neon + 100 Hydrogen + 100 Flash 3.8 requests (30 days) with separate counters."
     );
 
     companion object {
         fun fromCloudValue(raw: String?): AiPlanTier {
             return when (raw?.trim()?.uppercase(Locale.US)) {
+                "BUNDLE_ALL" -> BUNDLE_ALL
+                "NEON" -> NEON
                 "HYDROGEN" -> HYDROGEN
                 "FLASH_38" -> FLASH_38
                 else -> NONE
@@ -66,15 +91,27 @@ enum class AiPaymentOption(
 ) {
     FLASH_38(
         cloudValue = "FLASH_38",
-        displayName = "Flash 3.8",
-        priceHkd = 8,
-        requestsAdded = DEFAULT_MONTHLY_AI_LIMIT
+        displayName = "Flash 3.8 (100 req)",
+        priceHkd = FLASH_PACK_PRICE_HKD,
+        requestsAdded = FLASH_PACK_REQUESTS
     ),
     HYDROGEN(
         cloudValue = "HYDROGEN",
-        displayName = "Hydrogen Pro",
-        priceHkd = 15,
-        requestsAdded = DEFAULT_MONTHLY_AI_LIMIT
+        displayName = "Hydrogen 4 (100 req)",
+        priceHkd = HYDROGEN_PACK_PRICE_HKD,
+        requestsAdded = HYDROGEN_PACK_REQUESTS
+    ),
+    NEON(
+        cloudValue = "NEON",
+        displayName = "Neon 4 (50 req)",
+        priceHkd = NEON_PACK_PRICE_HKD,
+        requestsAdded = NEON_PACK_REQUESTS
+    ),
+    BUNDLE_ALL(
+        cloudValue = "BUNDLE_ALL",
+        displayName = "All-in-One Bundle (80N + 100H + 100F)",
+        priceHkd = BUNDLE_ALL_PRICE_HKD,
+        requestsAdded = BUNDLE_ALL_TOTAL_REQUESTS
     ),
     TOPUP_100(
         cloudValue = "TOPUP_100",
@@ -83,10 +120,21 @@ enum class AiPaymentOption(
         requestsAdded = TOPUP_REQUESTS_AMOUNT
     );
 
+    fun toPlanTierOrNull(): AiPlanTier? = when (this) {
+        FLASH_38 -> AiPlanTier.FLASH_38
+        HYDROGEN -> AiPlanTier.HYDROGEN
+        NEON -> AiPlanTier.NEON
+        BUNDLE_ALL -> AiPlanTier.BUNDLE_ALL
+        TOPUP_100 -> null
+    }
+
     companion object {
         fun fromCloudValue(raw: String?): AiPaymentOption {
             return when (raw?.trim()?.uppercase(Locale.US)) {
                 "FLASH_38" -> FLASH_38
+                "HYDROGEN" -> HYDROGEN
+                "NEON" -> NEON
+                "BUNDLE_ALL" -> BUNDLE_ALL
                 "TOPUP_100" -> TOPUP_100
                 else -> HYDROGEN
             }
@@ -99,55 +147,73 @@ enum class AiModelChoice(
     val shortLabel: String,
     val fullLabel: String,
     val modelId: String?,
-    val description: String,
-    val requiresHydrogenTier: Boolean
+    val description: String
 ) {
     AUTO(
         storageValue = "AUTO",
         shortLabel = "Auto",
         fullLabel = "Auto (Smart)",
         modelId = null,
-        description = "Picks the best model automatically",
-        requiresHydrogenTier = false
+        description = "Picks the best available model from your active packs"
+    ),
+    NEON(
+        storageValue = "NEON",
+        shortLabel = "4 Neon",
+        fullLabel = "Gemini 4 Neon",
+        modelId = "gemini-4-neon",
+        description = "Flagship reasoning for hard math, STEM & coding (50 req · HK$20)"
     ),
     HYDROGEN(
         storageValue = "HYDROGEN",
         shortLabel = "4 Hydrogen",
         fullLabel = "Gemini 4 Hydrogen",
         modelId = "gemini-4-hydrogen",
-        description = "Best for hard math, STEM & visual work",
-        requiresHydrogenTier = true
+        description = "Strong math, STEM, essays & visual work (100 req · HK$15)"
     ),
     FLASH_38(
         storageValue = "FLASH_38",
         shortLabel = "3.8 Flash",
         fullLabel = "Gemini 3.8 Flash",
         modelId = "gemini-3.8-flash",
-        description = "Balanced speed & strong reasoning",
-        requiresHydrogenTier = false
-    ),
-    FLASH_LITE(
-        storageValue = "FLASH_LITE",
-        shortLabel = "3.5 Flash-Lite",
-        fullLabel = "Gemini 3.5 Flash-Lite",
-        modelId = "gemini-3.5-flash-lite",
-        description = "Ultra-fast for quick homework & English",
-        requiresHydrogenTier = false
+        description = "Fast, reliable homework & screenshot help (100 req · HK$8)"
     );
 
     fun isAllowedFor(access: AiAccessStatus): Boolean {
-        if (!requiresHydrogenTier) return true
-        return access.isAdmin || (access.allowed && access.plan == AiPlanTier.HYDROGEN)
+        if (access.isAdmin) return true
+        return when (this) {
+            AUTO -> access.allowed
+            NEON -> access.neonQuota.isUsable
+            HYDROGEN -> access.hydrogenQuota.isUsable
+            FLASH_38 -> access.flashQuota.isUsable ||
+                (!access.usesPerModelBuckets && access.plan == AiPlanTier.HYDROGEN && access.allowed)
+        }
     }
 
     fun effectiveFor(access: AiAccessStatus): AiModelChoice {
-        return if (isAllowedFor(access)) this else AUTO
+        if (isAllowedFor(access)) return this
+        if (access.isAdmin) return NEON
+        return when {
+            access.neonQuota.isUsable -> NEON
+            access.hydrogenQuota.isUsable -> HYDROGEN
+            access.flashQuota.isUsable -> FLASH_38
+            else -> AUTO
+        }
+    }
+
+    fun requiredPaymentOption(): AiPaymentOption = when (this) {
+        NEON -> AiPaymentOption.NEON
+        HYDROGEN -> AiPaymentOption.HYDROGEN
+        FLASH_38 -> AiPaymentOption.FLASH_38
+        AUTO -> AiPaymentOption.BUNDLE_ALL
     }
 
     companion object {
         fun fromStorageValue(raw: String?): AiModelChoice {
             val trimmed = raw?.trim().orEmpty()
             val upper = trimmed.uppercase(Locale.US)
+            if (upper == "FLASH_LITE" || trimmed.equals("gemini-3.5-flash-lite", ignoreCase = true)) {
+                return AUTO
+            }
             return entries.firstOrNull {
                 it.storageValue == upper || it.modelId.equals(trimmed, ignoreCase = true)
             } ?: AUTO
@@ -177,6 +243,20 @@ enum class AiAccessReason {
 }
 
 @Immutable
+data class ModelQuotaBucket(
+    val model: AiModelChoice,
+    val shortLabel: String,
+    val limit: Int = 0,
+    val used: Int = 0,
+    val expiresAtMillis: Long = 0L,
+    val isActiveWindow: Boolean = false
+) {
+    val remaining: Int get() = if (isActiveWindow) (limit - used).coerceAtLeast(0) else 0
+    val isOwned: Boolean get() = limit > 0 && isActiveWindow
+    val isUsable: Boolean get() = isOwned && remaining > 0
+}
+
+@Immutable
 data class AiAccessStatus(
     val allowed: Boolean = false,
     val isAdmin: Boolean = false,
@@ -186,15 +266,54 @@ data class AiAccessStatus(
     val requestsUsed: Int = 0,
     val requestsRemaining: Int = 0,
     val cycleKey: String = currentAiCycleKey(),
-    val expiresAtMillis: Long = 0L
+    val expiresAtMillis: Long = 0L,
+    val usesPerModelBuckets: Boolean = false,
+    val neonQuota: ModelQuotaBucket = ModelQuotaBucket(AiModelChoice.NEON, "Neon"),
+    val hydrogenQuota: ModelQuotaBucket = ModelQuotaBucket(AiModelChoice.HYDROGEN, "Hydrogen"),
+    val flashQuota: ModelQuotaBucket = ModelQuotaBucket(AiModelChoice.FLASH_38, "Flash 3.8")
 ) {
+    val activeModelBuckets: List<ModelQuotaBucket>
+        get() = listOf(neonQuota, hydrogenQuota, flashQuota).filter { it.isOwned }
+
     val planLabel: String
-        get() = if (isAdmin) "Admin · Unlimited" else plan.displayName
+        get() = when {
+            isAdmin -> "Admin · Unlimited"
+            activeModelBuckets.size == 3 -> "All-in-One Bundle"
+            activeModelBuckets.size == 2 -> activeModelBuckets.joinToString(" + ") { it.shortLabel }
+            activeModelBuckets.size == 1 -> activeModelBuckets.first().shortLabel
+            else -> plan.displayName
+        }
 
     val canRequestTopUp: Boolean
-        get() = !isAdmin &&
-            plan != AiPlanTier.NONE &&
-            (reason == AiAccessReason.ACTIVE || reason == AiAccessReason.QUOTA_REACHED)
+        get() = !isAdmin && (
+            hydrogenQuota.isOwned ||
+                flashQuota.isOwned ||
+                (!usesPerModelBuckets && (plan == AiPlanTier.FLASH_38 || plan == AiPlanTier.HYDROGEN) &&
+                    (reason == AiAccessReason.ACTIVE || reason == AiAccessReason.QUOTA_REACHED))
+            )
+
+    val canAddModels: Boolean
+        get() = !isAdmin
+
+    fun quotaFor(model: AiModelChoice): ModelQuotaBucket? = when (model) {
+        AiModelChoice.NEON -> neonQuota
+        AiModelChoice.HYDROGEN -> hydrogenQuota
+        AiModelChoice.FLASH_38 -> flashQuota
+        AiModelChoice.AUTO -> null
+    }
+
+    fun compactSummary(): String {
+        if (isAdmin) return "Admin · Unlimited (Neon · Hydrogen · Flash 3.8)"
+        val buckets = activeModelBuckets
+        if (buckets.isNotEmpty()) {
+            return buckets.joinToString(" · ") { "${it.shortLabel} ${it.remaining}/${it.limit}" }
+        }
+        return if (plan != AiPlanTier.NONE) {
+            "${plan.displayName} · $requestsRemaining/$monthlyLimit"
+        } else {
+            "No active AI pack"
+        }
+    }
 }
 
 @Keep
@@ -209,10 +328,21 @@ data class CloudAiSubscription(
     val requestsUsed: Long = 0L,
     val cycleKey: String = "",
     val expiresAtMillis: Long = 0L,
+    val neonLimit: Long = 0L,
+    val neonUsed: Long = 0L,
+    val neonExpiresAtMillis: Long = 0L,
+    val hydrogenLimit: Long = 0L,
+    val hydrogenUsed: Long = 0L,
+    val hydrogenExpiresAtMillis: Long = 0L,
+    val flashLimit: Long = 0L,
+    val flashUsed: Long = 0L,
+    val flashExpiresAtMillis: Long = 0L,
     val approvedBy: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun hasExplicitBuckets(): Boolean = neonLimit > 0L || hydrogenLimit > 0L || flashLimit > 0L
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -256,6 +386,28 @@ fun formatShortExpiryDate(expiresAtMillis: Long): String {
     return fmt.format(Date(expiresAtMillis))
 }
 
+private fun buildBucket(
+    model: AiModelChoice,
+    shortLabel: String,
+    limit: Long,
+    used: Long,
+    expiresAtMillis: Long,
+    nowMs: Long
+): ModelQuotaBucket {
+    val safeLimit = limit.toInt().coerceIn(0, 10000)
+    val safeUsed = used.toInt().coerceIn(0, safeLimit.coerceAtLeast(0))
+    val safeExp = expiresAtMillis.coerceAtLeast(0L)
+    val active = safeLimit > 0 && safeExp > nowMs
+    return ModelQuotaBucket(
+        model = model,
+        shortLabel = shortLabel,
+        limit = if (active) safeLimit else 0,
+        used = if (active) safeUsed else 0,
+        expiresAtMillis = safeExp,
+        isActiveWindow = active
+    )
+}
+
 fun evaluateAiAccess(
     email: String?,
     subscription: CloudAiSubscription?,
@@ -267,17 +419,21 @@ fun evaluateAiAccess(
             allowed = true,
             isAdmin = true,
             reason = AiAccessReason.ADMIN,
-            plan = AiPlanTier.HYDROGEN,
+            plan = AiPlanTier.BUNDLE_ALL,
             monthlyLimit = Int.MAX_VALUE,
             requestsUsed = 0,
             requestsRemaining = Int.MAX_VALUE,
             cycleKey = cycle,
-            expiresAtMillis = 0L
+            expiresAtMillis = 0L,
+            usesPerModelBuckets = true,
+            neonQuota = ModelQuotaBucket(AiModelChoice.NEON, "Neon", Int.MAX_VALUE, 0, Long.MAX_VALUE, true),
+            hydrogenQuota = ModelQuotaBucket(AiModelChoice.HYDROGEN, "Hydrogen", Int.MAX_VALUE, 0, Long.MAX_VALUE, true),
+            flashQuota = ModelQuotaBucket(AiModelChoice.FLASH_38, "Flash 3.8", Int.MAX_VALUE, 0, Long.MAX_VALUE, true)
         )
     }
 
     val tier = AiPlanTier.fromCloudValue(subscription?.plan)
-    if (subscription == null || tier == AiPlanTier.NONE) {
+    if (subscription == null || (tier == AiPlanTier.NONE && !subscription.hasExplicitBuckets())) {
         return AiAccessStatus(
             allowed = false,
             isAdmin = false,
@@ -291,6 +447,70 @@ fun evaluateAiAccess(
         )
     }
 
+    if (subscription.hasExplicitBuckets()) {
+        val neon = buildBucket(
+            AiModelChoice.NEON, "Neon",
+            subscription.neonLimit, subscription.neonUsed, subscription.neonExpiresAtMillis, nowMs
+        )
+        val hydrogen = buildBucket(
+            AiModelChoice.HYDROGEN, "Hydrogen",
+            subscription.hydrogenLimit, subscription.hydrogenUsed, subscription.hydrogenExpiresAtMillis, nowMs
+        )
+        val flash = buildBucket(
+            AiModelChoice.FLASH_38, "Flash 3.8",
+            subscription.flashLimit, subscription.flashUsed, subscription.flashExpiresAtMillis, nowMs
+        )
+        val activeBuckets = listOf(neon, hydrogen, flash).filter { it.isOwned }
+        val maxExp = maxOf(
+            subscription.expiresAtMillis,
+            subscription.neonExpiresAtMillis,
+            subscription.hydrogenExpiresAtMillis,
+            subscription.flashExpiresAtMillis
+        )
+        if (activeBuckets.isEmpty()) {
+            return AiAccessStatus(
+                allowed = false,
+                isAdmin = false,
+                reason = AiAccessReason.EXPIRED,
+                plan = tier,
+                monthlyLimit = subscription.monthlyLimit.toInt().coerceIn(0, 10000),
+                requestsUsed = subscription.requestsUsed.toInt().coerceAtLeast(0),
+                requestsRemaining = 0,
+                cycleKey = cycle,
+                expiresAtMillis = maxExp,
+                usesPerModelBuckets = true,
+                neonQuota = neon,
+                hydrogenQuota = hydrogen,
+                flashQuota = flash
+            )
+        }
+        val totalLimit = activeBuckets.sumOf { it.limit }
+        val totalUsed = activeBuckets.sumOf { it.used }
+        val totalRemaining = activeBuckets.sumOf { it.remaining }
+        val derivedTier = when {
+            activeBuckets.size == 3 -> AiPlanTier.BUNDLE_ALL
+            neon.isOwned -> AiPlanTier.NEON
+            hydrogen.isOwned -> AiPlanTier.HYDROGEN
+            else -> AiPlanTier.FLASH_38
+        }
+        return AiAccessStatus(
+            allowed = totalRemaining > 0,
+            isAdmin = false,
+            reason = if (totalRemaining > 0) AiAccessReason.ACTIVE else AiAccessReason.QUOTA_REACHED,
+            plan = derivedTier,
+            monthlyLimit = totalLimit,
+            requestsUsed = totalUsed,
+            requestsRemaining = totalRemaining,
+            cycleKey = cycle,
+            expiresAtMillis = maxExp,
+            usesPerModelBuckets = true,
+            neonQuota = neon,
+            hydrogenQuota = hydrogen,
+            flashQuota = flash
+        )
+    }
+
+    // Backwards-compatible legacy single-pool subscription
     val expires = subscription.expiresAtMillis.coerceAtLeast(0L)
     if (expires <= 0L || nowMs > expires) {
         return AiAccessStatus(
@@ -313,29 +533,35 @@ fun evaluateAiAccess(
         0
     }
     val remaining = (limit - used).coerceAtLeast(0)
-    if (remaining <= 0) {
-        return AiAccessStatus(
-            allowed = false,
-            isAdmin = false,
-            reason = AiAccessReason.QUOTA_REACHED,
-            plan = tier,
-            monthlyLimit = limit,
-            requestsUsed = used,
-            requestsRemaining = 0,
-            cycleKey = cycle,
-            expiresAtMillis = expires
-        )
+    val legacyHydrogen = if (tier == AiPlanTier.HYDROGEN) {
+        ModelQuotaBucket(AiModelChoice.HYDROGEN, "Hydrogen", limit, used, expires, true)
+    } else {
+        ModelQuotaBucket(AiModelChoice.HYDROGEN, "Hydrogen")
+    }
+    val legacyFlash = if (tier == AiPlanTier.FLASH_38) {
+        ModelQuotaBucket(AiModelChoice.FLASH_38, "Flash 3.8", limit, used, expires, true)
+    } else {
+        ModelQuotaBucket(AiModelChoice.FLASH_38, "Flash 3.8")
+    }
+    val legacyNeon = if (tier == AiPlanTier.NEON) {
+        ModelQuotaBucket(AiModelChoice.NEON, "Neon", limit, used, expires, true)
+    } else {
+        ModelQuotaBucket(AiModelChoice.NEON, "Neon")
     }
 
     return AiAccessStatus(
-        allowed = true,
+        allowed = remaining > 0,
         isAdmin = false,
-        reason = AiAccessReason.ACTIVE,
+        reason = if (remaining > 0) AiAccessReason.ACTIVE else AiAccessReason.QUOTA_REACHED,
         plan = tier,
         monthlyLimit = limit,
         requestsUsed = used,
         requestsRemaining = remaining,
         cycleKey = cycle,
-        expiresAtMillis = expires
+        expiresAtMillis = expires,
+        usesPerModelBuckets = false,
+        neonQuota = legacyNeon,
+        hydrogenQuota = legacyHydrogen,
+        flashQuota = legacyFlash
     )
 }

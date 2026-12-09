@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.compose.runtime.Immutable
 import com.example.ai.SavedGeminiChat
 import com.example.data.cloud.AdminAiRequestItem
+import com.example.data.cloud.AiModelChoice
 import com.example.data.cloud.AiPaymentOption
 import com.example.data.cloud.AiPlanTier
 import com.example.data.cloud.CloudAiPaymentRequest
@@ -1969,10 +1970,10 @@ class CanvasRepository(
         return syncRepo.deleteGeminiChat(uid, chatId)
     }
 
-    suspend fun consumeAiRequestQuota(): Result<Unit> {
+    suspend fun consumeAiRequestQuota(usedModel: AiModelChoice = AiModelChoice.FLASH_38): Result<Unit> {
         val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
         val syncRepo = cloudSync ?: return Result.success(Unit)
-        return syncRepo.consumeAiRequestQuota(uid, _aiSubscription.value).map { updated ->
+        return syncRepo.consumeAiRequestQuota(uid, usedModel, _aiSubscription.value).map { updated ->
             if (updated != null) {
                 _aiSubscription.value = updated
             }
@@ -2005,7 +2006,7 @@ class CanvasRepository(
         studentDisplayName: String,
         plan: AiPlanTier,
         durationDays: Int = 30,
-        resetUsage: Boolean = true
+        resetUsage: Boolean = false
     ): Result<Unit> {
         val syncRepo = cloudSync
             ?: return Result.failure(IOException("Cloud sync unavailable."))

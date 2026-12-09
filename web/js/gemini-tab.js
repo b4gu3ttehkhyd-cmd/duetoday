@@ -4,10 +4,12 @@ import {
   AI_MODEL_OPTIONS,
   buildStudyDigest,
   buildSuggestedPrompts,
+  effectiveAiModelChoice,
+  isModelChoiceAllowed,
   normalizeAiModelChoice,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=56';
+} from './ai.js?v=57';
 import { ALIPAY_QR_DATA_URL } from './alipayhk-qr-data.js?v=51';
 
 const MAX_CHAT_ATTACHMENTS = 5;
@@ -267,48 +269,68 @@ function renderAiPaywallView({
   onToast
 }) {
   const canTopUp = Boolean(aiAccess?.canRequestTopUp);
-  let selectedPlan =
-    initialOption && (initialOption !== 'TOPUP_100' || canTopUp)
-      ? initialOption
-      : canTopUp &&
-          (aiAccess?.reason === 'quota_reached' ||
-            aiAccess?.allowed ||
-            aiPaymentRequest?.requestedPlan === 'TOPUP_100')
-        ? 'TOPUP_100'
-        : aiPaymentRequest?.requestedPlan === 'FLASH_38'
-          ? 'FLASH_38'
-          : aiAccess?.plan === 'FLASH_38'
-            ? 'FLASH_38'
-            : 'HYDROGEN';
+  const validPlans = ['BUNDLE_ALL', 'NEON', 'HYDROGEN', 'FLASH_38', ...(canTopUp ? ['TOPUP_100'] : [])];
+  const pendingPlan = String(aiPaymentRequest?.requestedPlan || '').toUpperCase();
+  const pickDefaultPlan = () => {
+    if (initialOption && validPlans.includes(initialOption)) return initialOption;
+    if (pendingPlan && validPlans.includes(pendingPlan)) return pendingPlan;
+    if (canTopUp && aiAccess?.reason === 'quota_reached') return 'TOPUP_100';
+    if (aiAccess?.allowed && !aiAccess?.neonQuota?.isOwned) return 'NEON';
+    return 'BUNDLE_ALL';
+  };
+  let selectedPlan = pickDefaultPlan();
   let busy = false;
 
   const isExpired = aiAccess?.reason === 'expired';
   const isQuotaReached = aiAccess?.reason === 'quota_reached';
-  const isTopUpMode = Boolean(aiAccess?.allowed && canTopUp);
+  const isAddMode = Boolean(aiAccess?.allowed);
   const reqStatus = String(aiPaymentRequest?.status || '').toUpperCase();
+  const activeBuckets = Array.isArray(aiAccess?.activeModelBuckets) ? aiAccess.activeModelBuckets : [];
 
-  const headerTitle = isTopUpMode
-    ? 'Top Up +100 Gemini Requests'
+  const headerTitle = isAddMode
+    ? 'Add Models or Top Up'
     : isQuotaReached
-      ? 'Monthly request limit reached'
+      ? 'Request Limit Reached'
       : isExpired
-        ? 'Your Gemini Study Helper plan expired'
+        ? 'Your Gemini Pack Expired'
         : 'Unlock Gemini Study Helper';
 
-  const headerDesc = isTopUpMode
-    ? `Add +100 extra requests to your ${aiAccess.planLabel} plan for HK$5 (resets in 30 days), or switch plans below.`
+  const headerDesc = isAddMode
+    ? 'Buy any model pack separately (each model keeps its own request counter), grab the All-in-One Bundle, or top up Flash 3.8 / Hydrogen below.'
     : isQuotaReached
-      ? `You have used all ${aiAccess.monthlyLimit} requests on ${aiAccess.planLabel}. Add +100 requests for HK$5 (resets in 30 days) or renew/upgrade via AlipayHK below.`
+      ? `You used all ${aiAccess.monthlyLimit} active requests. Add another model pack, grab the All-in-One Bundle, or top up Flash/Hydrogen (+100 for HK$5) below.`
       : isExpired
-        ? 'Renew for another 30 days (100 requests/month) via AlipayHK below. Your planner, Canvas sync, notes, and schedule remain completely free.'
-        : 'Choose a monthly plan (100 requests/month), pay via AlipayHK, enter your AlipayHK name, and tap Request Access. Your account unlocks automatically as soon as your payment is confirmed.';
+        ? 'Your 30-day access has ended. Pick any model pack or the All-in-One Bundle via AlipayHK below. Your planner, Canvas sync, notes, and schedule remain completely free.'
+        : 'Pick any model pack or the All-in-One Bundle (30 days). You can buy models separately with separate request counters. Pay via AlipayHK, enter your AlipayHK name, and tap Request Access.';
 
-  const pendingReqLabel =
-    aiPaymentRequest?.requestedPlan === 'TOPUP_100'
-      ? '+100 Requests Top-Up (HK$5 · resets in 30 days)'
-      : aiPaymentRequest?.requestedPlan === 'FLASH_38'
-        ? 'Flash 3.8 (HK$8/mo)'
-        : 'Hydrogen Pro (HK$15/mo)';
+  const pendingReqLabelMap = {
+    BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
+    NEON: 'Neon 4 (HK$20 · 50 req / 30d)',
+    HYDROGEN: 'Hydrogen 4 (HK$15 · 100 req / 30d)',
+    FLASH_38: 'Flash 3.8 (HK$8 · 100 req / 30d)',
+    TOPUP_100: '+100 Requests Top-Up (HK$5 · Flash / Hydrogen)'
+  };
+  const pendingReqLabel = pendingReqLabelMap[pendingPlan] || 'All-in-One Bundle (HK$50)';
+
+  const activePacksBanner =
+    activeBuckets.length > 0
+      ? el(
+          'div',
+          { className: 'info-callout', style: { flexDirection: 'column', alignItems: 'flex-start', gap: '6px' } },
+          el('strong', {}, 'Your active model packs'),
+          el(
+            'div',
+            { className: 'row-wrap', style: { gap: '6px' } },
+            ...activeBuckets.map((b) =>
+              el(
+                'span',
+                { className: 'badge badge-primary' },
+                `${b.shortLabel} ${b.remaining}/${b.limit} left${b.expiresAtMillis ? ` · Exp ${formatShortExpiryDate(b.expiresAtMillis)}` : ''}`
+              )
+            )
+          )
+        )
+      : null;
 
   const statusBanner =
     reqStatus === 'PENDING'
@@ -319,7 +341,7 @@ function renderAiPaywallView({
           el(
             'span',
             { className: 'muted' },
-            'Your AlipayHK request was sent. Your quota updates automatically the moment the admin approves it.'
+            'Your AlipayHK request was sent. Your model packs update automatically the moment the admin approves it.'
           )
         )
       : reqStatus === 'REJECTED'
@@ -335,47 +357,70 @@ function renderAiPaywallView({
           )
         : null;
 
-  const plans = [];
+  const plans = [
+    {
+      id: 'BUNDLE_ALL',
+      name: 'All-in-One Bundle',
+      price: 'HK$50',
+      period: '/ 30 days',
+      badge: 'Best Value',
+      features: [
+        '80 Neon + 100 Hydrogen + 100 Flash 3.8 (280 total)',
+        '3 separate request counters — one for each model',
+        '30 days access via AlipayHK approval'
+      ]
+    },
+    {
+      id: 'NEON',
+      name: 'Neon 4',
+      price: 'HK$20',
+      period: '/ 30 days',
+      badge: 'Flagship',
+      features: [
+        '50 Gemini 4 Neon requests (Medium thinking)',
+        'Hardest math, STEM, coding & exam prep',
+        'Stacks separately alongside any other model pack'
+      ]
+    },
+    {
+      id: 'HYDROGEN',
+      name: 'Hydrogen 4',
+      price: 'HK$15',
+      period: '/ 30 days',
+      badge: '100 req / 30d',
+      features: [
+        '100 Gemini 4 Hydrogen requests (30 days)',
+        'Strong STEM, essays & Circle to Search reasoning',
+        'Stacks separately alongside any other model pack'
+      ]
+    },
+    {
+      id: 'FLASH_38',
+      name: 'Flash 3.8',
+      price: 'HK$8',
+      period: '/ 30 days',
+      badge: '100 req / 30d',
+      features: [
+        '100 Gemini 3.8 Flash requests (30 days)',
+        'Fast everyday homework, math & screenshot helper',
+        'Stacks separately alongside any other model pack'
+      ]
+    }
+  ];
   if (canTopUp) {
     plans.push({
       id: 'TOPUP_100',
       name: '+100 Requests Top-Up',
       price: 'HK$5',
       period: '· 30 days',
-      badge: 'Resets in 30 days',
+      badge: 'Flash / Hydrogen',
       features: [
-        'Adds +100 extra Gemini requests to your active plan',
-        `Keeps your ${aiAccess.planLabel} models unlocked`,
+        'Adds +100 extra requests to your active Flash 3.8 or Hydrogen pack',
+        'Does not add requests to Neon 4',
         'Resets in 30 days via AlipayHK approval'
       ]
     });
   }
-  plans.push(
-    {
-      id: 'FLASH_38',
-      name: 'Flash 3.8',
-      price: 'HK$8',
-      period: '/ month',
-      badge: '100 req / mo',
-      features: [
-        '100 Gemini requests every month',
-        'Gemini 3.8 Flash for math, worksheets & Live Screen',
-        'Fast Flash-Lite for quick homework & English Q&A'
-      ]
-    },
-    {
-      id: 'HYDROGEN',
-      name: 'Hydrogen Pro',
-      price: 'HK$15',
-      period: '/ month',
-      badge: 'Best for Math',
-      features: [
-        '100 Gemini requests every month',
-        'Gemini 4 Hydrogen for hard math, STEM & Circle to Search',
-        'Automatic Gemini 3.8 Flash fallback included'
-      ]
-    }
-  );
 
   const planCards = new Map();
   let hasEditedName = false;
@@ -404,6 +449,14 @@ function renderAiPaywallView({
     className: 'btn btn-primary ai-paywall-submit'
   });
 
+  const planMeta = {
+    BUNDLE_ALL: { priceLabel: 'HK$50', planLabel: 'All-in-One Bundle' },
+    NEON: { priceLabel: 'HK$20', planLabel: 'Neon 4 (50 req)' },
+    HYDROGEN: { priceLabel: 'HK$15', planLabel: 'Hydrogen 4 (100 req)' },
+    FLASH_38: { priceLabel: 'HK$8', planLabel: 'Flash 3.8 (100 req)' },
+    TOPUP_100: { priceLabel: 'HK$5', planLabel: '+100 Requests Top-Up' }
+  };
+
   const syncSelectionUi = () => {
     for (const [planId, cardEl] of planCards.entries()) {
       cardEl.classList.toggle('is-selected', planId === selectedPlan);
@@ -416,13 +469,7 @@ function renderAiPaywallView({
       : 'Required so the admin can match your AlipayHK transfer.';
     nameHintEl.style.color = showNameError ? 'var(--danger, #e5534b)' : '';
     noteInput.setAttribute('aria-invalid', String(showNameError));
-    const priceLabel = selectedPlan === 'TOPUP_100' ? 'HK$5' : selectedPlan === 'HYDROGEN' ? 'HK$15' : 'HK$8';
-    const planLabel =
-      selectedPlan === 'TOPUP_100'
-        ? '+100 Requests Top-Up'
-        : selectedPlan === 'HYDROGEN'
-          ? 'Hydrogen Pro'
-          : 'Flash 3.8';
+    const { priceLabel, planLabel } = planMeta[selectedPlan] || planMeta.BUNDLE_ALL;
     submitBtn.disabled = busy || !hasName;
     submitBtn.replaceChildren(
       icon('check', 16),
@@ -455,7 +502,7 @@ function renderAiPaywallView({
           'div',
           { className: 'row-between', style: { width: '100%', gap: '8px' } },
           el('strong', { className: 'heading-sm' }, p.name),
-          el('span', { className: p.id === 'HYDROGEN' ? 'badge badge-primary' : 'badge badge-neutral' }, p.badge)
+          el('span', { className: p.id === 'BUNDLE_ALL' || p.id === 'NEON' ? 'badge badge-primary' : 'badge badge-neutral' }, p.badge)
         ),
         el(
           'div',
@@ -545,6 +592,7 @@ function renderAiPaywallView({
         { className: 'muted', style: { margin: '0', fontSize: '13.5px', textAlign: 'center', maxWidth: '540px' } },
         headerDesc
       ),
+      activePacksBanner,
       statusBanner,
       planGrid,
       el(
@@ -572,7 +620,11 @@ function renderAiPaywallView({
             'ol',
             { className: 'ai-qr-steps' },
             el('li', {}, 'Open AlipayHK and scan this QR code (or screenshot it and scan from Photos).'),
-            el('li', {}, 'Enter HK$8 (Flash 3.8), HK$15 (Hydrogen Pro), or HK$5 (+100 requests top-up, resets in 30 days).'),
+            el(
+              'li',
+              {},
+              'Pay HK$50 (Bundle: 80N+100H+100F), HK$20 (Neon 50 req), HK$15 (Hydrogen 100 req), HK$8 (Flash 3.8 100 req), or HK$5 (+100 Flash/Hydrogen top-up).'
+            ),
             el('li', {}, 'Enter your AlipayHK name below (required) and tap Request Access — updates automatically once verified.')
           ),
           form
@@ -615,6 +667,7 @@ export function renderGeminiTab(container, {
   onSubmitPaymentRequest,
   onOpenAdminAiModal,
   showTopUpPaywall = false,
+  paywallPreselectOption = null,
   onOpenTopUp,
   onCloseTopUp,
   selectedModel = 'AUTO',
@@ -700,17 +753,17 @@ export function renderGeminiTab(container, {
             adminPendingCount > 0 ? `Admin (${adminPendingCount})` : 'Admin'
           )
         : null,
-      accessAllowed && !isAdmin && aiAccess?.canRequestTopUp && onOpenTopUp && !showTopUpPaywall
+      accessAllowed && !isAdmin && aiAccess?.canAddModels && onOpenTopUp && !showTopUpPaywall
         ? el(
             'button',
             {
               type: 'button',
               className: 'btn btn-tonal btn-sm',
-              title: 'Add +100 Gemini requests for HK$5 (resets in 30 days)',
+              title: 'Add another model pack, upgrade to Bundle, or top up',
               onClick: onOpenTopUp
             },
             icon('plus', 14),
-            '+100 (HK$5)'
+            'Add Model'
           )
         : null,
       accessAllowed && onToggleScreenAssist
@@ -745,17 +798,39 @@ export function renderGeminiTab(container, {
             'span',
             { className: accessAllowed ? 'badge badge-primary' : 'badge badge-warn' },
             icon('sparkle', 14),
-            accessAllowed ? (isAdmin ? 'Admin · Unlimited' : aiAccess.planLabel) : 'AlipayHK Plan'
+            accessAllowed ? (isAdmin ? 'Admin · Unlimited' : aiAccess.planLabel) : 'AlipayHK Pass'
           )
     )
   );
 
-  // Live synced context strip
-  const digestPills = [];
+  // Live synced context strip with separate request count badge per active model
+  const activeBuckets = Array.isArray(aiAccess?.activeModelBuckets) ? aiAccess.activeModelBuckets : [];
+  const quotaBadges = [];
   if (accessAllowed && !isAdmin) {
-    const exp = formatShortExpiryDate(aiAccess.expiresAtMillis);
-    digestPills.push(`${aiAccess.remaining}/${aiAccess.monthlyLimit} left${exp ? ` · Exp ${exp}` : ''}`);
+    if (activeBuckets.length > 0) {
+      for (const bucket of activeBuckets) {
+        const exp = activeBuckets.length === 1 ? formatShortExpiryDate(bucket.expiresAtMillis) : '';
+        quotaBadges.push(
+          el(
+            'span',
+            { className: bucket.remaining > 0 ? 'badge badge-primary' : 'badge badge-warn' },
+            `${bucket.shortLabel} ${bucket.remaining}/${bucket.limit}${exp ? ` · Exp ${exp}` : ''}`
+          )
+        );
+      }
+    } else {
+      const exp = formatShortExpiryDate(aiAccess.expiresAtMillis);
+      quotaBadges.push(
+        el(
+          'span',
+          { className: 'badge badge-primary' },
+          `${aiAccess.remaining}/${aiAccess.monthlyLimit} left${exp ? ` · Exp ${exp}` : ''}`
+        )
+      );
+    }
   }
+
+  const digestPills = [];
   digestPills.push(`${digest.courseCount} ${digest.courseCount === 1 ? 'course' : 'courses'}`);
   if (digest.overdueCount > 0) digestPills.push(`${digest.overdueCount} overdue`);
   digestPills.push(`${digest.dueTodayCount} due today`);
@@ -766,24 +841,21 @@ export function renderGeminiTab(container, {
     'div',
     { className: 'ai-context-strip' },
     el('span', { className: 'badge badge-tertiary' }, icon('cloud', 13), 'Live Workspace'),
-    ...digestPills.map((label, idx) =>
-      el('span', { className: idx === 0 && accessAllowed && !isAdmin ? 'badge badge-primary' : 'badge badge-neutral' }, label)
-    )
+    ...quotaBadges,
+    ...digestPills.map((label) => el('span', { className: 'badge badge-neutral' }, label))
   );
 
-  const effectiveTier = aiAccess?.effectiveTier || (isAdmin ? 'HYDROGEN' : aiAccess?.plan || 'NONE');
-  const canUseHydrogen = Boolean(isAdmin || effectiveTier === 'HYDROGEN');
-  let activeModelChoice = normalizeAiModelChoice(selectedModel);
-  if (activeModelChoice === 'HYDROGEN' && !canUseHydrogen) {
-    activeModelChoice = 'AUTO';
-  }
+  const activeModelChoice = effectiveAiModelChoice(selectedModel, aiAccess);
+  const bucketByModel = new Map(activeBuckets.map((b) => [b.model, b]));
   const modelSelectorBar = el(
     'div',
     { className: 'ai-model-bar', role: 'group', 'aria-label': 'Gemini model selection' },
     el('span', { className: 'ai-model-label' }, 'Model'),
     ...AI_MODEL_OPTIONS.map((opt) => {
-      const allowed = !opt.requiresHydrogen || canUseHydrogen;
+      const allowed = isModelChoiceAllowed(opt.id, aiAccess);
       const isSelected = activeModelChoice === opt.id;
+      const ownedBucket = !isAdmin ? bucketByModel.get(opt.id) : null;
+      const pillLabel = ownedBucket ? `${opt.label} (${ownedBucket.remaining})` : opt.label;
       return el(
         'button',
         {
@@ -791,11 +863,13 @@ export function renderGeminiTab(container, {
           className: `ai-model-pill${isSelected ? ' is-selected' : ''}${!allowed ? ' is-locked' : ''}`,
           disabled: isStreaming,
           'aria-pressed': String(isSelected),
-          title: allowed ? `${opt.fullLabel} — ${opt.description}` : `${opt.fullLabel} requires Hydrogen Pro (HK$15/mo)`,
+          title: allowed
+            ? `${opt.fullLabel} — ${opt.description}`
+            : `Add ${opt.fullLabel} (HK$${opt.priceHkd} / 30d)`,
           onClick: () => onSelectModel?.(opt.id)
         },
         !allowed ? icon('lock', 12) : opt.id === 'AUTO' && isSelected ? icon('sparkle', 12) : null,
-        el('span', {}, opt.label)
+        el('span', {}, pillLabel)
       );
     })
   );
@@ -807,7 +881,7 @@ export function renderGeminiTab(container, {
       renderAiPaywallView({
         aiAccess,
         aiPaymentRequest,
-        initialOption: showTopUpPaywall ? 'TOPUP_100' : null,
+        initialOption: paywallPreselectOption || null,
         onBackToChat: accessAllowed && showTopUpPaywall ? onCloseTopUp : null,
         onSubmitPaymentRequest,
         onToast

@@ -72,7 +72,7 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=56';
+} from './firebase.js?v=57';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=50';
 import {
   formatRelativePostedTime,
@@ -88,21 +88,22 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=56';
+} from './modals.js?v=57';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
+  isModelChoiceAllowed,
   normalizeAiModelChoice,
   streamStudyReply
-} from './ai.js?v=56';
+} from './ai.js?v=57';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=56';
-import { createScreenAssistController } from './screen-assist.js?v=56';
+} from './gemini-tab.js?v=57';
+import { createScreenAssistController } from './screen-assist.js?v=57';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -174,6 +175,7 @@ const state = {
   // Gemini Study Helper state
   geminiOpen: false,
   geminiTopUpOpen: false,
+  geminiPaywallPreselect: null,
   geminiMessages: [],
   geminiDraft: '',
   geminiAttachments: [],
@@ -306,22 +308,22 @@ const screenAssist = createScreenAssistController({
     if (!access.allowed) {
       throw new Error(
         access.reason === 'quota_reached'
-          ? 'Monthly 100-request limit reached. Renew your AlipayHK plan in Gemini Study Helper.'
-          : 'An active AlipayHK plan (HK$8 Flash 3.8 or HK$15 Hydrogen Pro) is required for Live Screen.'
+          ? 'Active request limit reached. Add a model pack or top up in Gemini Study Helper.'
+          : 'An active AlipayHK model pack (Flash 3.8, Hydrogen 4, Neon 4, or Bundle) is required for Live Screen.'
       );
     }
-    const answer = await analyzeScreenSnapshot({
+    const { text: answer, usedModel } = await analyzeScreenSnapshot({
       base64,
       mimeType,
       state,
       customQuestion,
       hasCustomRegion,
-      allowedTier: access.effectiveTier,
+      aiAccess: access,
       preferredModel: state.selectedAiModel
     });
     if (!access.isAdmin && state.user?.uid && state.aiSubscription) {
       try {
-        const updatedSub = await consumeAiRequestQuotaCloud(state.user.uid, state.aiSubscription);
+        const updatedSub = await consumeAiRequestQuotaCloud(state.user.uid, state.aiSubscription, usedModel);
         if (updatedSub) {
           state.aiSubscription = updatedSub;
           if (state.geminiOpen) render();
@@ -599,7 +601,7 @@ function selectClassDay(dayIso) {
 
 let geminiHistoryToggledByUser = false;
 
-function openGeminiOverlay({ topUp = false } = {}) {
+function openGeminiOverlay({ topUp = false, preselect = null } = {}) {
   if (pendingGeminiCloseTimer) {
     clearTimeout(pendingGeminiCloseTimer);
     pendingGeminiCloseTimer = null;
@@ -612,6 +614,7 @@ function openGeminiOverlay({ topUp = false } = {}) {
   }
   state.geminiOpen = true;
   state.geminiTopUpOpen = Boolean(topUp);
+  state.geminiPaywallPreselect = preselect || null;
   render();
 }
 
@@ -629,11 +632,13 @@ function closeGeminiOverlay() {
       pendingGeminiCloseTimer = null;
       state.geminiOpen = false;
       state.geminiTopUpOpen = false;
+      state.geminiPaywallPreselect = null;
       render();
     }, 200);
   } else {
     state.geminiOpen = false;
     state.geminiTopUpOpen = false;
+    state.geminiPaywallPreselect = null;
     render();
   }
 }
@@ -1648,12 +1653,14 @@ function openAdminAiModal() {
 async function handleSubmitAiPaymentRequest({ requestedPlan, alipayNote }) {
   if (!state.user) return;
   await submitAiPaymentRequestCloud(state.user, { requestedPlan, alipayNote });
-  const label =
-    requestedPlan === 'TOPUP_100'
-      ? '+100 Requests Top-Up (HK$5 · resets in 30 days)'
-      : requestedPlan === 'FLASH_38'
-        ? 'Flash 3.8 (HK$8)'
-        : 'Hydrogen Pro (HK$15)';
+  const labelMap = {
+    BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
+    NEON: 'Neon 4 (HK$20 · 50 req / 30d)',
+    HYDROGEN: 'Hydrogen 4 (HK$15 · 100 req / 30d)',
+    FLASH_38: 'Flash 3.8 (HK$8 · 100 req / 30d)',
+    TOPUP_100: '+100 Requests Top-Up (HK$5 · Flash / Hydrogen)'
+  };
+  const label = labelMap[requestedPlan] || 'All-in-One Bundle (HK$50)';
   showToast(`Payment request sent for ${label}! Waiting for admin approval.`);
   render();
 }
@@ -1663,7 +1670,7 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
   if (!access.allowed) {
     showToast(
       access.reason === 'quota_reached'
-        ? 'Monthly 100-request limit reached. Renew via AlipayHK to continue.'
+        ? 'Active request limit reached. Add a model pack or top up via AlipayHK to continue.'
         : 'Unlock Gemini Study Helper via AlipayHK to send messages.'
     );
     render();
@@ -1685,12 +1692,12 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
   render();
 
   try {
-    const finalReply = await streamStudyReply({
+    const { text: finalReply, usedModel } = await streamStudyReply({
       state,
       priorMessages,
       userPrompt,
       attachments,
-      allowedTier: access.effectiveTier,
+      aiAccess: access,
       preferredModel: state.selectedAiModel,
       onStreamingText: (partialText) => {
         const target = state.geminiMessages.find((m) => m.id === assistantId);
@@ -1720,7 +1727,7 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
     });
     if (hasReply && !access.isAdmin && state.user?.uid && state.aiSubscription) {
       try {
-        const updatedSub = await consumeAiRequestQuotaCloud(state.user.uid, state.aiSubscription);
+        const updatedSub = await consumeAiRequestQuotaCloud(state.user.uid, state.aiSubscription, usedModel);
         if (updatedSub) {
           state.aiSubscription = updatedSub;
         }
@@ -1749,7 +1756,7 @@ async function handleSendGeminiPrompt(promptText) {
   if (!access.allowed) {
     showToast(
       access.reason === 'quota_reached'
-        ? 'Monthly 100-request limit reached. Renew via AlipayHK to continue.'
+        ? 'Active request limit reached. Add a model pack or top up via AlipayHK to continue.'
         : 'Unlock Gemini Study Helper via AlipayHK to chat with Gemini.'
     );
     render();
@@ -2510,19 +2517,32 @@ function renderWorkspaceShell(navAnim) {
       onSubmitPaymentRequest: handleSubmitAiPaymentRequest,
       onOpenAdminAiModal: openAdminAiModal,
       showTopUpPaywall: Boolean(state.geminiTopUpOpen),
+      paywallPreselectOption: state.geminiPaywallPreselect,
       onOpenTopUp: () => {
         state.geminiTopUpOpen = true;
+        state.geminiPaywallPreselect = null;
         render();
       },
       onCloseTopUp: () => {
         state.geminiTopUpOpen = false;
+        state.geminiPaywallPreselect = null;
         render();
       },
       selectedModel: state.selectedAiModel,
       onSelectModel: (choiceId) => {
         const normalized = normalizeAiModelChoice(choiceId);
-        if (normalized === 'HYDROGEN' && aiAccess.effectiveTier !== 'HYDROGEN') {
-          showToast('Gemini 4 Hydrogen is included in Hydrogen Pro (HK$15/mo).');
+        if (!isModelChoiceAllowed(normalized, aiAccess)) {
+          const preselect = normalized === 'AUTO' ? 'BUNDLE_ALL' : normalized;
+          const labelMap = {
+            NEON: 'Gemini 4 Neon (HK$20 · 50 req / 30d)',
+            HYDROGEN: 'Gemini 4 Hydrogen (HK$15 · 100 req / 30d)',
+            FLASH_38: 'Gemini 3.8 Flash (HK$8 · 100 req / 30d)',
+            BUNDLE_ALL: 'All-in-One Bundle (HK$50 / 30d)'
+          };
+          showToast(`Add ${labelMap[preselect] || 'a model pack'} to use this model.`);
+          state.geminiTopUpOpen = true;
+          state.geminiPaywallPreselect = preselect;
+          render();
           return;
         }
         state.selectedAiModel = saveAiModelChoice(normalized);
@@ -4190,10 +4210,15 @@ function renderModal() {
               displayName: req.displayName || '',
               plan,
               durationDays: 30,
-              monthlyLimit: 100,
-              resetUsage: true
+              resetUsage: false
             });
-            showToast(`Approved ${req.email || uid} for ${plan === 'HYDROGEN' ? 'Hydrogen Pro (HK$15)' : 'Flash 3.8 (HK$8)'}!`);
+            const approvedLabels = {
+              BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
+              NEON: 'Neon 4 (HK$20 · 50 req)',
+              HYDROGEN: 'Hydrogen 4 (HK$15 · 100 req)',
+              FLASH_38: 'Flash 3.8 (HK$8 · 100 req)'
+            };
+            showToast(`Approved ${req.email || uid} for ${approvedLabels[plan] || plan}!`);
             await refreshAdminAiRequests({ silent: true });
           } catch (err) {
             showToast(err?.message || 'Could not approve request.');
@@ -4209,7 +4234,7 @@ function renderModal() {
               bonusRequests: 100,
               durationDays: 30
             });
-            showToast(`Approved +100 requests (HK$5 · resets in 30 days) for ${req.email || uid}!`);
+            showToast(`Approved +100 requests (HK$5 · Flash/Hydrogen) for ${req.email || uid}!`);
             await refreshAdminAiRequests({ silent: true });
           } catch (err) {
             showToast(err?.message || 'Could not approve +100 top-up.');
@@ -4219,10 +4244,10 @@ function renderModal() {
           const uid = req.studentUid || req.userId || req.docId;
           try {
             await resetStudentUsageAdmin(uid);
-            showToast(`Reset monthly 100-request counter for ${req.email || uid}.`);
+            showToast(`Reset active model request counters for ${req.email || uid}.`);
             await refreshAdminAiRequests({ silent: true });
           } catch (err) {
-            showToast(err?.message || 'Could not reset monthly usage.');
+            showToast(err?.message || 'Could not reset usage.');
           }
         },
         onRevoke: async (req) => {
@@ -4263,7 +4288,7 @@ function renderAiSubscriptionAccountCard() {
           'div',
           { className: 'stack-sm', style: { gap: '2px' } },
           el('h2', { className: 'heading-md' }, 'Admin AI Access (AlipayHK)'),
-          el('span', { className: 'muted', style: { fontSize: '13px' } }, 'Your admin account has unlimited Hydrogen + Flash 3.8 access. Review and approve student payments below.')
+          el('span', { className: 'muted', style: { fontSize: '13px' } }, 'Your admin account has unlimited Neon 4, Hydrogen 4 & Flash 3.8 access. Review and approve student payments below.')
         ),
         el('span', { className: 'badge badge-primary' }, 'Admin · Unlimited')
       ),
@@ -4287,6 +4312,7 @@ function renderAiSubscriptionAccountCard() {
   const expiryText = access.expiresAtMillis
     ? new Date(access.expiresAtMillis).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
     : '';
+  const activeBuckets = Array.isArray(access.activeModelBuckets) ? access.activeModelBuckets : [];
   const statusBadge = access.allowed
     ? el('span', { className: 'badge badge-tertiary' }, `${access.planLabel} · ${access.remaining}/${access.monthlyLimit} left`)
     : reqStatus === 'PENDING'
@@ -4294,12 +4320,27 @@ function renderAiSubscriptionAccountCard() {
       : el('span', { className: 'badge badge-neutral' }, 'Not Active');
 
   const desc = access.allowed
-    ? `Active through ${expiryText || 'this month'} (${access.requestsUsed} of ${access.monthlyLimit} requests used). Need more? Add +100 requests for HK$5 (resets in 30 days).`
+    ? `Active through ${expiryText || 'this period'} (${access.requestsUsed} of ${access.monthlyLimit} total requests used). Add another model pack anytime — each model keeps its own counter.`
     : access.reason === 'quota_reached'
-      ? `You have used all ${access.monthlyLimit} requests on ${access.planLabel}. Add +100 requests for HK$5 (resets in 30 days) or renew via AlipayHK.`
+      ? `You used all ${access.monthlyLimit} active requests. Add a model pack, grab the All-in-One Bundle (HK$50), or top up Flash/Hydrogen (+100 for HK$5).`
       : reqStatus === 'PENDING'
         ? 'Your AlipayHK payment request is awaiting admin approval. Access updates automatically once confirmed.'
-        : 'Unlock Gemini Study Helper & Live Screen via AlipayHK — Flash 3.8 (HK$8/mo) or Hydrogen Pro (HK$15/mo), 100 req/mo (+100 top-up for HK$5).';
+        : 'Unlock Gemini Study Helper via AlipayHK — Flash 3.8 (HK$8/100), Hydrogen 4 (HK$15/100), Neon 4 (HK$20/50), or All-in-One Bundle (HK$50 · 80N+100H+100F).';
+
+  const bucketStrip =
+    activeBuckets.length > 0
+      ? el(
+          'div',
+          { className: 'row-wrap', style: { gap: '6px' } },
+          ...activeBuckets.map((b) =>
+            el(
+              'span',
+              { className: b.remaining > 0 ? 'badge badge-primary' : 'badge badge-warn' },
+              `${b.shortLabel} ${b.remaining}/${b.limit} left`
+            )
+          )
+        )
+      : null;
 
   return el(
     'div',
@@ -4307,9 +4348,10 @@ function renderAiSubscriptionAccountCard() {
     el(
       'div',
       { className: 'row-between', style: { gap: '8px', flexWrap: 'wrap' } },
-      el('h2', { className: 'heading-md' }, 'Gemini AI Plan'),
+      el('h2', { className: 'heading-md' }, 'Gemini AI Packs'),
       statusBadge
     ),
+    bucketStrip,
     el('p', { className: 'muted', style: { margin: '0', fontSize: '13.5px' } }, desc),
     el(
       'div',
@@ -4322,9 +4364,9 @@ function renderAiSubscriptionAccountCard() {
           onClick: () => openGeminiOverlay({ topUp: false })
         },
         icon('sparkle', 16),
-        access.allowed ? 'Open Study Helper' : 'View AlipayHK Plans'
+        access.allowed ? 'Open Study Helper' : 'View AlipayHK Packs'
       ),
-      access.canRequestTopUp
+      access.allowed && access.canAddModels
         ? el(
             'button',
             {
@@ -4333,7 +4375,7 @@ function renderAiSubscriptionAccountCard() {
               onClick: () => openGeminiOverlay({ topUp: true })
             },
             icon('plus', 15),
-            'Top Up +100 (HK$5)'
+            'Add Model'
           )
         : null
     )

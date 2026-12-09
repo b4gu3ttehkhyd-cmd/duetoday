@@ -180,8 +180,10 @@ fun GeminiStudyScreen(
 ) {
     val hasAiAccess = geminiState.aiAccessStatus.allowed
     var showTopUpPaywall by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(geminiState.openToTopUp) {
+    var selectedPaywallInitialOption by remember { mutableStateOf<AiPaymentOption?>(null) }
+    LaunchedEffect(geminiState.openToTopUp, geminiState.paywallPreselectOption) {
         if (geminiState.openToTopUp) {
+            selectedPaywallInitialOption = geminiState.paywallPreselectOption
             showTopUpPaywall = true
             onConsumeOpenToTopUp()
         }
@@ -477,7 +479,10 @@ fun GeminiStudyScreen(
                         accessStatus = geminiState.aiAccessStatus,
                         pendingAdminCount = geminiState.pendingAdminRequestsCount,
                         onOpenAdminDialog = onOpenAdminAiDialog,
-                        onOpenTopUp = { showTopUpPaywall = true }
+                        onOpenTopUp = {
+                            selectedPaywallInitialOption = null
+                            showTopUpPaywall = true
+                        }
                     )
 
                     if (!showingPaywall) {
@@ -794,9 +799,12 @@ fun GeminiStudyScreen(
                     paymentRequest = geminiState.aiPaymentRequest,
                     isSubmitting = geminiState.isSubmittingPaymentRequest,
                     onSubmitPaymentRequest = onSubmitAiPaymentRequest,
-                    initialOption = if (showTopUpPaywall) AiPaymentOption.TOPUP_100 else null,
+                    initialOption = selectedPaywallInitialOption,
                     onBackToChat = if (hasAiAccess && showTopUpPaywall) {
-                        { showTopUpPaywall = false }
+                        {
+                            showTopUpPaywall = false
+                            selectedPaywallInitialOption = null
+                        }
                     } else {
                         null
                     }

@@ -1,5 +1,5 @@
 import { el } from './dom.js?v=50';
-import { createGenerativeModel } from './firebase.js?v=56';
+import { createGenerativeModel } from './firebase.js?v=57';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -15,10 +15,10 @@ import {
   shortDayLabel
 } from './formatters.js?v=27';
 
-const PRIMARY_MODEL = 'gemini-4-hydrogen';
-const SECONDARY_FALLBACK_MODEL = 'gemini-3.8-flash';
-const TERTIARY_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
-const PRIMARY_TIMEOUT_MS = 25000;
+const NEON_MODEL = 'gemini-4-neon';
+const HYDROGEN_MODEL = 'gemini-4-hydrogen';
+const FLASH_38_MODEL = 'gemini-3.8-flash';
+const PRIMARY_TIMEOUT_MS = 28000;
 const FALLBACK_TIMEOUT_MS = 20000;
 const SCAN_PRIMARY_TIMEOUT_MS = 25000;
 const SCAN_FALLBACK_TIMEOUT_MS = 20000;
@@ -31,45 +31,106 @@ export const AI_MODEL_OPTIONS = Object.freeze([
     label: 'Auto',
     fullLabel: 'Auto (Smart)',
     modelId: null,
-    description: 'Picks the best model automatically',
-    requiresHydrogen: false
+    description: 'Picks the best available model from your active packs',
+    priceHkd: 50,
+    requiredPack: 'BUNDLE_ALL'
+  }),
+  Object.freeze({
+    id: 'NEON',
+    label: '4 Neon',
+    fullLabel: 'Gemini 4 Neon',
+    modelId: NEON_MODEL,
+    description: 'Flagship reasoning for hard math, STEM & coding (50 req · HK$20)',
+    priceHkd: 20,
+    requiredPack: 'NEON'
   }),
   Object.freeze({
     id: 'HYDROGEN',
     label: '4 Hydrogen',
     fullLabel: 'Gemini 4 Hydrogen',
-    modelId: PRIMARY_MODEL,
-    description: 'Best for hard math, STEM & visual work',
-    requiresHydrogen: true
+    modelId: HYDROGEN_MODEL,
+    description: 'Strong STEM, essays & visual work (100 req · HK$15)',
+    priceHkd: 15,
+    requiredPack: 'HYDROGEN'
   }),
   Object.freeze({
     id: 'FLASH_38',
     label: '3.8 Flash',
     fullLabel: 'Gemini 3.8 Flash',
-    modelId: SECONDARY_FALLBACK_MODEL,
-    description: 'Balanced speed & strong reasoning',
-    requiresHydrogen: false
-  }),
-  Object.freeze({
-    id: 'FLASH_LITE',
-    label: '3.5 Flash-Lite',
-    fullLabel: 'Gemini 3.5 Flash-Lite',
-    modelId: TERTIARY_FALLBACK_MODEL,
-    description: 'Ultra-fast for quick homework & English',
-    requiresHydrogen: false
+    modelId: FLASH_38_MODEL,
+    description: 'Fast everyday homework & screenshots (100 req · HK$8)',
+    priceHkd: 8,
+    requiredPack: 'FLASH_38'
   })
 ]);
 
 export function normalizeAiModelChoice(raw) {
   const cleaned = String(raw || '').trim();
   const upper = cleaned.toUpperCase();
+  if (upper === 'FLASH_LITE' || cleaned.toLowerCase() === 'gemini-3.5-flash-lite') {
+    return 'AUTO';
+  }
   const match = AI_MODEL_OPTIONS.find(
     (opt) => opt.id === upper || (opt.modelId && opt.modelId.toLowerCase() === cleaned.toLowerCase())
   );
   return match ? match.id : 'AUTO';
 }
 
-const STUDY_SYSTEM_INSTRUCTION = `You are DueToday Study Helper, a calm, sharp, supportive academic tutor built directly inside the student's DueToday planner app.
+export function isModelChoiceAllowed(choiceId, aiAccess) {
+  if (!aiAccess) return false;
+  if (aiAccess.isAdmin) return true;
+  const normalized = normalizeAiModelChoice(choiceId);
+  if (normalized === 'AUTO') return Boolean(aiAccess.allowed);
+  if (normalized === 'NEON') return Boolean(aiAccess.neonQuota?.isUsable);
+  if (normalized === 'HYDROGEN') return Boolean(aiAccess.hydrogenQuota?.isUsable);
+  if (normalized === 'FLASH_38') {
+    return Boolean(
+      aiAccess.flashQuota?.isUsable ||
+        (!aiAccess.usesPerModelBuckets && aiAccess.plan === 'HYDROGEN' && aiAccess.allowed)
+    );
+  }
+  return false;
+}
+
+export function effectiveAiModelChoice(choiceId, aiAccess) {
+  const normalized = normalizeAiModelChoice(choiceId);
+  if (isModelChoiceAllowed(normalized, aiAccess)) return normalized;
+  if (aiAccess?.isAdmin) return 'NEON';
+  if (aiAccess?.neonQuota?.isUsable) return 'NEON';
+  if (aiAccess?.hydrogenQuota?.isUsable) return 'HYDROGEN';
+  if (aiAccess?.flashQuota?.isUsable) return 'FLASH_38';
+  return 'AUTO';
+}
+
+function modelIdToChoiceId(modelId) {
+  if (modelId === NEON_MODEL) return 'NEON';
+  if (modelId === HYDROGEN_MODEL) return 'HYDROGEN';
+  return 'FLASH_38';
+}
+
+function buildSystemInstructionForModel(modelId) {
+  const modelMeta =
+    modelId === NEON_MODEL
+      ? {
+          name: 'Gemini 4 Neon',
+          strength: 'deep reasoning for hard math, STEM, coding, proofs, and exam prep'
+        }
+      : modelId === HYDROGEN_MODEL
+        ? {
+            name: 'Gemini 4 Hydrogen',
+            strength: 'strong math, science, essays, study plans, and screenshot analysis'
+          }
+        : {
+            name: 'Gemini 3.8 Flash',
+            strength: 'fast everyday homework help, math steps, summaries, and quick Q&A'
+          };
+
+  return `MODEL IDENTITY & GREETINGS:
+- You are running on ${modelMeta.name} inside DueToday Study Helper (${modelMeta.strength}).
+- When the student greets you (e.g., "hi", "hello", "hey") or asks what model you are / what you can do, reply naturally and concisely: state clearly that you are ${modelMeta.name} and explain in 1-2 short sentences how you can help with their DueToday assignments, class schedule, math, essays, photos/PDFs, or Live Screen.
+- Never claim to be a different Gemini version or Flash-Lite.
+
+You are DueToday Study Helper, a calm, sharp, supportive academic tutor built directly inside the student's DueToday planner app.
 You receive a real-time [LIVE SYNCED STUDENT WORKSPACE] block containing the student's current courses, live Canvas grades, overdue/missing assignments, due-today and upcoming work, assignment descriptions, recurring weekly class schedule, and personal notes/reminders.
 
 Rules:
@@ -77,7 +138,7 @@ Rules:
 2. Never invent assignments, grades, or due dates that are not in the synced workspace. If Canvas is not connected or an assignment has no description yet, say so clearly and ask the student to paste details or attach a photo/file of the prompt.
 3. Be genuinely helpful and actionable: prioritize by urgency, points, and grade impact, propose realistic study plans around their actual class schedule, break essays or projects into concrete steps, explain concepts plainly, and quiz or review drafts when asked.
 4. SOUND COMPLETELY HUMAN (STRICTLY AVOID ALL "WIKIPEDIA: SIGNS OF AI WRITING" PATTERNS):
-   - Tone & Openings/Closings: Jump straight into the answer with zero chatbot filler or sycophancy. Never write "Great question!", "Certainly!", "Absolutely!", "Of course!", "Sure thing!", "I'd be happy to help!", "I hope this helps!", "Let me know if you have any other questions!", or "Feel free to ask!".
+   - Tone & Openings/Closings: Keep replies direct and natural with zero sycophancy. Never write "Great question!", "Certainly!", "Absolutely!", "Of course!", "Sure thing!", "I'd be happy to help!", "I hope this helps!", "Let me know if you have any other questions!", or "Feel free to ask!".
    - No Inflated Significance or Puffery: Never hype topics with phrases like "pivotal moment", "testament to", "indelible mark", "watershed", "deeply rooted", "rich tapestry", "vibrant", "groundbreaking", "transformative", "enduring legacy", "plays a vital/crucial/key role", "stands as a beacon", "breathtaking", "nestled", or "boasts". State facts plainly.
    - No Stock AI Vocabulary or Stiff Transitions: Avoid overused AI words like delve, tapestry, underscore, showcase, testament, intricate, landscape (metaphorical), realm, beacon, luminary, foster, garner, interplay, crucial, pivotal, enduring, enhance, highlight (as a filler verb), leverage, utilize, facilitate, comprehensive, multifaceted, nuanced, seamless, holistic, embark, navigate (metaphorical), elevate, harness, streamline, spearhead, robust, dynamic, synergy, paradigm, resonate, bolster, paramount. Avoid robotic transitions like "Furthermore,", "Moreover,", "Additionally,", "In conclusion,", "Ultimately,", "At its core,", "It is important to note that", or "It is worth noting that".
    - No Copula Avoidance: Use simple verbs like "is", "are", "was", "has", and "does" instead of padded substitutes like "serves as", "stands as", "acts as", "marks", "represents", or "features".
@@ -101,6 +162,7 @@ Rules:
      ✅ 2. x = 5
      ✅ 3. 3/4
      ), and THEN show the step-by-step solutions for each question underneath.`;
+}
 
 const SCHEDULE_EXTRACTION_PROMPT = `You are extracting a student's recurring school class schedule from screenshot(s) taken on a phone, iPad, tablet, or computer — commonly from Alma (getalma.com / HKAA) or another school student portal.
 
@@ -947,12 +1009,49 @@ function buildParts(text, attachments = []) {
   return parts;
 }
 
+function buildCandidateAttempts(aiAccess, preferredModel, hardOrMath) {
+  const canNeon = isModelChoiceAllowed('NEON', aiAccess);
+  const canHydrogen = isModelChoiceAllowed('HYDROGEN', aiAccess);
+  const canFlash = isModelChoiceAllowed('FLASH_38', aiAccess);
+  const mathLevel = hardOrMath ? 'MEDIUM' : 'LOW';
+  const effectivePref = effectiveAiModelChoice(preferredModel, aiAccess);
+
+  const neonAttempt = { model: NEON_MODEL, choiceId: 'NEON', thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS };
+  const hydrogenAttempt = { model: HYDROGEN_MODEL, choiceId: 'HYDROGEN', thinkingLevel: mathLevel, timeoutMs: PRIMARY_TIMEOUT_MS };
+  const flashAttempt = { model: FLASH_38_MODEL, choiceId: 'FLASH_38', thinkingLevel: mathLevel, timeoutMs: FALLBACK_TIMEOUT_MS };
+
+  const ordered = [];
+  if (effectivePref === 'NEON') {
+    if (canNeon) ordered.push(neonAttempt);
+    if (canHydrogen) ordered.push(hydrogenAttempt);
+    if (canFlash) ordered.push(flashAttempt);
+  } else if (effectivePref === 'HYDROGEN') {
+    if (canHydrogen) ordered.push(hydrogenAttempt);
+    if (canFlash) ordered.push(flashAttempt);
+    if (canNeon) ordered.push(neonAttempt);
+  } else if (effectivePref === 'FLASH_38') {
+    if (canFlash) ordered.push(flashAttempt);
+    if (canHydrogen) ordered.push(hydrogenAttempt);
+    if (canNeon) ordered.push(neonAttempt);
+  } else if (hardOrMath) {
+    if (canNeon) ordered.push(neonAttempt);
+    if (canHydrogen) ordered.push({ ...hydrogenAttempt, thinkingLevel: 'MEDIUM' });
+    if (canFlash) ordered.push({ ...flashAttempt, thinkingLevel: 'MEDIUM' });
+  } else {
+    if (canFlash) ordered.push({ ...flashAttempt, thinkingLevel: 'LOW' });
+    if (canHydrogen) ordered.push({ ...hydrogenAttempt, thinkingLevel: 'LOW' });
+    if (canNeon) ordered.push(neonAttempt);
+  }
+
+  return orderAttemptsWithCooldown(ordered);
+}
+
 export async function streamStudyReply({
   state,
   priorMessages,
   userPrompt,
   attachments = [],
-  allowedTier = 'HYDROGEN',
+  aiAccess = null,
   preferredModel = 'AUTO',
   onStreamingText
 }) {
@@ -984,7 +1083,7 @@ export async function streamStudyReply({
   const runOnModel = async (modelName, thinkingLevel, timeoutMs) => {
     const model = createGenerativeModel({
       model: modelName,
-      systemInstruction: STUDY_SYSTEM_INSTRUCTION,
+      systemInstruction: buildSystemInstructionForModel(modelName),
       generationConfig: {
         temperature: targetTemperature,
         maxOutputTokens: 8192,
@@ -1036,52 +1135,10 @@ export async function streamStudyReply({
     );
   };
 
-  // Hard / Math / STEM / attachments:
-  // - HYDROGEN tier: strictly Hydrogen -> 3.8 Flash (never Flash-Lite).
-  // - FLASH_38 tier: strictly 3.8 Flash (never Hydrogen, never Flash-Lite).
-  // Simple / English / planner questions: auto-route to Flash-Lite first to save quota.
-  const canUseHydrogen = allowedTier === 'HYDROGEN';
-  let effectivePref = normalizeAiModelChoice(preferredModel);
-  if (effectivePref === 'HYDROGEN' && !canUseHydrogen) {
-    effectivePref = 'AUTO';
+  const attempts = buildCandidateAttempts(aiAccess, preferredModel, hardOrMath);
+  if (!attempts.length) {
+    throw new Error('No active model pack has remaining requests. Add a model pack via AlipayHK to continue.');
   }
-  const mathLevel = hardOrMath ? 'MEDIUM' : 'LOW';
-  const rawAttempts =
-    effectivePref === 'HYDROGEN'
-      ? [
-          { model: PRIMARY_MODEL, thinkingLevel: mathLevel, timeoutMs: PRIMARY_TIMEOUT_MS },
-          { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: mathLevel, timeoutMs: FALLBACK_TIMEOUT_MS }
-        ]
-      : effectivePref === 'FLASH_38'
-        ? [
-            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: mathLevel, timeoutMs: PRIMARY_TIMEOUT_MS },
-            { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS }
-          ]
-        : effectivePref === 'FLASH_LITE'
-          ? [
-              { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: PRIMARY_TIMEOUT_MS },
-              { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: mathLevel, timeoutMs: FALLBACK_TIMEOUT_MS }
-            ]
-          : hardOrMath
-            ? canUseHydrogen
-              ? [
-                  { model: PRIMARY_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS },
-                  { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: FALLBACK_TIMEOUT_MS }
-                ]
-              : [
-                  { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS }
-                ]
-            : canUseHydrogen
-              ? [
-                  { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
-                  { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
-                  { model: PRIMARY_MODEL, thinkingLevel: 'LOW', timeoutMs: PRIMARY_TIMEOUT_MS }
-                ]
-              : [
-                  { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
-                  { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS }
-                ];
-  const attempts = orderAttemptsWithCooldown(rawAttempts);
 
   let lastErr = null;
   for (let i = 0; i < attempts.length; i += 1) {
@@ -1090,7 +1147,7 @@ export async function streamStudyReply({
       const reply = await runOnModel(attempt.model, attempt.thinkingLevel, attempt.timeoutMs);
       if (reply && reply.trim()) {
         modelQuotaCooldownUntil.delete(attempt.model);
-        return reply;
+        return { text: reply, usedModel: attempt.choiceId || modelIdToChoiceId(attempt.model) };
       }
       throw new Error('Gemini returned an empty response.');
     } catch (err) {
@@ -1140,7 +1197,7 @@ export async function analyzeScreenSnapshot({
   state,
   customQuestion = '',
   hasCustomRegion = false,
-  allowedTier = 'HYDROGEN',
+  aiAccess = null,
   preferredModel = 'AUTO'
 }) {
   if (!base64) {
@@ -1172,7 +1229,7 @@ export async function analyzeScreenSnapshot({
   const runAnalyze = async (modelName, thinkingLevel, timeoutMs) => {
     const model = createGenerativeModel({
       model: modelName,
-      systemInstruction: STUDY_SYSTEM_INSTRUCTION,
+      systemInstruction: buildSystemInstructionForModel(modelName),
       generationConfig: {
         temperature: simpleEnglish ? 0.3 : 0.15,
         maxOutputTokens: 8192,
@@ -1193,44 +1250,10 @@ export async function analyzeScreenSnapshot({
     );
   };
 
-  // Screen captures default to Hydrogen -> 3.8 Flash on HYDROGEN tier, or strictly 3.8 Flash on FLASH_38 tier.
-  // Only explicit simple English/grammar/summary/translation screen questions route to Flash-Lite.
-  const canUseHydrogen = allowedTier === 'HYDROGEN';
-  let effectivePref = normalizeAiModelChoice(preferredModel);
-  if (effectivePref === 'HYDROGEN' && !canUseHydrogen) {
-    effectivePref = 'AUTO';
+  const attempts = buildCandidateAttempts(aiAccess, preferredModel, !simpleEnglish);
+  if (!attempts.length) {
+    throw new Error('No active model pack has remaining requests. Add a model pack via AlipayHK to continue.');
   }
-  const screenLevel = simpleEnglish ? 'LOW' : 'MEDIUM';
-  const rawAttempts =
-    effectivePref === 'HYDROGEN'
-      ? [
-          { model: PRIMARY_MODEL, thinkingLevel: screenLevel, timeoutMs: PRIMARY_TIMEOUT_MS },
-          { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: screenLevel, timeoutMs: FALLBACK_TIMEOUT_MS }
-        ]
-      : effectivePref === 'FLASH_38'
-        ? [
-            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: screenLevel, timeoutMs: PRIMARY_TIMEOUT_MS },
-            { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS }
-          ]
-        : effectivePref === 'FLASH_LITE'
-          ? [
-              { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: PRIMARY_TIMEOUT_MS },
-              { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: screenLevel, timeoutMs: FALLBACK_TIMEOUT_MS }
-            ]
-          : simpleEnglish
-            ? [
-                { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
-                { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS }
-              ]
-            : canUseHydrogen
-              ? [
-                  { model: PRIMARY_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS },
-                  { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: FALLBACK_TIMEOUT_MS }
-                ]
-              : [
-                  { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS }
-                ];
-  const attempts = orderAttemptsWithCooldown(rawAttempts);
 
   let lastErr = null;
   for (let i = 0; i < attempts.length; i += 1) {
@@ -1238,7 +1261,7 @@ export async function analyzeScreenSnapshot({
     try {
       const answer = await runAnalyze(attempt.model, attempt.thinkingLevel, attempt.timeoutMs);
       modelQuotaCooldownUntil.delete(attempt.model);
-      return answer;
+      return { text: answer, usedModel: attempt.choiceId || modelIdToChoiceId(attempt.model) };
     } catch (err) {
       lastErr = err;
       markModelQuotaCooldown(attempt.model, err);
@@ -1287,11 +1310,10 @@ export async function extractScheduleFromAttachments(attachments) {
     );
   };
 
-  // Schedule scanner uses Gemini 3.8 Flash (not Flash-Lite) so it stays accurate
-  // without spending Gemini 4 Hydrogen's 20/day free-tier study/math quota.
+  // Schedule scanner uses Gemini 3.8 Flash so it stays fast and accurate.
   const attempts = [
-    { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: SCAN_PRIMARY_TIMEOUT_MS },
-    { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: SCAN_FALLBACK_TIMEOUT_MS }
+    { model: FLASH_38_MODEL, thinkingLevel: 'LOW', timeoutMs: SCAN_PRIMARY_TIMEOUT_MS },
+    { model: FLASH_38_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: SCAN_FALLBACK_TIMEOUT_MS }
   ];
 
   let lastErr = null;

@@ -178,17 +178,47 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidOptionalBucketCount(data, field) {
+      return !(field in data) || (data[field] is int && data[field] >= 0 && data[field] <= 10000);
+    }
+
+    function isValidOptionalBucketExpiry(data, field) {
+      return !(field in data) || (data[field] is int && data[field] >= 0);
+    }
+
+    function isValidBucketConsume(usedField, limitField) {
+      return limitField in existing() &&
+        usedField in existing() &&
+        existing()[limitField] is int &&
+        existing()[usedField] is int &&
+        existing()[limitField] >= 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([usedField, 'requestsUsed', 'updatedAt']) &&
+        incoming()[usedField] == existing()[usedField] + 1 &&
+        incoming()[usedField] <= existing()[limitField] &&
+        incoming().requestsUsed == existing().requestsUsed + 1 &&
+        incoming().requestsUsed <= existing().monthlyLimit;
+    }
+
     function isValidAiSubscription(data, userId) {
       return data.userId == userId &&
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         data.email is string && data.email.size() <= 200 &&
         data.displayName is string && data.displayName.size() <= 120 &&
-        data.plan in ['NONE', 'FLASH_38', 'HYDROGEN'] &&
+        data.plan in ['NONE', 'FLASH_38', 'HYDROGEN', 'NEON', 'BUNDLE_ALL'] &&
         data.monthlyLimit is int && data.monthlyLimit >= 0 && data.monthlyLimit <= 10000 &&
         data.requestsUsed is int && data.requestsUsed >= 0 && data.requestsUsed <= 10000 &&
         data.cycleKey is string && data.cycleKey.matches('^[0-9]{4}-[0-9]{2}$') &&
         data.expiresAtMillis is int && data.expiresAtMillis >= 0 &&
         data.approvedBy is string && data.approvedBy.size() <= 200 &&
+        isValidOptionalBucketCount(data, 'neonLimit') &&
+        isValidOptionalBucketCount(data, 'neonUsed') &&
+        isValidOptionalBucketExpiry(data, 'neonExpiresAtMillis') &&
+        isValidOptionalBucketCount(data, 'hydrogenLimit') &&
+        isValidOptionalBucketCount(data, 'hydrogenUsed') &&
+        isValidOptionalBucketExpiry(data, 'hydrogenExpiresAtMillis') &&
+        isValidOptionalBucketCount(data, 'flashLimit') &&
+        isValidOptionalBucketCount(data, 'flashUsed') &&
+        isValidOptionalBucketExpiry(data, 'flashExpiresAtMillis') &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -198,10 +228,12 @@ service cloud.firestore {
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         data.email is string && data.email.size() <= 200 &&
         data.displayName is string && data.displayName.size() <= 120 &&
-        data.requestedPlan in ['FLASH_38', 'HYDROGEN', 'TOPUP_100'] &&
+        data.requestedPlan in ['FLASH_38', 'HYDROGEN', 'NEON', 'BUNDLE_ALL', 'TOPUP_100'] &&
         data.amountHkd is int &&
         ((data.requestedPlan == 'FLASH_38' && data.amountHkd == 8) ||
          (data.requestedPlan == 'HYDROGEN' && data.amountHkd == 15) ||
+         (data.requestedPlan == 'NEON' && data.amountHkd == 20) ||
+         (data.requestedPlan == 'BUNDLE_ALL' && data.amountHkd == 50) ||
          (data.requestedPlan == 'TOPUP_100' && data.amountHkd == 5)) &&
         data.alipayNote is string && data.alipayNote.size() <= 160 &&
         data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
@@ -521,6 +553,9 @@ service cloud.firestore {
           incoming().keys().hasOnly([
             'userId', 'email', 'displayName', 'plan', 'monthlyLimit',
             'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy',
+            'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
+            'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
+            'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
             'createdAt', 'updatedAt'
           ]) &&
           isValidAiSubscription(incoming(), userId);
@@ -531,22 +566,32 @@ service cloud.firestore {
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           (
-            // Admin: grant/upgrade/extend/revoke plan or reset usage
+            // Admin: grant/upgrade/add-on/extend/revoke plan or reset usage
             (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
               'email', 'displayName', 'plan', 'monthlyLimit',
-              'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy', 'updatedAt'
+              'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy',
+              'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
+              'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
+              'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
+              'updatedAt'
             ])) ||
-            // Student owner: strictly consume +1 request in same month, or roll over to a newer month at 1
+            // Student owner: strictly consume +1 request on a single active model bucket, or legacy monthly pool
             (isOwner(userId) &&
-              existing().plan in ['FLASH_38', 'HYDROGEN'] &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['requestsUsed', 'cycleKey', 'updatedAt']) &&
+              existing().plan in ['FLASH_38', 'HYDROGEN', 'NEON', 'BUNDLE_ALL'] &&
               (
-                (incoming().cycleKey == existing().cycleKey &&
-                  incoming().requestsUsed == existing().requestsUsed + 1 &&
-                  incoming().requestsUsed <= existing().monthlyLimit) ||
-                (incoming().cycleKey > existing().cycleKey &&
-                  incoming().requestsUsed == 1 &&
-                  existing().monthlyLimit >= 1)
+                isValidBucketConsume('neonUsed', 'neonLimit') ||
+                isValidBucketConsume('hydrogenUsed', 'hydrogenLimit') ||
+                isValidBucketConsume('flashUsed', 'flashLimit') ||
+                (incoming().diff(existing()).affectedKeys().hasOnly(['requestsUsed', 'cycleKey', 'updatedAt']) &&
+                  (
+                    (incoming().cycleKey == existing().cycleKey &&
+                      incoming().requestsUsed == existing().requestsUsed + 1 &&
+                      incoming().requestsUsed <= existing().monthlyLimit) ||
+                    (incoming().cycleKey > existing().cycleKey &&
+                      incoming().requestsUsed == 1 &&
+                      existing().monthlyLimit >= 1)
+                  )
+                )
               )
             )
           );

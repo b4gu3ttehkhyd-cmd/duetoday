@@ -16,8 +16,9 @@ android {
     applicationId = "com.aistudio.duetoday.qvxrmk"
     minSdk = 24
     targetSdk = 36
-    versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(10) ?: 1
-    versionName = "1.0"
+    val ghRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()
+    versionCode = ghRunNumber?.plus(100) ?: 1
+    versionName = ghRunNumber?.let { "1.0.$it" } ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

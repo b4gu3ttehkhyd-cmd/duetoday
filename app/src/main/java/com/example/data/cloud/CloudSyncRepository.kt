@@ -1684,6 +1684,7 @@ class CloudSyncRepository(
 
     suspend fun consumeAiRequestQuota(
         userId: String,
+        usedModel: AiModelChoice = AiModelChoice.FLASH_38,
         cachedSubscription: CloudAiSubscription? = null
     ): Result<CloudAiSubscription?> {
         val path = "users/$userId/ai_access/subscription"
@@ -1710,8 +1711,40 @@ class CloudSyncRepository(
             } ?: return Result.success(null)
 
             val tier = AiPlanTier.fromCloudValue(latest.plan)
-            if (tier == AiPlanTier.NONE) return Result.success(latest)
+            if (tier == AiPlanTier.NONE && !latest.hasExplicitBuckets()) return Result.success(latest)
 
+            if (latest.hasExplicitBuckets()) {
+                val (usedField, currentBucketUsed, bucketLimit) = when (usedModel) {
+                    AiModelChoice.NEON -> Triple("neonUsed", latest.neonUsed, latest.neonLimit)
+                    AiModelChoice.HYDROGEN -> Triple("hydrogenUsed", latest.hydrogenUsed, latest.hydrogenLimit)
+                    else -> Triple("flashUsed", latest.flashUsed, latest.flashLimit)
+                }
+                val safeLimit = bucketLimit.coerceIn(0L, 10000L)
+                val nextBucketUsed = currentBucketUsed.coerceAtLeast(0L) + 1L
+                val nextTotalUsed = latest.requestsUsed.coerceAtLeast(0L) + 1L
+                val totalLimit = latest.monthlyLimit.coerceIn(1L, 10000L)
+                if (safeLimit <= 0L || nextBucketUsed > safeLimit || nextTotalUsed > totalLimit) {
+                    return Result.failure(IOException("${usedModel.shortLabel} request limit reached."))
+                }
+
+                withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                    ref.update(
+                        mapOf(
+                            usedField to nextBucketUsed,
+                            "requestsUsed" to nextTotalUsed,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                val updated = when (usedModel) {
+                    AiModelChoice.NEON -> latest.copy(neonUsed = nextBucketUsed, requestsUsed = nextTotalUsed)
+                    AiModelChoice.HYDROGEN -> latest.copy(hydrogenUsed = nextBucketUsed, requestsUsed = nextTotalUsed)
+                    else -> latest.copy(flashUsed = nextBucketUsed, requestsUsed = nextTotalUsed)
+                }
+                return Result.success(updated)
+            }
+
+            // Legacy single-pool consumption
             val nowCycle = currentAiCycleKey()
             val limit = latest.monthlyLimit.coerceIn(1L, 10000L)
             val existingCycle = latest.cycleKey
@@ -1898,7 +1931,6 @@ class CloudSyncRepository(
             } catch (e: Exception) {
                 val fsErr = (e as? FirebaseFirestoreException) ?: (e.cause as? FirebaseFirestoreException)
                 if (fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                    // Refresh cached ID token once in case email_verified was updated recently
                     runCatching { withTimeout(8_000L) { auth.currentUser?.reload()?.await() } }
                     runCatching { withTimeout(8_000L) { auth.currentUser?.getIdToken(true)?.await() } }
                     if (auth.currentUser?.isEmailVerified != true) {
@@ -1925,19 +1957,76 @@ class CloudSyncRepository(
         }
     }
 
+    private data class BucketTriplet(
+        val limit: Long,
+        val used: Long,
+        val expiresAtMillis: Long
+    )
+
+    private fun extractCurrentBuckets(existingSub: CloudAiSubscription?, nowMs: Long, cycle: String): Triple<BucketTriplet, BucketTriplet, BucketTriplet> {
+        if (existingSub == null) {
+            val empty = BucketTriplet(0L, 0L, 0L)
+            return Triple(empty, empty, empty)
+        }
+        if (existingSub.hasExplicitBuckets()) {
+            fun activeOrEmpty(limit: Long, used: Long, exp: Long): BucketTriplet {
+                return if (limit > 0L && exp > nowMs) {
+                    BucketTriplet(limit.coerceIn(0L, 10000L), used.coerceIn(0L, limit.coerceAtLeast(0L)), exp)
+                } else {
+                    BucketTriplet(0L, 0L, 0L)
+                }
+            }
+            return Triple(
+                activeOrEmpty(existingSub.neonLimit, existingSub.neonUsed, existingSub.neonExpiresAtMillis),
+                activeOrEmpty(existingSub.hydrogenLimit, existingSub.hydrogenUsed, existingSub.hydrogenExpiresAtMillis),
+                activeOrEmpty(existingSub.flashLimit, existingSub.flashUsed, existingSub.flashExpiresAtMillis)
+            )
+        }
+        // Migrate active legacy single-pool plan into its corresponding bucket so nothing is lost
+        val empty = BucketTriplet(0L, 0L, 0L)
+        if (existingSub.expiresAtMillis <= nowMs) return Triple(empty, empty, empty)
+        val legacyTier = AiPlanTier.fromCloudValue(existingSub.plan)
+        val legacyLimit = existingSub.monthlyLimit.coerceIn(0L, 10000L)
+        val legacyUsed = if (existingSub.cycleKey == cycle) existingSub.requestsUsed.coerceIn(0L, legacyLimit) else 0L
+        val migrated = BucketTriplet(legacyLimit, legacyUsed, existingSub.expiresAtMillis)
+        return when (legacyTier) {
+            AiPlanTier.NEON -> Triple(migrated, empty, empty)
+            AiPlanTier.HYDROGEN -> Triple(empty, migrated, empty)
+            AiPlanTier.FLASH_38 -> Triple(empty, empty, migrated)
+            else -> Triple(empty, empty, empty)
+        }
+    }
+
+    private fun addPackToBucket(current: BucketTriplet, addRequests: Int, newWindowExp: Long): BucketTriplet {
+        val added = addRequests.coerceAtLeast(1).toLong()
+        return if (current.limit > 0L) {
+            BucketTriplet(
+                limit = (current.limit + added).coerceIn(1L, 10000L),
+                used = current.used.coerceIn(0L, (current.limit + added).coerceIn(1L, 10000L)),
+                expiresAtMillis = maxOf(current.expiresAtMillis, newWindowExp)
+            )
+        } else {
+            BucketTriplet(
+                limit = added.coerceIn(1L, 10000L),
+                used = 0L,
+                expiresAtMillis = newWindowExp
+            )
+        }
+    }
+
     suspend fun approveAiAccessAdmin(
         studentUid: String,
         studentEmail: String,
         studentDisplayName: String,
         plan: AiPlanTier,
         durationDays: Int = 30,
-        resetUsage: Boolean = true,
+        resetUsage: Boolean = false,
         adminNote: String = ""
     ): Result<Unit> {
         val path = "users/$studentUid/ai_access/subscription"
         return try {
             val adminEmail = ensureAdminVerified().getOrElse { return Result.failure(it) }
-            val safePlan = if (plan == AiPlanTier.FLASH_38) AiPlanTier.FLASH_38 else AiPlanTier.HYDROGEN
+            val safePlan = if (plan == AiPlanTier.NONE) AiPlanTier.HYDROGEN else plan
             val nowMs = System.currentTimeMillis()
             val cycle = currentAiCycleKey(nowMs)
             val subRef = aiSubscriptionDocRef(studentUid)
@@ -1948,46 +2037,80 @@ class CloudSyncRepository(
                 null
             }
 
-            val baseExpiry = maxOf(nowMs, existingSub?.expiresAtMillis ?: 0L)
-            val newExpiry = baseExpiry + durationDays.toLong() * 24L * 60L * 60L * 1000L
-            val nextUsed = if (resetUsage || existingSub == null || existingSub.cycleKey != cycle) {
-                0L
-            } else {
-                existingSub.requestsUsed.coerceIn(0L, DEFAULT_MONTHLY_AI_LIMIT.toLong())
+            val windowExp = nowMs + durationDays.coerceAtLeast(1).toLong() * 24L * 60L * 60L * 1000L
+            var (neon, hydrogen, flash) = extractCurrentBuckets(existingSub, nowMs, cycle)
+
+            when (safePlan) {
+                AiPlanTier.FLASH_38 -> {
+                    flash = addPackToBucket(flash, FLASH_PACK_REQUESTS, windowExp)
+                    if (resetUsage) flash = flash.copy(used = 0L)
+                }
+                AiPlanTier.HYDROGEN -> {
+                    hydrogen = addPackToBucket(hydrogen, HYDROGEN_PACK_REQUESTS, windowExp)
+                    if (resetUsage) hydrogen = hydrogen.copy(used = 0L)
+                }
+                AiPlanTier.NEON -> {
+                    neon = addPackToBucket(neon, NEON_PACK_REQUESTS, windowExp)
+                    if (resetUsage) neon = neon.copy(used = 0L)
+                }
+                AiPlanTier.BUNDLE_ALL -> {
+                    neon = addPackToBucket(neon, BUNDLE_ALL_NEON_REQUESTS, windowExp)
+                    hydrogen = addPackToBucket(hydrogen, HYDROGEN_PACK_REQUESTS, windowExp)
+                    flash = addPackToBucket(flash, FLASH_PACK_REQUESTS, windowExp)
+                    if (resetUsage) {
+                        neon = neon.copy(used = 0L)
+                        hydrogen = hydrogen.copy(used = 0L)
+                        flash = flash.copy(used = 0L)
+                    }
+                }
+                AiPlanTier.NONE -> Unit
+            }
+
+            val totalLimit = (neon.limit + hydrogen.limit + flash.limit).coerceIn(0L, 10000L)
+            val totalUsed = (neon.used + hydrogen.used + flash.used).coerceIn(0L, totalLimit)
+            val maxExpiry = maxOf(neon.expiresAtMillis, hydrogen.expiresAtMillis, flash.expiresAtMillis)
+            val derivedPlan = when {
+                neon.limit > 0L && hydrogen.limit > 0L && flash.limit > 0L -> AiPlanTier.BUNDLE_ALL
+                neon.limit > 0L -> AiPlanTier.NEON
+                hydrogen.limit > 0L -> AiPlanTier.HYDROGEN
+                else -> AiPlanTier.FLASH_38
             }
 
             val cleanEmail = studentEmail.trim().ifBlank { existingSub?.email.orEmpty() }.take(200)
             val cleanName = studentDisplayName.trim().ifBlank { existingSub?.displayName.orEmpty() }.take(120)
+            val cleanNote = adminNote.trim().ifBlank {
+                "Approved ${safePlan.displayName} (HK$${safePlan.priceHkd} · 30 days)"
+            }.take(200)
+
+            val commonFields = mapOf(
+                "email" to cleanEmail,
+                "displayName" to cleanName,
+                "plan" to derivedPlan.cloudValue,
+                "monthlyLimit" to totalLimit,
+                "requestsUsed" to totalUsed,
+                "cycleKey" to cycle,
+                "expiresAtMillis" to maxExpiry,
+                "neonLimit" to neon.limit,
+                "neonUsed" to neon.used,
+                "neonExpiresAtMillis" to neon.expiresAtMillis,
+                "hydrogenLimit" to hydrogen.limit,
+                "hydrogenUsed" to hydrogen.used,
+                "hydrogenExpiresAtMillis" to hydrogen.expiresAtMillis,
+                "flashLimit" to flash.limit,
+                "flashUsed" to flash.used,
+                "flashExpiresAtMillis" to flash.expiresAtMillis,
+                "approvedBy" to adminEmail.take(200),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
 
             withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
                 if (existingSubSnap.exists()) {
-                    subRef.update(
-                        mapOf(
-                            "email" to cleanEmail,
-                            "displayName" to cleanName,
-                            "plan" to safePlan.cloudValue,
-                            "monthlyLimit" to DEFAULT_MONTHLY_AI_LIMIT.toLong(),
-                            "requestsUsed" to nextUsed,
-                            "cycleKey" to cycle,
-                            "expiresAtMillis" to newExpiry,
-                            "approvedBy" to adminEmail.take(200),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
+                    subRef.update(commonFields).await()
                 } else {
                     subRef.set(
-                        mapOf(
+                        commonFields + mapOf(
                             "userId" to studentUid,
-                            "email" to cleanEmail,
-                            "displayName" to cleanName,
-                            "plan" to safePlan.cloudValue,
-                            "monthlyLimit" to DEFAULT_MONTHLY_AI_LIMIT.toLong(),
-                            "requestsUsed" to 0L,
-                            "cycleKey" to cycle,
-                            "expiresAtMillis" to newExpiry,
-                            "approvedBy" to adminEmail.take(200),
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
+                            "createdAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
                 }
@@ -1999,7 +2122,7 @@ class CloudSyncRepository(
                             "status" to "APPROVED",
                             "requestedPlan" to safePlan.cloudValue,
                             "amountHkd" to safePlan.priceHkd.toLong(),
-                            "adminNote" to adminNote.trim().take(200),
+                            "adminNote" to cleanNote,
                             "updatedAtMillis" to nowMs,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -2038,26 +2161,28 @@ class CloudSyncRepository(
             } else {
                 null
             }
-            val existingTier = AiPlanTier.fromCloudValue(existingSub?.plan)
-            if (existingSub == null || existingTier == AiPlanTier.NONE) {
-                return Result.failure(IOException("Student needs an active Flash 3.8 or Hydrogen Pro plan before topping up."))
+            val windowExp = nowMs + durationDays.coerceAtLeast(1).toLong() * 24L * 60L * 60L * 1000L
+            var (neon, hydrogen, flash) = extractCurrentBuckets(existingSub, nowMs, cycle)
+
+            // HK$5 +100 top-up only applies to Flash 3.8 or Hydrogen (never Neon)
+            if (existingSub == null || (hydrogen.limit <= 0L && flash.limit <= 0L)) {
+                return Result.failure(IOException("Student needs an active Flash 3.8 or Hydrogen 4 pack for the HK$5 +100 top-up."))
+            }
+            if (hydrogen.limit > 0L) {
+                hydrogen = addPackToBucket(hydrogen, bonusRequests, windowExp)
+            } else {
+                flash = addPackToBucket(flash, bonusRequests, windowExp)
             }
 
-            val isActiveWindow = existingSub.expiresAtMillis > nowMs
-            val isSameCycle = isActiveWindow && existingSub.cycleKey == cycle
-            val baseLimit = if (isSameCycle) {
-                existingSub.monthlyLimit.coerceAtLeast(DEFAULT_MONTHLY_AI_LIMIT.toLong())
-            } else {
-                DEFAULT_MONTHLY_AI_LIMIT.toLong()
+            val totalLimit = (neon.limit + hydrogen.limit + flash.limit).coerceIn(1L, 10000L)
+            val totalUsed = (neon.used + hydrogen.used + flash.used).coerceIn(0L, totalLimit)
+            val maxExpiry = maxOf(neon.expiresAtMillis, hydrogen.expiresAtMillis, flash.expiresAtMillis)
+            val derivedPlan = when {
+                neon.limit > 0L && hydrogen.limit > 0L && flash.limit > 0L -> AiPlanTier.BUNDLE_ALL
+                neon.limit > 0L -> AiPlanTier.NEON
+                hydrogen.limit > 0L -> AiPlanTier.HYDROGEN
+                else -> AiPlanTier.FLASH_38
             }
-            val nextLimit = (baseLimit + bonusRequests.coerceAtLeast(1)).coerceIn(1L, 10000L)
-            val nextUsed = if (isSameCycle) {
-                existingSub.requestsUsed.coerceIn(0L, nextLimit)
-            } else {
-                0L
-            }
-            val thirtyDaysFromNow = nowMs + durationDays.coerceAtLeast(1).toLong() * 24L * 60L * 60L * 1000L
-            val newExpiry = maxOf(existingSub.expiresAtMillis, thirtyDaysFromNow)
             val cleanEmail = studentEmail.trim().ifBlank { existingSub.email }.take(200)
             val cleanName = studentDisplayName.trim().ifBlank { existingSub.displayName }.take(120)
 
@@ -2066,11 +2191,20 @@ class CloudSyncRepository(
                     mapOf(
                         "email" to cleanEmail,
                         "displayName" to cleanName,
-                        "plan" to existingTier.cloudValue,
-                        "monthlyLimit" to nextLimit,
-                        "requestsUsed" to nextUsed,
+                        "plan" to derivedPlan.cloudValue,
+                        "monthlyLimit" to totalLimit,
+                        "requestsUsed" to totalUsed,
                         "cycleKey" to cycle,
-                        "expiresAtMillis" to newExpiry,
+                        "expiresAtMillis" to maxExpiry,
+                        "neonLimit" to neon.limit,
+                        "neonUsed" to neon.used,
+                        "neonExpiresAtMillis" to neon.expiresAtMillis,
+                        "hydrogenLimit" to hydrogen.limit,
+                        "hydrogenUsed" to hydrogen.used,
+                        "hydrogenExpiresAtMillis" to hydrogen.expiresAtMillis,
+                        "flashLimit" to flash.limit,
+                        "flashUsed" to flash.used,
+                        "flashExpiresAtMillis" to flash.expiresAtMillis,
                         "approvedBy" to adminEmail.take(200),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -2114,6 +2248,9 @@ class CloudSyncRepository(
                 subRef.update(
                     mapOf(
                         "requestsUsed" to 0L,
+                        "neonUsed" to 0L,
+                        "hydrogenUsed" to 0L,
+                        "flashUsed" to 0L,
                         "cycleKey" to currentAiCycleKey(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -2154,6 +2291,15 @@ class CloudSyncRepository(
                             "requestsUsed" to 0L,
                             "cycleKey" to currentAiCycleKey(nowMs),
                             "expiresAtMillis" to 0L,
+                            "neonLimit" to 0L,
+                            "neonUsed" to 0L,
+                            "neonExpiresAtMillis" to 0L,
+                            "hydrogenLimit" to 0L,
+                            "hydrogenUsed" to 0L,
+                            "hydrogenExpiresAtMillis" to 0L,
+                            "flashLimit" to 0L,
+                            "flashUsed" to 0L,
+                            "flashExpiresAtMillis" to 0L,
                             "approvedBy" to adminEmail.take(200),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
