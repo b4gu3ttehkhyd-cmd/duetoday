@@ -4,12 +4,13 @@ import {
   AI_MODEL_OPTIONS,
   buildStudyDigest,
   buildSuggestedPrompts,
+  cleanPlainAiCopy,
   effectiveAiModelChoice,
   isModelChoiceAllowed,
   normalizeAiModelChoice,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=57';
+} from './ai.js?v=58';
 import { ALIPAY_QR_DATA_URL } from './alipayhk-qr-data.js?v=51';
 
 const MAX_CHAT_ATTACHMENTS = 5;
@@ -688,12 +689,29 @@ export function renderGeminiTab(container, {
   const isAdmin = Boolean(aiAccess?.isAdmin);
   const showingPaywall = !accessAllowed || Boolean(showTopUpPaywall);
 
+  const digestSummaryParts = [];
+  if (digest.overdueCount > 0) digestSummaryParts.push(`${digest.overdueCount} overdue`);
+  if (digest.dueTodayCount > 0) digestSummaryParts.push(`${digest.dueTodayCount} due today`);
+  if (digest.classesTodayCount > 0) {
+    digestSummaryParts.push(`${digest.classesTodayCount} ${digest.classesTodayCount === 1 ? 'class' : 'classes'} today`);
+  }
+  if (!digestSummaryParts.length && digest.courseCount > 0) {
+    digestSummaryParts.push(`${digest.courseCount} ${digest.courseCount === 1 ? 'course' : 'courses'} synced`);
+  }
+  const headerSubtitleText = accessAllowed
+    ? digestSummaryParts.length
+      ? digestSummaryParts.join(' · ')
+      : isAdmin
+        ? 'Admin · Unlimited'
+        : 'Live workspace synced'
+    : 'AlipayHK Pass';
+
   const header = el(
     'div',
     { className: 'row-between ai-header-row' },
     el(
       'div',
-      { className: 'row-gap ai-header-left', style: { gap: '6px', minWidth: '0' } },
+      { className: 'row-gap ai-header-left', style: { gap: '8px', minWidth: '0' } },
       onBack
         ? el(
             'button',
@@ -724,17 +742,17 @@ export function renderGeminiTab(container, {
       ),
       el(
         'div',
-        { className: 'stack-sm', style: { gap: '2px', minWidth: '0' } },
-        el('span', { className: 'eyebrow' }, 'GEMINI STUDY HELPER'),
+        { className: 'stack-sm', style: { gap: '1px', minWidth: '0' } },
         el(
           'h1',
           {
             className: 'heading-lg ai-header-title',
-            style: { fontSize: onBack ? '20px' : '24px' },
+            style: { fontSize: onBack ? '19px' : '22px' },
             title: activeChatTitle || 'Study AI'
           },
           activeChatTitle || 'Study AI'
-        )
+        ),
+        el('span', { className: 'ai-header-subtitle' }, headerSubtitleText)
       )
     ),
     el(
@@ -751,19 +769,6 @@ export function renderGeminiTab(container, {
             },
             icon('lock', 14),
             adminPendingCount > 0 ? `Admin (${adminPendingCount})` : 'Admin'
-          )
-        : null,
-      accessAllowed && !isAdmin && aiAccess?.canAddModels && onOpenTopUp && !showTopUpPaywall
-        ? el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-tonal btn-sm',
-              title: 'Add another model pack, upgrade to Bundle, or top up',
-              onClick: onOpenTopUp
-            },
-            icon('plus', 14),
-            'Add Model'
           )
         : null,
       accessAllowed && onToggleScreenAssist
@@ -794,84 +799,70 @@ export function renderGeminiTab(container, {
             icon('plus', 15),
             'New Chat'
           )
-        : el(
-            'span',
-            { className: accessAllowed ? 'badge badge-primary' : 'badge badge-warn' },
-            icon('sparkle', 14),
-            accessAllowed ? (isAdmin ? 'Admin · Unlimited' : aiAccess.planLabel) : 'AlipayHK Pass'
-          )
+        : null
     )
   );
 
-  // Live synced context strip with separate request count badge per active model
+  // Only show a compact legacy quota strip if the user is on a single-pool legacy plan without per-model buckets
   const activeBuckets = Array.isArray(aiAccess?.activeModelBuckets) ? aiAccess.activeModelBuckets : [];
-  const quotaBadges = [];
-  if (accessAllowed && !isAdmin) {
-    if (activeBuckets.length > 0) {
-      for (const bucket of activeBuckets) {
-        const exp = activeBuckets.length === 1 ? formatShortExpiryDate(bucket.expiresAtMillis) : '';
-        quotaBadges.push(
-          el(
-            'span',
-            { className: bucket.remaining > 0 ? 'badge badge-primary' : 'badge badge-warn' },
-            `${bucket.shortLabel} ${bucket.remaining}/${bucket.limit}${exp ? ` · Exp ${exp}` : ''}`
-          )
-        );
-      }
-    } else {
-      const exp = formatShortExpiryDate(aiAccess.expiresAtMillis);
-      quotaBadges.push(
-        el(
-          'span',
-          { className: 'badge badge-primary' },
-          `${aiAccess.remaining}/${aiAccess.monthlyLimit} left${exp ? ` · Exp ${exp}` : ''}`
-        )
-      );
-    }
+  let legacyQuotaStrip = null;
+  if (accessAllowed && !isAdmin && activeBuckets.length === 0 && !showingPaywall) {
+    const exp = formatShortExpiryDate(aiAccess.expiresAtMillis);
+    legacyQuotaStrip = el(
+      'div',
+      { className: 'ai-context-strip' },
+      el(
+        'span',
+        { className: 'badge badge-primary' },
+        `${aiAccess.remaining}/${aiAccess.monthlyLimit} left${exp ? ` · Exp ${exp}` : ''}`
+      )
+    );
   }
-
-  const digestPills = [];
-  digestPills.push(`${digest.courseCount} ${digest.courseCount === 1 ? 'course' : 'courses'}`);
-  if (digest.overdueCount > 0) digestPills.push(`${digest.overdueCount} overdue`);
-  digestPills.push(`${digest.dueTodayCount} due today`);
-  digestPills.push(`${digest.classesTodayCount} ${digest.classesTodayCount === 1 ? 'class' : 'classes'} today`);
-  if (digest.activeNotesCount > 0) digestPills.push(`${digest.activeNotesCount} notes`);
-
-  const contextStrip = el(
-    'div',
-    { className: 'ai-context-strip' },
-    el('span', { className: 'badge badge-tertiary' }, icon('cloud', 13), 'Live Workspace'),
-    ...quotaBadges,
-    ...digestPills.map((label) => el('span', { className: 'badge badge-neutral' }, label))
-  );
 
   const activeModelChoice = effectiveAiModelChoice(selectedModel, aiAccess);
   const bucketByModel = new Map(activeBuckets.map((b) => [b.model, b]));
   const modelSelectorBar = el(
     'div',
     { className: 'ai-model-bar', role: 'group', 'aria-label': 'Gemini model selection' },
-    el('span', { className: 'ai-model-label' }, 'Model'),
     ...AI_MODEL_OPTIONS.map((opt) => {
       const allowed = isModelChoiceAllowed(opt.id, aiAccess);
       const isSelected = activeModelChoice === opt.id;
       const ownedBucket = !isAdmin ? bucketByModel.get(opt.id) : null;
-      const pillLabel = ownedBucket ? `${opt.label} (${ownedBucket.remaining})` : opt.label;
+      const isDepleted = Boolean(ownedBucket && ownedBucket.remaining <= 0);
+      const pillLabel = ownedBucket
+        ? `${opt.label} · ${ownedBucket.remaining}/${ownedBucket.limit}`
+        : opt.label;
+      const exp = ownedBucket ? formatShortExpiryDate(ownedBucket.expiresAtMillis) : '';
       return el(
         'button',
         {
           type: 'button',
-          className: `ai-model-pill${isSelected ? ' is-selected' : ''}${!allowed ? ' is-locked' : ''}`,
+          className: `ai-model-pill${isSelected ? ' is-selected' : ''}${!allowed ? ' is-locked' : ''}${isDepleted ? ' is-depleted' : ''}`,
           disabled: isStreaming,
           'aria-pressed': String(isSelected),
           title: allowed
-            ? `${opt.fullLabel} — ${opt.description}`
+            ? `${opt.fullLabel}${ownedBucket ? ` (${ownedBucket.remaining}/${ownedBucket.limit} left${exp ? `, exp ${exp}` : ''})` : ''} — ${opt.description}`
             : `Add ${opt.fullLabel} (HK$${opt.priceHkd} / 30d)`,
           onClick: () => onSelectModel?.(opt.id)
         },
         !allowed ? icon('lock', 12) : opt.id === 'AUTO' && isSelected ? icon('sparkle', 12) : null,
         el('span', {}, pillLabel)
       );
-    })
+    }),
+    accessAllowed && !isAdmin && aiAccess?.canAddModels && onOpenTopUp && !showTopUpPaywall
+      ? el(
+          'button',
+          {
+            type: 'button',
+            className: 'ai-model-pill is-add-action',
+            disabled: isStreaming,
+            title: 'Add another model pack, upgrade to Bundle, or top up',
+            onClick: onOpenTopUp
+          },
+          icon('plus', 12),
+          el('span', {}, 'Add Model')
+        )
+      : null
   );
 
   const feed = el('div', { className: 'ai-chat-feed' });
@@ -919,7 +910,7 @@ export function renderGeminiTab(container, {
         el(
           'div',
           { className: 'ai-suggestion-grid' },
-          ...suggestions.map((promptText) =>
+          ...suggestions.slice(0, 4).map((promptText) =>
             el(
               'button',
               {
@@ -993,7 +984,7 @@ export function renderGeminiTab(container, {
     }
   } else {
     for (const msg of messages) {
-      feed.appendChild(renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry }));
+      feed.appendChild(renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry, onToast }));
     }
   }
   }
@@ -1607,7 +1598,7 @@ export function renderGeminiTab(container, {
     'div',
     { className: 'ai-tab-shell' },
     header,
-    contextStrip,
+    legacyQuotaStrip,
     !showingPaywall ? modelSelectorBar : null,
     !showingPaywall ? screenPanel : null,
     feed,
@@ -1722,7 +1713,7 @@ function renderComposerAttachment(att, onRemoveAttachment) {
   );
 }
 
-function renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry }) {
+function renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry, onToast }) {
   const isUser = msg.role === 'user';
   const isNew = Boolean(msg.id && !seenMessageIds.has(msg.id));
   if (msg.id) seenMessageIds.add(msg.id);
@@ -1743,7 +1734,7 @@ function renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry }) {
         el('span', { className: 'ai-dot' }),
         el('span', { className: 'ai-dot' }),
         el('span', { className: 'ai-dot' }),
-        el('span', { className: 'muted', style: { fontSize: '13px', marginLeft: '4px' } }, 'Reviewing your workspace…')
+        el('span', { className: 'muted', style: { fontSize: '13px', marginLeft: '4px' } }, 'Thinking…')
       )
     );
   } else {
@@ -1771,6 +1762,22 @@ function renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry }) {
   const actions = [];
   if (!isUser && !msg.isStreaming && !msg.isError && msg.text) {
     actions.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-ghost btn-sm ai-msg-action',
+          onClick: async () => {
+            try {
+              await navigator.clipboard?.writeText(cleanPlainAiCopy(msg.text));
+              onToast?.('Copied reply');
+            } catch {
+              onToast?.('Unable to copy');
+            }
+          }
+        },
+        'Copy'
+      ),
       el(
         'button',
         {
@@ -1810,7 +1817,7 @@ function renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry }) {
             'div',
             { className: 'ai-bubble-label' },
             icon('sparkle', 13),
-            el('span', {}, msg.isError ? 'Gemini Error' : 'Gemini Study Helper')
+            el('span', {}, msg.isError ? 'Gemini Error' : 'Gemini')
           )
         : null,
       attachmentsRow,

@@ -147,21 +147,23 @@ Rules:
    - No Synonym Cycling or False Ranges: Repeat the plain word or use a pronoun instead of cycling through awkward synonyms for the same noun. Do not write fake "from X to Y" ranges when X and Y are not a real scale.
    - No Formulaic Wrap-Ups or Vague Attributions: Never write boilerplate "Challenges and Future Prospects" summaries ("Despite these challenges, the future looks bright...") or vague claims like "Experts say", "Observers note", or "Some argue".
    - Natural Human Formatting & Punctuation:
+     * NEVER use Markdown hash headers (#, ##, ###, ####) anywhere in your reply. If you need a short section label, write a short plain phrase or **bold** label on its own line instead.
+     * LINE BREAKS & SPACING: Always break your reply into short, readable lines and paragraphs (2-3 sentences max per paragraph) with a blank line between every paragraph, section, and step. Never output a dense wall of text.
      * NEVER use em dashes (—) or en dashes (–). Use commas, periods, parentheses, colons, or regular hyphens (-) instead.
      * Use straight quotes (" and '), never curly typographic quotes.
      * Do NOT put **bold lead-ins** at the start of every bullet point (no "- **Point:** explanation") and avoid excessive boldface or Title Case Headings.
-     * For essays, paragraphs, summaries, or explanations, write in natural, varied-length human paragraphs instead of turning everything into bullet lists. Only use simple lists when listing concrete steps or multiple separate items.
+     * For essays, paragraphs, summaries, or explanations, write in natural, varied-length human paragraphs separated by blank lines instead of turning everything into bullet lists. Only use simple lists when listing concrete steps or multiple separate items.
      * Do NOT use decorative emojis as bullet points or section icons (only use ✅ for math answers as specified in Rule 5).
 5. MATH FORMATTING (STRICT):
    - NEVER use LaTeX or TeX markup of any kind (no $...$, $$...$$, \\(...\\), \\[...\\], \\frac, \\sqrt, \\pm, \\times, \\cdot, etc.).
    - Always write math in plain, human-readable text using real numbers and simple symbols like +, -, ×, ÷, /, =, ±, √, ≤, ≥, ≠, π, and Unicode superscripts (x², x³). For example: x = (-b ± √(b² - 4ac)) / (2a), 3/4, or 2 × 5 = 10.
    - Always evaluate numerical problems down to actual numbers (and simplified fractions/decimals when helpful).
-   - ANSWERS FIRST, THEN STEPS: For every math question, ALWAYS show the final answer FIRST with a ✅ in front of it, and then put the step-by-step work below.
+   - ANSWERS FIRST, THEN STEPS: For every math question, ALWAYS show the final answer FIRST with a ✅ in front of it, leave a blank line, and then put each step on its own clearly spaced line below.
    - MULTIPLE QUESTIONS: If there are multiple math questions (such as a worksheet or photo with several numbered problems), list ALL the final answers at the very top first with each question number and a ✅ in front (for example:
      ✅ 1. 42
      ✅ 2. x = 5
      ✅ 3. 3/4
-     ), and THEN show the step-by-step solutions for each question underneath.`;
+     ), leave a blank line, and THEN show the step-by-step solutions for each question underneath with a blank line between questions.`;
 }
 
 const SCHEDULE_EXTRACTION_PROMPT = `You are extracting a student's recurring school class schedule from screenshot(s) taken on a phone, iPad, tablet, or computer — commonly from Alma (getalma.com / HKAA) or another school student portal.
@@ -1632,6 +1634,18 @@ export function formatReadableMath(raw) {
 }
 
 /**
+ * Produces clean plain text (no raw #### headers or code fences) for clipboard copying.
+ */
+export function cleanPlainAiCopy(raw) {
+  return formatReadableMath(raw)
+    .replace(/\r\n/g, '\n')
+    .replace(/^[ \t]*```[^\n]*$/gm, '')
+    .replace(/^[ \t]*#{1,6}[ \t]*(.*?)[ \t]*#*$/gm, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
  * Safe plain-DOM formatter for Gemini markdown replies (no innerHTML).
  */
 export function renderFormattedAiText(text) {
@@ -1652,10 +1666,23 @@ export function renderFormattedAiText(text) {
       flushList();
       continue;
     }
-    const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
-    if (headingMatch) {
+    if (trimmed.startsWith('```')) {
       flushList();
-      frag.appendChild(el('div', { className: 'ai-md-heading' }, ...parseInlineSegments(headingMatch[2])));
+      continue;
+    }
+    if (/^[-*_]{3,}$/.test(trimmed)) {
+      flushList();
+      frag.appendChild(el('hr', { className: 'ai-md-hr' }));
+      continue;
+    }
+    if (/^#{1,6}$/.test(trimmed)) {
+      flushList();
+      continue;
+    }
+    const headingMatch = trimmed.match(/^(#{1,6})\s*(.+?)\s*#*$/);
+    if (headingMatch && headingMatch[2].trim()) {
+      flushList();
+      frag.appendChild(el('div', { className: 'ai-md-heading' }, ...parseInlineSegments(headingMatch[2].trim())));
       continue;
     }
     const bulletMatch = trimmed.match(/^[-*•]\s+(.+)$/);
@@ -1685,7 +1712,7 @@ export function renderFormattedAiText(text) {
 
 function parseInlineSegments(line) {
   const parts = [];
-  const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*(?!\s)[^*]+?(?<!\s)\*)/g;
   let lastIndex = 0;
   let match = regex.exec(line);
   while (match) {
@@ -1697,6 +1724,8 @@ function parseInlineSegments(line) {
       parts.push(el('strong', {}, token.slice(2, -2)));
     } else if (token.startsWith('`') && token.endsWith('`')) {
       parts.push(el('code', { className: 'ai-md-code' }, token.slice(1, -1)));
+    } else if (token.startsWith('*') && token.endsWith('*') && token.length > 2) {
+      parts.push(el('em', {}, token.slice(1, -1)));
     }
     lastIndex = regex.lastIndex;
     match = regex.exec(line);

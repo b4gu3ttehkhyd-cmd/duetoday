@@ -94,6 +94,8 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -120,10 +122,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ai.ChatRole
 import com.example.ai.GeminiAttachment
@@ -325,7 +330,7 @@ fun GeminiStudyScreen(
         topBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp,
+                tonalElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -340,8 +345,9 @@ fun GeminiStudyScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         IconButton(
                             onClick = { showChatsHistorySheet = true },
@@ -356,13 +362,14 @@ fun GeminiStudyScreen(
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(end = 6.dp)
+                                .padding(horizontal = 4.dp)
                         ) {
                             Text(
                                 text = geminiState.activeChatTitle.ifBlank {
                                     stringResource(R.string.gemini_screen_title)
                                 },
                                 style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -378,76 +385,58 @@ fun GeminiStudyScreen(
                                 } else {
                                     stringResource(R.string.gemini_synced_empty)
                                 },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.tertiary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         if (hasAiAccess || screenAssistState.isRunning) {
-                        Surface(
-                            onClick = onToggleLiveScreen,
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (screenAssistState.isRunning) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.primaryContainer
-                            },
-                            modifier = Modifier
-                                .padding(end = 2.dp)
-                                .testTag("gemini_live_screen_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (screenAssistState.isRunning) {
-                                        Icons.Outlined.StopScreenShare
-                                    } else {
-                                        Icons.Outlined.ScreenShare
-                                    },
-                                    contentDescription = stringResource(R.string.gemini_live_screen_cd),
-                                    tint = if (screenAssistState.isRunning) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    },
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (screenAssistState.isRunning) {
-                                        stringResource(R.string.gemini_live_screen_stop)
-                                    } else {
-                                        stringResource(R.string.gemini_live_screen)
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (screenAssistState.isRunning) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    },
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                        }
-                        if (mainUiState.account.isConnected) {
-                            IconButton(
-                                onClick = onRefreshSync,
-                                enabled = !mainUiState.isSyncing,
-                                modifier = Modifier.testTag("gemini_refresh_sync_button")
-                            ) {
-                                if (mainUiState.isSyncing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp
-                                    )
+                            Surface(
+                                onClick = onToggleLiveScreen,
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (screenAssistState.isRunning) {
+                                    MaterialTheme.colorScheme.errorContainer
                                 } else {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                                },
+                                modifier = Modifier
+                                    .padding(end = 2.dp)
+                                    .testTag("gemini_live_screen_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Refresh,
-                                        contentDescription = stringResource(R.string.gemini_refresh_sync)
+                                        imageVector = if (screenAssistState.isRunning) {
+                                            Icons.Outlined.StopScreenShare
+                                        } else {
+                                            Icons.Outlined.ScreenShare
+                                        },
+                                        contentDescription = stringResource(R.string.gemini_live_screen_cd),
+                                        tint = if (screenAssistState.isRunning) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = if (screenAssistState.isRunning) {
+                                            stringResource(R.string.gemini_live_screen_stop)
+                                        } else {
+                                            stringResource(R.string.gemini_live_screen)
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (screenAssistState.isRunning) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -460,7 +449,8 @@ fun GeminiStudyScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.RestartAlt,
-                                    contentDescription = stringResource(R.string.gemini_new_chat)
+                                    contentDescription = stringResource(R.string.gemini_new_chat),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -470,34 +460,47 @@ fun GeminiStudyScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Close,
-                                contentDescription = stringResource(R.string.gemini_close)
+                                contentDescription = stringResource(R.string.gemini_close),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
-                    AiPlanStatusRow(
-                        accessStatus = geminiState.aiAccessStatus,
-                        pendingAdminCount = geminiState.pendingAdminRequestsCount,
-                        onOpenAdminDialog = onOpenAdminAiDialog,
-                        onOpenTopUp = {
-                            selectedPaywallInitialOption = null
-                            showTopUpPaywall = true
+                    if (showingPaywall) {
+                        AiPlanStatusRow(
+                            accessStatus = geminiState.aiAccessStatus,
+                            pendingAdminCount = geminiState.pendingAdminRequestsCount,
+                            onOpenAdminDialog = onOpenAdminAiDialog,
+                            onOpenTopUp = {
+                                selectedPaywallInitialOption = null
+                                showTopUpPaywall = true
+                            }
+                        )
+                    } else {
+                        if (!geminiState.aiAccessStatus.isAdmin &&
+                            geminiState.aiAccessStatus.activeModelBuckets.isEmpty()
+                        ) {
+                            AiPlanStatusRow(
+                                accessStatus = geminiState.aiAccessStatus,
+                                pendingAdminCount = geminiState.pendingAdminRequestsCount,
+                                onOpenAdminDialog = onOpenAdminAiDialog,
+                                onOpenTopUp = {
+                                    selectedPaywallInitialOption = null
+                                    showTopUpPaywall = true
+                                }
+                            )
                         }
-                    )
-
-                    if (!showingPaywall) {
                         AiModelSelectorRow(
                             selectedModel = geminiState.selectedAiModel,
                             accessStatus = geminiState.aiAccessStatus,
                             enabled = !geminiState.isStreaming,
-                            onSelectModel = onSelectModel
-                        )
-                        SyncedWorkDigestStrip(
-                            digest = digest,
-                            isCanvasConnected = mainUiState.account.isConnected,
-                            workspaceSyncStatus = mainUiState.workspaceSyncStatus,
-                            onOpenConnect = onOpenConnect,
-                            onSyncWorkspace = onSyncWorkspace
+                            onSelectModel = onSelectModel,
+                            pendingAdminCount = geminiState.pendingAdminRequestsCount,
+                            onOpenAdminDialog = onOpenAdminAiDialog,
+                            onOpenTopUp = {
+                                selectedPaywallInitialOption = null
+                                showTopUpPaywall = true
+                            }
                         )
                     }
 
@@ -508,17 +511,17 @@ fun GeminiStudyScreen(
                     ) {
                         Surface(
                             shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                             border = BorderStroke(
                                 1.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
@@ -584,7 +587,7 @@ fun GeminiStudyScreen(
                                 }
                                 if (screenAssistState.latestAnswer.isNotBlank()) {
                                     Text(
-                                        text = screenAssistState.latestAnswer,
+                                        text = MathTextFormatter.cleanPlainCopy(screenAssistState.latestAnswer),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 6,
@@ -595,7 +598,7 @@ fun GeminiStudyScreen(
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
                 }
             }
         },
@@ -603,16 +606,15 @@ fun GeminiStudyScreen(
             if (showingPaywall) return@Scaffold
             Surface(
                 color = if (isDropTargetActive) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                 } else {
-                    MaterialTheme.colorScheme.surface
+                    MaterialTheme.colorScheme.background
                 },
                 border = if (isDropTargetActive) {
                     BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
                 } else {
                     null
                 },
-                tonalElevation = 3.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -623,7 +625,7 @@ fun GeminiStudyScreen(
                                 .union(WindowInsets.ime)
                                 .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
                         )
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     AnimatedVisibility(
@@ -693,90 +695,120 @@ fun GeminiStudyScreen(
                     val canAttachMore = !geminiState.isStreaming &&
                         geminiState.pendingAttachments.size < MAX_GEMINI_ATTACHMENTS
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 2.dp,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        IconButton(
-                            onClick = onPickImages,
-                            enabled = canAttachMore,
+                        Row(
                             modifier = Modifier
-                                .size(48.dp)
-                                .testTag("gemini_attach_photo_button")
+                                .fillMaxWidth()
+                                .padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(0.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AddPhotoAlternate,
-                                contentDescription = stringResource(R.string.gemini_attach_photo),
-                                tint = if (canAttachMore) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                }
-                            )
-                        }
-
-                        IconButton(
-                            onClick = onPickFiles,
-                            enabled = canAttachMore,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("gemini_attach_file_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AttachFile,
-                                contentDescription = stringResource(R.string.gemini_attach_file),
-                                tint = if (canAttachMore) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                }
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = inputText,
-                            onValueChange = { inputText = it },
-                            placeholder = {
-                                Text(
-                                    text = stringResource(R.string.gemini_input_placeholder),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            IconButton(
+                                onClick = onPickImages,
+                                enabled = canAttachMore,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("gemini_attach_photo_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AddPhotoAlternate,
+                                    contentDescription = stringResource(R.string.gemini_attach_photo),
+                                    tint = if (canAttachMore) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                    },
+                                    modifier = Modifier.size(21.dp)
                                 )
-                            },
-                            maxLines = 4,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { submitCurrentInput() }),
-                            shape = MaterialTheme.shapes.large,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("gemini_input_field")
-                        )
+                            }
 
-                        FilledIconButton(
-                            onClick = submitCurrentInput,
-                            enabled = !geminiState.isStreaming &&
-                                (inputText.isNotBlank() || geminiState.pendingAttachments.isNotEmpty()),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("gemini_send_button")
-                        ) {
-                            AnimatedContent(
-                                targetState = geminiState.isStreaming,
-                                transitionSpec = { tickerContentTransform() },
-                                label = "gemini_send_icon"
-                            ) { streaming ->
-                                if (streaming) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
+                            IconButton(
+                                onClick = onPickFiles,
+                                enabled = canAttachMore,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("gemini_attach_file_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AttachFile,
+                                    contentDescription = stringResource(R.string.gemini_attach_file),
+                                    tint = if (canAttachMore) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            TextField(
+                                value = inputText,
+                                onValueChange = { inputText = it },
+                                placeholder = {
+                                    Text(
+                                        text = stringResource(R.string.gemini_input_placeholder),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                                        contentDescription = stringResource(R.string.gemini_send)
-                                    )
+                                },
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    lineHeight = 22.sp
+                                ),
+                                maxLines = 4,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(onSend = { submitCurrentInput() }),
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    disabledContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    disabledIndicatorColor = Color.Transparent
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("gemini_input_field")
+                            )
+
+                            FilledIconButton(
+                                onClick = submitCurrentInput,
+                                enabled = !geminiState.isStreaming &&
+                                    (inputText.isNotBlank() || geminiState.pendingAttachments.isNotEmpty()),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .padding(bottom = 2.dp)
+                                    .size(42.dp)
+                                    .testTag("gemini_send_button")
+                            ) {
+                                AnimatedContent(
+                                    targetState = geminiState.isStreaming,
+                                    transitionSpec = { tickerContentTransform() },
+                                    label = "gemini_send_icon"
+                                ) { streaming ->
+                                    if (streaming) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = stringResource(R.string.gemini_send),
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -813,74 +845,110 @@ fun GeminiStudyScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 760.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .widthIn(max = 720.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
                     item(key = "gemini_welcome_card") {
-                        Surface(
-                            shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                            modifier = Modifier.fillMaxWidth()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(20.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primaryContainer),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = stringResource(R.string.gemini_welcome_title),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Text(
-                                    text = stringResource(R.string.gemini_welcome_body),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
+                            Text(
+                                text = stringResource(R.string.gemini_welcome_title),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = stringResource(R.string.gemini_welcome_body),
+                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.widthIn(max = 460.dp)
+                            )
                         }
                     }
 
                     item(key = "gemini_suggested_prompts") {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            suggestedPrompts.forEachIndexed { idx, prompt ->
-                                SuggestionChip(
+                            suggestedPrompts.take(4).forEachIndexed { idx, prompt ->
+                                Surface(
                                     onClick = { onSendPrompt(prompt) },
-                                    label = { Text(prompt) },
-                                    modifier = Modifier.testTag("gemini_suggestion_chip_$idx")
-                                )
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("gemini_suggestion_chip_$idx")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = prompt,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
                             }
                         }
+                    }
+
+                    item(key = "gemini_welcome_sync_strip") {
+                        SyncedWorkDigestStrip(
+                            digest = digest,
+                            isCanvasConnected = mainUiState.account.isConnected,
+                            isCanvasSyncing = mainUiState.isSyncing,
+                            workspaceSyncStatus = mainUiState.workspaceSyncStatus,
+                            onRefreshCanvas = onRefreshSync,
+                            onOpenConnect = onOpenConnect,
+                            onSyncWorkspace = onSyncWorkspace
+                        )
                     }
 
                     if (geminiState.savedChats.isNotEmpty()) {
                         item(key = "gemini_recent_chats_header") {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -916,19 +984,19 @@ fun GeminiStudyScreen(
                                 GeminiChatCodec.formatRelativeTime(chat.updatedAtMillis)
                             }
                             Surface(
-                                shape = MaterialTheme.shapes.medium,
+                                shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(MaterialTheme.shapes.medium)
+                                    .clip(RoundedCornerShape(16.dp))
                                     .clickable { onSelectSavedChat(chat.chatId) }
                                     .testTag("gemini_welcome_recent_${chat.chatId}")
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        .padding(horizontal = 16.dp, vertical = 13.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
@@ -983,9 +1051,9 @@ fun GeminiStudyScreen(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 760.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .widthIn(max = 740.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     items(
                         items = geminiState.messages,
@@ -1000,7 +1068,9 @@ fun GeminiStudyScreen(
                                 message = msg,
                                 isCopied = copiedMessageId == msg.id,
                                 onCopy = {
-                                    clipboard.setText(AnnotatedString(msg.text))
+                                    clipboard.setText(
+                                        AnnotatedString(MathTextFormatter.cleanPlainCopy(msg.text))
+                                    )
                                     copiedMessageId = msg.id
                                 },
                                 onSaveAsNote = { onSaveReplyAsNote(msg) },
@@ -1014,10 +1084,11 @@ fun GeminiStudyScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(top = 4.dp)
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                suggestedPrompts.forEachIndexed { idx, prompt ->
+                                suggestedPrompts.take(3).forEachIndexed { idx, prompt ->
                                     SuggestionChip(
                                         onClick = { onSendPrompt(prompt) },
                                         label = { Text(prompt) },
@@ -1049,115 +1120,80 @@ fun GeminiStudyScreen(
 private fun SyncedWorkDigestStrip(
     digest: StudySyncDigest,
     isCanvasConnected: Boolean,
+    isCanvasSyncing: Boolean,
     workspaceSyncStatus: WorkspaceSyncStatus,
+    onRefreshCanvas: () -> Unit,
     onOpenConnect: () -> Unit,
     onSyncWorkspace: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (digest.overdueCount > 0) {
             ContextCountPill(
                 text = stringResource(R.string.gemini_chip_overdue, digest.overdueCount),
-                containerColor = MaterialTheme.colorScheme.errorContainer,
+                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
                 contentColor = MaterialTheme.colorScheme.onErrorContainer
             )
         }
         if (digest.dueTodayCount > 0) {
             ContextCountPill(
                 text = stringResource(R.string.gemini_chip_due_today, digest.dueTodayCount),
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer
             )
         }
-        if (digest.classesTodayCount > 0) {
-            ContextCountPill(
-                text = stringResource(R.string.gemini_chip_classes_today, digest.classesTodayCount),
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-        }
-        if (digest.courseCount > 0) {
-            ContextCountPill(
-                text = stringResource(R.string.gemini_chip_courses, digest.courseCount),
-                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-            )
-        }
-        if (digest.activeNotesCount > 0) {
-            ContextCountPill(
-                text = stringResource(R.string.gemini_chip_notes, digest.activeNotesCount),
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        // Google Calendar & Tasks connector status pill
-        val wsLabel = when (workspaceSyncStatus) {
-            is WorkspaceSyncStatus.Synced -> stringResource(R.string.workspace_sync_chip_synced)
-            is WorkspaceSyncStatus.Syncing -> stringResource(R.string.workspace_sync_chip_syncing)
-            is WorkspaceSyncStatus.NeedsReconnect, is WorkspaceSyncStatus.Error -> {
-                stringResource(R.string.workspace_sync_chip_reconnect)
-            }
-            WorkspaceSyncStatus.Disabled -> stringResource(R.string.workspace_sync_chip_connect)
-        }
-        val wsContainer = when (workspaceSyncStatus) {
-            is WorkspaceSyncStatus.Synced -> MaterialTheme.colorScheme.tertiaryContainer
-            is WorkspaceSyncStatus.NeedsReconnect, is WorkspaceSyncStatus.Error -> MaterialTheme.colorScheme.errorContainer
-            else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-        }
-        val wsContent = when (workspaceSyncStatus) {
-            is WorkspaceSyncStatus.Synced -> MaterialTheme.colorScheme.onTertiaryContainer
-            is WorkspaceSyncStatus.NeedsReconnect, is WorkspaceSyncStatus.Error -> MaterialTheme.colorScheme.onErrorContainer
-            else -> MaterialTheme.colorScheme.onPrimaryContainer
-        }
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = wsContainer,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = workspaceSyncStatus !is WorkspaceSyncStatus.Syncing) {
-                    onSyncWorkspace()
-                }
-                .testTag("gemini_workspace_sync_chip")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.EventAvailable,
-                    contentDescription = null,
-                    tint = wsContent,
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = wsLabel,
-                    style = MonoBadgeStyle,
-                    color = wsContent
-                )
-            }
-        }
-
-        if (!isCanvasConnected) {
+        if (isCanvasConnected) {
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(enabled = !isCanvasSyncing, onClick = onRefreshCanvas)
+                    .testTag("gemini_refresh_sync_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (isCanvasSyncing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 1.8.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = stringResource(R.string.gemini_refresh_sync),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Text(
+                        text = if (isCanvasSyncing) "Syncing…" else "Sync Canvas",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(999.dp))
                     .clickable(onClick = onOpenConnect)
                     .testTag("gemini_link_canvas_chip")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Link,
@@ -1167,10 +1203,57 @@ private fun SyncedWorkDigestStrip(
                     )
                     Text(
                         text = stringResource(R.string.today_link_canvas_cta),
-                        style = MonoBadgeStyle,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
+            }
+        }
+
+        val wsLabel = when (workspaceSyncStatus) {
+            is WorkspaceSyncStatus.Synced -> stringResource(R.string.workspace_sync_chip_synced)
+            is WorkspaceSyncStatus.Syncing -> stringResource(R.string.workspace_sync_chip_syncing)
+            is WorkspaceSyncStatus.NeedsReconnect, is WorkspaceSyncStatus.Error -> {
+                stringResource(R.string.workspace_sync_chip_reconnect)
+            }
+            WorkspaceSyncStatus.Disabled -> stringResource(R.string.workspace_sync_chip_connect)
+        }
+        val wsContainer = when (workspaceSyncStatus) {
+            is WorkspaceSyncStatus.Synced -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+            is WorkspaceSyncStatus.NeedsReconnect, is WorkspaceSyncStatus.Error -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        }
+        val wsContent = when (workspaceSyncStatus) {
+            is WorkspaceSyncStatus.Synced -> MaterialTheme.colorScheme.onTertiaryContainer
+            is WorkspaceSyncStatus.NeedsReconnect, is WorkspaceSyncStatus.Error -> MaterialTheme.colorScheme.onErrorContainer
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = wsContainer,
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(enabled = workspaceSyncStatus !is WorkspaceSyncStatus.Syncing) {
+                    onSyncWorkspace()
+                }
+                .testTag("gemini_workspace_sync_chip")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.EventAvailable,
+                    contentDescription = null,
+                    tint = wsContent,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = wsLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = wsContent
+                )
             }
         }
     }
@@ -1319,12 +1402,12 @@ private fun UserChatBubble(
         horizontalArrangement = Arrangement.End
     ) {
         Surface(
-            shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
+            shape = RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.widthIn(max = 320.dp)
+            modifier = Modifier.widthIn(max = 310.dp)
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (message.attachments.isNotEmpty()) {
@@ -1343,7 +1426,7 @@ private fun UserChatBubble(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .size(72.dp)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(10.dp))
                                     )
                                 }
                             }
@@ -1388,7 +1471,7 @@ private fun UserChatBubble(
                 if (message.text.isNotBlank()) {
                     Text(
                         text = message.text,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
@@ -1455,14 +1538,15 @@ private fun AssistantChatBubble(
         }
 
         Surface(
-            shape = RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp),
+            shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 6.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-            modifier = Modifier.fillMaxWidth(0.95f)
+            tonalElevation = 1.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)),
+            modifier = Modifier.fillMaxWidth(0.96f)
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (message.isStreaming && message.text.isBlank()) {
                     Row(
@@ -1481,7 +1565,7 @@ private fun AssistantChatBubble(
 
                     if (!message.isStreaming && message.text.isNotBlank()) {
                         HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f),
                             modifier = Modifier.padding(top = 4.dp)
                         )
                         Row(
@@ -1500,13 +1584,14 @@ private fun AssistantChatBubble(
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = if (message.savedAsNote) {
                                         stringResource(R.string.gemini_saved_note)
                                     } else {
                                         stringResource(R.string.gemini_save_note)
-                                    }
+                                    },
+                                    style = MaterialTheme.typography.labelMedium
                                 )
                             }
 
@@ -1520,13 +1605,14 @@ private fun AssistantChatBubble(
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = if (isCopied) {
                                         stringResource(R.string.gemini_copied)
                                     } else {
                                         stringResource(R.string.gemini_copy)
-                                    }
+                                    },
+                                    style = MaterialTheme.typography.labelMedium
                                 )
                             }
                         }
@@ -1572,57 +1658,118 @@ private fun TypingDotsIndicator() {
 
 private sealed interface ParsedGeminiLine {
     data object Blank : ParsedGeminiLine
+    data object Divider : ParsedGeminiLine
     data class Heading(val text: AnnotatedString) : ParsedGeminiLine
     data class Bullet(val text: AnnotatedString) : ParsedGeminiLine
+    data class Numbered(val marker: String, val text: AnnotatedString) : ParsedGeminiLine
     data class Body(val text: AnnotatedString, val isNote: Boolean) : ParsedGeminiLine
 }
 
+private val GEMINI_HASH_HEADING_REGEX = Regex("""^#{1,6}\s*(.+?)\s*#*$""")
+private val GEMINI_HR_REGEX = Regex("""^[-*_]{3,}$""")
+private val GEMINI_BULLET_REGEX = Regex("""^[-*•]\s+(.+)$""")
+private val GEMINI_NUMBERED_REGEX = Regex("""^(\d+[.)])\s+(.+)$""")
+
 @Composable
 private fun FormattedGeminiText(text: String) {
-    val bodyStyle = MaterialTheme.typography.bodyMedium
+    val bodyStyle = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp)
     val boldColor = MaterialTheme.colorScheme.onSurface
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
     val primaryColor = MaterialTheme.colorScheme.primary
+    val codeBgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
 
-    val parsedLines = remember(text) {
-        MathTextFormatter.cleanReadableMath(text).lines().map { rawLine ->
+    val parsedLines = remember(text, codeBgColor) {
+        val out = mutableListOf<ParsedGeminiLine>()
+        val rawLines = MathTextFormatter.cleanReadableMath(text).lines()
+        for (rawLine in rawLines) {
             val trimmed = rawLine.trim()
+            if (trimmed.startsWith("```")) continue
             when {
-                trimmed.isEmpty() -> ParsedGeminiLine.Blank
-                trimmed.startsWith("### ") || trimmed.startsWith("## ") || trimmed.startsWith("# ") -> {
-                    ParsedGeminiLine.Heading(parseInlineFormatting(trimmed.trimStart('#').trim()))
+                trimmed.isEmpty() -> {
+                    if (out.isNotEmpty() && out.last() != ParsedGeminiLine.Blank) {
+                        out += ParsedGeminiLine.Blank
+                    }
                 }
-                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
-                    ParsedGeminiLine.Bullet(parseInlineFormatting(trimmed.drop(2).trim()))
+                GEMINI_HR_REGEX.matches(trimmed) -> {
+                    out += ParsedGeminiLine.Divider
+                }
+                GEMINI_HASH_HEADING_REGEX.matches(trimmed) -> {
+                    val headingText = GEMINI_HASH_HEADING_REGEX.find(trimmed)?.groupValues?.getOrNull(1).orEmpty().trim()
+                    if (headingText.isNotEmpty()) {
+                        out += ParsedGeminiLine.Heading(parseInlineFormatting(headingText, codeBgColor))
+                    }
+                }
+                GEMINI_BULLET_REGEX.matches(trimmed) -> {
+                    val itemText = GEMINI_BULLET_REGEX.find(trimmed)?.groupValues?.getOrNull(1).orEmpty().trim()
+                    out += ParsedGeminiLine.Bullet(parseInlineFormatting(itemText, codeBgColor))
+                }
+                GEMINI_NUMBERED_REGEX.matches(trimmed) -> {
+                    val m = GEMINI_NUMBERED_REGEX.find(trimmed)
+                    val marker = m?.groupValues?.getOrNull(1).orEmpty()
+                    val itemText = m?.groupValues?.getOrNull(2).orEmpty().trim()
+                    out += ParsedGeminiLine.Numbered(marker, parseInlineFormatting(itemText, codeBgColor))
                 }
                 else -> {
-                    ParsedGeminiLine.Body(
-                        text = parseInlineFormatting(trimmed),
+                    out += ParsedGeminiLine.Body(
+                        text = parseInlineFormatting(trimmed, codeBgColor),
                         isNote = trimmed.startsWith("Note:", ignoreCase = true)
                     )
                 }
             }
         }
+        while (out.isNotEmpty() && out.last() == ParsedGeminiLine.Blank) {
+            out.removeAt(out.lastIndex)
+        }
+        out
     }
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        parsedLines.forEach { line ->
+
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        parsedLines.forEachIndexed { index, line ->
             when (line) {
-                ParsedGeminiLine.Blank -> Spacer(modifier = Modifier.height(2.dp))
+                ParsedGeminiLine.Blank -> Spacer(modifier = Modifier.height(4.dp))
+                ParsedGeminiLine.Divider -> HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
                 is ParsedGeminiLine.Heading -> {
                     Text(
                         text = line.text,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = primaryColor
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 22.sp
+                        ),
+                        color = primaryColor,
+                        modifier = Modifier.padding(top = if (index > 0) 6.dp else 0.dp)
                     )
                 }
                 is ParsedGeminiLine.Bullet -> {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(start = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
                         verticalAlignment = Alignment.Top
                     ) {
                         Text(
                             text = "•",
                             style = bodyStyle,
+                            color = primaryColor
+                        )
+                        Text(
+                            text = line.text,
+                            style = bodyStyle,
+                            color = boldColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                is ParsedGeminiLine.Numbered -> {
+                    Row(
+                        modifier = Modifier.padding(start = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = line.marker,
+                            style = bodyStyle.copy(fontWeight = FontWeight.SemiBold),
                             color = primaryColor
                         )
                         Text(
@@ -1645,7 +1792,7 @@ private fun FormattedGeminiText(text: String) {
     }
 }
 
-private fun parseInlineFormatting(line: String): AnnotatedString {
+private fun parseInlineFormatting(line: String, codeBgColor: Color): AnnotatedString {
     return buildAnnotatedString {
         var i = 0
         while (i < line.length) {
@@ -1659,11 +1806,29 @@ private fun parseInlineFormatting(line: String): AnnotatedString {
                     continue
                 }
             }
+            if (line[i] == '*' && (i + 1 >= line.length || line[i + 1] != '*') &&
+                (i + 1 < line.length && !line[i + 1].isWhitespace())
+            ) {
+                val end = line.indexOf('*', startIndex = i + 1)
+                if (end > i + 1 && !line[end - 1].isWhitespace()) {
+                    pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
+                    append(line.substring(i + 1, end))
+                    pop()
+                    i = end + 1
+                    continue
+                }
+            }
             if (line[i] == '`') {
                 val end = line.indexOf('`', startIndex = i + 1)
                 if (end != -1) {
-                    pushStyle(SpanStyle(fontFamily = JetBrainsMono, fontWeight = FontWeight.Medium))
-                    append(line.substring(i + 1, end))
+                    pushStyle(
+                        SpanStyle(
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.Medium,
+                            background = codeBgColor
+                        )
+                    )
+                    append(" ${line.substring(i + 1, end)} ")
                     pop()
                     i = end + 1
                     continue

@@ -187,7 +187,10 @@ class GeminiStudyAssistant(private val appContext: Context) {
                - No Negative Parallelisms or Forced Rule of Three: Avoid "It's not just X, it's Y", "Not only X, but also Y", "More than just X...", and "Far from being X...". Do not force lists, adjectives, or examples into predictable groups of three.
                - No Synonym Cycling or False Ranges: Repeat the plain word or use a pronoun instead of cycling through awkward synonyms for the same noun. Do not write fake "from X to Y" ranges when X and Y are not a real scale.
                - No Formulaic Wrap-Ups or Vague Attributions: Never write boilerplate "Challenges and Future Prospects" summaries ("Despite these challenges, the future looks bright...") or vague claims like "Experts say", "Observers note", or "Some argue".
-               - Natural Human Formatting & Punctuation:
+               - Natural Human Formatting & Clean Spacing (STRICT):
+                 * NEVER start any line with Markdown hash headers (#, ##, ###, ####, etc.). If you need a short section label, put a brief plain or **bold** title on its own line followed by a blank line.
+                 * Always reply in clean, well-spaced lines: keep paragraphs short (2-3 sentences max) and leave a blank line between every paragraph, step, and section so the message is airy and easy to read.
+                 * Put each step or bullet on its own line, with a blank line between major sections or multi-line steps.
                  * NEVER use em dashes (—) or en dashes (–). Use commas, periods, parentheses, colons, or regular hyphens (-) instead.
                  * Use straight quotes (" and '), never curly typographic quotes.
                  * Do NOT put **bold lead-ins** at the start of every bullet point (no "- **Point:** explanation") and avoid excessive boldface or Title Case Headings.
@@ -197,12 +200,12 @@ class GeminiStudyAssistant(private val appContext: Context) {
                - NEVER use LaTeX or TeX markup of any kind (no ${'$'}...${'$'}, ${'$'}${'$'}...${'$'}${'$'}, \(...\), \[...\], \frac, \sqrt, \pm, \times, \cdot, etc.).
                - Always write math in plain, human-readable text using real numbers and simple symbols like +, -, ×, ÷, /, =, ±, √, ≤, ≥, ≠, π, and Unicode superscripts (x², x³). For example: x = (-b ± √(b² - 4ac)) / (2a), 3/4, or 2 × 5 = 10.
                - Always evaluate numerical problems down to actual numbers (and simplified fractions/decimals when helpful).
-               - ANSWERS FIRST, THEN STEPS: For every math question, ALWAYS show the final answer FIRST with a ✅ in front of it, and then put the step-by-step work below.
+               - ANSWERS FIRST, THEN STEPS: For every math question, ALWAYS show the final answer FIRST with a ✅ in front of it, then leave a blank line and put the step-by-step work below.
                - MULTIPLE QUESTIONS: If there are multiple math questions (such as a worksheet or photo with several numbered problems), list ALL the final answers at the very top first with each question number and a ✅ in front (for example:
                  ✅ 1. 42
                  ✅ 2. x = 5
                  ✅ 3. 3/4
-                 ), and THEN show the step-by-step solutions for each question underneath.
+                 ), then leave a blank line and show the step-by-step solutions for each question underneath with a blank line between each question.
             """.trimIndent()
         )
     }

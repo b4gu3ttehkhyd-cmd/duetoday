@@ -292,81 +292,153 @@ fun AiModelSelectorRow(
     accessStatus: AiAccessStatus,
     enabled: Boolean,
     onSelectModel: (AiModelChoice) -> Unit,
+    pendingAdminCount: Int = 0,
+    onOpenAdminDialog: (() -> Unit)? = null,
+    onOpenTopUp: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val effectiveSelected = selectedModel.effectiveFor(accessStatus)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(start = 16.dp, end = 12.dp, top = 2.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = stringResource(R.string.ai_model_selector_label),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(end = 2.dp)
-        )
-        AiModelChoice.entries.forEach { choice ->
-            val allowed = choice.isAllowedFor(accessStatus)
-            val isSelected = effectiveSelected == choice
-            val bucket = if (!accessStatus.isAdmin) accessStatus.quotaFor(choice) else null
-            val chipLabel = if (bucket != null && bucket.isOwned) {
-                "${choice.shortLabel} (${bucket.remaining})"
-            } else {
-                choice.shortLabel
-            }
-            Surface(
-                onClick = { if (enabled) onSelectModel(choice) },
-                enabled = enabled,
-                shape = RoundedCornerShape(999.dp),
-                color = when {
-                    isSelected -> MaterialTheme.colorScheme.primaryContainer
-                    !allowed -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-                },
-                border = BorderStroke(
-                    width = if (isSelected) 1.5.dp else 1.dp,
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AiModelChoice.entries.forEach { choice ->
+                val allowed = choice.isAllowedFor(accessStatus)
+                val isSelected = effectiveSelected == choice
+                val bucket = if (!accessStatus.isAdmin) accessStatus.quotaFor(choice) else null
+                val chipLabel = if (bucket != null && bucket.isOwned) {
+                    "${choice.shortLabel} · ${bucket.remaining}/${bucket.limit}"
+                } else {
+                    choice.shortLabel
+                }
+                val isDepleted = bucket != null && bucket.isOwned && bucket.remaining <= 0
+                Surface(
+                    onClick = { if (enabled) onSelectModel(choice) },
+                    enabled = enabled,
+                    shape = RoundedCornerShape(999.dp),
                     color = when {
-                        isSelected -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        isSelected -> MaterialTheme.colorScheme.primaryContainer
+                        isDepleted -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+                        !allowed -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
+                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    },
+                    border = BorderStroke(
+                        width = if (isSelected) 1.25.dp else 1.dp,
+                        color = when {
+                            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                            isDepleted -> MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 34.dp)
+                        .testTag("ai_model_chip_${choice.storageValue.lowercase()}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (!allowed) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        } else if (choice == AiModelChoice.AUTO && isSelected) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        Text(
+                            text = chipLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = when {
+                                isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                                isDepleted -> MaterialTheme.colorScheme.onErrorContainer
+                                !allowed -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1
+                        )
                     }
-                ),
+                }
+            }
+        }
+
+        if (accessStatus.isAdmin && onOpenAdminDialog != null) {
+            Surface(
+                onClick = onOpenAdminDialog,
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("ai_model_chip_${choice.storageValue.lowercase()}")
+                    .heightIn(min = 34.dp)
+                    .testTag("gemini_admin_ai_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (!allowed) {
-                        Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(12.dp)
-                        )
-                    } else if (choice == AiModelChoice.AUTO && isSelected) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.AdminPanelSettings,
+                        contentDescription = stringResource(R.string.ai_admin_dialog_title),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(14.dp)
+                    )
                     Text(
-                        text = chipLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = when {
-                            isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                            !allowed -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        text = if (pendingAdminCount > 0) {
+                            stringResource(R.string.ai_admin_button_count, pendingAdminCount)
+                        } else {
+                            stringResource(R.string.ai_admin_button)
                         },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1
+                    )
+                }
+            }
+        } else if (!accessStatus.isAdmin && accessStatus.canAddModels && accessStatus.allowed && onOpenTopUp != null) {
+            Surface(
+                onClick = onOpenTopUp,
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier
+                    .heightIn(min = 34.dp)
+                    .testTag("gemini_add_model_pill_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = stringResource(R.string.ai_add_model_pill_cta),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.ai_add_model_pill_cta),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                         maxLines = 1
                     )
                 }

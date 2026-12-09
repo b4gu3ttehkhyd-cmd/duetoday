@@ -88,7 +88,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=57';
+} from './modals.js?v=58';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -97,13 +97,13 @@ import {
   isModelChoiceAllowed,
   normalizeAiModelChoice,
   streamStudyReply
-} from './ai.js?v=57';
+} from './ai.js?v=58';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=57';
-import { createScreenAssistController } from './screen-assist.js?v=57';
+} from './gemini-tab.js?v=58';
+import { createScreenAssistController } from './screen-assist.js?v=58';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,

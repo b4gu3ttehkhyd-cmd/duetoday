@@ -121,6 +121,17 @@ object MathTextFormatter {
         return out
     }
 
+    private val LEADING_HASH_HEADER_REGEX = Regex("""(?m)^[ \t]*#{1,6}[ \t]*""")
+
+    fun cleanPlainCopy(raw: String): String {
+        val readable = cleanReadableMath(raw)
+        if (readable.isEmpty()) return readable
+        return LEADING_HASH_HEADER_REGEX.replace(readable, "")
+            .replace(Regex("""(?m)^[ \t]*```[a-zA-Z0-9_-]*[ \t]*$"""), "")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
+    }
+
     private fun convertLatexFragment(input: String): String {
         var s = input
 
