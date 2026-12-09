@@ -75,30 +75,16 @@ jobs:
           secret_is_valid = bool(secret_project_id) and secret_project_id != 'remixed-project-id'
 
           used_repo_default = False
-          if repo_is_valid:
-              is_stale_aistudio_secret = secret_is_valid and secret_project_id.startswith('gen-lang-client-') and secret_project_id != repo_project_id
-              can_custom_override = (
-                  secret_is_valid
-                  and secret_project_id != repo_project_id
-                  and not is_stale_aistudio_secret
-                  and bool(override_db)
-              )
-              if can_custom_override:
+          if secret_is_valid:
+              if repo_is_valid and secret_project_id != repo_project_id:
                   print(
-                      f'::notice::Overriding Firebase config with custom project "{secret_project_id}" and database "{override_db}".'
+                      f'::notice::Using GOOGLE_SERVICES_JSON secret project "{secret_project_id}" '
+                      f'(overriding repository project "{repo_project_id}").'
                   )
-                  with open(gs_path, 'w', encoding='utf-8') as f:
-                      f.write(secret_gs_raw)
-              else:
-                  if secret_is_valid and secret_project_id != repo_project_id:
-                      print(
-                          f'::notice::Ignoring stale GOOGLE_SERVICES_JSON secret ("{secret_project_id}") and using repository '
-                          f'provisioned Firebase project "{repo_project_id}" with its named Firestore database.'
-                      )
-                  used_repo_default = True
-          elif secret_is_valid:
               with open(gs_path, 'w', encoding='utf-8') as f:
                   f.write(secret_gs_raw)
+          elif repo_is_valid:
+              used_repo_default = True
 
           if not os.path.exists(gs_path):
               print('::error::app/google-services.json is missing. Add the GOOGLE_SERVICES_JSON secret in GitHub repo Settings -> Secrets and variables -> Actions.')
@@ -110,7 +96,16 @@ jobs:
               print('::error::app/google-services.json is a placeholder. Add the GOOGLE_SERVICES_JSON secret in GitHub repo Settings -> Secrets and variables -> Actions.')
               raise SystemExit(1)
 
-          provisioned_project_id = repo_project_id if repo_is_valid else 'gen-lang-client-0478206806'
+          if project_id != 'gen-lang-client-0478206806':
+              print(
+                  f'::warning::Active google-services.json is for "{project_id}", whereas firebase_applet_config.xml '
+                  f'and Web App Check defaults target "gen-lang-client-0478206806". Set the GOOGLE_SERVICES_JSON GitHub '
+                  f'secret to gen-lang-client-0478206806\'s google-services.json to prevent 403/401 App Check errors.'
+              )
+
+          known_duetoday_projects = {'gen-lang-client-0478206806'}
+          if repo_is_valid:
+              known_duetoday_projects.add(repo_project_id)
           if os.path.exists(xml_path):
               tree = ET.parse(xml_path)
               root = tree.getroot()
@@ -120,17 +115,11 @@ jobs:
                       db_elem = elem
                       break
               current_db = (db_elem.text or '').strip() if db_elem is not None else ''
-              if used_repo_default:
-                  if override_db and override_db != current_db:
-                      print(
-                          f'::notice::Ignoring FIRESTORE_DATABASE_ID secret ("{override_db}") for provisioned repository project '
-                          f'"{project_id}"; keeping "{current_db}".'
-                      )
-              elif override_db and db_elem is not None:
+              if override_db and db_elem is not None:
                   db_elem.text = override_db
                   tree.write(xml_path, encoding='utf-8', xml_declaration=True)
                   current_db = override_db
-              elif project_id != provisioned_project_id and current_db.startswith('ai-studio-android-') and db_elem is not None:
+              elif project_id not in known_duetoday_projects and current_db.startswith('ai-studio-android-') and db_elem is not None:
                   print(f'::notice::Custom project "{project_id}" selected without FIRESTORE_DATABASE_ID. Switching firestore_database_id to "(default)".')
                   db_elem.text = '(default)'
                   tree.write(xml_path, encoding='utf-8', xml_declaration=True)
