@@ -2395,18 +2395,21 @@ function parseAppCheckExpireTimeMs(token, ttlRaw) {
 }
 
 async function exchangeWebAppCheckToken({ projectId, appId, apiKey, mode, siteKey, debugToken = '' }) {
+  const safeProjectId = encodeURIComponent(projectId);
+  const safeAppId = encodeURIComponent(appId).replace(/%3A/gi, ':');
+  const safeApiKey = encodeURIComponent(apiKey);
   let endpoint = '';
   let body = null;
   if (mode === 'debug' && debugToken) {
-    endpoint = `https://firebaseappcheck.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/apps/${encodeURIComponent(appId)}:exchangeDebugToken?key=${encodeURIComponent(apiKey)}`;
+    endpoint = `https://firebaseappcheck.googleapis.com/v1/projects/${safeProjectId}/apps/${safeAppId}:exchangeDebugToken?key=${safeApiKey}`;
     body = { debug_token: debugToken };
   } else if (mode === 'enterprise') {
     const recaptchaToken = await executeRecaptchaForAppCheck('enterprise', siteKey);
-    endpoint = `https://firebaseappcheck.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/apps/${encodeURIComponent(appId)}:exchangeRecaptchaEnterpriseToken?key=${encodeURIComponent(apiKey)}`;
+    endpoint = `https://firebaseappcheck.googleapis.com/v1/projects/${safeProjectId}/apps/${safeAppId}:exchangeRecaptchaEnterpriseToken?key=${safeApiKey}`;
     body = { recaptcha_enterprise_token: recaptchaToken };
   } else {
     const recaptchaToken = await executeRecaptchaForAppCheck('v3', siteKey);
-    endpoint = `https://firebaseappcheck.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/apps/${encodeURIComponent(appId)}:exchangeRecaptchaV3Token?key=${encodeURIComponent(apiKey)}`;
+    endpoint = `https://firebaseappcheck.googleapis.com/v1/projects/${safeProjectId}/apps/${safeAppId}:exchangeRecaptchaV3Token?key=${safeApiKey}`;
     body = { recaptcha_v3_token: recaptchaToken };
   }
 
