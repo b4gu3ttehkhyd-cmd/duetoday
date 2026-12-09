@@ -123,7 +123,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=50';
 
-const WEB_APP_VERSION = 'v51';
+const WEB_APP_VERSION = 'v52';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -653,9 +653,6 @@ function resetWorkspaceStateForAccountSwitch() {
   if (unsubWorkspace) {
     unsubWorkspace();
     unsubWorkspace = null;
-  }
-  if (isAdminUser(user)) {
-    refreshAdminAiRequests({ silent: true });
   }
   state.profile = null;
   state.courses = [];
@@ -4462,6 +4459,9 @@ async function bootstrap() {
       reconcileFocusTimer();
       attachWorkspaceSubscription(user);
       startCanvasAutoSyncLoop({ triggerIfStale: true });
+      if (isAdminUser(user)) {
+        refreshAdminAiRequests({ silent: true });
+      }
     } else {
       if (!initialAuthResolved) {
         state.showLanding = true;
