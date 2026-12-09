@@ -297,6 +297,10 @@ fun AiPaywallContent(
     var alipayNote by rememberSaveable(paymentRequest?.alipayNote) {
         mutableStateOf(paymentRequest?.alipayNote.orEmpty())
     }
+    var hasEditedAlipayName by rememberSaveable { mutableStateOf(false) }
+    val trimmedAlipayName = alipayNote.trim()
+    val isAlipayNameValid = trimmedAlipayName.isNotEmpty()
+    val showAlipayNameError = hasEditedAlipayName && !isAlipayNameValid
     val selectedPlan = AiPlanTier.fromCloudValue(selectedPlanName).let {
         if (it == AiPlanTier.NONE) AiPlanTier.HYDROGEN else it
     }
@@ -393,7 +397,7 @@ fun AiPaywallContent(
                             )
                             if (paymentRequest.alipayNote.isNotBlank()) {
                                 Text(
-                                    text = "Note: ${paymentRequest.alipayNote}",
+                                    text = "AlipayHK Name: ${paymentRequest.alipayNote}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                                 )
@@ -506,9 +510,26 @@ fun AiPaywallContent(
 
                     OutlinedTextField(
                         value = alipayNote,
-                        onValueChange = { if (it.length <= 160) alipayNote = it },
+                        onValueChange = {
+                            if (it.length <= 160) {
+                                alipayNote = it
+                                hasEditedAlipayName = true
+                            }
+                        },
                         label = { Text(stringResource(R.string.ai_alipay_note_label)) },
                         placeholder = { Text(stringResource(R.string.ai_alipay_note_placeholder)) },
+                        isError = showAlipayNameError,
+                        supportingText = {
+                            Text(
+                                text = stringResource(
+                                    if (showAlipayNameError) {
+                                        R.string.ai_alipay_name_required_error
+                                    } else {
+                                        R.string.ai_alipay_name_helper
+                                    }
+                                )
+                            )
+                        },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -516,8 +537,14 @@ fun AiPaywallContent(
                     )
 
                     Button(
-                        onClick = { onSubmitPaymentRequest(selectedPlan, alipayNote) },
-                        enabled = !isSubmitting,
+                        onClick = {
+                            if (isAlipayNameValid) {
+                                onSubmitPaymentRequest(selectedPlan, trimmedAlipayName)
+                            } else {
+                                hasEditedAlipayName = true
+                            }
+                        },
+                        enabled = !isSubmitting && isAlipayNameValid,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 50.dp)
@@ -953,7 +980,7 @@ fun AdminAiAccessDialog(
 
                                     Text(
                                         text = "Requested: ${reqTier.displayName} (HK$${req.amountHkd})" +
-                                            if (req.alipayNote.isNotBlank()) " · Note: ${req.alipayNote}" else "",
+                                            if (req.alipayNote.isNotBlank()) " · AlipayHK: ${req.alipayNote}" else "",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )

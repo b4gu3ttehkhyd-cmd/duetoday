@@ -470,7 +470,7 @@
     <string name="ai_paywall_title">Unlock Gemini Study Helper</string>
     <string name="ai_paywall_title_expired">Your Gemini Plan Expired</string>
     <string name="ai_paywall_title_quota">Monthly Limit Reached</string>
-    <string name="ai_paywall_subtitle">Choose a plan below, scan the AlipayHK QR code to pay, and tap Request Access. Your planner, classes, and Canvas sync always stay free.</string>
+    <string name="ai_paywall_subtitle">Choose a plan below, scan the AlipayHK QR code to pay, enter your AlipayHK name, and tap Request Access. Your planner, classes, and Canvas sync always stay free.</string>
     <string name="ai_paywall_subtitle_expired">Your 30-day access has ended. Scan the AlipayHK QR code below to renew for another 30 days (100 requests/month).</string>
     <string name="ai_paywall_subtitle_quota">You used all %1$d of your %2$d requests this month. Your quota resets next month, or pay via AlipayHK to top up or upgrade.</string>
     <string name="ai_plan_flash_title">Flash 3.8</string>
@@ -482,9 +482,11 @@
     <string name="ai_plan_recommended">Best Value</string>
     <string name="ai_qr_title">Scan with AlipayHK to Pay</string>
     <string name="ai_qr_cd">AlipayHK payment QR code</string>
-    <string name="ai_qr_steps">1. Pay HK$8 (Flash 3.8) or HK$15 (Hydrogen Pro) via AlipayHK.\n2. Enter your AlipayHK name or last 4 digits below (optional).\n3. Tap Request Access — unlocks automatically once approved.</string>
-    <string name="ai_alipay_note_label">AlipayHK Name or Last 4 Digits (optional)</string>
-    <string name="ai_alipay_note_placeholder">e.g. Chan Tai Man · paid 14:20</string>
+    <string name="ai_qr_steps">1. Pay HK$8 (Flash 3.8) or HK$15 (Hydrogen Pro) via AlipayHK.\n2. Enter your AlipayHK name below (required for verification).\n3. Tap Request Access — unlocks automatically once approved.</string>
+    <string name="ai_alipay_note_label">Your AlipayHK Name (Required)</string>
+    <string name="ai_alipay_note_placeholder">e.g. Chan Tai Man</string>
+    <string name="ai_alipay_name_helper">Required so the admin can match your AlipayHK transfer.</string>
+    <string name="ai_alipay_name_required_error">Please enter your AlipayHK name before requesting access.</string>
     <string name="ai_submit_payment_cta">I Paid HK$%1$d via AlipayHK — Request Access</string>
     <string name="ai_submit_payment_working">Sending Request…</string>
     <string name="ai_status_pending_title">Payment Request Pending Approval</string>

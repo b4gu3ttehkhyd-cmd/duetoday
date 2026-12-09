@@ -860,6 +860,9 @@ export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayN
   const plan = requestedPlan === 'FLASH_38' ? 'FLASH_38' : 'HYDROGEN';
   const amountHkd = plan === 'HYDROGEN' ? 15 : 8;
   const cleanNote = String(alipayNote || '').trim().slice(0, 160);
+  if (!cleanNote) {
+    throw new Error('Please enter your AlipayHK name before requesting access.');
+  }
   const cleanEmail = String(user.email || '').trim().slice(0, 200);
   const cleanName = String(user.displayName || '').trim().slice(0, 120);
   const nowMs = Date.now();

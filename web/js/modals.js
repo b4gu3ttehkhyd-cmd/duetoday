@@ -1862,7 +1862,7 @@ export function renderAdminAiModal({
               : null
           ),
           req.alipayNote
-            ? el('div', { style: { fontSize: '13px' } }, el('strong', {}, 'AlipayHK note: '), req.alipayNote)
+            ? el('div', { style: { fontSize: '13px' } }, el('strong', {}, 'AlipayHK name: '), req.alipayNote)
             : null,
           el('div', { className: 'muted', style: { fontSize: '12.5px' } }, subLine),
           el(

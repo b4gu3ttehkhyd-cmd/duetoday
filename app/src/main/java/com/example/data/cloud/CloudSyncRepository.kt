@@ -1761,6 +1761,9 @@ class CloudSyncRepository(
             val cleanEmail = email.trim().take(200)
             val cleanName = displayName.trim().take(120)
             val cleanNote = alipayNote.trim().take(160)
+            if (cleanNote.isEmpty()) {
+                return Result.failure(IOException("Please enter your AlipayHK name before requesting access."))
+            }
             val nowMs = System.currentTimeMillis()
             val ref = aiPaymentRequestDocRef(uid)
             val exists = docExistsResilient(ref)

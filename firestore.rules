@@ -572,6 +572,7 @@ service cloud.firestore {
           'updatedAtMillis', 'createdAt', 'updatedAt'
         ]) &&
         isValidAiPaymentRequest(incoming(), requestId) &&
+        incoming().alipayNote.trim().size() >= 1 &&
         incoming().status == 'PENDING' &&
         incoming().adminNote == '';
 
@@ -587,6 +588,7 @@ service cloud.firestore {
           ])) ||
           // Student owner: resubmit or change requested plan while resetting to PENDING
           (isOwner(requestId) &&
+            incoming().alipayNote.trim().size() >= 1 &&
             incoming().status == 'PENDING' &&
             incoming().adminNote == '' &&
             incoming().diff(existing()).affectedKeys().hasOnly([

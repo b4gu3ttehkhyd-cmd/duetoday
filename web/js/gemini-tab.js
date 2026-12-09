@@ -281,7 +281,7 @@ function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentReques
     ? `You have used all ${aiAccess.monthlyLimit} requests on ${aiAccess.planLabel} this month. Renew or upgrade via AlipayHK to keep using Study Helper & Live Screen.`
     : isExpired
       ? 'Renew for another 30 days (100 requests/month) via AlipayHK below. Your planner, Canvas sync, notes, and schedule remain completely free.'
-      : 'Choose a monthly plan (100 requests/month), pay via AlipayHK, and tap Request Access. Your account unlocks automatically as soon as your payment is confirmed.';
+      : 'Choose a monthly plan (100 requests/month), pay via AlipayHK, enter your AlipayHK name, and tap Request Access. Your account unlocks automatically as soon as your payment is confirmed.';
 
   const statusBanner =
     reqStatus === 'PENDING'
@@ -340,14 +340,26 @@ function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentReques
   ];
 
   const planCards = new Map();
+  let hasEditedName = false;
   const noteInput = el('input', {
     type: 'text',
     className: 'input',
     maxlength: '160',
+    required: true,
     value: aiPaymentRequest?.alipayNote || '',
-    placeholder: 'Your AlipayHK name or last 4 digits / transfer note (helps verify faster)',
-    'aria-label': 'AlipayHK payment note'
+    placeholder: 'e.g. Chan Tai Man (required to verify payment)',
+    'aria-label': 'Your AlipayHK name (required)',
+    onInput: () => {
+      hasEditedName = true;
+      syncSelectionUi();
+    }
   });
+
+  const nameHintEl = el(
+    'span',
+    { className: 'muted', style: { fontSize: '12px' } },
+    'Required so the admin can match your AlipayHK transfer.'
+  );
 
   const submitBtn = el('button', {
     type: 'submit',
@@ -359,9 +371,16 @@ function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentReques
       cardEl.classList.toggle('is-selected', planId === selectedPlan);
       cardEl.setAttribute('aria-pressed', String(planId === selectedPlan));
     }
+    const hasName = noteInput.value.trim().length > 0;
+    const showNameError = hasEditedName && !hasName;
+    nameHintEl.textContent = showNameError
+      ? 'Please enter your AlipayHK name before requesting access.'
+      : 'Required so the admin can match your AlipayHK transfer.';
+    nameHintEl.style.color = showNameError ? 'var(--danger, #e5534b)' : '';
+    noteInput.setAttribute('aria-invalid', String(showNameError));
     const priceLabel = selectedPlan === 'HYDROGEN' ? 'HK$15' : 'HK$8';
     const planLabel = selectedPlan === 'HYDROGEN' ? 'Hydrogen Pro' : 'Flash 3.8';
-    submitBtn.disabled = busy;
+    submitBtn.disabled = busy || !hasName;
     submitBtn.replaceChildren(
       icon('check', 16),
       busy
@@ -417,12 +436,20 @@ function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentReques
       onSubmit: async (e) => {
         e.preventDefault();
         if (busy || !onSubmitPaymentRequest) return;
+        const cleanNameNote = noteInput.value.trim();
+        if (!cleanNameNote) {
+          hasEditedName = true;
+          syncSelectionUi();
+          onToast?.('Please enter your AlipayHK name before requesting access.');
+          noteInput.focus();
+          return;
+        }
         busy = true;
         syncSelectionUi();
         try {
           await onSubmitPaymentRequest({
             requestedPlan: selectedPlan,
-            alipayNote: noteInput.value.trim()
+            alipayNote: cleanNameNote
           });
         } catch (err) {
           onToast?.(err?.message || 'Could not send payment request. Please try again.');
@@ -435,8 +462,9 @@ function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentReques
     el(
       'label',
       { className: 'field' },
-      el('span', { className: 'field-label' }, 'AlipayHK Name / Transfer Reference (Optional)'),
-      noteInput
+      el('span', { className: 'field-label' }, 'Your AlipayHK Name (Required)'),
+      noteInput,
+      nameHintEl
     ),
     submitBtn
   );
@@ -484,7 +512,7 @@ function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentReques
             { className: 'ai-qr-steps' },
             el('li', {}, 'Open AlipayHK and scan this QR code (or screenshot it and scan from Photos).'),
             el('li', {}, 'Enter HK$8 for Flash 3.8 or HK$15 for Hydrogen Pro (100 requests/month).'),
-            el('li', {}, 'Tap the button below — your Gemini access turns on automatically once verified.')
+            el('li', {}, 'Enter your AlipayHK name below (required) and tap Request Access — unlocks automatically once verified.')
           ),
           form
         )

@@ -968,6 +968,20 @@ test("AiPaymentRequests: student submits PENDING request; only admin lists and a
     })
   );
 
+  // Student cannot submit without entering their AlipayHK name
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...validRequest,
+      alipayNote: "",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...validRequest,
+      alipayNote: "   ",
+    })
+  );
+
   // Valid student submit succeeds
   await assertSucceeds(
     aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set(validRequest)
@@ -985,6 +999,19 @@ test("AiPaymentRequests: student submits PENDING request; only admin lists and a
       status: "APPROVED",
       updatedAtMillis: Date.now() - 500,
       updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Student cannot clear AlipayHK name via update
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "FLASH_38",
+      amountHkd: 8,
+      alipayNote: "   ",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 450,
+      updatedAt: new Date(Date.now() - 450),
     })
   );
 

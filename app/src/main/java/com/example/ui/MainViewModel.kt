@@ -8,6 +8,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.ai.ChatRole
 import com.example.ai.ExtractedClassDraft
 import com.example.ai.GeminiAttachment
@@ -1646,9 +1647,14 @@ class MainViewModel(
 
     fun submitAiPaymentRequest(plan: AiPlanTier, alipayNote: String) {
         if (_geminiState.value.isSubmittingPaymentRequest) return
+        val cleanNote = alipayNote.trim()
+        if (cleanNote.isEmpty()) {
+            showSnackbar(appContext.getString(R.string.ai_alipay_name_required_error))
+            return
+        }
         viewModelScope.launch {
             _geminiState.update { it.copy(isSubmittingPaymentRequest = true) }
-            val result = repository.submitAiPaymentRequest(plan, alipayNote)
+            val result = repository.submitAiPaymentRequest(plan, cleanNote)
             _geminiState.update { it.copy(isSubmittingPaymentRequest = false) }
             result.fold(
                 onSuccess = {
