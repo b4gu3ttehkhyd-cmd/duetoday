@@ -148,21 +148,25 @@ fun configureAppCheck(context: Context, intent: Intent?): Boolean {
             }
         }
 
+        val projectTag = app.options.projectId.orEmpty().ifBlank { "unknown" }
+        val appIdSuffix = app.options.applicationId.takeLast(10).ifBlank { "none" }
+        val appMeta = "proj=$projectTag, app=…$appIdSuffix"
+
         if (hasConfiguredDebugSecret) {
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 DebugAppCheckProviderFactory.getInstance()
             )
             providerInstalled.set(true)
-            activeAppCheckProviderSummary = "Debug"
-            Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+            activeAppCheckProviderSummary = "Debug($appMeta)"
+            Log.d(TAG, "DebugAppCheckProviderFactory installed ($appMeta).")
             warmUpAppCheckOnce()
         } else if (recaptchaSiteKey.isNotEmpty()) {
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 RecaptchaAppCheckProviderFactory.getInstance(recaptchaSiteKey)
             )
             providerInstalled.set(true)
-            activeAppCheckProviderSummary = "reCAPTCHA(${recaptchaSiteKey.take(10)}…)"
-            Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+            activeAppCheckProviderSummary = "reCAPTCHA(${recaptchaSiteKey.take(10)}…, $appMeta)"
+            Log.d(TAG, "RecaptchaAppCheckProviderFactory installed ($appMeta).")
             warmUpAppCheckOnce()
         } else if (BuildConfig.DEBUG) {
             Log.w(TAG, "No debug token or recaptcha_site_key found; falling back to DebugAppCheckProviderFactory.")
@@ -170,10 +174,10 @@ fun configureAppCheck(context: Context, intent: Intent?): Boolean {
                 DebugAppCheckProviderFactory.getInstance()
             )
             providerInstalled.set(true)
-            activeAppCheckProviderSummary = "DebugFallback"
+            activeAppCheckProviderSummary = "DebugFallback($appMeta)"
             warmUpAppCheckOnce()
         } else {
-            activeAppCheckProviderSummary = "missing_recaptcha_site_key"
+            activeAppCheckProviderSummary = "missing_recaptcha_site_key($appMeta)"
             Log.e(TAG, "recaptcha_site_key string resource not found or blank.")
         }
     } catch (e: Throwable) {
