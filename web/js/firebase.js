@@ -64,6 +64,19 @@ export function friendlyCloudError(err) {
   return msg || 'Cloud sync paused — showing saved data.';
 }
 
+async function getOptionalAppCheckToken(timeoutMs = 1200) {
+  if (!appCheckInstance || !firebaseModules?.appCheckMod?.getToken) return '';
+  try {
+    const res = await Promise.race([
+      firebaseModules.appCheckMod.getToken(appCheckInstance, false),
+      new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs))
+    ]);
+    return res?.token || '';
+  } catch {
+    return '';
+  }
+}
+
 async function getAuthHeaders() {
   const user = authInstance?.currentUser;
   if (!user) throw new Error('Sign in required for cloud sync.');
@@ -72,15 +85,9 @@ async function getAuthHeaders() {
     Authorization: `Bearer ${idToken}`,
     'Content-Type': 'application/json'
   };
-  if (appCheckInstance && firebaseModules?.appCheckMod?.getToken) {
-    try {
-      const appCheckRes = await firebaseModules.appCheckMod.getToken(appCheckInstance, false);
-      if (appCheckRes?.token) {
-        headers['X-Firebase-AppCheck'] = appCheckRes.token;
-      }
-    } catch {
-      // Optional when App Check is not enforced
-    }
+  const appCheckToken = await getOptionalAppCheckToken(1200);
+  if (appCheckToken) {
+    headers['X-Firebase-AppCheck'] = appCheckToken;
   }
   return headers;
 }
@@ -459,17 +466,8 @@ function installGlobalAssertionGuard() {
 }
 
 async function getOptionalAppCheckHeaders() {
-  if (appCheckInstance && firebaseModules?.appCheckMod?.getToken) {
-    try {
-      const appCheckRes = await firebaseModules.appCheckMod.getToken(appCheckInstance, false);
-      if (appCheckRes?.token) {
-        return { 'X-Firebase-AppCheck': appCheckRes.token };
-      }
-    } catch {
-      // Optional when App Check is not enforced
-    }
-  }
-  return {};
+  const token = await getOptionalAppCheckToken(1200);
+  return token ? { 'X-Firebase-AppCheck': token } : {};
 }
 
 function decodeJwtDiagnostic(idToken, expectedProjectId, expectedUid) {

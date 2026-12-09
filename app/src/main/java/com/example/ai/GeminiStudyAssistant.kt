@@ -382,6 +382,7 @@ class GeminiStudyAssistant(private val appContext: Context) {
         }
 
         var lastError: Exception? = null
+        var retriedAppCheck = false
         for ((index, attempt) in ordered.withIndex()) {
             try {
                 val result = withTimeout(attempt.timeoutMs) { block(attempt.model, attempt.choice) }
@@ -396,6 +397,24 @@ class GeminiStudyAssistant(private val appContext: Context) {
                 throw e
             } catch (e: Exception) {
                 lastError = e
+                if (isAppCheckFailure(e) && !retriedAppCheck) {
+                    retriedAppCheck = true
+                    val refresh = refreshAppCheckTokenForAi()
+                    if (refresh.tokenObtained) {
+                        Log.i(TAG, "Refreshed Android App Check token (${refresh.diagnostic}); retrying ${attempt.modelName}")
+                        try {
+                            val retryResult = withTimeout(attempt.timeoutMs) { block(attempt.model, attempt.choice) }
+                            modelQuotaCooldownUntil.remove(attempt.modelName)
+                            return retryResult to attempt.choice
+                        } catch (retryErr: CancellationException) {
+                            throw retryErr
+                        } catch (retryErr: Exception) {
+                            throw formatAppCheckDiagnosticException(retryErr, refresh.diagnostic)
+                        }
+                    } else {
+                        throw formatAppCheckDiagnosticException(e, refresh.diagnostic)
+                    }
+                }
                 if (isDailyQuotaFailure(e)) {
                     modelQuotaCooldownUntil[attempt.modelName] = System.currentTimeMillis() + DAILY_QUOTA_COOLDOWN_MS
                 }
@@ -406,6 +425,16 @@ class GeminiStudyAssistant(private val appContext: Context) {
             }
         }
         throw formatFriendlyAiException(lastError ?: IllegalStateException("Could not reach Gemini right now."))
+    }
+
+    private fun isAppCheckFailure(e: Exception): Boolean {
+        val msg = e.message.orEmpty().lowercase()
+        return "app check" in msg || "appcheck" in msg
+    }
+
+    private fun formatAppCheckDiagnosticException(e: Exception, diagnostic: String): Exception {
+        val base = formatFriendlyAiException(e).message.orEmpty().ifBlank { "Firebase App Check token is invalid." }
+        return IllegalStateException("$base [$diagnostic]", e)
     }
 
     private fun Content.Builder.appendAttachments(attachments: List<GeminiAttachment>) {
