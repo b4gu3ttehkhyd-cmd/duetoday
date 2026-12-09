@@ -292,8 +292,9 @@ jobs:
               default_recaptcha_enterprise_key = '6LcOdEMuAAAAAODr6pZzVefMn9T1cndOAVwx_Kup' if project_id == 'gen-lang-client-0478206806' else ''
               web_app_id = (os.environ.get('FIREBASE_WEB_APP_ID') or default_web_app_id).strip()
               recaptcha_site_key = (os.environ.get('RECAPTCHA_V3_SITE_KEY') or '').strip()
+              explicit_enterprise_key = (os.environ.get('RECAPTCHA_ENTERPRISE_SITE_KEY') or '').strip()
               recaptcha_enterprise_site_key = (
-                  os.environ.get('RECAPTCHA_ENTERPRISE_SITE_KEY') or default_recaptcha_enterprise_key
+                  explicit_enterprise_key or ('' if recaptcha_site_key else default_recaptcha_enterprise_key)
               ).strip()
               fb_config = {
                   'apiKey': web_api_key or api_keys[0].get('current_key', ''),

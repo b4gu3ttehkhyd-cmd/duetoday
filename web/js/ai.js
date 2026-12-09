@@ -4,7 +4,7 @@ import {
   diagnoseWebAppCheck,
   ensureFirebaseAiReady,
   resetWebAiAppCheckIfThrottled
-} from './firebase.js?v=69';
+} from './firebase.js?v=70';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,

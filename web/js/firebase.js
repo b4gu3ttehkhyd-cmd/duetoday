@@ -2258,56 +2258,373 @@ function isWebAppCheckThrottleText(msg) {
 function recordWebAppCheckError(detail) {
   const clean = String(detail || '').trim();
   if (!clean) return;
+  lastWebAppCheckError = clean;
+  lastWebAppCheckErrorAtMs = Date.now();
   if (!firstWebAppCheckError || (isWebAppCheckThrottleText(firstWebAppCheckError) && !isWebAppCheckThrottleText(clean))) {
     firstWebAppCheckError = clean;
   }
 }
 
+const recaptchaScriptLoadPromises = new Map();
+
+function loadRecaptchaScript(scriptUrl, readyCheckFn, timeoutMs = 10000) {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return Promise.reject(new Error('Browser DOM unavailable for reCAPTCHA'));
+  }
+  if (readyCheckFn()) {
+    return Promise.resolve();
+  }
+  if (recaptchaScriptLoadPromises.has(scriptUrl)) {
+    return recaptchaScriptLoadPromises.get(scriptUrl);
+  }
+  const promise = new Promise((resolve, reject) => {
+    let settled = false;
+    const finishOk = () => {
+      if (settled) return;
+      settled = true;
+      clearInterval(pollTimer);
+      clearTimeout(timeoutTimer);
+      resolve();
+    };
+    const finishErr = (err) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(pollTimer);
+      clearTimeout(timeoutTimer);
+      recaptchaScriptLoadPromises.delete(scriptUrl);
+      reject(err);
+    };
+
+    const existing = Array.from(document.scripts || []).find((s) => s.src === scriptUrl);
+    if (!existing) {
+      const script = document.createElement('script');
+      script.src = scriptUrl;
+      script.async = true;
+      script.defer = true;
+      script.onerror = () => finishErr(new Error(`Failed to load ${scriptUrl.split('?')[0]}`));
+      (document.head || document.documentElement).appendChild(script);
+    }
+
+    const pollTimer = setInterval(() => {
+      if (readyCheckFn()) finishOk();
+    }, 60);
+    const timeoutTimer = setTimeout(() => {
+      if (readyCheckFn()) {
+        finishOk();
+      } else {
+        finishErr(new Error(`Timed out waiting for reCAPTCHA script (${scriptUrl.includes('enterprise') ? 'enterprise.js' : 'api.js'})`));
+      }
+    }, timeoutMs);
+  });
+  recaptchaScriptLoadPromises.set(scriptUrl, promise);
+  return promise;
+}
+
+async function executeRecaptchaForAppCheck(mode, siteKey, timeoutMs = 10000) {
+  if (mode === 'enterprise') {
+    const url = `https://www.google.com/recaptcha/enterprise.js?render=${encodeURIComponent(siteKey)}`;
+    await loadRecaptchaScript(
+      url,
+      () => typeof window !== 'undefined' && typeof window.grecaptcha?.enterprise?.ready === 'function',
+      timeoutMs
+    );
+    return Promise.race([
+      new Promise((resolve, reject) => {
+        try {
+          window.grecaptcha.enterprise.ready(() => {
+            Promise.resolve(window.grecaptcha.enterprise.execute(siteKey, { action: 'fire_app_check' }))
+              .then((tok) => {
+                if (tok) resolve(String(tok));
+                else reject(new Error('grecaptcha.enterprise.execute returned empty token'));
+              })
+              .catch(reject);
+          });
+        } catch (err) {
+          reject(err);
+        }
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('reCAPTCHA Enterprise execute timed out')), timeoutMs))
+    ]);
+  }
+
+  const url = `https://www.google.com/recaptcha/api.js?render=${encodeURIComponent(siteKey)}`;
+  await loadRecaptchaScript(
+    url,
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.grecaptcha?.ready === 'function' &&
+      typeof window.grecaptcha?.execute === 'function',
+    timeoutMs
+  );
+  return Promise.race([
+    new Promise((resolve, reject) => {
+      try {
+        window.grecaptcha.ready(() => {
+          Promise.resolve(window.grecaptcha.execute(siteKey, { action: 'fire_app_check' }))
+            .then((tok) => {
+              if (tok) resolve(String(tok));
+              else reject(new Error('grecaptcha.execute returned empty token'));
+            })
+            .catch(reject);
+        });
+      } catch (err) {
+        reject(err);
+      }
+    }),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('reCAPTCHA v3 execute timed out')), timeoutMs))
+  ]);
+}
+
+function parseAppCheckExpireTimeMs(token, ttlRaw) {
+  const ttlSec = parseFloat(String(ttlRaw || '').replace(/s$/i, ''));
+  if (Number.isFinite(ttlSec) && ttlSec > 0) {
+    return Date.now() + Math.floor(ttlSec * 1000);
+  }
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length >= 2) {
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+      const payload = JSON.parse(atob(b64 + pad));
+      if (payload?.exp) return Number(payload.exp) * 1000;
+    }
+  } catch {
+    // Fallback below
+  }
+  return Date.now() + 55 * 60 * 1000;
+}
+
+async function exchangeWebAppCheckToken({ projectId, appId, apiKey, mode, siteKey, debugToken = '' }) {
+  let endpoint = '';
+  let body = null;
+  if (mode === 'debug' && debugToken) {
+    endpoint = `https://firebaseappcheck.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/apps/${encodeURIComponent(appId)}:exchangeDebugToken?key=${encodeURIComponent(apiKey)}`;
+    body = { debug_token: debugToken };
+  } else if (mode === 'enterprise') {
+    const recaptchaToken = await executeRecaptchaForAppCheck('enterprise', siteKey);
+    endpoint = `https://firebaseappcheck.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/apps/${encodeURIComponent(appId)}:exchangeRecaptchaEnterpriseToken?key=${encodeURIComponent(apiKey)}`;
+    body = { recaptcha_enterprise_token: recaptchaToken };
+  } else {
+    const recaptchaToken = await executeRecaptchaForAppCheck('v3', siteKey);
+    endpoint = `https://firebaseappcheck.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/apps/${encodeURIComponent(appId)}:exchangeRecaptchaV3Token?key=${encodeURIComponent(apiKey)}`;
+    body = { recaptcha_v3_token: recaptchaToken };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const errStatus = String(json?.error?.status || '').trim();
+      const errMsg = String(json?.error?.message || '').trim() || `HTTP ${res.status}`;
+      const err = new Error(`HTTP ${res.status}${errStatus ? ` ${errStatus}` : ''}: ${errMsg}`);
+      err.httpStatus = res.status;
+      err.serverStatus = errStatus;
+      err.serverMessage = errMsg;
+      throw err;
+    }
+    const token = String(json?.token || '').trim();
+    if (!token) {
+      throw new Error('Firebase App Check exchange returned an empty token');
+    }
+    const expireTimeMillis = parseAppCheckExpireTimeMs(token, json?.ttl);
+    cachedAppCheckToken = token;
+    cachedAppCheckTokenExpMs = expireTimeMillis;
+    return { token, expireTimeMillis };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function readOptionalWebAppCheckDebugToken() {
+  try {
+    if (typeof self !== 'undefined' && typeof self.FIREBASE_APPCHECK_DEBUG_TOKEN === 'string' && self.FIREBASE_APPCHECK_DEBUG_TOKEN.trim()) {
+      return self.FIREBASE_APPCHECK_DEBUG_TOKEN.trim();
+    }
+    if (typeof localStorage !== 'undefined') {
+      const stored = String(localStorage.getItem('duetoday_appcheck_debug_token') || '').trim();
+      if (stored) return stored;
+    }
+  } catch {
+    // Ignore storage read issues
+  }
+  return '';
+}
+
 function initWebAppCheckForApp(targetApp, appCheckMod, config) {
   if (!targetApp) return null;
-  const isDefaultDueTodayProject = String(config?.projectId || '').trim() === 'gen-lang-client-0478206806';
+  const projectId = String(config?.projectId || '').trim();
+  const isDefaultDueTodayProject = projectId === 'gen-lang-client-0478206806';
   const resolvedWebAppId = String(
     config?.webAppId || (isDefaultDueTodayProject ? '1:657237958495:web:4a1b433d3a59917ebd60ea' : '') || config?.appId || ''
   ).trim();
-  const recaptchaEnterpriseSiteKey = String(
-    config?.recaptchaEnterpriseSiteKey ||
-      (isDefaultDueTodayProject ? '6LcOdEMuAAAAAODr6pZzVefMn9T1cndOAVwx_Kup' : '')
-  ).trim();
-  const recaptchaSiteKey = String(config?.recaptchaSiteKey || '').trim();
+  const apiKey = String(config?.apiKey || '').trim();
+  const explicitV3Key = String(config?.recaptchaSiteKey || '').trim();
+  const explicitEnterpriseKey = String(config?.recaptchaEnterpriseSiteKey || '').trim();
+  const defaultEnterpriseKey = isDefaultDueTodayProject ? '6LcOdEMuAAAAAODr6pZzVefMn9T1cndOAVwx_Kup' : '';
+  const recaptchaEnterpriseSiteKey = explicitEnterpriseKey || (!explicitV3Key ? defaultEnterpriseKey : '');
+  const recaptchaSiteKey = explicitV3Key;
   const appIdShort = resolvedWebAppId ? resolvedWebAppId.slice(-10) : 'none';
-  const apiKeyPrefix = String(config?.apiKey || '').slice(0, 10);
+  const apiKeyPrefix = apiKey.slice(0, 10);
   const host = typeof window !== 'undefined' && window.location?.hostname ? window.location.hostname : 'unknown';
 
-  if (appCheckMod) {
-    try {
-      if (recaptchaEnterpriseSiteKey && appCheckMod.ReCaptchaEnterpriseProvider) {
-        const instance = appCheckMod.initializeAppCheck(targetApp, {
-          provider: new appCheckMod.ReCaptchaEnterpriseProvider(recaptchaEnterpriseSiteKey),
-          isTokenAutoRefreshEnabled: true
-        });
-        loadedAppCheckSummary = `reCAPTCHA-Ent(${recaptchaEnterpriseSiteKey.slice(0, 10)}…, host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
-        return instance;
-      } else if (recaptchaSiteKey && appCheckMod.ReCaptchaV3Provider) {
-        const instance = appCheckMod.initializeAppCheck(targetApp, {
-          provider: new appCheckMod.ReCaptchaV3Provider(recaptchaSiteKey),
-          isTokenAutoRefreshEnabled: true
-        });
-        loadedAppCheckSummary = `reCAPTCHA-v3(${recaptchaSiteKey.slice(0, 10)}…, host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
-        return instance;
-      } else {
-        loadedAppCheckSummary = `not_configured(host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
-        return null;
-      }
-    } catch (err) {
-      loadedAppCheckSummary = `init_err(${err?.code || err?.message || 'unknown'})`;
-      recordWebAppCheckError(String(err?.message || err || ''));
-      console.warn('Web App Check initialization warning:', err?.message || err);
-      return null;
-    }
-  } else {
+  if (!appCheckMod) {
     loadedAppCheckSummary = 'sdk_module_missing';
     return null;
   }
+
+  const debugToken = readOptionalWebAppCheckDebugToken();
+  const hasAnyKey = Boolean(recaptchaEnterpriseSiteKey || recaptchaSiteKey || debugToken);
+  if (!hasAnyKey) {
+    loadedAppCheckSummary = `not_configured(host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
+    return null;
+  }
+
+  // Use CustomProvider backed by official Firebase App Check exchange REST endpoints so we:
+  // 1) Automatically fall back between reCAPTCHA Enterprise and reCAPTCHA v3 if the key was
+  //    registered under the other provider in Firebase Console -> App Check.
+  // 2) Never get trapped in @firebase/app-check's 24-hour client-side throttle lockout.
+  // 3) Preserve the exact HTTP 403 JSON error message from firebaseappcheck.googleapis.com.
+  if (appCheckMod.CustomProvider && projectId && resolvedWebAppId && apiKey) {
+    const primaryMode = !explicitEnterpriseKey && explicitV3Key ? 'v3' : 'enterprise';
+    const primaryKey = primaryMode === 'v3' ? recaptchaSiteKey : recaptchaEnterpriseSiteKey;
+    const primaryLabel = debugToken
+      ? 'DebugToken'
+      : primaryMode === 'v3'
+        ? `reCAPTCHA-v3(${primaryKey.slice(0, 10)}…)`
+        : `reCAPTCHA-Ent(${primaryKey.slice(0, 10)}…)`;
+    loadedAppCheckSummary = `${primaryLabel}, host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…`;
+
+    let inFlightTokenPromise = null;
+    try {
+      const provider = new appCheckMod.CustomProvider({
+        getToken: async () => {
+          if (cachedAppCheckToken && Date.now() + 60_000 < cachedAppCheckTokenExpMs) {
+            return { token: cachedAppCheckToken, expireTimeMillis: cachedAppCheckTokenExpMs };
+          }
+          if (inFlightTokenPromise) {
+            return inFlightTokenPromise;
+          }
+          inFlightTokenPromise = (async () => {
+            const activeDebugToken = readOptionalWebAppCheckDebugToken();
+            if (activeDebugToken) {
+              try {
+                const tok = await exchangeWebAppCheckToken({
+                  projectId,
+                  appId: resolvedWebAppId,
+                  apiKey,
+                  mode: 'debug',
+                  siteKey: '',
+                  debugToken: activeDebugToken
+                });
+                verifiedAppCheckMode = 'debug';
+                firstWebAppCheckError = '';
+                lastWebAppCheckError = '';
+                loadedAppCheckSummary = `DebugToken(ok), host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…`;
+                return tok;
+              } catch (dbgErr) {
+                const msg = String(dbgErr?.message || dbgErr || 'Debug token exchange failed');
+                recordWebAppCheckError(`debug: ${msg}`);
+                throw dbgErr;
+              }
+            }
+
+            const attempts = [];
+            if (verifiedAppCheckMode === 'v3' && (recaptchaSiteKey || recaptchaEnterpriseSiteKey)) {
+              attempts.push({ mode: 'v3', siteKey: recaptchaSiteKey || recaptchaEnterpriseSiteKey });
+            } else if (verifiedAppCheckMode === 'enterprise' && (recaptchaEnterpriseSiteKey || recaptchaSiteKey)) {
+              attempts.push({ mode: 'enterprise', siteKey: recaptchaEnterpriseSiteKey || recaptchaSiteKey });
+            } else if (primaryMode === 'v3') {
+              if (recaptchaSiteKey) attempts.push({ mode: 'v3', siteKey: recaptchaSiteKey });
+              const entKey = recaptchaEnterpriseSiteKey || recaptchaSiteKey;
+              if (entKey) attempts.push({ mode: 'enterprise', siteKey: entKey });
+            } else {
+              if (recaptchaEnterpriseSiteKey) attempts.push({ mode: 'enterprise', siteKey: recaptchaEnterpriseSiteKey });
+              const v3Key = recaptchaSiteKey || recaptchaEnterpriseSiteKey;
+              if (v3Key) attempts.push({ mode: 'v3', siteKey: v3Key });
+            }
+
+            const errors = [];
+            for (const attempt of attempts) {
+              try {
+                const tok = await exchangeWebAppCheckToken({
+                  projectId,
+                  appId: resolvedWebAppId,
+                  apiKey,
+                  mode: attempt.mode,
+                  siteKey: attempt.siteKey
+                });
+                verifiedAppCheckMode = attempt.mode;
+                firstWebAppCheckError = '';
+                lastWebAppCheckError = '';
+                loadedAppCheckSummary = `${attempt.mode === 'v3' ? 'reCAPTCHA-v3' : 'reCAPTCHA-Ent'}(${attempt.siteKey.slice(0, 10)}…, ok), host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…`;
+                return tok;
+              } catch (err) {
+                const tag = attempt.mode === 'v3' ? 'v3' : 'ent';
+                const detail = String(err?.message || err || 'unknown error').slice(0, 220);
+                errors.push(`${tag}=[${detail}]`);
+                // If API key or API-disabled error, switching v3/Enterprise won't change it — fail fast
+                const lower = detail.toLowerCase();
+                if (
+                  lower.includes('api key') ||
+                  lower.includes('referer') ||
+                  lower.includes('referrer') ||
+                  lower.includes('firebaseappcheck.googleapis.com') ||
+                  lower.includes('has not been used')
+                ) {
+                  break;
+                }
+              }
+            }
+            const combined = errors.join(' | ') || 'App Check token exchange failed';
+            recordWebAppCheckError(combined);
+            throw new Error(combined);
+          })().finally(() => {
+            inFlightTokenPromise = null;
+          });
+          return inFlightTokenPromise;
+        }
+      });
+      return appCheckMod.initializeAppCheck(targetApp, {
+        provider,
+        isTokenAutoRefreshEnabled: true
+      });
+    } catch (err) {
+      loadedAppCheckSummary = `init_err(${err?.code || err?.message || 'unknown'})`;
+      recordWebAppCheckError(String(err?.message || err || ''));
+      console.warn('Web App Check CustomProvider initialization warning:', err?.message || err);
+    }
+  }
+
+  // Fallback to built-in Firebase App Check providers if CustomProvider is unavailable
+  try {
+    if (recaptchaEnterpriseSiteKey && appCheckMod.ReCaptchaEnterpriseProvider) {
+      const instance = appCheckMod.initializeAppCheck(targetApp, {
+        provider: new appCheckMod.ReCaptchaEnterpriseProvider(recaptchaEnterpriseSiteKey),
+        isTokenAutoRefreshEnabled: true
+      });
+      loadedAppCheckSummary = `reCAPTCHA-Ent(${recaptchaEnterpriseSiteKey.slice(0, 10)}…, host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
+      return instance;
+    } else if (recaptchaSiteKey && appCheckMod.ReCaptchaV3Provider) {
+      const instance = appCheckMod.initializeAppCheck(targetApp, {
+        provider: new appCheckMod.ReCaptchaV3Provider(recaptchaSiteKey),
+        isTokenAutoRefreshEnabled: true
+      });
+      loadedAppCheckSummary = `reCAPTCHA-v3(${recaptchaSiteKey.slice(0, 10)}…, host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
+      return instance;
+    }
+  } catch (err) {
+    loadedAppCheckSummary = `init_err(${err?.code || err?.message || 'unknown'})`;
+    recordWebAppCheckError(String(err?.message || err || ''));
+    console.warn('Web App Check initialization warning:', err?.message || err);
+  }
+  return null;
 }
 
 function initWebAppCheckIfReady(appCheckMod, config) {
@@ -2345,8 +2662,8 @@ export async function ensureFirebaseAiReady({ initAppCheck = true } = {}) {
 }
 
 /**
- * Recovers from an in-memory 24h @firebase/app-check throttle lockout (which can occur after
- * a transient 403 or browser sleep) by spinning up a clean secondary FirebaseApp for AI calls.
+ * Recovers from an in-memory @firebase/app-check throttle lockout or stale token state
+ * by spinning up a clean secondary FirebaseApp for AI calls.
  */
 export async function resetWebAiAppCheckIfThrottled() {
   if (!firebaseModules?.appMod || !firebaseModules?.aiMod || !loadedFirebaseConfig) {
@@ -2358,6 +2675,7 @@ export async function resetWebAiAppCheckIfThrottled() {
   appCheckInstance = null;
   cachedAppCheckToken = '';
   cachedAppCheckTokenExpMs = 0;
+  verifiedAppCheckMode = '';
   if (oldSecondary && typeof appMod.deleteApp === 'function') {
     try {
       await appMod.deleteApp(oldSecondary);
@@ -2533,6 +2851,9 @@ export function isAiAvailable() {
 
 export async function diagnoseWebAppCheck(timeoutMs = 8000) {
   const aiHasAc = aiInstance ? (aiInstance.appCheck ? 'yes' : 'no') : 'none';
+  if (lastWebAppCheckError && Date.now() - lastWebAppCheckErrorAtMs < 15_000) {
+    return `${loadedAppCheckSummary}, aiAC=${aiHasAc}: ${lastWebAppCheckError}`;
+  }
   if (!appCheckInstance || !firebaseModules?.appCheckMod?.getToken) {
     return `${loadedAppCheckSummary}, aiAC=${aiHasAc}${firstWebAppCheckError ? `: ${firstWebAppCheckError}` : ''}`;
   }
@@ -2559,8 +2880,6 @@ export async function diagnoseWebAppCheck(timeoutMs = 8000) {
     }
   };
   try {
-    // Use standard cached getToken() (never getLimitedUseToken) so diagnostics do not burn
-    // reCAPTCHA Enterprise assessments or trigger a 24h throttle lockout.
     const res = await Promise.race([
       firebaseModules.appCheckMod.getToken(appCheckInstance, false),
       new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs))
@@ -2573,7 +2892,7 @@ export async function diagnoseWebAppCheck(timeoutMs = 8000) {
   } catch (err) {
     const code = err?.code ? `${err.code}: ` : '';
     const httpStatus = err?.customData?.httpStatus ? ` (HTTP ${err.customData.httpStatus})` : '';
-    const msg = String(err?.message || err || 'unknown error').slice(0, 180);
+    const msg = String(err?.message || err || 'unknown error').slice(0, 240);
     const detail = `${code}${msg}${httpStatus}`;
     recordWebAppCheckError(detail);
     const rootCause =
