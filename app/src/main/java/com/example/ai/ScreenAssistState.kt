@@ -1,5 +1,7 @@
 package com.example.ai
 
+import com.example.data.cloud.AiAccessStatus
+import com.example.data.cloud.CloudAiSubscription
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +23,12 @@ object ScreenAssistStateHolder {
 
     @Volatile
     var latestWorkspaceContext: String = ""
+
+    @Volatile
+    var latestAiAccessStatus: AiAccessStatus = AiAccessStatus()
+
+    @Volatile
+    var latestAiSubscription: CloudAiSubscription? = null
 
     fun update(transform: (ScreenAssistUiState) -> ScreenAssistUiState) {
         _state.update(transform)

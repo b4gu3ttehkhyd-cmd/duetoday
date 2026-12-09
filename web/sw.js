@@ -1,24 +1,25 @@
-const CACHE_NAME = 'duetoday-shell-v44';
+const CACHE_NAME = 'duetoday-shell-v50';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=44',
-  './js/app.js?v=44',
-  './js/ai.js?v=44',
-  './js/canvas.js?v=44',
-  './js/canvas-modal.js?v=44',
-  './js/focus-tab.js?v=44',
-  './js/gemini-tab.js?v=44',
-  './js/screen-assist.js?v=44',
-  './js/landing.js?v=44',
-  './js/modals.js?v=44',
-  './js/firebase.js?v=44',
+  './styles.css?v=50',
+  './js/app.js?v=50',
+  './js/ai.js?v=50',
+  './js/canvas.js?v=50',
+  './js/canvas-modal.js?v=50',
+  './js/focus-tab.js?v=50',
+  './js/gemini-tab.js?v=50',
+  './js/screen-assist.js?v=50',
+  './js/landing.js?v=50',
+  './js/modals.js?v=50',
+  './js/firebase.js?v=50',
   './js/formatters.js?v=27',
-  './js/dom.js?v=44',
+  './js/dom.js?v=50',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',
-  './icons/apple-touch-icon.png'
+  './icons/apple-touch-icon.png',
+  './icons/alipayhk-qr.png'
 ];
 
 self.addEventListener('install', (event) => {

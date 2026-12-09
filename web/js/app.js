@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=44';
+import { el, icon } from './dom.js?v=50';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -24,6 +24,10 @@ import {
   detectPlatform
 } from './formatters.js?v=27';
 import {
+  approveAiAccessAdmin,
+  clearPendingEmailLinkUrl,
+  completeSignInWithEmailLink,
+  consumeAiRequestQuotaCloud,
   createEmailAccount,
   currentUserHasPasswordProvider,
   deleteCanvasIntegrationCloud,
@@ -31,25 +35,34 @@ import {
   deleteGeminiChatCloud,
   deletePersonalNoteCloud,
   ensureUserProfile,
+  evaluateAiAccess,
+  fetchAllAiPaymentRequestsAdmin,
   friendlyCloudError,
   getCanvasProxyUrl,
+  getPendingEmailLinkAddress,
   initFirebase,
+  isAdminUser,
   isAiAvailable,
   isOfflineFirestoreError,
+  isPendingEmailLinkUrl,
   linkPasswordToCurrentUser,
   markAllAnnouncementsReadCloud,
   onAuthChanged,
   purgeStaleFirestoreIndexedDb,
   reconnectCloudSync,
+  resetStudentUsageAdmin,
+  revokeAiAccessAdmin,
   saveCanvasIntegrationCloud,
   saveClassSessionsCloud,
   saveExtractedClassesBatchCloud,
   saveGeminiChatCloud,
   savePersonalNoteCloud,
   sendPasswordResetForEmail,
+  sendSignInLinkForEmail,
   signInWithEmailAccount,
   signInWithGoogleAccount,
   signOutAccount,
+  submitAiPaymentRequestCloud,
   subscribeUserWorkspace,
   syncCanvasWorkspaceToCloud,
   toggleNoteFieldCloud,
@@ -57,34 +70,36 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=44';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=44';
+} from './firebase.js?v=50';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=50';
 import {
   formatRelativePostedTime,
+  renderAdminAiModal,
   renderAllAnnouncementsModal,
   renderAnnouncementDetailModal,
   renderAssignmentDetailModal,
   renderClassModal,
+  renderCompleteEmailLinkModal,
   renderConfirmDialogModal,
   renderEmailAuthModal,
   renderIosInstallModal,
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=44';
+} from './modals.js?v=50';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=44';
+} from './ai.js?v=50';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=44';
-import { createScreenAssistController } from './screen-assist.js?v=44';
+} from './gemini-tab.js?v=50';
+import { createScreenAssistController } from './screen-assist.js?v=50';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -94,8 +109,8 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=44';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=44';
+} from './canvas.js?v=50';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=50';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -106,9 +121,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=44';
+} from './focus-tab.js?v=50';
 
-const WEB_APP_VERSION = 'v44';
+const WEB_APP_VERSION = 'v50';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -163,6 +178,13 @@ const state = {
   activeGeminiChatId: null,
   activeGeminiChatTitle: '',
   geminiHistoryOpen: false,
+
+  // AlipayHK Gemini Subscription & Admin approval state
+  aiSubscription: null,
+  aiPaymentRequest: null,
+  adminAiRequests: [],
+  adminAiLoading: false,
+  adminAiError: '',
 
   // Automatic Canvas LMS sync state
   canvasConn: null,
@@ -272,8 +294,36 @@ const screenAssist = createScreenAssistController({
       updateScreenAssistDockDom(nextState);
     }
   },
-  onAnalyzeFrame: ({ base64, mimeType, customQuestion, hasCustomRegion }) =>
-    analyzeScreenSnapshot({ base64, mimeType, state, customQuestion, hasCustomRegion }),
+  onAnalyzeFrame: async ({ base64, mimeType, customQuestion, hasCustomRegion }) => {
+    const access = evaluateAiAccess(state.user, state.aiSubscription);
+    if (!access.allowed) {
+      throw new Error(
+        access.reason === 'quota_reached'
+          ? 'Monthly 100-request limit reached. Renew your AlipayHK plan in Gemini Study Helper.'
+          : 'An active AlipayHK plan (HK$8 Flash 3.8 or HK$15 Hydrogen Pro) is required for Live Screen.'
+      );
+    }
+    const answer = await analyzeScreenSnapshot({
+      base64,
+      mimeType,
+      state,
+      customQuestion,
+      hasCustomRegion,
+      allowedTier: access.effectiveTier
+    });
+    if (!access.isAdmin && state.user?.uid && state.aiSubscription) {
+      try {
+        const updatedSub = await consumeAiRequestQuotaCloud(state.user.uid, state.aiSubscription);
+        if (updatedSub) {
+          state.aiSubscription = updatedSub;
+          if (state.geminiOpen) render();
+        }
+      } catch (quotaErr) {
+        console.warn('Could not update AI quota after screen capture:', quotaErr?.message || quotaErr);
+      }
+    }
+    return answer;
+  },
   onSaveAnswerToChat: saveScreenAssistAnswerToChat,
   onToast: (msg, opts) => showToast(msg, opts)
 });
@@ -604,6 +654,9 @@ function resetWorkspaceStateForAccountSwitch() {
     unsubWorkspace();
     unsubWorkspace = null;
   }
+  if (isAdminUser(user)) {
+    refreshAdminAiRequests({ silent: true });
+  }
   state.profile = null;
   state.courses = [];
   state.classes = [];
@@ -624,6 +677,11 @@ function resetWorkspaceStateForAccountSwitch() {
   state.activeGeminiChatTitle = '';
   state.geminiHistoryOpen = false;
   geminiHistoryToggledByUser = false;
+  state.aiSubscription = null;
+  state.aiPaymentRequest = null;
+  state.adminAiRequests = [];
+  state.adminAiLoading = false;
+  state.adminAiError = '';
   state.canvasConn = null;
   state.cloudCanvasLoaded = false;
   state.canvasSyncing = false;
@@ -902,6 +960,16 @@ function attachWorkspaceSubscription(user) {
           state.modal = { ...state.modal, announcement: fresh };
         }
       }
+      render();
+    },
+    onAiSubscription: (sub) => {
+      if (state.user?.uid !== user.uid) return;
+      state.aiSubscription = sub;
+      render();
+    },
+    onAiPaymentRequest: (req) => {
+      if (state.user?.uid !== user.uid) return;
+      state.aiPaymentRequest = req;
       render();
     },
     onCanvasIntegration: (cloudDoc) => {
@@ -1515,7 +1583,48 @@ async function handleDeleteSavedGeminiChat(chatId) {
   render();
 }
 
+async function refreshAdminAiRequests({ silent = false } = {}) {
+  if (!isAdminUser(state.user)) return;
+  state.adminAiLoading = true;
+  state.adminAiError = '';
+  if (state.modal?.type === 'adminAi') renderModal();
+  try {
+    state.adminAiRequests = await fetchAllAiPaymentRequestsAdmin();
+  } catch (err) {
+    state.adminAiError = err?.message || 'Could not load student payment requests.';
+    if (!silent) showToast(state.adminAiError);
+  } finally {
+    state.adminAiLoading = false;
+    render();
+  }
+}
+
+function openAdminAiModal() {
+  if (!isAdminUser(state.user)) return;
+  openModal({ type: 'adminAi' });
+  refreshAdminAiRequests({ silent: true });
+}
+
+async function handleSubmitAiPaymentRequest({ requestedPlan, alipayNote }) {
+  if (!state.user) return;
+  await submitAiPaymentRequestCloud(state.user, { requestedPlan, alipayNote });
+  const label = requestedPlan === 'FLASH_38' ? 'Flash 3.8 (HK$8)' : 'Hydrogen Pro (HK$15)';
+  showToast(`Payment request sent for ${label}! Waiting for admin approval.`);
+  render();
+}
+
 async function runGeminiTurn(priorMessages, userPrompt, attachments) {
+  const access = evaluateAiAccess(state.user, state.aiSubscription);
+  if (!access.allowed) {
+    showToast(
+      access.reason === 'quota_reached'
+        ? 'Monthly 100-request limit reached. Renew via AlipayHK to continue.'
+        : 'Unlock Gemini Study Helper via AlipayHK to send messages.'
+    );
+    render();
+    return;
+  }
+
   const assistantId = makeMsgId('ai');
   const assistantPlaceholder = {
     id: assistantId,
@@ -1536,6 +1645,7 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
       priorMessages,
       userPrompt,
       attachments,
+      allowedTier: access.effectiveTier,
       onStreamingText: (partialText) => {
         const target = state.geminiMessages.find((m) => m.id === assistantId);
         if (target) {
@@ -1549,9 +1659,10 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
     });
 
     state.geminiStreaming = false;
+    const hasReply = Boolean(finalReply && finalReply.trim());
     state.geminiMessages = state.geminiMessages.map((m) => {
       if (m.id !== assistantId) return m;
-      if (finalReply && finalReply.trim()) {
+      if (hasReply) {
         return { ...m, text: finalReply, isStreaming: false, isError: false };
       }
       return {
@@ -1561,6 +1672,16 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
         isError: true
       };
     });
+    if (hasReply && !access.isAdmin && state.user?.uid && state.aiSubscription) {
+      try {
+        const updatedSub = await consumeAiRequestQuotaCloud(state.user.uid, state.aiSubscription);
+        if (updatedSub) {
+          state.aiSubscription = updatedSub;
+        }
+      } catch (quotaErr) {
+        console.warn('Could not update AI request counter:', quotaErr?.message || quotaErr);
+      }
+    }
     persistActiveGeminiChat();
     render();
   } catch (err) {
@@ -1578,6 +1699,16 @@ async function runGeminiTurn(priorMessages, userPrompt, attachments) {
 
 async function handleSendGeminiPrompt(promptText) {
   if (state.geminiStreaming) return;
+  const access = evaluateAiAccess(state.user, state.aiSubscription);
+  if (!access.allowed) {
+    showToast(
+      access.reason === 'quota_reached'
+        ? 'Monthly 100-request limit reached. Renew via AlipayHK to continue.'
+        : 'Unlock Gemini Study Helper via AlipayHK to chat with Gemini.'
+    );
+    render();
+    return;
+  }
   const cleanPrompt = String(promptText || '').trim();
   const attachments = [...(state.geminiAttachments || [])];
   if (!cleanPrompt && !attachments.length) return;
@@ -1607,6 +1738,11 @@ async function handleSendGeminiPrompt(promptText) {
 
 async function handleRetryGemini() {
   if (state.geminiStreaming) return;
+  const access = evaluateAiAccess(state.user, state.aiSubscription);
+  if (!access.allowed) {
+    render();
+    return;
+  }
   const lastUserIdx = [...state.geminiMessages].map((m) => m.role).lastIndexOf('user');
   if (lastUserIdx === -1) return;
   const lastUser = state.geminiMessages[lastUserIdx];
@@ -2267,10 +2403,17 @@ function renderWorkspaceShell(navAnim) {
 
   let geminiOverlay = null;
   if (state.geminiOpen) {
+    const aiAccess = evaluateAiAccess(state.user, state.aiSubscription);
+    const adminPendingCount = aiAccess.isAdmin
+      ? (state.adminAiRequests || []).filter((r) => r.status === 'PENDING').length
+      : 0;
     const inner = el('div', { className: 'gemini-overlay-inner' });
     renderGeminiTab(inner, {
       state,
       aiAvailable: isAiAvailable(),
+      aiAccess,
+      aiPaymentRequest: state.aiPaymentRequest,
+      adminPendingCount,
       screenAssist: screenAssistState,
       screenAssistSupported: screenAssist.isSupported(),
       screenPipSupported: screenAssist.isPipSupported(),
@@ -2299,6 +2442,10 @@ function renderWorkspaceShell(navAnim) {
         render();
       },
       onToggleScreenAssist: () => {
+        if (!aiAccess.allowed) {
+          showToast('Unlock Gemini Study Helper via AlipayHK to use Live Screen.');
+          return;
+        }
         if (screenAssistState.active) {
           screenAssist.stop();
         } else {
@@ -2314,6 +2461,8 @@ function renderWorkspaceShell(navAnim) {
       onSwitchScreen: () => screenAssist.switchScreen(),
       onOpenScreenPip: () => screenAssist.openFloatingWindow(),
       onSendScreenAnswerToChat: saveScreenAssistAnswerToChat,
+      onSubmitPaymentRequest: handleSubmitAiPaymentRequest,
+      onOpenAdminAiModal: openAdminAiModal,
       onToast: showToast
     });
     geminiOverlay = el(
@@ -3663,6 +3812,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
       sIdx++,
       shouldStagger
     ),
+    staggerNode(renderAiSubscriptionAccountCard(), sIdx++, shouldStagger),
     staggerNode(renderCanvasAccountCard(), sIdx++, shouldStagger),
     staggerNode(
       el(
@@ -3910,6 +4060,8 @@ function renderModal() {
     modalRoot.appendChild(
       renderEmailAuthModal({
         onClose: closeModal,
+        initialMode: state.modal.initialMode || 'signin',
+        initialError: state.modal.initialError || '',
         onEmailSignIn: async ({ email, password }) => {
           await signInWithEmailAccount(email, password);
           showToast('Signed in with Gmail / Email');
@@ -3918,10 +4070,28 @@ function renderModal() {
           await createEmailAccount(email, password, displayName);
           showToast('Account created and signed in');
         },
+        onSendSignInLink: async (email) => {
+          await sendSignInLinkForEmail(email);
+          showToast('Sign-in link sent — check your Gmail inbox!');
+        },
         onSendPasswordReset: async (email) => {
           await sendPasswordResetForEmail(email);
         },
         onGoogleFallback: handleSignIn
+      })
+    );
+  } else if (state.modal.type === 'completeEmailLink') {
+    const linkHref = state.modal.href || window.location.href;
+    modalRoot.appendChild(
+      renderCompleteEmailLinkModal({
+        onClose: () => {
+          clearPendingEmailLinkUrl();
+          closeModal();
+        },
+        onComplete: async (email) => {
+          await completeSignInWithEmailLink(email, linkHref);
+          showToast('Signed in via Email Link!');
+        }
       })
     );
   } else if (state.modal.type === 'linkPassword') {
@@ -3936,7 +4106,142 @@ function renderModal() {
         }
       })
     );
+  } else if (state.modal.type === 'adminAi') {
+    modalRoot.appendChild(
+      renderAdminAiModal({
+        requests: state.adminAiRequests,
+        loading: state.adminAiLoading,
+        error: state.adminAiError,
+        onRefresh: () => refreshAdminAiRequests({ silent: false }),
+        onApprove: async (req, plan) => {
+          const uid = req.studentUid || req.userId || req.docId;
+          try {
+            await approveAiAccessAdmin({
+              studentUid: uid,
+              email: req.email || '',
+              displayName: req.displayName || '',
+              plan,
+              durationDays: 30,
+              monthlyLimit: 100,
+              resetUsage: true
+            });
+            showToast(`Approved ${req.email || uid} for ${plan === 'HYDROGEN' ? 'Hydrogen Pro (HK$15)' : 'Flash 3.8 (HK$8)'}!`);
+            await refreshAdminAiRequests({ silent: true });
+          } catch (err) {
+            showToast(err?.message || 'Could not approve request.');
+          }
+        },
+        onResetUsage: async (req) => {
+          const uid = req.studentUid || req.userId || req.docId;
+          try {
+            await resetStudentUsageAdmin(uid);
+            showToast(`Reset monthly 100-request counter for ${req.email || uid}.`);
+            await refreshAdminAiRequests({ silent: true });
+          } catch (err) {
+            showToast(err?.message || 'Could not reset monthly usage.');
+          }
+        },
+        onRevoke: async (req) => {
+          const uid = req.studentUid || req.userId || req.docId;
+          try {
+            await revokeAiAccessAdmin({
+              studentUid: uid,
+              email: req.email || '',
+              displayName: req.displayName || ''
+            });
+            showToast(`Revoked / rejected AI access for ${req.email || uid}.`);
+            await refreshAdminAiRequests({ silent: true });
+          } catch (err) {
+            showToast(err?.message || 'Could not update access.');
+          }
+        },
+        onClose: closeModal
+      })
+    );
   }
+}
+
+function renderAiSubscriptionAccountCard() {
+  const access = evaluateAiAccess(state.user, state.aiSubscription);
+  const reqStatus = String(state.aiPaymentRequest?.status || '').toUpperCase();
+  const pendingCount = access.isAdmin
+    ? (state.adminAiRequests || []).filter((r) => r.status === 'PENDING').length
+    : 0;
+
+  if (access.isAdmin) {
+    return el(
+      'div',
+      { className: 'card stack-md' },
+      el(
+        'div',
+        { className: 'row-between', style: { gap: '8px', flexWrap: 'wrap' } },
+        el(
+          'div',
+          { className: 'stack-sm', style: { gap: '2px' } },
+          el('h2', { className: 'heading-md' }, 'Admin AI Access (AlipayHK)'),
+          el('span', { className: 'muted', style: { fontSize: '13px' } }, 'Your admin account has unlimited Hydrogen + Flash 3.8 access. Review and approve student payments below.')
+        ),
+        el('span', { className: 'badge badge-primary' }, 'Admin · Unlimited')
+      ),
+      el(
+        'div',
+        { className: 'row-wrap' },
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            onClick: openAdminAiModal
+          },
+          icon('lock', 16),
+          pendingCount > 0 ? `Review AlipayHK Requests (${pendingCount})` : 'Manage Student AI Access'
+        )
+      )
+    );
+  }
+
+  const expiryText = access.expiresAtMillis
+    ? new Date(access.expiresAtMillis).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    : '';
+  const statusBadge = access.allowed
+    ? el('span', { className: 'badge badge-tertiary' }, `${access.planLabel} · ${access.remaining}/${access.monthlyLimit} left`)
+    : reqStatus === 'PENDING'
+      ? el('span', { className: 'badge badge-warn' }, 'AlipayHK Pending')
+      : el('span', { className: 'badge badge-neutral' }, 'Not Active');
+
+  const desc = access.allowed
+    ? `Active through ${expiryText || 'this month'} (${access.requestsUsed} of ${access.monthlyLimit} monthly requests used).`
+    : access.reason === 'quota_reached'
+      ? `You have used all ${access.monthlyLimit} monthly requests on ${access.planLabel}. Renew via AlipayHK in Gemini Study Helper.`
+      : reqStatus === 'PENDING'
+        ? 'Your AlipayHK payment request is awaiting admin approval. Access unlocks automatically once confirmed.'
+        : 'Unlock Gemini Study Helper & Live Screen via AlipayHK — Flash 3.8 (HK$8/mo) or Hydrogen Pro (HK$15/mo), 100 requests/month.';
+
+  return el(
+    'div',
+    { className: 'card stack-md' },
+    el(
+      'div',
+      { className: 'row-between', style: { gap: '8px', flexWrap: 'wrap' } },
+      el('h2', { className: 'heading-md' }, 'Gemini AI Plan'),
+      statusBadge
+    ),
+    el('p', { className: 'muted', style: { margin: '0', fontSize: '13.5px' } }, desc),
+    el(
+      'div',
+      { className: 'row-wrap' },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: access.allowed ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
+          onClick: openGeminiOverlay
+        },
+        icon('sparkle', 16),
+        access.allowed ? 'Open Study Helper' : 'View AlipayHK Plans'
+      )
+    )
+  );
 }
 
 /* ---------- BOOTSTRAP ---------- */
@@ -4047,6 +4352,26 @@ async function bootstrap() {
     state.booting = false;
     render();
     return;
+  }
+
+  // Handle returning from a Firebase Passwordless Email Sign-In Link
+  if (isPendingEmailLinkUrl(window.location.href)) {
+    const savedEmail = getPendingEmailLinkAddress();
+    const pendingHref = window.location.href;
+    if (savedEmail) {
+      try {
+        await completeSignInWithEmailLink(savedEmail, pendingHref);
+        showToast('Signed in via Email Link!');
+      } catch (err) {
+        state.modal = {
+          type: 'emailAuth',
+          initialMode: 'emaillink',
+          initialError: err?.message || 'Could not complete sign-in with that email link. Request a fresh link below.'
+        };
+      }
+    } else {
+      state.modal = { type: 'completeEmailLink', href: pendingHref };
+    }
   }
 
   if (!visibilitySyncBound) {

@@ -19,6 +19,13 @@ import com.example.ai.SavedGeminiChat
 import com.example.ai.ScheduleScreenshotExtractor
 import com.example.ai.StudyContextBuilder
 import com.example.auth.GoogleWorkspaceAuthHelper
+import com.example.data.cloud.AdminAiRequestItem
+import com.example.data.cloud.AiAccessStatus
+import com.example.data.cloud.AiPlanTier
+import com.example.data.cloud.CloudAiPaymentRequest
+import com.example.data.cloud.CloudAiSubscription
+import com.example.data.cloud.evaluateAiAccess
+import com.example.data.cloud.isAdminAiEmail
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.AnnouncementEntity
 import com.example.data.local.ClassSessionEntity
@@ -91,8 +98,20 @@ data class GeminiStudyUiState(
     val activeChatTitle: String = "",
     val savedChats: List<SavedGeminiChat> = emptyList(),
     val messages: List<GeminiChatMessage> = emptyList(),
-    val pendingAttachments: List<GeminiAttachment> = emptyList()
-)
+    val pendingAttachments: List<GeminiAttachment> = emptyList(),
+    val aiSubscription: CloudAiSubscription? = null,
+    val aiPaymentRequest: CloudAiPaymentRequest? = null,
+    val aiAccessStatus: AiAccessStatus = evaluateAiAccess(email = null, subscription = null),
+    val isSubmittingPaymentRequest: Boolean = false,
+    val showAdminAiDialog: Boolean = false,
+    val adminAiRequests: List<AdminAiRequestItem> = emptyList(),
+    val adminAiLoading: Boolean = false,
+    val adminAiBusyUid: String? = null,
+    val adminAiError: String? = null
+) {
+    val pendingAdminRequestsCount: Int
+        get() = adminAiRequests.count { it.request.status.equals("PENDING", ignoreCase = true) }
+}
 
 @Immutable
 data class AppUpdateUiState(
@@ -250,7 +269,11 @@ class MainViewModel(
     private val _screenshotImportState = MutableStateFlow<ScreenshotImportUiState>(ScreenshotImportUiState.Idle)
     val screenshotImportState: StateFlow<ScreenshotImportUiState> = _screenshotImportState.asStateFlow()
 
-    private val _geminiState = MutableStateFlow(GeminiStudyUiState())
+    private val _geminiState = MutableStateFlow(
+        GeminiStudyUiState(
+            aiAccessStatus = evaluateAiAccess(email = signedInEmail, subscription = null)
+        )
+    )
     val geminiState: StateFlow<GeminiStudyUiState> = _geminiState.asStateFlow()
 
     private val _appUpdateState = MutableStateFlow(
@@ -473,6 +496,27 @@ class MainViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            repository.aiSubscription.collect { sub ->
+                val access = evaluateAiAccess(email = signedInEmail, subscription = sub)
+                _geminiState.update { current ->
+                    current.copy(
+                        aiSubscription = sub,
+                        aiAccessStatus = access
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            repository.aiPaymentRequest.collect { req ->
+                _geminiState.update { current ->
+                    current.copy(aiPaymentRequest = req)
+                }
+            }
+        }
+        if (isAdminAiEmail(signedInEmail)) {
+            refreshAdminAiRequests(silent = true)
+        }
     }
 
     fun onAppResumed() {
@@ -585,6 +629,10 @@ class MainViewModel(
     }
 
     fun onAppUpdateBrowserLaunchFailed(message: String) {
+        showSnackbar(message)
+    }
+
+    private fun showSnackbar(message: String) {
         controls.update {
             it.copy(
                 snackbarMessage = message,
@@ -1541,9 +1589,13 @@ class MainViewModel(
     }
 
     fun openGeminiForAssignment(item: AcademicItemEntity) {
+        controls.update { it.copy(selectedItemIdForDetail = null) }
+        if (!_geminiState.value.aiAccessStatus.allowed) {
+            _geminiState.update { it.copy(isOpen = true) }
+            return
+        }
         val matchingCourse = uiState.value.courses.firstOrNull { it.id == item.courseId }
         val prompt = StudyContextBuilder.buildAssignmentHelpPrompt(item, matchingCourse)
-        controls.update { it.copy(selectedItemIdForDetail = null) }
         geminiStreamJob?.cancel()
         _geminiState.update {
             it.copy(
@@ -1559,13 +1611,17 @@ class MainViewModel(
     }
 
     fun openGeminiForAnnouncement(announcement: AnnouncementEntity) {
-        val prompt = StudyContextBuilder.buildAnnouncementHelpPrompt(announcement)
         controls.update {
             it.copy(
                 selectedAnnouncementIdForDetail = null,
                 showAllAnnouncementsSheet = false
             )
         }
+        if (!_geminiState.value.aiAccessStatus.allowed) {
+            _geminiState.update { it.copy(isOpen = true) }
+            return
+        }
+        val prompt = StudyContextBuilder.buildAnnouncementHelpPrompt(announcement)
         geminiStreamJob?.cancel()
         _geminiState.update {
             it.copy(
@@ -1578,6 +1634,139 @@ class MainViewModel(
             )
         }
         sendGeminiMessage(prompt)
+    }
+
+    fun submitAiPaymentRequest(plan: AiPlanTier, alipayNote: String) {
+        if (_geminiState.value.isSubmittingPaymentRequest) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(isSubmittingPaymentRequest = true) }
+            val result = repository.submitAiPaymentRequest(plan, alipayNote)
+            _geminiState.update { it.copy(isSubmittingPaymentRequest = false) }
+            result.fold(
+                onSuccess = {
+                    showSnackbar("AlipayHK request sent! Unlocks automatically once approved.")
+                },
+                onFailure = { err ->
+                    showSnackbar(err.localizedMessage ?: "Could not submit payment request.")
+                }
+            )
+        }
+    }
+
+    fun openAdminAiDialog() {
+        if (!isAdminAiEmail(signedInEmail)) return
+        _geminiState.update { it.copy(showAdminAiDialog = true) }
+        refreshAdminAiRequests(silent = false)
+    }
+
+    fun closeAdminAiDialog() {
+        _geminiState.update { it.copy(showAdminAiDialog = false) }
+    }
+
+    fun refreshAdminAiRequests(silent: Boolean = false) {
+        if (!isAdminAiEmail(signedInEmail)) return
+        viewModelScope.launch {
+            if (!silent) {
+                _geminiState.update { it.copy(adminAiLoading = true, adminAiError = null) }
+            }
+            val result = repository.fetchAllAiPaymentRequestsAdmin()
+            result.fold(
+                onSuccess = { items ->
+                    _geminiState.update {
+                        it.copy(
+                            adminAiRequests = items,
+                            adminAiLoading = false,
+                            adminAiError = null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(
+                            adminAiLoading = false,
+                            adminAiError = if (silent) it.adminAiError else (err.localizedMessage ?: "Could not load requests.")
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun approveStudentAiAccess(item: AdminAiRequestItem, plan: AiPlanTier) {
+        if (!isAdminAiEmail(signedInEmail)) return
+        val studentUid = item.request.userId.ifBlank { item.request.id }
+        if (studentUid.isBlank()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = studentUid, adminAiError = null) }
+            val res = repository.approveAiAccessAdmin(
+                studentUid = studentUid,
+                studentEmail = item.request.email,
+                studentDisplayName = item.request.displayName,
+                plan = plan,
+                durationDays = 30,
+                resetUsage = true
+            )
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            res.fold(
+                onSuccess = {
+                    showSnackbar("Approved ${plan.displayName} (30 days · 100/mo)")
+                    refreshAdminAiRequests(silent = true)
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(adminAiError = err.localizedMessage ?: "Failed to approve request.")
+                    }
+                }
+            )
+        }
+    }
+
+    fun resetStudentAiUsage(item: AdminAiRequestItem) {
+        if (!isAdminAiEmail(signedInEmail)) return
+        val studentUid = item.request.userId.ifBlank { item.request.id }
+        if (studentUid.isBlank()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = studentUid, adminAiError = null) }
+            val res = repository.resetStudentUsageAdmin(studentUid)
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            res.fold(
+                onSuccess = {
+                    showSnackbar("Reset monthly usage to 0/100")
+                    refreshAdminAiRequests(silent = true)
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(adminAiError = err.localizedMessage ?: "Failed to reset usage.")
+                    }
+                }
+            )
+        }
+    }
+
+    fun revokeStudentAiAccess(item: AdminAiRequestItem) {
+        if (!isAdminAiEmail(signedInEmail)) return
+        val studentUid = item.request.userId.ifBlank { item.request.id }
+        if (studentUid.isBlank()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = studentUid, adminAiError = null) }
+            val res = repository.revokeAiAccessAdmin(
+                studentUid = studentUid,
+                studentEmail = item.request.email,
+                studentDisplayName = item.request.displayName
+            )
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            res.fold(
+                onSuccess = {
+                    showSnackbar("Access revoked")
+                    refreshAdminAiRequests(silent = true)
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(adminAiError = err.localizedMessage ?: "Failed to revoke access.")
+                    }
+                }
+            )
+        }
     }
 
     // --- Focus Timer (Pomodoro & Task-Linked Study Blocks) ---
@@ -2066,6 +2255,12 @@ class MainViewModel(
         val currentState = _geminiState.value
         val attachedFiles = currentState.pendingAttachments
         if ((prompt.isEmpty() && attachedFiles.isEmpty()) || currentState.isStreaming) return
+        val liveAccess = evaluateAiAccess(email = signedInEmail, subscription = currentState.aiSubscription)
+        if (!liveAccess.allowed) {
+            _geminiState.update { it.copy(isOpen = true, aiAccessStatus = liveAccess) }
+            showSnackbar("Unlock a monthly AlipayHK plan to use Gemini Study Helper.")
+            return
+        }
 
         val priorHistory = currentState.messages
         val targetChatId = currentState.activeChatId ?: GeminiChatCodec.newChatId()
@@ -2109,6 +2304,12 @@ class MainViewModel(
     fun retryLastGeminiMessage() {
         val currentState = _geminiState.value
         if (currentState.isStreaming) return
+        val liveAccess = evaluateAiAccess(email = signedInEmail, subscription = currentState.aiSubscription)
+        if (!liveAccess.allowed) {
+            _geminiState.update { it.copy(aiAccessStatus = liveAccess) }
+            showSnackbar("Unlock a monthly AlipayHK plan to use Gemini Study Helper.")
+            return
+        }
         val lastUserIdx = currentState.messages.indexOfLast { it.role == ChatRole.USER }
         if (lastUserIdx == -1) return
 
@@ -2155,6 +2356,14 @@ class MainViewModel(
     ) {
         geminiStreamJob?.cancel()
         val snapshotContext = StudyContextBuilder.buildWorkspaceSnapshot(uiState.value)
+        val accessAtSend = evaluateAiAccess(email = signedInEmail, subscription = _geminiState.value.aiSubscription)
+        if (!accessAtSend.allowed) {
+            updateAssistantError(
+                assistantMessageId,
+                "Unlock a monthly AlipayHK plan to continue using Gemini Study Helper."
+            )
+            return
+        }
 
         geminiStreamJob = viewModelScope.launch {
             try {
@@ -2163,6 +2372,7 @@ class MainViewModel(
                     priorMessages = priorHistory,
                     userPrompt = userPrompt,
                     attachedFiles = attachedFiles,
+                    allowedTier = accessAtSend.plan,
                     onStreamingText = { partialText ->
                         _geminiState.update { state ->
                             state.copy(
@@ -2200,6 +2410,9 @@ class MainViewModel(
                         isStreaming = false,
                         messages = nextMsgs
                     )
+                }
+                if (finalReply.isNotBlank() && !accessAtSend.isAdmin) {
+                    repository.consumeAiRequestQuota()
                 }
                 persistActiveGeminiChat(chatId, settledMessages, preferredTitle)
             } catch (e: TimeoutCancellationException) {

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Log
+import com.example.data.cloud.AiPlanTier
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -33,9 +34,12 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val TAG = "GeminiStudyAssistant"
-private const val STUDY_MODEL_NAME = "gemini-4-hydrogen"
-private const val PRIMARY_TIMEOUT_MS = 35_000L
-private const val RETRY_TIMEOUT_MS = 25_000L
+private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
+private const val SECONDARY_FALLBACK_MODEL_NAME = "gemini-3.8-flash"
+private const val TERTIARY_FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 20_000L
+private const val DAILY_QUOTA_COOLDOWN_MS = 5 * 60 * 1000L
 private const val MAX_CHAT_IMAGE_PX = 1920
 private const val MAX_BINARY_FILE_BYTES = 10 * 1024 * 1024
 private const val MAX_TEXT_FILE_BYTES = 5 * 1024 * 1024
@@ -157,11 +161,52 @@ class GeminiStudyAssistant(private val appContext: Context) {
         }
     }
 
-    private fun createModel(level: ThinkingLevel): GenerativeModel =
+    private val modelQuotaCooldownUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private val mathOrHardRegex = Regex(
+        "(?:\\d\\s*[+\\-*/^=×÷≤≥≠±√∫∑]\\s*[\\d(a-zA-Z])|(?:\\b\\d+[a-zA-Z]\\b)|(?:[a-zA-Z]\\s*[\\^²³])|(?:f\\([a-zA-Z]\\))|(?:\\b(?:sin|cos|tan|csc|sec|cot|log|ln)\\s*\\()|(?:\\b(?:math|algebra|geometry|calculus|precalc|pre-calc|trig|trigonometry|statistics|stats|probability|equation|equations|solve|factor|simplify|expand|derivative|derivatives|integral|integrals|limit|limits|matrix|matrices|vector|vectors|polynomial|quadratic|logarithm|exponent|exponents|fraction|fractions|radical|inequality|slope|parabola|theorem|proof|hypotenuse|pythagorean|physics|chemistry|chem|stoichiometry|molar|molarity|mole|moles|valence|velocity|acceleration|momentum|force|circuit|ohm|thermodynamics|genetics|punnett|coding|code|python|java|javascript|kotlin|sql|debug|algorithm|calculate|compute|evaluate|worksheet|word problem|hard|complex|difficult|step by step)\\b)",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val simpleEnglishOnlyRegex = Regex(
+        "\\b(?:grammar|spell|spelling|proofread|rephrase|paraphrase|rewrite|summarize|summary|tl;dr|define|definition|synonym|antonym|translate|translation|vocab|vocabulary|english|essay|paragraph|thesis|outline|poem|story|reading|character|theme|plot|history|flashcard|flashcards)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun isHardOrMathStudyPrompt(
+        userPrompt: String,
+        attachedFiles: List<GeminiAttachment>,
+        priorMessages: List<GeminiChatMessage>
+    ): Boolean {
+        if (attachedFiles.isNotEmpty()) return true
+        val text = userPrompt.trim()
+        if (text.isEmpty()) return false
+        if (mathOrHardRegex.containsMatchIn(text)) return true
+        if (text.length > 320 && !simpleEnglishOnlyRegex.containsMatchIn(text)) return true
+        if (text.length <= 80 && priorMessages.isNotEmpty()) {
+            for (msg in priorMessages.takeLast(2)) {
+                if (msg.attachments.isNotEmpty() || mathOrHardRegex.containsMatchIn(msg.text)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun isSimpleEnglishScreenQuestion(customQuestion: String): Boolean {
+        val q = customQuestion.trim()
+        return q.isNotEmpty() && simpleEnglishOnlyRegex.containsMatchIn(q) && !mathOrHardRegex.containsMatchIn(q)
+    }
+
+    private fun createModel(
+        modelName: String,
+        level: ThinkingLevel,
+        temp: Float
+    ): GenerativeModel =
         Firebase.ai.generativeModel(
-            modelName = STUDY_MODEL_NAME,
+            modelName = modelName,
             generationConfig = generationConfig {
-                temperature = 0.4f
+                temperature = temp
                 maxOutputTokens = 8192
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = level
@@ -170,48 +215,147 @@ class GeminiStudyAssistant(private val appContext: Context) {
             systemInstruction = sharedSystemInstruction
         )
 
-    private val primaryModel by lazy {
-        // Strictly gemini-4-hydrogen (never Flash) with MEDIUM thinking for strong math accuracy.
-        createModel(level = ThinkingLevel.MEDIUM)
+    // Hard / math models (low temperature 0.15 for consistent math answers; never Flash-Lite)
+    private val primaryMathModel by lazy {
+        createModel(modelName = PRIMARY_MODEL_NAME, level = ThinkingLevel.MEDIUM, temp = 0.15f)
     }
 
-    private val fastHydrogenModel by lazy {
-        // Retry still stays strictly on gemini-4-hydrogen with LOW thinking (MINIMAL throws HTTP 400).
-        createModel(level = ThinkingLevel.LOW)
+    private val secondaryMathModel by lazy {
+        createModel(modelName = SECONDARY_FALLBACK_MODEL_NAME, level = ThinkingLevel.MEDIUM, temp = 0.15f)
+    }
+
+    // Simple / English / planner models (auto-routes to Flash-Lite first to save Hydrogen's 20/day quota)
+    private val simpleLiteModel by lazy {
+        createModel(modelName = TERTIARY_FALLBACK_MODEL_NAME, level = ThinkingLevel.LOW, temp = 0.35f)
+    }
+
+    private val simpleFlashModel by lazy {
+        createModel(modelName = SECONDARY_FALLBACK_MODEL_NAME, level = ThinkingLevel.LOW, temp = 0.35f)
+    }
+
+    private val simpleHydrogenModel by lazy {
+        createModel(modelName = PRIMARY_MODEL_NAME, level = ThinkingLevel.LOW, temp = 0.35f)
+    }
+
+    private fun isQuotaFailure(e: Exception): Boolean {
+        if (e is QuotaExceededException) return true
+        val msg = e.message.orEmpty().lowercase()
+        return Regex("\\b429\\b").containsMatchIn(msg) ||
+            "quota" in msg ||
+            "rate limit" in msg ||
+            "too many requests" in msg ||
+            "resource exhausted" in msg ||
+            "resource_exhausted" in msg
+    }
+
+    private fun isDailyQuotaFailure(e: Exception): Boolean {
+        val msg = e.message.orEmpty().lowercase()
+        return isQuotaFailure(e) && (
+            "per day" in msg ||
+                "requestsperday" in msg ||
+                "free_tier_requests" in msg ||
+                Regex("retry in \\d+h").containsMatchIn(msg)
+            )
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
         }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
+        val message = e.message.orEmpty().lowercase()
+        if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+            return false
+        }
+        if (e is ServerException || isQuotaFailure(e)) {
             return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
                 TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
         }
         return false
     }
 
+    private fun formatFriendlyAiException(e: Exception): Exception {
+        val raw = e.message.orEmpty().trim()
+        if (isDailyQuotaFailure(e)) {
+            val hm = Regex("retry in\\s+(\\d+)h(\\d+)m", RegexOption.IGNORE_CASE).find(raw)
+            val retryClause = if (hm != null) {
+                " Try again in about ${hm.groupValues[1]}h ${hm.groupValues[2]}m,"
+            } else {
+                " Try again later,"
+            }
+            return IllegalStateException(
+                "Gemini's free daily request limit has been reached across all available models.$retryClause or enable billing on your Firebase/Gemini project for higher daily limits.",
+                e
+            )
+        }
+        if (isQuotaFailure(e)) {
+            return IllegalStateException(
+                "Gemini is temporarily rate-limited right now. Please try again in a minute.",
+                e
+            )
+        }
+        val cleaned = raw
+            .replace(Regex("\\[\\{\"@type\":\"type\\.googleapis\\.com[\\s\\S]*$", RegexOption.IGNORE_CASE), "")
+            .trim()
+        return if (cleaned.isNotEmpty() && cleaned != raw) IllegalStateException(cleaned, e) else e
+    }
+
     private suspend fun <T> runWithFallback(
+        hardOrMath: Boolean,
+        allowedTier: AiPlanTier = AiPlanTier.HYDROGEN,
+        includeHydrogenInSimple: Boolean = true,
         block: suspend (GenerativeModel) -> T
     ): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "gemini-4-hydrogen (MEDIUM) timed out after ${PRIMARY_TIMEOUT_MS}ms; retrying on gemini-4-hydrogen (LOW)", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
-                throw e
+        val now = System.currentTimeMillis()
+        val allowHydrogen = allowedTier == AiPlanTier.HYDROGEN
+        val candidates = if (hardOrMath) {
+            // Hard / math / screenshot tasks: strictly Hydrogen -> 3.8 Flash for Hydrogen tier,
+            // or strictly 3.8 Flash for Flash 3.8 tier (never Flash-Lite).
+            buildList {
+                if (allowHydrogen) {
+                    add(Triple(PRIMARY_MODEL_NAME, primaryMathModel, PRIMARY_TIMEOUT_MS))
+                }
+                add(Triple(SECONDARY_FALLBACK_MODEL_NAME, secondaryMathModel, FALLBACK_TIMEOUT_MS))
             }
-            Log.w(TAG, "gemini-4-hydrogen hit transient failure; retrying on gemini-4-hydrogen (LOW)", e)
+        } else {
+            // Simple / English / planner tasks: auto-use Flash-Lite first to preserve quota.
+            buildList {
+                add(Triple(TERTIARY_FALLBACK_MODEL_NAME, simpleLiteModel, FALLBACK_TIMEOUT_MS))
+                add(Triple(SECONDARY_FALLBACK_MODEL_NAME, simpleFlashModel, FALLBACK_TIMEOUT_MS))
+                if (allowHydrogen && includeHydrogenInSimple) {
+                    add(Triple(PRIMARY_MODEL_NAME, simpleHydrogenModel, PRIMARY_TIMEOUT_MS))
+                }
+            }
         }
-        return withTimeout(RETRY_TIMEOUT_MS) { block(fastHydrogenModel) }
+        val ordered = candidates.sortedBy { (name, _, _) ->
+            if ((modelQuotaCooldownUntil[name] ?: 0L) > now) 1 else 0
+        }
+
+        var lastError: Exception? = null
+        for ((index, attempt) in ordered.withIndex()) {
+            val (modelName, model, timeoutMs) = attempt
+            try {
+                val result = withTimeout(timeoutMs) { block(model) }
+                modelQuotaCooldownUntil.remove(modelName)
+                return result
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                Log.w(TAG, "$modelName timed out after ${timeoutMs}ms", e)
+                if (index == ordered.lastIndex) throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                if (isDailyQuotaFailure(e)) {
+                    modelQuotaCooldownUntil[modelName] = System.currentTimeMillis() + DAILY_QUOTA_COOLDOWN_MS
+                }
+                if (!isTransientAiFailure(e) || index == ordered.lastIndex) {
+                    throw formatFriendlyAiException(e)
+                }
+                Log.w(TAG, "$modelName hit transient/quota failure; failing over to next model", e)
+            }
+        }
+        throw formatFriendlyAiException(lastError ?: IllegalStateException("Could not reach Gemini right now."))
     }
 
     private fun Content.Builder.appendAttachments(attachments: List<GeminiAttachment>) {
@@ -229,6 +373,7 @@ class GeminiStudyAssistant(private val appContext: Context) {
         priorMessages: List<GeminiChatMessage>,
         userPrompt: String,
         attachedFiles: List<GeminiAttachment>,
+        allowedTier: AiPlanTier = AiPlanTier.HYDROGEN,
         onStreamingText: (String) -> Unit
     ): String {
         val history = buildList {
@@ -275,7 +420,15 @@ class GeminiStudyAssistant(private val appContext: Context) {
             }
         }
 
-        return runWithFallback { model ->
+        val validPrior = priorMessages
+            .filter { !it.isError && !it.isStreaming && (it.text.isNotBlank() || it.attachments.isNotEmpty()) }
+            .takeLast(16)
+        val hardOrMath = isHardOrMathStudyPrompt(userPrompt, attachedFiles, validPrior)
+
+        return runWithFallback(
+            hardOrMath = hardOrMath,
+            allowedTier = allowedTier
+        ) { model ->
             val chat = model.startChat(history = history)
             val accumulated = StringBuilder()
             chat.sendMessageStream(outgoingContent).collect { chunk ->
@@ -293,7 +446,8 @@ class GeminiStudyAssistant(private val appContext: Context) {
         bitmap: Bitmap,
         syncedWorkspaceContext: String = "",
         isCroppedRegion: Boolean = false,
-        customQuestion: String = ""
+        customQuestion: String = "",
+        allowedTier: AiPlanTier = AiPlanTier.HYDROGEN
     ): String {
         val trimmedQuestion = customQuestion.trim()
         val screenPrompt = when {
@@ -355,7 +509,12 @@ class GeminiStudyAssistant(private val appContext: Context) {
             }
         }
 
-        return runWithFallback { model ->
+        val simpleEnglish = isSimpleEnglishScreenQuestion(trimmedQuestion)
+        return runWithFallback(
+            hardOrMath = !simpleEnglish,
+            allowedTier = allowedTier,
+            includeHydrogenInSimple = false
+        ) { model ->
             val response = model.generateContent(outgoingContent)
             val raw = response.text?.trim().orEmpty()
             if (raw.isEmpty()) {

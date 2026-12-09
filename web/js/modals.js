@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=44';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=50';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -12,7 +12,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=27';
-import { resizeImageFileToAttachment } from './ai.js?v=44';
+import { resizeImageFileToAttachment } from './ai.js?v=50';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -999,10 +999,13 @@ export function renderEmailAuthModal({
   onClose,
   onEmailSignIn,
   onEmailSignUp,
+  onSendSignInLink,
   onSendPasswordReset,
-  onGoogleFallback
+  onGoogleFallback,
+  initialMode = 'signin',
+  initialError = ''
 }) {
-  let mode = 'signin'; // 'signin' | 'signup'
+  let mode = initialMode === 'emaillink' || initialMode === 'signup' ? initialMode : 'signin';
   let busy = false;
 
   const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
@@ -1053,6 +1056,16 @@ export function renderEmailAuthModal({
     placeholder: 'At least 6 characters',
     autocomplete: 'current-password'
   });
+  const passwordField = el(
+    'label',
+    { className: 'field' },
+    el('span', { className: 'field-label' }, 'Password'),
+    passwordInput
+  );
+
+  const calloutTitle = el('strong', {}, 'Works on school Chromebooks without Google popups');
+  const calloutDesc = el('span', { className: 'muted' }, '');
+  const infoCallout = el('div', { className: 'info-callout' }, calloutTitle, calloutDesc);
 
   const signInTabBtn = el(
     'button',
@@ -1062,6 +1075,15 @@ export function renderEmailAuthModal({
       onClick: () => setMode('signin')
     },
     'Sign In'
+  );
+  const emailLinkTabBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'chip',
+      onClick: () => setMode('emaillink')
+    },
+    'Email Link'
   );
   const signUpTabBtn = el(
     'button',
@@ -1103,7 +1125,7 @@ export function renderEmailAuthModal({
         try {
           await onSendPasswordReset(email);
           showSuccess(
-            `If a password is already set on ${email}, a reset link was sent (check inbox & spam). If you only ever signed in with Google and haven’t set a password yet, Firebase won’t send an email — sign in with Google once and open Account → Set School Login Password.`
+            `If a password is already set on ${email}, a reset link was sent (check inbox & spam). If you only ever signed in with Google, switch to the Email Link tab to sign straight in without a password.`
           );
         } catch (err) {
           showError(err?.message || 'Could not send password reset email.');
@@ -1116,29 +1138,52 @@ export function renderEmailAuthModal({
     'Forgot Password? Send Reset Email'
   );
 
+  function syncModeUi() {
+    signInTabBtn.classList.toggle('active', mode === 'signin');
+    emailLinkTabBtn.classList.toggle('active', mode === 'emaillink');
+    signUpTabBtn.classList.toggle('active', mode === 'signup');
+    nameField.style.display = mode === 'signup' ? 'flex' : 'none';
+    passwordField.style.display = mode === 'emaillink' ? 'none' : 'flex';
+    resetBtn.style.display = mode === 'signin' ? 'inline-flex' : 'none';
+    passwordInput.setAttribute('autocomplete', mode === 'signup' ? 'new-password' : 'current-password');
+
+    if (mode === 'emaillink') {
+      calloutTitle.textContent = 'One-time Email Sign-In Link (no Google popup)';
+      calloutDesc.textContent =
+        'Enter your Gmail — even if you previously used Sign in with Google. We’ll send a one-time sign-in link to your inbox. Click it on this Chromebook to prove you own the Gmail and log straight into your synced DueToday account.';
+    } else if (mode === 'signup') {
+      calloutTitle.textContent = 'Create a new DueToday email & password account';
+      calloutDesc.textContent =
+        'Already signed in with Google before? Use the Email Link tab instead so all your existing classes, Canvas grades, and notes stay in the same account.';
+    } else {
+      calloutTitle.textContent = 'Works on school Chromebooks without Google popups';
+      calloutDesc.textContent =
+        'Used Sign in with Google before and don’t have a DueToday password yet? Switch to the Email Link tab to sign straight in through your Gmail inbox — no Google popup required.';
+    }
+    syncDisabled();
+  }
+
   function setMode(nextMode) {
     mode = nextMode;
     clearBanners();
-    signInTabBtn.classList.toggle('active', mode === 'signin');
-    signUpTabBtn.classList.toggle('active', mode === 'signup');
-    nameField.style.display = mode === 'signup' ? 'flex' : 'none';
-    passwordInput.setAttribute('autocomplete', mode === 'signup' ? 'new-password' : 'current-password');
-    syncDisabled();
+    syncModeUi();
   }
 
   function syncDisabled() {
     submitBtn.disabled = busy;
     resetBtn.disabled = busy;
-    submitBtn.replaceChildren(
-      icon('mail', 16),
-      busy
-        ? mode === 'signup'
+    const label = busy
+      ? mode === 'emaillink'
+        ? 'Sending link…'
+        : mode === 'signup'
           ? 'Creating…'
           : 'Signing in…'
+      : mode === 'emaillink'
+        ? 'Send Sign-In Link'
         : mode === 'signup'
           ? 'Create Account'
-          : 'Sign In'
-    );
+          : 'Sign In';
+    submitBtn.replaceChildren(icon('mail', 16), label);
   }
 
   const form = el(
@@ -1157,7 +1202,7 @@ export function renderEmailAuthModal({
           emailInput.focus();
           return;
         }
-        if (password.length < 6) {
+        if (mode !== 'emaillink' && password.length < 6) {
           showError('Password must be at least 6 characters.');
           passwordInput.focus();
           return;
@@ -1165,12 +1210,21 @@ export function renderEmailAuthModal({
         busy = true;
         syncDisabled();
         try {
-          if (mode === 'signup') {
+          if (mode === 'emaillink') {
+            if (!onSendSignInLink) {
+              throw new Error('Email link sign-in is unavailable in this preview.');
+            }
+            await onSendSignInLink(email);
+            showSuccess(
+              `Sign-in link sent to ${email}! Open your Gmail (check Inbox and Spam) and click the link on this device to sign straight into DueToday.`
+            );
+          } else if (mode === 'signup') {
             await onEmailSignUp({ email, password, displayName });
+            onClose();
           } else {
             await onEmailSignIn({ email, password });
+            onClose();
           }
-          onClose();
         } catch (err) {
           showError(err?.message || 'Sign-in failed. Please try again.');
         } finally {
@@ -1179,19 +1233,10 @@ export function renderEmailAuthModal({
         }
       }
     },
-    el('div', { className: 'chip-row' }, signInTabBtn, signUpTabBtn),
+    el('div', { className: 'chip-row' }, signInTabBtn, emailLinkTabBtn, signUpTabBtn),
     errorBox,
     successBox,
-    el(
-      'div',
-      { className: 'info-callout' },
-      el('strong', {}, 'Works on school Wi-Fi without Google popups'),
-      el(
-        'span',
-        { className: 'muted' },
-        'Already use Sign in with Google on Android or at home? Sign in with Google once, then open Account → Set School Login Password to add a password directly (no email needed) so all your classes, Canvas grades, and notes stay synced.'
-      )
-    ),
+    infoCallout,
     nameField,
     el(
       'label',
@@ -1199,12 +1244,7 @@ export function renderEmailAuthModal({
       el('span', { className: 'field-label' }, 'Gmail / Email Address'),
       emailInput
     ),
-    el(
-      'label',
-      { className: 'field' },
-      el('span', { className: 'field-label' }, 'Password'),
-      passwordInput
-    ),
+    passwordField,
     resetBtn,
     el(
       'div',
@@ -1232,9 +1272,96 @@ export function renderEmailAuthModal({
     )
   );
 
+  syncModeUi();
+  if (initialError) {
+    showError(initialError);
+  }
   requestAnimationFrame(() => emailInput.focus());
 
   return createModalShell('Sign In with Gmail / Email', onClose, [form], []);
+}
+
+export function renderCompleteEmailLinkModal({ onClose, onComplete }) {
+  let busy = false;
+  const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
+  const showError = (msg) => {
+    errorBox.replaceChildren(el('span', {}, msg));
+    errorBox.style.display = 'flex';
+  };
+
+  const emailInput = el('input', {
+    type: 'email',
+    className: 'input',
+    placeholder: 'you@gmail.com',
+    autocomplete: 'email',
+    inputmode: 'email',
+    autocapitalize: 'none',
+    spellcheck: 'false'
+  });
+
+  const confirmBtn = el(
+    'button',
+    { type: 'submit', className: 'btn btn-primary btn-sm' },
+    icon('mail', 16),
+    'Finish Sign-In'
+  );
+
+  const form = el(
+    'form',
+    {
+      className: 'stack-md',
+      onSubmit: async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        errorBox.style.display = 'none';
+        const email = emailInput.value.trim();
+        if (!email || !email.includes('@')) {
+          showError('Please enter the Gmail or email address that received this sign-in link.');
+          emailInput.focus();
+          return;
+        }
+        busy = true;
+        confirmBtn.disabled = true;
+        confirmBtn.replaceChildren(icon('mail', 16), 'Signing in…');
+        try {
+          await onComplete(email);
+          onClose();
+        } catch (err) {
+          showError(err?.message || 'Could not complete sign-in with that link.');
+        } finally {
+          busy = false;
+          confirmBtn.disabled = false;
+          confirmBtn.replaceChildren(icon('mail', 16), 'Finish Sign-In');
+        }
+      }
+    },
+    errorBox,
+    el(
+      'div',
+      { className: 'info-callout' },
+      el('strong', {}, 'Confirm your email to finish signing in'),
+      el(
+        'span',
+        { className: 'muted' },
+        'Because this link was opened in a different browser or window, enter the Gmail address you sent the link to.'
+      )
+    ),
+    el(
+      'label',
+      { className: 'field' },
+      el('span', { className: 'field-label' }, 'Gmail / Email Address'),
+      emailInput
+    ),
+    el(
+      'div',
+      { className: 'row-wrap', style: { justifyContent: 'flex-end', marginTop: '4px' } },
+      el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
+      confirmBtn
+    )
+  );
+
+  requestAnimationFrame(() => emailInput.focus());
+  return createModalShell('Finish Email Link Sign-In', onClose, [form], []);
 }
 
 export function renderLinkPasswordModal({ email, onClose, onLinkPassword }) {
@@ -1610,4 +1737,189 @@ export function renderAllAnnouncementsModal({
   footer.push(el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onClose }, 'Done'));
 
   return createModalShell(`Announcements (${announcements.length})`, onClose, body, footer);
+}
+
+export function renderAdminAiModal({
+  requests = [],
+  loading = false,
+  error = '',
+  onRefresh,
+  onApprove,
+  onResetUsage,
+  onRevoke,
+  onClose
+}) {
+  let busyUid = null;
+  const listHost = el('div', { className: 'stack-sm', style: { maxHeight: '58vh', overflowY: 'auto' } });
+
+  const formatDate = (ms) => {
+    const n = Number(ms) || 0;
+    if (!n) return 'None';
+    return new Date(n).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  };
+
+  const pendingCount = requests.filter((r) => r.status === 'PENDING').length;
+  const activeCount = requests.filter((r) => {
+    const sub = r.subscription;
+    return sub && (sub.plan === 'HYDROGEN' || sub.plan === 'FLASH_38') && (!sub.expiresAtMillis || sub.expiresAtMillis > Date.now());
+  }).length;
+
+  const summaryRow = el(
+    'div',
+    { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+    el(
+      'div',
+      { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
+      el('span', { className: pendingCount > 0 ? 'badge badge-warn' : 'badge badge-neutral' }, `${pendingCount} Pending`),
+      el('span', { className: 'badge badge-tertiary' }, `${activeCount} Active Plans`),
+      el('span', { className: 'badge badge-neutral' }, `${requests.length} Total`)
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-outline btn-sm',
+        disabled: loading,
+        onClick: () => onRefresh?.()
+      },
+      icon('refresh', 15),
+      loading ? 'Refreshing…' : 'Refresh'
+    )
+  );
+
+  if (error) {
+    listHost.appendChild(el('div', { className: 'info-callout error' }, el('span', {}, error)));
+  }
+
+  if (loading && !requests.length) {
+    listHost.appendChild(
+      el(
+        'div',
+        { className: 'empty-state' },
+        el('strong', { className: 'heading-sm' }, 'Loading student requests…')
+      )
+    );
+  } else if (!requests.length) {
+    listHost.appendChild(
+      el(
+        'div',
+        { className: 'empty-state' },
+        el('strong', { className: 'heading-sm' }, 'No AlipayHK requests yet'),
+        el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'When students scan your AlipayHK QR code and tap Request Access, they will appear right here.')
+      )
+    );
+  } else {
+    for (const req of requests) {
+      const uid = req.studentUid || req.userId || req.docId;
+      const sub = req.subscription || null;
+      const subPlan = sub?.plan || 'NONE';
+      const subActive = (subPlan === 'HYDROGEN' || subPlan === 'FLASH_38') && (!sub?.expiresAtMillis || sub.expiresAtMillis > Date.now());
+      const reqPlanLabel = req.requestedPlan === 'FLASH_38' ? 'Flash 3.8 (HK$8)' : 'Hydrogen Pro (HK$15)';
+      const statusBadgeClass =
+        req.status === 'PENDING'
+          ? 'badge badge-warn'
+          : req.status === 'APPROVED'
+            ? 'badge badge-tertiary'
+            : 'badge badge-error';
+
+      const runAction = async (fn) => {
+        if (busyUid) return;
+        busyUid = uid;
+        try {
+          await fn();
+        } finally {
+          busyUid = null;
+        }
+      };
+
+      const subLine = subActive
+        ? `Active: ${subPlan === 'HYDROGEN' ? 'Hydrogen Pro' : 'Flash 3.8'} · ${sub.requestsUsed || 0}/${sub.monthlyLimit || 100} used (${sub.cycleKey || ''}) · Exp ${formatDate(sub.expiresAtMillis)}`
+        : subPlan !== 'NONE'
+          ? `Expired / Inactive (${subPlan})`
+          : 'No active AI plan';
+
+      listHost.appendChild(
+        el(
+          'div',
+          { className: 'card-subtle stack-sm ai-admin-req-card' },
+          el(
+            'div',
+            { className: 'row-between', style: { gap: '8px', alignItems: 'flex-start' } },
+            el(
+              'div',
+              { className: 'stack-sm', style: { gap: '2px', minWidth: '0' } },
+              el('strong', { style: { fontSize: '14.5px', wordBreak: 'break-word' } }, req.displayName || req.email || uid),
+              req.email ? el('span', { className: 'muted', style: { fontSize: '12.5px', wordBreak: 'break-all' } }, req.email) : null
+            ),
+            el('span', { className: statusBadgeClass }, req.status || 'PENDING')
+          ),
+          el(
+            'div',
+            { className: 'row-wrap', style: { gap: '6px' } },
+            el('span', { className: 'badge badge-primary' }, `Requested: ${reqPlanLabel}`),
+            req.updatedAtMillis
+              ? el('span', { className: 'muted', style: { fontSize: '12px' } }, formatRelativePostedTime(req.updatedAtMillis))
+              : null
+          ),
+          req.alipayNote
+            ? el('div', { style: { fontSize: '13px' } }, el('strong', {}, 'AlipayHK note: '), req.alipayNote)
+            : null,
+          el('div', { className: 'muted', style: { fontSize: '12.5px' } }, subLine),
+          el(
+            'div',
+            { className: 'row-wrap', style: { gap: '6px', marginTop: '4px' } },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                disabled: loading,
+                onClick: () => runAction(() => onApprove?.(req, 'HYDROGEN'))
+              },
+              'Approve HK$15 Hydrogen'
+            ),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-tonal btn-sm',
+                disabled: loading,
+                onClick: () => runAction(() => onApprove?.(req, 'FLASH_38'))
+              },
+              'Approve HK$8 Flash 3.8'
+            ),
+            subActive
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-outline btn-sm',
+                    disabled: loading,
+                    onClick: () => runAction(() => onResetUsage?.(req))
+                  },
+                  'Reset 100/mo'
+                )
+              : null,
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-danger-outline btn-sm',
+                disabled: loading,
+                onClick: () => runAction(() => onRevoke?.(req))
+              },
+              subActive ? 'Revoke' : 'Reject'
+            )
+          )
+        )
+      );
+    }
+  }
+
+  return createModalShell(
+    'Admin AI Access (AlipayHK)',
+    onClose,
+    [summaryRow, listHost],
+    [el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onClose }, 'Close')]
+  );
 }

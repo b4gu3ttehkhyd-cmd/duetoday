@@ -134,9 +134,12 @@ import com.example.ai.MathTextFormatter
 import com.example.ai.ScreenAssistUiState
 import com.example.ai.StudyContextBuilder
 import com.example.ai.StudySyncDigest
+import com.example.data.cloud.AiPlanTier
 import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
 import com.example.ui.WorkspaceSyncStatus
+import com.example.ui.components.AiPaywallContent
+import com.example.ui.components.AiPlanStatusRow
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.MonoBadgeStyle
@@ -167,8 +170,11 @@ fun GeminiStudyScreen(
     onScanLiveScreenNow: () -> Unit = {},
     onCancelLiveScreenSolve: () -> Unit = {},
     onCircleLiveScreenArea: () -> Unit = {},
+    onSubmitAiPaymentRequest: (AiPlanTier, String) -> Unit = { _, _ -> },
+    onOpenAdminAiDialog: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val hasAiAccess = geminiState.aiAccessStatus.allowed
     val digest = remember(
         mainUiState.courses,
         mainUiState.allItems,
@@ -359,6 +365,7 @@ fun GeminiStudyScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        if (hasAiAccess || screenAssistState.isRunning) {
                         Surface(
                             onClick = onToggleLiveScreen,
                             shape = RoundedCornerShape(999.dp),
@@ -406,6 +413,7 @@ fun GeminiStudyScreen(
                                 )
                             }
                         }
+                        }
                         if (mainUiState.account.isConnected) {
                             IconButton(
                                 onClick = onRefreshSync,
@@ -448,13 +456,21 @@ fun GeminiStudyScreen(
                         }
                     }
 
-                    SyncedWorkDigestStrip(
-                        digest = digest,
-                        isCanvasConnected = mainUiState.account.isConnected,
-                        workspaceSyncStatus = mainUiState.workspaceSyncStatus,
-                        onOpenConnect = onOpenConnect,
-                        onSyncWorkspace = onSyncWorkspace
+                    AiPlanStatusRow(
+                        accessStatus = geminiState.aiAccessStatus,
+                        pendingAdminCount = geminiState.pendingAdminRequestsCount,
+                        onOpenAdminDialog = onOpenAdminAiDialog
                     )
+
+                    if (hasAiAccess) {
+                        SyncedWorkDigestStrip(
+                            digest = digest,
+                            isCanvasConnected = mainUiState.account.isConnected,
+                            workspaceSyncStatus = mainUiState.workspaceSyncStatus,
+                            onOpenConnect = onOpenConnect,
+                            onSyncWorkspace = onSyncWorkspace
+                        )
+                    }
 
                     AnimatedVisibility(
                         visible = screenAssistState.isRunning || !screenAssistState.errorMessage.isNullOrBlank(),
@@ -555,6 +571,7 @@ fun GeminiStudyScreen(
             }
         },
         bottomBar = {
+            if (!hasAiAccess) return@Scaffold
             Surface(
                 color = if (isDropTargetActive) {
                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
@@ -747,7 +764,14 @@ fun GeminiStudyScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
             contentAlignment = Alignment.TopCenter
         ) {
-            if (geminiState.messages.isEmpty()) {
+            if (!hasAiAccess) {
+                AiPaywallContent(
+                    accessStatus = geminiState.aiAccessStatus,
+                    paymentRequest = geminiState.aiPaymentRequest,
+                    isSubmitting = geminiState.isSubmittingPaymentRequest,
+                    onSubmitPaymentRequest = onSubmitAiPaymentRequest
+                )
+            } else if (geminiState.messages.isEmpty()) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()

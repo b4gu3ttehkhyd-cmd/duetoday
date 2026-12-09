@@ -55,6 +55,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.cloud.AiAccessReason
+import com.example.data.cloud.CloudSyncRepository
+import com.example.data.cloud.evaluateAiAccess
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +83,7 @@ class ScreenAssistService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var studyAssistant: GeminiStudyAssistant
+    private lateinit var cloudSyncRepository: CloudSyncRepository
     private lateinit var windowManager: WindowManager
 
     private var mediaProjection: MediaProjection? = null
@@ -129,6 +135,7 @@ class ScreenAssistService : Service() {
     override fun onCreate() {
         super.onCreate()
         studyAssistant = GeminiStudyAssistant(applicationContext)
+        cloudSyncRepository = CloudSyncRepository(applicationContext)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         ensureNotificationChannel()
     }
@@ -433,15 +440,64 @@ class ScreenAssistService : Service() {
                     return@launch
                 }
 
+                val currentUser = Firebase.auth.currentUser
+                val liveSub = if (currentUser != null) {
+                    withContext(Dispatchers.IO) {
+                        cloudSyncRepository.getAiSubscriptionOnce(currentUser.uid)
+                    } ?: ScreenAssistStateHolder.latestAiSubscription
+                } else {
+                    ScreenAssistStateHolder.latestAiSubscription
+                }
+                val access = if (currentUser != null) {
+                    evaluateAiAccess(currentUser.email, liveSub)
+                } else {
+                    ScreenAssistStateHolder.latestAiAccessStatus
+                }
+                ScreenAssistStateHolder.latestAiAccessStatus = access
+                ScreenAssistStateHolder.latestAiSubscription = liveSub
+
+                if (!access.allowed) {
+                    val lockMsg = when (access.reason) {
+                        AiAccessReason.QUOTA_REACHED ->
+                            "Monthly limit reached (${access.requestsUsed}/${access.monthlyLimit}). Open DueToday Study Helper to renew or upgrade."
+                        AiAccessReason.EXPIRED ->
+                            "Your Gemini plan expired. Open DueToday Study Helper to renew via AlipayHK."
+                        else ->
+                            "Gemini AI plan required. Open DueToday Study Helper to unlock via AlipayHK."
+                    }
+                    ScreenAssistStateHolder.update {
+                        it.copy(
+                            isAnalyzing = false,
+                            errorMessage = lockMsg,
+                            statusText = "AI plan required"
+                        )
+                    }
+                    updateNotification("AI plan required — open DueToday")
+                    return@launch
+                }
+
                 val answer = withContext(Dispatchers.IO) {
                     studyAssistant.analyzeScreenFrame(
                         bitmap = bitmap,
                         syncedWorkspaceContext = ScreenAssistStateHolder.latestWorkspaceContext,
                         isCroppedRegion = isCropped,
-                        customQuestion = trimmedQuestion
+                        customQuestion = trimmedQuestion,
+                        allowedTier = access.plan
                     )
                 }
                 if (!ScreenAssistStateHolder.state.value.isRunning) return@launch
+
+                if (!access.isAdmin && currentUser != null && answer.isNotBlank()) {
+                    val updatedSub = withContext(Dispatchers.IO) {
+                        cloudSyncRepository.consumeAiRequestQuota(currentUser.uid, liveSub).getOrNull()
+                    }
+                    if (updatedSub != null) {
+                        ScreenAssistStateHolder.latestAiSubscription = updatedSub
+                        ScreenAssistStateHolder.latestAiAccessStatus =
+                            evaluateAiAccess(currentUser.email, updatedSub)
+                    }
+                }
+
                 ScreenAssistStateHolder.update {
                     it.copy(
                         isAnalyzing = false,

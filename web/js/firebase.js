@@ -365,7 +365,7 @@ function sortAnnouncements(list) {
 async function fetchWorkspaceViaRest(uid, handlers) {
   if (!uid || !loadedProjectId || activeWorkspaceUid !== uid) return false;
   const headers = await getAuthHeaders();
-  const [profile, courses, classes, notes, items, announcements, canvasDoc, geminiChats] = await Promise.all([
+  const [profile, courses, classes, notes, items, announcements, canvasDoc, geminiChats, aiSub, aiPaymentReq] = await Promise.all([
     restGetDoc(`users/${uid}`, headers),
     restListCollection(`users/${uid}/courses`, headers),
     restListCollection(`users/${uid}/class_sessions`, headers),
@@ -373,7 +373,9 @@ async function fetchWorkspaceViaRest(uid, handlers) {
     restListCollection(`users/${uid}/academic_items`, headers),
     restListCollection(`users/${uid}/announcements`, headers).catch(() => []),
     restGetDoc(`users/${uid}/integrations/canvas`, headers).catch(() => null),
-    restListCollection(`users/${uid}/gemini_chats`, headers).catch(() => [])
+    restListCollection(`users/${uid}/gemini_chats`, headers).catch(() => []),
+    restGetDoc(`users/${uid}/ai_access/subscription`, headers).catch(() => null),
+    restGetDoc(`ai_payment_requests/${uid}`, headers).catch(() => null)
   ]);
 
   if (activeWorkspaceUid !== uid) return false;
@@ -386,6 +388,8 @@ async function fetchWorkspaceViaRest(uid, handlers) {
   handlers?.onAnnouncements?.(sortAnnouncements(announcements), { fromCache: false, empty: announcements.length === 0 });
   handlers?.onCanvasIntegration?.(canvasDoc, { fromCache: false });
   handlers?.onGeminiChats?.(sortGeminiChats(geminiChats), { fromCache: false, empty: geminiChats.length === 0 });
+  handlers?.onAiSubscription?.(aiSub, { fromCache: false });
+  handlers?.onAiPaymentRequest?.(aiPaymentReq, { fromCache: false });
   return true;
 }
 
@@ -678,6 +682,488 @@ async function commitWriteWithTimeout(promise, ms = 8000, label = 'Cloud save') 
   }
 }
 
+// --- GEMINI AI SUBSCRIPTION (ALIPAYHK) & ADMIN APPROVALS ---
+
+export const ADMIN_EMAILS = ['jeffreythepie@gmail.com', 'jeffrey.ho@hkaa.edu.hk'];
+export const ADMIN_EMAIL = ADMIN_EMAILS[0];
+export const DEFAULT_MONTHLY_AI_LIMIT = 100;
+
+export const AI_PLAN_CATALOG = {
+  FLASH_38: {
+    id: 'FLASH_38',
+    name: 'Flash 3.8',
+    priceHkd: 8,
+    monthlyLimit: 100,
+    subtitle: 'Gemini 3.8 Flash · 100 requests/mo',
+    summary: 'Great for daily homework, essays, worksheets & Live Screen.'
+  },
+  HYDROGEN: {
+    id: 'HYDROGEN',
+    name: 'Hydrogen Pro',
+    priceHkd: 15,
+    monthlyLimit: 100,
+    subtitle: 'Gemini 4 Hydrogen + 3.8 Flash · 100 requests/mo',
+    summary: 'Maximum accuracy for hard math, STEM, graphs & Circle to Search.'
+  }
+};
+
+export function isAdminUser(user) {
+  const email = String(user?.email || '').trim().toLowerCase();
+  return ADMIN_EMAILS.includes(email);
+}
+
+function currentActorEmail() {
+  const email = String(authInstance?.currentUser?.email || '').trim().toLowerCase();
+  return email || ADMIN_EMAIL;
+}
+
+export function currentCycleKey(nowMs = Date.now()) {
+  const d = new Date(nowMs);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+export function evaluateAiAccess(user, subscription, nowMs = Date.now()) {
+  if (isAdminUser(user)) {
+    return {
+      allowed: true,
+      isAdmin: true,
+      plan: 'HYDROGEN',
+      effectiveTier: 'HYDROGEN',
+      planLabel: 'Admin · Unlimited',
+      requestsUsed: 0,
+      monthlyLimit: Infinity,
+      remaining: Infinity,
+      expiresAtMillis: 0,
+      reason: 'admin'
+    };
+  }
+
+  const rawPlan = String(subscription?.plan || 'NONE').toUpperCase();
+  const validPlan = rawPlan === 'HYDROGEN' || rawPlan === 'FLASH_38' ? rawPlan : 'NONE';
+  const monthlyLimit = Math.max(0, Number(subscription?.monthlyLimit ?? DEFAULT_MONTHLY_AI_LIMIT) || 0);
+  const expiresAtMillis = Number(subscription?.expiresAtMillis || 0);
+  const cycleNow = currentCycleKey(nowMs);
+  const subCycle = String(subscription?.cycleKey || '');
+  const requestsUsed = subCycle === cycleNow ? Math.max(0, Number(subscription?.requestsUsed || 0)) : 0;
+  const remaining = Math.max(0, monthlyLimit - requestsUsed);
+
+  if (validPlan === 'NONE') {
+    return {
+      allowed: false,
+      isAdmin: false,
+      plan: 'NONE',
+      effectiveTier: 'NONE',
+      planLabel: 'No Active Plan',
+      requestsUsed: 0,
+      monthlyLimit: DEFAULT_MONTHLY_AI_LIMIT,
+      remaining: 0,
+      expiresAtMillis: 0,
+      reason: 'no_plan'
+    };
+  }
+
+  if (expiresAtMillis > 0 && nowMs > expiresAtMillis) {
+    return {
+      allowed: false,
+      isAdmin: false,
+      plan: validPlan,
+      effectiveTier: 'NONE',
+      planLabel: validPlan === 'HYDROGEN' ? 'Hydrogen Pro (Expired)' : 'Flash 3.8 (Expired)',
+      requestsUsed,
+      monthlyLimit,
+      remaining: 0,
+      expiresAtMillis,
+      reason: 'expired'
+    };
+  }
+
+  if (requestsUsed >= monthlyLimit) {
+    return {
+      allowed: false,
+      isAdmin: false,
+      plan: validPlan,
+      effectiveTier: 'NONE',
+      planLabel: validPlan === 'HYDROGEN' ? 'Hydrogen Pro' : 'Flash 3.8',
+      requestsUsed,
+      monthlyLimit,
+      remaining: 0,
+      expiresAtMillis,
+      reason: 'quota_reached'
+    };
+  }
+
+  return {
+    allowed: true,
+    isAdmin: false,
+    plan: validPlan,
+    effectiveTier: validPlan,
+    planLabel: validPlan === 'HYDROGEN' ? 'Hydrogen Pro' : 'Flash 3.8',
+    requestsUsed,
+    monthlyLimit,
+    remaining,
+    expiresAtMillis,
+    reason: 'active'
+  };
+}
+
+export async function consumeAiRequestQuotaCloud(uid, currentSubscription) {
+  if (!uid || !currentSubscription) return null;
+  const cycleNow = currentCycleKey();
+  const prevCycle = String(currentSubscription.cycleKey || '');
+  const isNewCycle = prevCycle !== cycleNow && cycleNow > prevCycle;
+  const nextUsed = isNewCycle
+    ? 1
+    : Math.max(0, Number(currentSubscription.requestsUsed || 0)) + 1;
+  const nextCycle = isNewCycle ? cycleNow : (prevCycle || cycleNow);
+
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      const ref = fsMod.doc(dbInstance, 'users', uid, 'ai_access', 'subscription');
+      await commitWriteWithTimeout(
+        fsMod.updateDoc(ref, {
+          requestsUsed: nextUsed,
+          cycleKey: nextCycle,
+          updatedAt: fsMod.serverTimestamp()
+        }),
+        8000,
+        'AI quota update'
+      );
+    },
+    async () => {
+      await restCommitWrites([
+        buildRestWrite({
+          relPath: `users/${uid}/ai_access/subscription`,
+          fields: {
+            requestsUsed: nextUsed,
+            cycleKey: nextCycle,
+            updatedAt: SERVER_TIMESTAMP_SENTINEL
+          },
+          exists: true,
+          updateOnlyFields: ['requestsUsed', 'cycleKey']
+        })
+      ]);
+    }
+  );
+
+  return {
+    ...currentSubscription,
+    requestsUsed: nextUsed,
+    cycleKey: nextCycle
+  };
+}
+
+export async function submitAiPaymentRequestCloud(user, { requestedPlan, alipayNote = '' }) {
+  if (!user?.uid) throw new Error('Sign in required before requesting Gemini access.');
+  const plan = requestedPlan === 'FLASH_38' ? 'FLASH_38' : 'HYDROGEN';
+  const amountHkd = plan === 'HYDROGEN' ? 15 : 8;
+  const cleanNote = String(alipayNote || '').trim().slice(0, 160);
+  const cleanEmail = String(user.email || '').trim().slice(0, 200);
+  const cleanName = String(user.displayName || '').trim().slice(0, 120);
+  const nowMs = Date.now();
+
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      const ref = fsMod.doc(dbInstance, 'ai_payment_requests', user.uid);
+      const snap = await withFirestoreTimeout(fsMod.getDoc(ref), 9000, 'Check request');
+      if (snap.exists()) {
+        await commitWriteWithTimeout(
+          fsMod.updateDoc(ref, {
+            email: cleanEmail,
+            displayName: cleanName,
+            requestedPlan: plan,
+            amountHkd,
+            alipayNote: cleanNote,
+            status: 'PENDING',
+            adminNote: '',
+            updatedAtMillis: nowMs,
+            updatedAt: fsMod.serverTimestamp()
+          }),
+          9000,
+          'Update payment request'
+        );
+      } else {
+        await commitWriteWithTimeout(
+          fsMod.setDoc(ref, {
+            userId: user.uid,
+            email: cleanEmail,
+            displayName: cleanName,
+            requestedPlan: plan,
+            amountHkd,
+            alipayNote: cleanNote,
+            status: 'PENDING',
+            adminNote: '',
+            createdAtMillis: nowMs,
+            updatedAtMillis: nowMs,
+            createdAt: fsMod.serverTimestamp(),
+            updatedAt: fsMod.serverTimestamp()
+          }),
+          9000,
+          'Create payment request'
+        );
+      }
+    },
+    async () => {
+      const headers = await getAuthHeaders();
+      const existing = await restGetDoc(`ai_payment_requests/${user.uid}`, headers);
+      if (existing) {
+        await restCommitWrites(
+          [
+            buildRestWrite({
+              relPath: `ai_payment_requests/${user.uid}`,
+              fields: {
+                email: cleanEmail,
+                displayName: cleanName,
+                requestedPlan: plan,
+                amountHkd,
+                alipayNote: cleanNote,
+                status: 'PENDING',
+                adminNote: '',
+                updatedAtMillis: nowMs,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL
+              },
+              exists: true,
+              updateOnlyFields: [
+                'email', 'displayName', 'requestedPlan', 'amountHkd',
+                'alipayNote', 'status', 'adminNote', 'updatedAtMillis'
+              ]
+            })
+          ],
+          headers
+        );
+      } else {
+        await restCommitWrites(
+          [
+            buildRestWrite({
+              relPath: `ai_payment_requests/${user.uid}`,
+              fields: {
+                userId: user.uid,
+                email: cleanEmail,
+                displayName: cleanName,
+                requestedPlan: plan,
+                amountHkd,
+                alipayNote: cleanNote,
+                status: 'PENDING',
+                adminNote: '',
+                createdAtMillis: nowMs,
+                updatedAtMillis: nowMs,
+                createdAt: SERVER_TIMESTAMP_SENTINEL,
+                updatedAt: SERVER_TIMESTAMP_SENTINEL
+              },
+              exists: false
+            })
+          ],
+          headers
+        );
+      }
+      if (activeWorkspaceHandlers && activeWorkspaceUid === user.uid) {
+        fetchWorkspaceViaRest(user.uid, activeWorkspaceHandlers).catch(() => {});
+      }
+    }
+  );
+}
+
+export async function fetchAllAiPaymentRequestsAdmin() {
+  const headers = await getAuthHeaders();
+  const requests = await restListCollection('ai_payment_requests', headers);
+  const enriched = await Promise.all(
+    requests.map(async (req) => {
+      const studentUid = req.userId || req.docId || req.id;
+      let subscription = null;
+      if (studentUid) {
+        subscription = await restGetDoc(`users/${studentUid}/ai_access/subscription`, headers).catch(() => null);
+      }
+      return {
+        ...req,
+        studentUid,
+        subscription
+      };
+    })
+  );
+
+  // Sort: PENDING first, then newest updatedAtMillis
+  const statusWeight = (s) => (s === 'PENDING' ? 0 : s === 'APPROVED' ? 1 : 2);
+  return enriched.sort((a, b) => {
+    const sw = statusWeight(a.status) - statusWeight(b.status);
+    if (sw !== 0) return sw;
+    return (Number(b.updatedAtMillis) || 0) - (Number(a.updatedAtMillis) || 0);
+  });
+}
+
+export async function approveAiAccessAdmin({
+  studentUid,
+  email = '',
+  displayName = '',
+  plan = 'HYDROGEN',
+  durationDays = 30,
+  monthlyLimit = DEFAULT_MONTHLY_AI_LIMIT,
+  resetUsage = true,
+  adminNote = ''
+}) {
+  if (!studentUid) throw new Error('Missing student user ID.');
+  const safePlan = plan === 'FLASH_38' ? 'FLASH_38' : 'HYDROGEN';
+  const amountHkd = safePlan === 'HYDROGEN' ? 15 : 8;
+  const nowMs = Date.now();
+  const expiresAtMillis = nowMs + Math.max(1, Number(durationDays) || 30) * 86400000;
+  const cycleKey = currentCycleKey(nowMs);
+  const cleanEmail = String(email || '').trim().slice(0, 200);
+  const cleanName = String(displayName || '').trim().slice(0, 120);
+  const cleanNote = String(adminNote || `Approved ${safePlan === 'HYDROGEN' ? 'Hydrogen Pro (HK$15)' : 'Flash 3.8 (HK$8)'}`).trim().slice(0, 200);
+
+  const headers = await getAuthHeaders();
+  const [existingSub, existingReq] = await Promise.all([
+    restGetDoc(`users/${studentUid}/ai_access/subscription`, headers).catch(() => null),
+    restGetDoc(`ai_payment_requests/${studentUid}`, headers).catch(() => null)
+  ]);
+
+  const writes = [];
+  const nextRequestsUsed = resetUsage
+    ? 0
+    : existingSub?.cycleKey === cycleKey
+      ? Math.max(0, Number(existingSub?.requestsUsed || 0))
+      : 0;
+
+  if (existingSub) {
+    writes.push(
+      buildRestWrite({
+        relPath: `users/${studentUid}/ai_access/subscription`,
+        fields: {
+          email: cleanEmail || String(existingSub.email || ''),
+          displayName: cleanName || String(existingSub.displayName || ''),
+          plan: safePlan,
+          monthlyLimit: Math.max(1, Math.min(10000, Math.round(Number(monthlyLimit) || DEFAULT_MONTHLY_AI_LIMIT))),
+          requestsUsed: nextRequestsUsed,
+          cycleKey,
+          expiresAtMillis,
+          approvedBy: currentActorEmail(),
+          updatedAt: SERVER_TIMESTAMP_SENTINEL
+        },
+        exists: true,
+        updateOnlyFields: [
+          'email', 'displayName', 'plan', 'monthlyLimit',
+          'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy'
+        ]
+      })
+    );
+  } else {
+    writes.push(
+      buildRestWrite({
+        relPath: `users/${studentUid}/ai_access/subscription`,
+        fields: {
+          userId: studentUid,
+          email: cleanEmail,
+          displayName: cleanName,
+          plan: safePlan,
+          monthlyLimit: Math.max(1, Math.min(10000, Math.round(Number(monthlyLimit) || DEFAULT_MONTHLY_AI_LIMIT))),
+          requestsUsed: 0,
+          cycleKey,
+          expiresAtMillis,
+          approvedBy: currentActorEmail(),
+          createdAt: SERVER_TIMESTAMP_SENTINEL,
+          updatedAt: SERVER_TIMESTAMP_SENTINEL
+        },
+        exists: false
+      })
+    );
+  }
+
+  if (existingReq) {
+    writes.push(
+      buildRestWrite({
+        relPath: `ai_payment_requests/${studentUid}`,
+        fields: {
+          status: 'APPROVED',
+          requestedPlan: safePlan,
+          amountHkd,
+          adminNote: cleanNote,
+          updatedAtMillis: nowMs,
+          updatedAt: SERVER_TIMESTAMP_SENTINEL
+        },
+        exists: true,
+        updateOnlyFields: ['status', 'requestedPlan', 'amountHkd', 'adminNote', 'updatedAtMillis']
+      })
+    );
+  }
+
+  await restCommitWrites(writes, headers);
+}
+
+export async function resetStudentUsageAdmin(studentUid) {
+  if (!studentUid) throw new Error('Missing student user ID.');
+  const headers = await getAuthHeaders();
+  const cycleKey = currentCycleKey();
+  await restCommitWrites(
+    [
+      buildRestWrite({
+        relPath: `users/${studentUid}/ai_access/subscription`,
+        fields: {
+          requestsUsed: 0,
+          cycleKey,
+          updatedAt: SERVER_TIMESTAMP_SENTINEL
+        },
+        exists: true,
+        updateOnlyFields: ['requestsUsed', 'cycleKey']
+      })
+    ],
+    headers
+  );
+}
+
+export async function revokeAiAccessAdmin({
+  studentUid,
+  email = '',
+  displayName = '',
+  adminNote = 'Payment not verified or access revoked.'
+}) {
+  if (!studentUid) throw new Error('Missing student user ID.');
+  const nowMs = Date.now();
+  const headers = await getAuthHeaders();
+  const [existingSub, existingReq] = await Promise.all([
+    restGetDoc(`users/${studentUid}/ai_access/subscription`, headers).catch(() => null),
+    restGetDoc(`ai_payment_requests/${studentUid}`, headers).catch(() => null)
+  ]);
+
+  const writes = [];
+  if (existingSub) {
+    writes.push(
+      buildRestWrite({
+        relPath: `users/${studentUid}/ai_access/subscription`,
+        fields: {
+          email: String(email || existingSub.email || '').trim().slice(0, 200),
+          displayName: String(displayName || existingSub.displayName || '').trim().slice(0, 120),
+          plan: 'NONE',
+          expiresAtMillis: 0,
+          approvedBy: currentActorEmail(),
+          updatedAt: SERVER_TIMESTAMP_SENTINEL
+        },
+        exists: true,
+        updateOnlyFields: ['email', 'displayName', 'plan', 'expiresAtMillis', 'approvedBy']
+      })
+    );
+  }
+  if (existingReq) {
+    writes.push(
+      buildRestWrite({
+        relPath: `ai_payment_requests/${studentUid}`,
+        fields: {
+          status: 'REJECTED',
+          adminNote: String(adminNote || '').trim().slice(0, 200),
+          updatedAtMillis: nowMs,
+          updatedAt: SERVER_TIMESTAMP_SENTINEL
+        },
+        exists: true,
+        updateOnlyFields: ['status', 'adminNote', 'updatedAtMillis']
+      })
+    );
+  }
+  if (writes.length) {
+    await restCommitWrites(writes, headers);
+  }
+}
+
 async function loadFirebaseSdk() {
   if (firebaseModules) return firebaseModules;
   const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}`;
@@ -861,17 +1347,28 @@ export function friendlyAuthError(err) {
   const code = String(err?.code || '').toLowerCase();
   if (code === 'auth/operation-not-allowed') {
     const pid = loadedProjectId || 'your Firebase project';
-    return `Email/Password sign-in isn't enabled yet. Open Firebase Console → ${pid} → Authentication → Sign-in method → enable Email/Password.`;
+    return `Email/Password or Email Link sign-in isn't enabled yet. Open Firebase Console → ${pid} → Authentication → Sign-in method → Email/Password and enable both Email/Password and Email link (passwordless sign-in).`;
+  }
+  if (code === 'auth/unauthorized-continue-uri' || code === 'auth/invalid-continue-uri') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    const pid = loadedProjectId || 'your Firebase project';
+    return `Add "${host}" to Authorized Domains in Firebase Console (${pid}) → Authentication → Settings → Authorized domains so Email Sign-In Links work here.`;
+  }
+  if (code === 'auth/quota-exceeded') {
+    return 'Today’s Firebase Email Sign-In Link limit was reached (5/day on free Spark plan). Sign in with a password, or upgrade Firebase to Blaze for 25,000/day.';
+  }
+  if (code === 'auth/invalid-action-code' || code === 'auth/expired-action-code') {
+    return 'That sign-in link has expired or was already used. Enter your Gmail below to send a fresh sign-in link.';
   }
   if (
     code === 'auth/invalid-credential' ||
     code === 'auth/wrong-password' ||
     code === 'auth/user-not-found'
   ) {
-    return 'Incorrect email or password. If you usually sign in with Google and haven’t set a password yet, sign in with Google once, then open Account → Set School Login Password.';
+    return 'Incorrect email or password. If you usually sign in with Google and haven’t set a password yet, use the Email Link tab to sign in via your Gmail inbox—or sign in with Google once and open Account → Set School Login Password.';
   }
   if (code === 'auth/email-already-in-use') {
-    return 'This Gmail already has an account (from Sign in with Google). Sign in with Google once, then open Account → Set School Login Password so all your synced data stays in the same account.';
+    return 'This Gmail already has an account (from Sign in with Google). Switch to the Email Link tab to sign in directly via Gmail, or sign in with Google once and open Account → Set School Login Password.';
   }
   if (code === 'auth/invalid-email') {
     return 'Please enter a valid email address (for example, yourname@gmail.com).';
@@ -956,6 +1453,90 @@ export async function sendPasswordResetForEmail(email) {
   try {
     await firebaseModules.authMod.sendPasswordResetEmail(authInstance, cleanEmail);
   } catch (err) {
+    const wrapped = new Error(friendlyAuthError(err));
+    wrapped.code = err?.code || '';
+    throw wrapped;
+  }
+}
+
+const EMAIL_LINK_STORAGE_KEY = 'duetoday_email_link_pending';
+
+export async function sendSignInLinkForEmail(email) {
+  if (!authInstance || !firebaseModules) {
+    throw new Error('Firebase cloud sync is not configured for this preview.');
+  }
+  const cleanEmail = String(email || '').trim();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Enter your Gmail or email address first so we know where to send the sign-in link.');
+  }
+  const continueUrl = `${window.location.origin}${window.location.pathname}`;
+  try {
+    await firebaseModules.authMod.sendSignInLinkToEmail(authInstance, cleanEmail, {
+      url: continueUrl,
+      handleCodeInApp: true
+    });
+    try {
+      window.localStorage.setItem(EMAIL_LINK_STORAGE_KEY, cleanEmail);
+    } catch {
+      // Private browsing storage failure is non-fatal; user will confirm email on return
+    }
+  } catch (err) {
+    const wrapped = new Error(friendlyAuthError(err));
+    wrapped.code = err?.code || '';
+    throw wrapped;
+  }
+}
+
+export function isPendingEmailLinkUrl(href = '') {
+  if (!authInstance || !firebaseModules?.authMod?.isSignInWithEmailLink) return false;
+  const target = href || (typeof window !== 'undefined' ? window.location.href : '');
+  if (!target) return false;
+  try {
+    return Boolean(firebaseModules.authMod.isSignInWithEmailLink(authInstance, target));
+  } catch {
+    return false;
+  }
+}
+
+export function getPendingEmailLinkAddress() {
+  try {
+    return String(window.localStorage.getItem(EMAIL_LINK_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function clearPendingEmailLinkUrl() {
+  try {
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+      window.history.replaceState({}, document.title, cleanUrl);
+    }
+  } catch {
+    // Ignore history errors
+  }
+}
+
+export async function completeSignInWithEmailLink(email, href = '') {
+  if (!authInstance || !firebaseModules) {
+    throw new Error('Firebase cloud sync is not configured for this preview.');
+  }
+  const cleanEmail = String(email || '').trim();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Please enter the Gmail or email address that received this sign-in link.');
+  }
+  const targetUrl = href || (typeof window !== 'undefined' ? window.location.href : '');
+  try {
+    const result = await firebaseModules.authMod.signInWithEmailLink(authInstance, cleanEmail, targetUrl);
+    try {
+      window.localStorage.removeItem(EMAIL_LINK_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    clearPendingEmailLinkUrl();
+    return result?.user || null;
+  } catch (err) {
+    clearPendingEmailLinkUrl();
     const wrapped = new Error(friendlyAuthError(err));
     wrapped.code = err?.code || '';
     throw wrapped;
@@ -1262,6 +1843,46 @@ export function subscribeUserWorkspace(uid, handlers) {
           return;
         }
         console.warn('Announcements listener warning:', err?.code || err?.message || err);
+      }
+    )
+  );
+
+  unsubs.push(
+    fsMod.onSnapshot(
+      fsMod.doc(userRef, 'ai_access', 'subscription'),
+      (snap) => {
+        if (activeWorkspaceUid !== uid) return;
+        handlers.onAiSubscription?.(snap.exists() ? { id: snap.id, ...snap.data() } : null, {
+          fromCache: Boolean(snap.metadata?.fromCache)
+        });
+      },
+      (err) => {
+        if (activeWorkspaceUid !== uid) return;
+        if (isInternalAssertionError(err)) {
+          activateRestWorkspaceFallback();
+          return;
+        }
+        console.warn('AI subscription listener warning:', err?.code || err?.message || err);
+      }
+    )
+  );
+
+  unsubs.push(
+    fsMod.onSnapshot(
+      fsMod.doc(dbInstance, 'ai_payment_requests', uid),
+      (snap) => {
+        if (activeWorkspaceUid !== uid) return;
+        handlers.onAiPaymentRequest?.(snap.exists() ? { id: snap.id, ...snap.data() } : null, {
+          fromCache: Boolean(snap.metadata?.fromCache)
+        });
+      },
+      (err) => {
+        if (activeWorkspaceUid !== uid) return;
+        if (isInternalAssertionError(err)) {
+          activateRestWorkspaceFallback();
+          return;
+        }
+        console.warn('AI payment request listener warning:', err?.code || err?.message || err);
       }
     )
   );

@@ -33,7 +33,7 @@ private const val TAG = "ScheduleExtractor"
 private const val MAX_IMAGE_DIMENSION_PX = 1440
 private const val PRIMARY_ATTEMPT_TIMEOUT_MS = 30_000L
 private const val RETRY_ATTEMPT_TIMEOUT_MS = 30_000L
-private const val SCAN_MODEL_NAME = "gemini-4-hydrogen"
+private const val SCAN_FLASH_MODEL = "gemini-3.8-flash"
 
 data class ExtractedClassDraft(
     val id: String = UUID.randomUUID().toString(),
@@ -119,17 +119,18 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
     }
 
     private val primaryModel by lazy {
-        // Strictly gemini-4-hydrogen (never Flash) with LOW thinking for fast, accurate timetable JSON.
+        // Gemini 3.8 Flash (not Flash-Lite) with LOW thinking first for accurate timetable JSON.
+        // Never use MINIMAL on gemini-3.8-flash (throws HTTP 400).
         Firebase.ai.generativeModel(
-            modelName = SCAN_MODEL_NAME,
+            modelName = SCAN_FLASH_MODEL,
             generationConfig = createScanConfig(ThinkingLevel.LOW)
         )
     }
 
     private val retryModel by lazy {
-        // Retry still stays strictly on gemini-4-hydrogen with MEDIUM thinking for dense/tricky grids.
+        // Retry stays on Gemini 3.8 Flash with MEDIUM thinking for dense/tricky grids.
         Firebase.ai.generativeModel(
-            modelName = SCAN_MODEL_NAME,
+            modelName = SCAN_FLASH_MODEL,
             generationConfig = createScanConfig(ThinkingLevel.MEDIUM)
         )
     }
@@ -150,13 +151,13 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
             }
         }
 
-        // Use Gemini 4 Hydrogen exclusively (LOW thinking first, retrying on MEDIUM thinking if needed).
         val attempts = listOf(
-            Triple("$SCAN_MODEL_NAME (LOW)", primaryModel, PRIMARY_ATTEMPT_TIMEOUT_MS),
-            Triple("$SCAN_MODEL_NAME (MEDIUM)", retryModel, RETRY_ATTEMPT_TIMEOUT_MS)
+            Triple("$SCAN_FLASH_MODEL (LOW)", primaryModel, PRIMARY_ATTEMPT_TIMEOUT_MS),
+            Triple("$SCAN_FLASH_MODEL (MEDIUM)", retryModel, RETRY_ATTEMPT_TIMEOUT_MS)
         )
 
         var lastError: Exception? = null
+        var emptyResult: ScheduleExtractionResult? = null
         for ((index, triple) in attempts.withIndex()) {
             val (modelName, model, attemptTimeoutMs) = triple
             try {
@@ -174,9 +175,9 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
                     throw IOException("Schedule scan returned an empty response. Please try again.")
                 }
                 val parsed = parseScheduleJson(jsonText)
-                // If primary model returned 0 classes on a complex screenshot, let fallback try once
-                if (parsed.classes.isEmpty() && index == 0) {
-                    Log.w(TAG, "Primary model ($modelName) found 0 classes; trying fallback model.")
+                if (parsed.classes.isEmpty() && index < attempts.lastIndex) {
+                    emptyResult = parsed
+                    Log.w(TAG, "Model ($modelName) found 0 classes; trying MEDIUM thinking retry.")
                     continue
                 }
                 return parsed
@@ -185,6 +186,7 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
                 lastError = e
                 Log.w(TAG, "Schedule scan attempt ${index + 1} ($modelName) timed out after ${attemptTimeoutMs}ms")
                 if (index == attempts.lastIndex) {
+                    if (emptyResult != null) return emptyResult
                     throw e
                 }
             } catch (e: CancellationException) {
@@ -192,26 +194,81 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
             } catch (e: Exception) {
                 lastError = e
                 Log.w(TAG, "Schedule scan attempt ${index + 1} ($modelName) failed: ${e.message}")
-                val isRetryable = isRetryableScanError(e)
+                val isRetryable = !isDailyQuotaError(e) && isRetryableScanError(e)
                 if (!isRetryable || index == attempts.lastIndex) {
-                    throw e
+                    if (emptyResult != null) return emptyResult
+                    throw formatFriendlyScanException(e)
                 }
             }
         }
 
-        throw lastError ?: IOException("Could not scan the schedule screenshot. Please try again.")
+        if (emptyResult != null) return emptyResult
+        throw formatFriendlyScanException(lastError ?: IOException("Could not scan the schedule screenshot. Please try again."))
+    }
+
+    private fun isQuotaError(error: Exception): Boolean {
+        val msg = (error.message.orEmpty() + " " + error.cause?.message.orEmpty()).lowercase()
+        return msg.contains("429") ||
+            msg.contains("quota") ||
+            msg.contains("rate limit") ||
+            msg.contains("too many requests") ||
+            msg.contains("resource exhausted") ||
+            msg.contains("resource_exhausted")
+    }
+
+    private fun isDailyQuotaError(error: Exception): Boolean {
+        val msg = (error.message.orEmpty() + " " + error.cause?.message.orEmpty()).lowercase()
+        return isQuotaError(error) && (
+            msg.contains("per day") ||
+                msg.contains("requestsperday") ||
+                msg.contains("free_tier_requests") ||
+                Regex("retry in \\d+h").containsMatchIn(msg)
+            )
+    }
+
+    private fun formatFriendlyScanException(error: Exception): Exception {
+        val raw = error.message.orEmpty().trim()
+        if (isDailyQuotaError(error)) {
+            val hm = Regex("retry in\\s+(\\d+)h(\\d+)m", RegexOption.IGNORE_CASE).find(raw)
+            val retryClause = if (hm != null) {
+                " Try again in about ${hm.groupValues[1]}h ${hm.groupValues[2]}m,"
+            } else {
+                " Try again later,"
+            }
+            return IOException(
+                "Gemini's free daily request limit has been reached across all available models.$retryClause or enable billing on your Firebase/Gemini project for higher daily limits.",
+                error
+            )
+        }
+        if (isQuotaError(error)) {
+            return IOException(
+                "Gemini is temporarily rate-limited right now. Please try again in a minute.",
+                error
+            )
+        }
+        val cleaned = raw
+            .replace(Regex("\\[\\{\"@type\":\"type\\.googleapis\\.com[\\s\\S]*$", RegexOption.IGNORE_CASE), "")
+            .trim()
+        return if (cleaned.isNotEmpty() && cleaned != raw) IOException(cleaned, error) else error
     }
 
     private fun isRetryableScanError(error: Exception): Boolean {
         if (error is JSONException) return true
         val msg = (error.message.orEmpty() + " " + error.cause?.message.orEmpty()).lowercase()
+        if (msg.contains("app check") || Regex("\\b(?:400|401|403)\\b").containsMatchIn(msg)) {
+            return false
+        }
         return msg.contains("high demand") ||
             msg.contains("overloaded") ||
             msg.contains("unavailable") ||
             msg.contains("resource exhausted") ||
+            msg.contains("resource_exhausted") ||
             msg.contains("503") ||
+            msg.contains("504") ||
             msg.contains("429") ||
             msg.contains("quota") ||
+            msg.contains("rate limit") ||
+            msg.contains("too many requests") ||
             msg.contains("try again later") ||
             msg.contains("empty response") ||
             msg.contains("timed out") ||

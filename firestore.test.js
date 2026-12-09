@@ -782,6 +782,232 @@ test("Announcements: owner sync, read toggle, and delete succeed; immutables, bo
   await assertSucceeds(annRef.delete());
 });
 
+// --- AI SUBSCRIPTIONS & ALIPAYHK PAYMENT REQUESTS ---
 
+const ADMIN_UID = "admin_jeffrey_uid";
 
+function adminDbCtx() {
+  return testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: "jeffreythepie@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+}
 
+function secondaryAdminDbCtx() {
+  return testEnv
+    .authenticatedContext("admin_hkaa_uid", {
+      email: "jeffrey.ho@hkaa.edu.hk",
+      email_verified: true,
+    })
+    .firestore();
+}
+
+test("AiSubscription: only admin can grant/revoke/reset; student can only increment requestsUsed +1 or roll over month", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@gmail.com", email_verified: true }).firestore();
+  const fakeAdminDb = testEnv.authenticatedContext("fake_admin", { email: "jeffreythepie@gmail.com", email_verified: false }).firestore();
+  const adminDb = adminDbCtx();
+  const created = new Date(Date.now() - 10000);
+  const expires = Date.now() + 30 * 86400000;
+
+  const validSub = {
+    userId: ALICE_UID,
+    email: "alice@gmail.com",
+    displayName: "Alice Student",
+    plan: "HYDROGEN",
+    monthlyLimit: 100,
+    requestsUsed: 0,
+    cycleKey: "2026-12",
+    expiresAtMillis: expires,
+    approvedBy: "jeffreythepie@gmail.com",
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Unauthenticated, student, and unverified fake admin cannot self-grant
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set(validSub)
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set(validSub)
+  );
+  await assertFails(
+    fakeAdminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set(validSub)
+  );
+
+  // Verified primary and secondary (@hkaa.edu.hk) admins can create and read Alice's subscription; Bob cannot read
+  const hkaaAdminDb = secondaryAdminDbCtx();
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set(validSub)
+  );
+  await assertSucceeds(
+    hkaaAdminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").get()
+  );
+
+  // Owner and admin can read; Bob cannot read
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").get()
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").get()
+  );
+
+  // Student can increment requestsUsed by +1 within monthlyLimit
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 1,
+      cycleKey: "2026-12",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Student CANNOT jump +2, decrement to 0, extend expiry, or change plan/limit
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 3,
+      cycleKey: "2026-12",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 0,
+      cycleKey: "2026-12",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      monthlyLimit: 500,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      expiresAtMillis: expires + 86400000 * 365,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Student can roll over to a newer month cycleKey with requestsUsed == 1
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 1,
+      cycleKey: "2027-01",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Student CANNOT roll backwards to an older month
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 1,
+      cycleKey: "2026-12",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Admin can downgrade to FLASH_38, reset usage, or revoke to NONE
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      plan: "FLASH_38",
+      requestsUsed: 0,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Student cannot delete their own subscription doc; admin can
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+});
+
+test("AiPaymentRequests: student submits PENDING request; only admin lists and approves; mismatched price denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@gmail.com", email_verified: true }).firestore();
+  const adminDb = adminDbCtx();
+  const created = new Date(Date.now() - 10000);
+  const nowMs = Date.now() - 10000;
+
+  const validRequest = {
+    userId: ALICE_UID,
+    email: "alice@gmail.com",
+    displayName: "Alice Student",
+    requestedPlan: "HYDROGEN",
+    amountHkd: 15,
+    alipayNote: "Alice W. paid 15 HKD",
+    status: "PENDING",
+    adminNote: "",
+    createdAtMillis: nowMs,
+    updatedAtMillis: nowMs,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Student cannot submit self-approved request or mismatched HKD price
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...validRequest,
+      status: "APPROVED",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...validRequest,
+      requestedPlan: "HYDROGEN",
+      amountHkd: 8,
+    })
+  );
+
+  // Valid student submit succeeds
+  await assertSucceeds(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set(validRequest)
+  );
+
+  // Owner and admin can read; Bob cannot read or list
+  await assertSucceeds(aliceDb.collection("ai_payment_requests").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("ai_payment_requests").doc(ALICE_UID).get());
+  await assertFails(aliceDb.collection("ai_payment_requests").get());
+  await assertSucceeds(adminDb.collection("ai_payment_requests").get());
+
+  // Student cannot self-approve via update
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      status: "APPROVED",
+      updatedAtMillis: Date.now() - 500,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Student can switch plan and resubmit PENDING
+  await assertSucceeds(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "FLASH_38",
+      amountHkd: 8,
+      alipayNote: "Switched to HK$8 Flash 3.8",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 400,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Admin approves request
+  await assertSucceeds(
+    adminDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      status: "APPROVED",
+      adminNote: "Verified AlipayHK HK$8",
+      updatedAtMillis: Date.now() - 200,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});

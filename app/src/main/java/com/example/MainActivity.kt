@@ -125,11 +125,13 @@ import com.example.data.security.SecureCredentialsStore
 import com.example.data.workspace.GoogleWorkspaceSyncManager
 import com.example.ui.AppTab
 import com.example.ui.AppUpdateUiState
+import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenshotImportUiState
 import com.example.ui.components.AddEditClassSheet
 import com.example.ui.components.AddEditNoteSheet
+import com.example.ui.components.AdminAiAccessDialog
 import com.example.ui.components.AllAnnouncementsSheet
 import com.example.ui.components.AnnouncementDetailSheet
 import com.example.ui.components.AssignmentDetailSheet
@@ -498,6 +500,11 @@ fun DueTodayApp(
             StudyContextBuilder.buildWorkspaceSnapshot(uiState)
     }
 
+    LaunchedEffect(geminiState.aiAccessStatus, geminiState.aiSubscription) {
+        ScreenAssistStateHolder.latestAiAccessStatus = geminiState.aiAccessStatus
+        ScreenAssistStateHolder.latestAiSubscription = geminiState.aiSubscription
+    }
+
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -522,6 +529,8 @@ fun DueTodayApp(
     val toggleLiveScreenAssist: () -> Unit = {
         if (screenAssistState.isRunning) {
             ScreenAssistService.stop(context)
+        } else if (!geminiState.aiAccessStatus.allowed) {
+            viewModel.openGeminiHelper()
         } else if (!Settings.canDrawOverlays(context)) {
             showOverlayPermissionDialog = true
         } else {
@@ -802,6 +811,7 @@ fun DueTodayApp(
                         ) {
                             MainTabContent(
                                 uiState = uiState,
+                                geminiState = geminiState,
                                 appUpdateState = appUpdateState,
                                 viewModel = viewModel,
                                 onLaunchScheduleImport = launchSchedulePhotoPicker,
@@ -1038,7 +1048,23 @@ fun DueTodayApp(
             onToggleLiveScreen = toggleLiveScreenAssist,
             onScanLiveScreenNow = { ScreenAssistService.scanNow(context) },
             onCancelLiveScreenSolve = { ScreenAssistService.cancelSolve(context) },
-            onCircleLiveScreenArea = { ScreenAssistService.openCirclePicker(context) }
+            onCircleLiveScreenArea = { ScreenAssistService.openCirclePicker(context) },
+            onSubmitAiPaymentRequest = { plan, note -> viewModel.submitAiPaymentRequest(plan, note) },
+            onOpenAdminAiDialog = { viewModel.openAdminAiDialog() }
+        )
+    }
+
+    if (geminiState.showAdminAiDialog && geminiState.aiAccessStatus.isAdmin) {
+        AdminAiAccessDialog(
+            requests = geminiState.adminAiRequests,
+            isLoading = geminiState.adminAiLoading,
+            busyStudentUid = geminiState.adminAiBusyUid,
+            errorMessage = geminiState.adminAiError,
+            onRefresh = { viewModel.refreshAdminAiRequests(silent = false) },
+            onApprovePlan = { item, plan -> viewModel.approveStudentAiAccess(item, plan) },
+            onResetUsage = { item -> viewModel.resetStudentAiUsage(item) },
+            onRevokeAccess = { item -> viewModel.revokeStudentAiAccess(item) },
+            onDismiss = { viewModel.closeAdminAiDialog() }
         )
     }
 
@@ -1078,6 +1104,7 @@ fun DueTodayApp(
 @Composable
 private fun MainTabContent(
     uiState: MainUiState,
+    geminiState: GeminiStudyUiState,
     appUpdateState: AppUpdateUiState,
     viewModel: MainViewModel,
     onLaunchScheduleImport: () -> Unit,
@@ -1196,6 +1223,7 @@ private fun MainTabContent(
 
             AppTab.ACCOUNT -> AccountCoursesScreen(
                 uiState = uiState,
+                geminiState = geminiState,
                 appUpdateState = appUpdateState,
                 onCheckForUpdates = { viewModel.checkForAppUpdates(manual = true) },
                 onOpenUpdateDownload = onOpenUpdateDownload,
@@ -1211,6 +1239,8 @@ private fun MainTabContent(
                 onUpdateAssignmentReminders = { enabled, leadHours ->
                     viewModel.setAssignmentReminderSettings(enabled, leadHours)
                 },
+                onOpenGeminiHelper = { viewModel.openGeminiHelper() },
+                onOpenAdminAiDialog = { viewModel.openAdminAiDialog() },
                 listState = accountListState
             )
         }

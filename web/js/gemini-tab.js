@@ -1,11 +1,11 @@
-import { el, icon } from './dom.js?v=44';
+import { el, icon } from './dom.js?v=50';
 import { formatFileSize } from './formatters.js?v=27';
 import {
   buildStudyDigest,
   buildSuggestedPrompts,
   prepareChatFileAttachment,
   renderFormattedAiText
-} from './ai.js?v=44';
+} from './ai.js?v=50';
 
 const MAX_CHAT_ATTACHMENTS = 5;
 const ACCEPTED_FILE_TYPES =
@@ -249,9 +249,248 @@ function renderHistoryChatItem(chat, { isActive, isStreaming, onSelectChat, onRe
   return itemEl;
 }
 
+function formatShortExpiryDate(ms) {
+  const ts = Number(ms) || 0;
+  if (!ts) return '';
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function renderAiPaywallView({ aiAccess, aiPaymentRequest, onSubmitPaymentRequest, onToast }) {
+  let selectedPlan =
+    aiPaymentRequest?.requestedPlan === 'FLASH_38'
+      ? 'FLASH_38'
+      : aiAccess?.plan === 'FLASH_38'
+        ? 'FLASH_38'
+        : 'HYDROGEN';
+  let busy = false;
+
+  const isExpired = aiAccess?.reason === 'expired';
+  const isQuotaReached = aiAccess?.reason === 'quota_reached';
+  const reqStatus = String(aiPaymentRequest?.status || '').toUpperCase();
+
+  const headerTitle = isQuotaReached
+    ? 'Monthly 100-request limit reached'
+    : isExpired
+      ? 'Your Gemini Study Helper plan expired'
+      : 'Unlock Gemini Study Helper';
+
+  const headerDesc = isQuotaReached
+    ? `You have used all ${aiAccess.monthlyLimit} requests on ${aiAccess.planLabel} this month. Renew or upgrade via AlipayHK to keep using Study Helper & Live Screen.`
+    : isExpired
+      ? 'Renew for another 30 days (100 requests/month) via AlipayHK below. Your planner, Canvas sync, notes, and schedule remain completely free.'
+      : 'Choose a monthly plan (100 requests/month), pay via AlipayHK, and tap Request Access. Your account unlocks automatically as soon as your payment is confirmed.';
+
+  const statusBanner =
+    reqStatus === 'PENDING'
+      ? el(
+          'div',
+          { className: 'info-callout' },
+          el(
+            'strong',
+            {},
+            `Request pending for ${aiPaymentRequest.requestedPlan === 'FLASH_38' ? 'Flash 3.8 (HK$8/mo)' : 'Hydrogen Pro (HK$15/mo)'}`
+          ),
+          el(
+            'span',
+            { className: 'muted' },
+            'Your AlipayHK request was sent. This page will unlock automatically the moment the admin approves it.'
+          )
+        )
+      : reqStatus === 'REJECTED'
+        ? el(
+            'div',
+            { className: 'info-callout error' },
+            el('strong', {}, 'Previous payment request was not approved'),
+            el(
+              'span',
+              {},
+              aiPaymentRequest.adminNote || 'Please double-check your AlipayHK transfer and resubmit with your sender name.'
+            )
+          )
+        : null;
+
+  const plans = [
+    {
+      id: 'FLASH_38',
+      name: 'Flash 3.8',
+      price: 'HK$8',
+      period: '/ month',
+      badge: '100 req / mo',
+      features: [
+        '100 Gemini requests every month',
+        'Gemini 3.8 Flash for math, worksheets & Live Screen',
+        'Fast Flash-Lite for quick homework & English Q&A'
+      ]
+    },
+    {
+      id: 'HYDROGEN',
+      name: 'Hydrogen Pro',
+      price: 'HK$15',
+      period: '/ month',
+      badge: 'Best for Math',
+      features: [
+        '100 Gemini requests every month',
+        'Gemini 4 Hydrogen for hard math, STEM & Circle to Search',
+        'Automatic Gemini 3.8 Flash fallback included'
+      ]
+    }
+  ];
+
+  const planCards = new Map();
+  const noteInput = el('input', {
+    type: 'text',
+    className: 'input',
+    maxlength: '160',
+    value: aiPaymentRequest?.alipayNote || '',
+    placeholder: 'Your AlipayHK name or last 4 digits / transfer note (helps verify faster)',
+    'aria-label': 'AlipayHK payment note'
+  });
+
+  const submitBtn = el('button', {
+    type: 'submit',
+    className: 'btn btn-primary ai-paywall-submit'
+  });
+
+  const syncSelectionUi = () => {
+    for (const [planId, cardEl] of planCards.entries()) {
+      cardEl.classList.toggle('is-selected', planId === selectedPlan);
+      cardEl.setAttribute('aria-pressed', String(planId === selectedPlan));
+    }
+    const priceLabel = selectedPlan === 'HYDROGEN' ? 'HK$15' : 'HK$8';
+    const planLabel = selectedPlan === 'HYDROGEN' ? 'Hydrogen Pro' : 'Flash 3.8';
+    submitBtn.disabled = busy;
+    submitBtn.replaceChildren(
+      icon('check', 16),
+      busy
+        ? 'Sending Request…'
+        : reqStatus === 'PENDING'
+          ? `Update Request (${priceLabel} · ${planLabel})`
+          : `I Paid ${priceLabel} via AlipayHK — Request Access`
+    );
+  };
+
+  const planGrid = el(
+    'div',
+    { className: 'ai-plan-grid' },
+    ...plans.map((p) => {
+      const card = el(
+        'button',
+        {
+          type: 'button',
+          className: `ai-plan-card${p.id === selectedPlan ? ' is-selected' : ''}`,
+          'aria-pressed': String(p.id === selectedPlan),
+          onClick: () => {
+            selectedPlan = p.id;
+            syncSelectionUi();
+          }
+        },
+        el(
+          'div',
+          { className: 'row-between', style: { width: '100%', gap: '8px' } },
+          el('strong', { className: 'heading-sm' }, p.name),
+          el('span', { className: p.id === 'HYDROGEN' ? 'badge badge-primary' : 'badge badge-neutral' }, p.badge)
+        ),
+        el(
+          'div',
+          { className: 'ai-plan-price-row' },
+          el('span', { className: 'ai-plan-price' }, p.price),
+          el('span', { className: 'muted', style: { fontSize: '13px' } }, p.period)
+        ),
+        el(
+          'ul',
+          { className: 'ai-plan-features' },
+          ...p.features.map((feat) => el('li', {}, feat))
+        )
+      );
+      planCards.set(p.id, card);
+      return card;
+    })
+  );
+
+  const form = el(
+    'form',
+    {
+      className: 'ai-paywall-form',
+      onSubmit: async (e) => {
+        e.preventDefault();
+        if (busy || !onSubmitPaymentRequest) return;
+        busy = true;
+        syncSelectionUi();
+        try {
+          await onSubmitPaymentRequest({
+            requestedPlan: selectedPlan,
+            alipayNote: noteInput.value.trim()
+          });
+        } catch (err) {
+          onToast?.(err?.message || 'Could not send payment request. Please try again.');
+        } finally {
+          busy = false;
+          syncSelectionUi();
+        }
+      }
+    },
+    el(
+      'label',
+      { className: 'field' },
+      el('span', { className: 'field-label' }, 'AlipayHK Name / Transfer Reference (Optional)'),
+      noteInput
+    ),
+    submitBtn
+  );
+
+  syncSelectionUi();
+
+  return el(
+    'div',
+    { className: 'ai-paywall-shell' },
+    el(
+      'div',
+      { className: 'ai-paywall-card' },
+      el('div', { className: 'ai-welcome-icon' }, icon('sparkle', 24)),
+      el('h2', { className: 'heading-md', style: { margin: '0', textAlign: 'center' } }, headerTitle),
+      el(
+        'p',
+        { className: 'muted', style: { margin: '0', fontSize: '13.5px', textAlign: 'center', maxWidth: '540px' } },
+        headerDesc
+      ),
+      statusBanner,
+      planGrid,
+      el(
+        'div',
+        { className: 'ai-qr-panel' },
+        el(
+          'div',
+          { className: 'ai-qr-frame' },
+          el('img', {
+            src: './icons/alipayhk-qr.png',
+            alt: 'AlipayHK payment QR code',
+            className: 'ai-qr-image'
+          })
+        ),
+        el(
+          'div',
+          { className: 'ai-qr-instructions' },
+          el('strong', { style: { fontSize: '14.5px' } }, 'How to unlock in 30 seconds'),
+          el(
+            'ol',
+            { className: 'ai-qr-steps' },
+            el('li', {}, 'Open AlipayHK and scan this QR code (or screenshot it and scan from Photos).'),
+            el('li', {}, 'Enter HK$8 for Flash 3.8 or HK$15 for Hydrogen Pro (100 requests/month).'),
+            el('li', {}, 'Tap the button below — your Gemini access turns on automatically once verified.')
+          ),
+          form
+        )
+      )
+    )
+  );
+}
+
 export function renderGeminiTab(container, {
   state,
   aiAvailable,
+  aiAccess,
+  aiPaymentRequest,
+  adminPendingCount = 0,
   screenAssist,
   screenAssistSupported,
   screenPipSupported,
@@ -276,6 +515,8 @@ export function renderGeminiTab(container, {
   onSelectChat,
   onRenameChat,
   onDeleteChat,
+  onSubmitPaymentRequest,
+  onOpenAdminAiModal,
   onToast
 }) {
   const digest = buildStudyDigest(state);
@@ -288,6 +529,8 @@ export function renderGeminiTab(container, {
   const historyOpen = Boolean(state.geminiHistoryOpen);
   const isStreaming = Boolean(state.geminiStreaming);
   const screenActive = Boolean(screenAssist?.active);
+  const accessAllowed = Boolean(aiAccess?.allowed);
+  const isAdmin = Boolean(aiAccess?.isAdmin);
 
   const header = el(
     'div',
@@ -341,7 +584,20 @@ export function renderGeminiTab(container, {
     el(
       'div',
       { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: '0' } },
-      onToggleScreenAssist
+      isAdmin && onOpenAdminAiModal
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-tonal btn-sm',
+              title: 'Review & approve student AlipayHK requests',
+              onClick: onOpenAdminAiModal
+            },
+            icon('lock', 14),
+            adminPendingCount > 0 ? `Admin (${adminPendingCount})` : 'Admin'
+          )
+        : null,
+      accessAllowed && onToggleScreenAssist
         ? el(
             'button',
             {
@@ -357,7 +613,7 @@ export function renderGeminiTab(container, {
             screenActive ? 'Stop Screen' : screenAssist?.pipOpen ? 'Pick Screen' : 'Live Screen'
           )
         : null,
-      messages.length
+      accessAllowed && messages.length
         ? el(
             'button',
             {
@@ -371,15 +627,19 @@ export function renderGeminiTab(container, {
           )
         : el(
             'span',
-            { className: 'badge badge-primary' },
+            { className: accessAllowed ? 'badge badge-primary' : 'badge badge-warn' },
             icon('sparkle', 14),
-            'Gemini'
+            accessAllowed ? (isAdmin ? 'Admin · Unlimited' : aiAccess.planLabel) : 'AlipayHK Plan'
           )
     )
   );
 
   // Live synced context strip
   const digestPills = [];
+  if (accessAllowed && !isAdmin) {
+    const exp = formatShortExpiryDate(aiAccess.expiresAtMillis);
+    digestPills.push(`${aiAccess.remaining}/${aiAccess.monthlyLimit} left${exp ? ` · Exp ${exp}` : ''}`);
+  }
   digestPills.push(`${digest.courseCount} ${digest.courseCount === 1 ? 'course' : 'courses'}`);
   if (digest.overdueCount > 0) digestPills.push(`${digest.overdueCount} overdue`);
   digestPills.push(`${digest.dueTodayCount} due today`);
@@ -390,21 +650,33 @@ export function renderGeminiTab(container, {
     'div',
     { className: 'ai-context-strip' },
     el('span', { className: 'badge badge-tertiary' }, icon('cloud', 13), 'Live Workspace'),
-    ...digestPills.map((label) => el('span', { className: 'badge badge-neutral' }, label))
+    ...digestPills.map((label, idx) =>
+      el('span', { className: idx === 0 && accessAllowed && !isAdmin ? 'badge badge-primary' : 'badge badge-neutral' }, label)
+    )
   );
 
   const feed = el('div', { className: 'ai-chat-feed' });
 
-  if (!aiAvailable) {
+  if (!accessAllowed) {
     feed.appendChild(
-      el(
-        'div',
-        { className: 'info-callout warn' },
-        el('strong', {}, 'Firebase AI is initializing'),
-        el('span', {}, 'Reload the page once online so the Gemini module finishes loading.')
-      )
+      renderAiPaywallView({
+        aiAccess,
+        aiPaymentRequest,
+        onSubmitPaymentRequest,
+        onToast
+      })
     );
-  }
+  } else {
+    if (!aiAvailable) {
+      feed.appendChild(
+        el(
+          'div',
+          { className: 'info-callout warn' },
+          el('strong', {}, 'Firebase AI is initializing'),
+          el('span', {}, 'Reload the page once online so the Gemini module finishes loading.')
+        )
+      );
+    }
 
   if (!messages.length) {
     seenMessageIds.clear();
@@ -502,6 +774,7 @@ export function renderGeminiTab(container, {
     for (const msg of messages) {
       feed.appendChild(renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry }));
     }
+  }
   }
 
   const handleIncomingFiles = async (rawFiles) => {
@@ -1109,7 +1382,15 @@ export function renderGeminiTab(container, {
       })
     : null;
 
-  const shell = el('div', { className: 'ai-tab-shell' }, header, contextStrip, screenPanel, feed, composer);
+  const shell = el(
+    'div',
+    { className: 'ai-tab-shell' },
+    header,
+    contextStrip,
+    accessAllowed ? screenPanel : null,
+    feed,
+    accessAllowed ? composer : null
+  );
 
   // Drag-and-drop file support across the entire Gemini view & talking bar
   let shellDragDepth = 0;

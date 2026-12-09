@@ -592,6 +592,148 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CloudAiSubscription": {
+      "title": "Gemini AI Access Subscription",
+      "description": "Admin-approved AlipayHK monthly subscription entitlement and 100/month request counter for a student.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Student email address."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Student display name."
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["NONE", "FLASH_38", "HYDROGEN"],
+          "description": "Active AI plan tier: NONE, FLASH_38 (HK$8/mo), or HYDROGEN (HK$15/mo)."
+        },
+        "monthlyLimit": {
+          "type": "integer",
+          "description": "Monthly request cap (default 100)."
+        },
+        "requestsUsed": {
+          "type": "integer",
+          "description": "Number of Gemini requests consumed in the active cycleKey month."
+        },
+        "cycleKey": {
+          "type": "string",
+          "description": "Monthly quota cycle key in YYYY-MM format (e.g. 2026-12)."
+        },
+        "expiresAtMillis": {
+          "type": "integer",
+          "description": "Epoch millis when this monthly subscription expires."
+        },
+        "approvedBy": {
+          "type": "string",
+          "description": "Admin email who approved or modified this subscription."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "displayName",
+        "plan",
+        "monthlyLimit",
+        "requestsUsed",
+        "cycleKey",
+        "expiresAtMillis",
+        "approvedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudAiPaymentRequest": {
+      "title": "AlipayHK AI Access Payment Request",
+      "description": "Student submission requesting admin approval after paying via AlipayHK for Flash 3.8 (HK$8) or Hydrogen Pro (HK$15).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the requesting student (matches document ID)."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Student email address."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Student display name."
+        },
+        "requestedPlan": {
+          "type": "string",
+          "enum": ["FLASH_38", "HYDROGEN"],
+          "description": "Requested plan tier."
+        },
+        "amountHkd": {
+          "type": "integer",
+          "description": "Expected HKD payment amount (8 for FLASH_38, 15 for HYDROGEN)."
+        },
+        "alipayNote": {
+          "type": "string",
+          "description": "Optional student AlipayHK sender name, reference, or note."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"],
+          "description": "Review status managed by the admin."
+        },
+        "adminNote": {
+          "type": "string",
+          "description": "Optional status note written by the admin."
+        },
+        "createdAtMillis": {
+          "type": "integer",
+          "description": "Client creation epoch millis."
+        },
+        "updatedAtMillis": {
+          "type": "integer",
+          "description": "Client last-updated epoch millis."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "displayName",
+        "requestedPlan",
+        "amountHkd",
+        "alipayNote",
+        "status",
+        "adminNote",
+        "createdAtMillis",
+        "updatedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -626,6 +768,14 @@
     "/users/{userId}/gemini_chats/{chatId}": {
       "schema": { "$ref": "#/entities/CloudGeminiChat" },
       "description": "Saved Gemini Study Helper conversations synced across the signed-in student's devices."
+    },
+    "/users/{userId}/ai_access/{accessId}": {
+      "schema": { "$ref": "#/entities/CloudAiSubscription" },
+      "description": "Admin-approved Gemini AI subscription tier, expiry, and 100/month request counter."
+    },
+    "/ai_payment_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/CloudAiPaymentRequest" },
+      "description": "Student AlipayHK payment requests awaiting admin review and approval."
     }
   }
 }

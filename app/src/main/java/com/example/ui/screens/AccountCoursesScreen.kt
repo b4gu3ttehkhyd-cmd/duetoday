@@ -88,8 +88,10 @@ import com.example.data.repository.CloudSyncStatus
 import com.example.data.security.ConnectionMode
 import com.example.reminders.ClassReminderScheduler
 import com.example.ui.AppUpdateUiState
+import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
 import com.example.ui.WorkspaceSyncStatus
+import com.example.ui.components.AccountAiSubscriptionCard
 import com.example.ui.components.GradeBadge
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.courseAccentColor
@@ -99,6 +101,7 @@ import com.example.ui.util.GradeFormatter
 @Composable
 fun AccountCoursesScreen(
     uiState: MainUiState,
+    geminiState: GeminiStudyUiState,
     appUpdateState: AppUpdateUiState,
     onCheckForUpdates: () -> Unit,
     onOpenUpdateDownload: (String) -> Unit,
@@ -112,6 +115,8 @@ fun AccountCoursesScreen(
     onCourseClick: (String) -> Unit,
     onToggleShowCompleted: (Boolean) -> Unit,
     onUpdateAssignmentReminders: (enabled: Boolean, leadHours: Int) -> Unit,
+    onOpenGeminiHelper: () -> Unit = {},
+    onOpenAdminAiDialog: () -> Unit = {},
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
 ) {
@@ -399,6 +404,17 @@ fun AccountCoursesScreen(
                     }
                 }
             }
+        }
+
+        // Gemini AI Subscription / Admin AlipayHK Access Card
+        item(key = "gemini_ai_subscription_card", contentType = "settings_card") {
+            AccountAiSubscriptionCard(
+                accessStatus = geminiState.aiAccessStatus,
+                paymentRequest = geminiState.aiPaymentRequest,
+                pendingAdminCount = geminiState.pendingAdminRequestsCount,
+                onOpenGeminiHelper = onOpenGeminiHelper,
+                onOpenAdminDialog = onOpenAdminAiDialog
+            )
         }
 
         // App Updates Card (Play-style Check & Update)

@@ -1,5 +1,5 @@
-import { el } from './dom.js?v=44';
-import { createGenerativeModel } from './firebase.js?v=44';
+import { el } from './dom.js?v=50';
+import { createGenerativeModel } from './firebase.js?v=50';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -15,11 +15,15 @@ import {
   shortDayLabel
 } from './formatters.js?v=27';
 
-const STUDY_MODEL = 'gemini-4-hydrogen';
-const PRIMARY_TIMEOUT_MS = 35000;
-const RETRY_TIMEOUT_MS = 25000;
-const SCAN_PRIMARY_TIMEOUT_MS = 30000;
-const SCAN_RETRY_TIMEOUT_MS = 30000;
+const PRIMARY_MODEL = 'gemini-4-hydrogen';
+const SECONDARY_FALLBACK_MODEL = 'gemini-3.8-flash';
+const TERTIARY_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const PRIMARY_TIMEOUT_MS = 25000;
+const FALLBACK_TIMEOUT_MS = 20000;
+const SCAN_PRIMARY_TIMEOUT_MS = 25000;
+const SCAN_FALLBACK_TIMEOUT_MS = 20000;
+const DAILY_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
+const modelQuotaCooldownUntil = new Map();
 
 const STUDY_SYSTEM_INSTRUCTION = `You are DueToday Study Helper, a calm, sharp, supportive academic tutor built directly inside the student's DueToday planner app.
 You receive a real-time [LIVE SYNCED STUDENT WORKSPACE] block containing the student's current courses, live Canvas grades, overdue/missing assignments, due-today and upcoming work, assignment descriptions, recurring weekly class schedule, and personal notes/reminders.
@@ -127,6 +131,124 @@ function isTransientAiError(err) {
     msg.includes('networkerror') ||
     msg.includes('empty response')
   );
+}
+
+function isQuotaError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    /\b429\b/.test(msg) ||
+    msg.includes('quota') ||
+    msg.includes('rate limit') ||
+    msg.includes('too many requests') ||
+    msg.includes('resource exhausted') ||
+    msg.includes('resource_exhausted')
+  );
+}
+
+function isDailyQuotaError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    isQuotaError(err) &&
+    (msg.includes('per day') ||
+      msg.includes('requestsperday') ||
+      msg.includes('free_tier_requests') ||
+      /retry in \d+h/i.test(msg))
+  );
+}
+
+function isModelOnQuotaCooldown(modelName) {
+  const until = modelQuotaCooldownUntil.get(modelName) || 0;
+  return Date.now() < until;
+}
+
+function markModelQuotaCooldown(modelName, err) {
+  if (isDailyQuotaError(err)) {
+    modelQuotaCooldownUntil.set(modelName, Date.now() + DAILY_QUOTA_COOLDOWN_MS);
+  }
+}
+
+function formatRetryWindow(rawMessage) {
+  const hmMatch = rawMessage.match(/retry in\s+(\d+)h(\d+)m/i);
+  if (hmMatch) {
+    const h = Number(hmMatch[1]);
+    const m = Number(hmMatch[2]);
+    if (h > 0 && m > 0) return `about ${h}h ${m}m`;
+    if (h > 0) return `about ${h}h`;
+    if (m > 0) return `about ${m}m`;
+  }
+  const minMatch = rawMessage.match(/retry in\s+(\d+)m/i);
+  if (minMatch) return `about ${Number(minMatch[1])}m`;
+  const secMatch = rawMessage.match(/retry in\s+(\d+(?:\.\d+)?)s/i);
+  if (secMatch) {
+    const secs = Math.max(1, Math.ceil(Number(secMatch[1])));
+    return secs >= 60 ? `about ${Math.ceil(secs / 60)}m` : `${secs} seconds`;
+  }
+  return '';
+}
+
+function formatFriendlyAiError(err, fallbackText = 'Could not reach Gemini right now. Please try again.') {
+  const raw = String(err?.message || err || '').trim();
+  if (!raw) return new Error(fallbackText);
+  if (isDailyQuotaError(err)) {
+    const retryText = formatRetryWindow(raw);
+    const retryClause = retryText ? ` Try again in ${retryText},` : ' Try again later,';
+    return new Error(
+      `Gemini's free daily request limit has been reached across all available models.${retryClause} or enable billing on your Firebase/Gemini project for higher daily limits.`
+    );
+  }
+  if (isQuotaError(err)) {
+    const retryText = formatRetryWindow(raw);
+    const retryClause = retryText ? `in ${retryText}` : 'in a minute';
+    return new Error(`Gemini is temporarily rate-limited right now. Please try again ${retryClause}.`);
+  }
+  const stripped = raw
+    .replace(/\[\{"@type":"type\.googleapis\.com[\s\S]*$/i, '')
+    .replace(/AI:\s*Error fetching from https?:\/\/\S+:\s*/i, '')
+    .trim();
+  return new Error(stripped || fallbackText);
+}
+
+function orderAttemptsWithCooldown(attempts) {
+  const ready = attempts.filter((a) => !isModelOnQuotaCooldown(a.model));
+  const cooling = attempts.filter((a) => isModelOnQuotaCooldown(a.model));
+  return [...ready, ...cooling];
+}
+
+const MATH_OR_HARD_REGEX =
+  /(?:\d\s*[+\-*/^=×÷≤≥≠±√∫∑]\s*[\d(a-zA-Z])|(?:\b\d+[a-zA-Z]\b)|(?:[a-zA-Z]\s*[\^²³])|(?:f\([a-zA-Z]\))|(?:\b(?:sin|cos|tan|csc|sec|cot|log|ln)\s*\()|(?:\b(?:math|algebra|geometry|calculus|precalc|pre-calc|trig|trigonometry|statistics|stats|probability|equation|equations|solve|factor|simplify|expand|derivative|derivatives|integral|integrals|limit|limits|matrix|matrices|vector|vectors|polynomial|quadratic|logarithm|exponent|exponents|fraction|fractions|radical|inequality|slope|parabola|theorem|proof|hypotenuse|pythagorean|physics|chemistry|chem|stoichiometry|molar|molarity|mole|moles|valence|velocity|acceleration|momentum|force|circuit|ohm|thermodynamics|genetics|punnett|coding|code|python|java|javascript|kotlin|sql|debug|algorithm|calculate|compute|evaluate|worksheet|word problem|hard|complex|difficult|step by step)\b)/i;
+
+const SIMPLE_ENGLISH_ONLY_REGEX =
+  /\b(?:grammar|spell|spelling|proofread|rephrase|paraphrase|rewrite|summarize|summary|tl;dr|define|definition|synonym|antonym|translate|translation|vocab|vocabulary|english|essay|paragraph|thesis|outline|poem|story|reading|character|theme|plot|history|flashcard|flashcards)\b/i;
+
+function isHardOrMathStudyPrompt(userPrompt, attachments = [], priorMessages = []) {
+  // Any photo, screenshot, PDF, or file attachment can contain math/graphs/worksheets — never use Flash-Lite.
+  if (Array.isArray(attachments) && attachments.length > 0) {
+    return true;
+  }
+  const text = String(userPrompt || '').trim();
+  if (!text) return false;
+  if (MATH_OR_HARD_REGEX.test(text)) {
+    return true;
+  }
+  if (text.length > 320 && !SIMPLE_ENGLISH_ONLY_REGEX.test(text)) {
+    return true;
+  }
+  // Short follow-ups (e.g. "why?", "check step 2", "show work") inherit the previous turn's difficulty
+  if (text.length <= 80 && Array.isArray(priorMessages) && priorMessages.length > 0) {
+    const recent = priorMessages.slice(-2);
+    for (const msg of recent) {
+      if ((msg.attachments && msg.attachments.length > 0) || MATH_OR_HARD_REGEX.test(String(msg.text || ''))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isSimpleEnglishScreenQuestion(customQuestion) {
+  const q = String(customQuestion || '').trim();
+  if (!q) return false;
+  return SIMPLE_ENGLISH_ONLY_REGEX.test(q) && !MATH_OR_HARD_REGEX.test(q);
 }
 
 function extractTextFromResponse(response) {
@@ -781,7 +903,14 @@ function buildParts(text, attachments = []) {
   return parts;
 }
 
-export async function streamStudyReply({ state, priorMessages, userPrompt, attachments = [], onStreamingText }) {
+export async function streamStudyReply({
+  state,
+  priorMessages,
+  userPrompt,
+  attachments = [],
+  allowedTier = 'HYDROGEN',
+  onStreamingText
+}) {
   const snapshot = buildWorkspaceSnapshot(state);
   const history = [
     { role: 'user', parts: [{ text: `[LIVE SYNCED STUDENT WORKSPACE]\n${snapshot}` }] },
@@ -804,12 +933,15 @@ export async function streamStudyReply({ state, priorMessages, userPrompt, attac
 
   const outgoingParts = buildParts(userPrompt, attachments);
 
-  const runOnModel = async (thinkingLevel, timeoutMs) => {
+  const hardOrMath = isHardOrMathStudyPrompt(userPrompt, attachments, validPrior);
+  const targetTemperature = hardOrMath ? 0.15 : 0.35;
+
+  const runOnModel = async (modelName, thinkingLevel, timeoutMs) => {
     const model = createGenerativeModel({
-      model: STUDY_MODEL,
+      model: modelName,
       systemInstruction: STUDY_SYSTEM_INSTRUCTION,
       generationConfig: {
-        temperature: 0.4,
+        temperature: targetTemperature,
         maxOutputTokens: 8192,
         thinkingConfig: { thinkingLevel }
       }
@@ -859,14 +991,52 @@ export async function streamStudyReply({ state, priorMessages, userPrompt, attac
     );
   };
 
-  try {
-    return await runOnModel('MEDIUM', PRIMARY_TIMEOUT_MS);
-  } catch (err) {
-    if (!isTransientAiError(err)) {
-      throw err;
+  // Hard / Math / STEM / attachments:
+  // - HYDROGEN tier: strictly Hydrogen -> 3.8 Flash (never Flash-Lite).
+  // - FLASH_38 tier: strictly 3.8 Flash (never Hydrogen, never Flash-Lite).
+  // Simple / English / planner questions: auto-route to Flash-Lite first to save quota.
+  const canUseHydrogen = allowedTier === 'HYDROGEN';
+  const attempts = orderAttemptsWithCooldown(
+    hardOrMath
+      ? canUseHydrogen
+        ? [
+            { model: PRIMARY_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS },
+            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: FALLBACK_TIMEOUT_MS }
+          ]
+        : [
+            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS }
+          ]
+      : canUseHydrogen
+        ? [
+            { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
+            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
+            { model: PRIMARY_MODEL, thinkingLevel: 'LOW', timeoutMs: PRIMARY_TIMEOUT_MS }
+          ]
+        : [
+            { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
+            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS }
+          ]
+  );
+
+  let lastErr = null;
+  for (let i = 0; i < attempts.length; i += 1) {
+    const attempt = attempts[i];
+    try {
+      const reply = await runOnModel(attempt.model, attempt.thinkingLevel, attempt.timeoutMs);
+      if (reply && reply.trim()) {
+        modelQuotaCooldownUntil.delete(attempt.model);
+        return reply;
+      }
+      throw new Error('Gemini returned an empty response.');
+    } catch (err) {
+      lastErr = err;
+      markModelQuotaCooldown(attempt.model, err);
+      if (!isTransientAiError(err) || i === attempts.length - 1) {
+        throw formatFriendlyAiError(err, 'Could not reach Gemini right now. Please try again.');
+      }
     }
-    return runOnModel('LOW', RETRY_TIMEOUT_MS);
   }
+  throw formatFriendlyAiError(lastErr, 'Could not reach Gemini right now. Please try again.');
 }
 
 const SCREEN_ASSIST_PROMPT = `Look at this live screenshot of the user's screen.
@@ -904,7 +1074,8 @@ export async function analyzeScreenSnapshot({
   mimeType = 'image/jpeg',
   state,
   customQuestion = '',
-  hasCustomRegion = false
+  hasCustomRegion = false,
+  allowedTier = 'HYDROGEN'
 }) {
   if (!base64) {
     throw new Error('Could not capture a screen frame.');
@@ -931,12 +1102,13 @@ export async function analyzeScreenSnapshot({
     }
   ];
 
-  const runAnalyze = async (thinkingLevel, timeoutMs) => {
+  const simpleEnglish = isSimpleEnglishScreenQuestion(trimmedQuestion);
+  const runAnalyze = async (modelName, thinkingLevel, timeoutMs) => {
     const model = createGenerativeModel({
-      model: STUDY_MODEL,
+      model: modelName,
       systemInstruction: STUDY_SYSTEM_INSTRUCTION,
       generationConfig: {
-        temperature: 0.3,
+        temperature: simpleEnglish ? 0.3 : 0.15,
         maxOutputTokens: 8192,
         thinkingConfig: { thinkingLevel }
       }
@@ -955,14 +1127,41 @@ export async function analyzeScreenSnapshot({
     );
   };
 
-  try {
-    return await runAnalyze('MEDIUM', PRIMARY_TIMEOUT_MS);
-  } catch (err) {
-    if (!isTransientAiError(err)) {
-      throw err;
+  // Screen captures default to Hydrogen -> 3.8 Flash on HYDROGEN tier, or strictly 3.8 Flash on FLASH_38 tier.
+  // Only explicit simple English/grammar/summary/translation screen questions route to Flash-Lite.
+  const canUseHydrogen = allowedTier === 'HYDROGEN';
+  const attempts = orderAttemptsWithCooldown(
+    simpleEnglish
+      ? [
+          { model: TERTIARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS },
+          { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: FALLBACK_TIMEOUT_MS }
+        ]
+      : canUseHydrogen
+        ? [
+            { model: PRIMARY_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS },
+            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: FALLBACK_TIMEOUT_MS }
+          ]
+        : [
+            { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: PRIMARY_TIMEOUT_MS }
+          ]
+  );
+
+  let lastErr = null;
+  for (let i = 0; i < attempts.length; i += 1) {
+    const attempt = attempts[i];
+    try {
+      const answer = await runAnalyze(attempt.model, attempt.thinkingLevel, attempt.timeoutMs);
+      modelQuotaCooldownUntil.delete(attempt.model);
+      return answer;
+    } catch (err) {
+      lastErr = err;
+      markModelQuotaCooldown(attempt.model, err);
+      if (!isTransientAiError(err) || i === attempts.length - 1) {
+        throw formatFriendlyAiError(err, 'Could not analyze this screen right now. Please try again.');
+      }
     }
-    return runAnalyze('LOW', RETRY_TIMEOUT_MS);
   }
+  throw formatFriendlyAiError(lastErr, 'Could not analyze this screen right now. Please try again.');
 }
 
 export async function extractScheduleFromAttachments(attachments) {
@@ -974,9 +1173,9 @@ export async function extractScheduleFromAttachments(attachments) {
     parts.push({ inlineData: { mimeType: att.mimeType || 'image/jpeg', data: att.base64 } });
   }
 
-  const runScan = async (thinkingLevel, timeoutMs) => {
+  const runScan = async (modelName, thinkingLevel, timeoutMs) => {
     const model = createGenerativeModel({
-      model: STUDY_MODEL,
+      model: modelName,
       generationConfig: {
         temperature: 0.1,
         maxOutputTokens: 8192,
@@ -1002,16 +1201,38 @@ export async function extractScheduleFromAttachments(attachments) {
     );
   };
 
-  try {
-    const parsed = await runScan('LOW', SCAN_PRIMARY_TIMEOUT_MS);
-    if (parsed.classes.length > 0) return parsed;
-    return await runScan('MEDIUM', SCAN_RETRY_TIMEOUT_MS);
-  } catch (err) {
-    if (!isTransientAiError(err) && !(err instanceof SyntaxError)) {
-      throw err;
+  // Schedule scanner uses Gemini 3.8 Flash (not Flash-Lite) so it stays accurate
+  // without spending Gemini 4 Hydrogen's 20/day free-tier study/math quota.
+  const attempts = [
+    { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'LOW', timeoutMs: SCAN_PRIMARY_TIMEOUT_MS },
+    { model: SECONDARY_FALLBACK_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: SCAN_FALLBACK_TIMEOUT_MS }
+  ];
+
+  let lastErr = null;
+  let emptyResult = null;
+  for (let i = 0; i < attempts.length; i += 1) {
+    const attempt = attempts[i];
+    try {
+      const parsed = await runScan(attempt.model, attempt.thinkingLevel, attempt.timeoutMs);
+      modelQuotaCooldownUntil.delete(attempt.model);
+      if (parsed.classes.length > 0) return parsed;
+      emptyResult = parsed;
+      if (i === attempts.length - 1) return parsed;
+    } catch (err) {
+      lastErr = err;
+      markModelQuotaCooldown(attempt.model, err);
+      if (
+        isDailyQuotaError(err) ||
+        (!isTransientAiError(err) && !(err instanceof SyntaxError)) ||
+        i === attempts.length - 1
+      ) {
+        if (emptyResult) return emptyResult;
+        throw formatFriendlyAiError(err, 'Could not scan your schedule right now. Please try again.');
+      }
     }
-    return runScan('MEDIUM', SCAN_RETRY_TIMEOUT_MS);
   }
+  if (emptyResult) return emptyResult;
+  throw formatFriendlyAiError(lastErr, 'Could not scan your schedule right now. Please try again.');
 }
 
 function parseExtractedScheduleJson(rawJson) {
