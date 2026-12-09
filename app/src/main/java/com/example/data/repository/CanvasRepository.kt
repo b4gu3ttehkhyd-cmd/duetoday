@@ -2063,12 +2063,6 @@ class CanvasRepository(
         return syncRepo.sendAdminVerificationEmail()
     }
 
-    suspend fun sendAdminVerificationEmail(): Result<Unit> {
-        val syncRepo = cloudSync
-            ?: return Result.failure(IOException("Cloud sync unavailable."))
-        return syncRepo.sendAdminVerificationEmail()
-    }
-
     private fun startOfDayMillis(nowMillis: Long): Long {
         val cal = Calendar.getInstance().apply {
             timeInMillis = nowMillis

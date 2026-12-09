@@ -64,8 +64,6 @@ data class CloudInventorySummary(
 
 class AdminEmailUnverifiedException(message: String) : IOException(message)
 
-class AdminEmailUnverifiedException(message: String) : IOException(message)
-
 /**
  * Real-time cross-device Firestore synchronization repository.
  * Always connects to the provisioned named Firestore database (`R.string.firestore_database_id`),
