@@ -23,6 +23,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -400,10 +401,37 @@ fun linkPasswordToCurrentAccount(
     scope.launch {
         try {
             val credential = EmailAuthProvider.getCredential(email, password)
-            user.linkWithCredential(credential).await()
+            try {
+                user.linkWithCredential(credential).await()
+            } catch (recentErr: Exception) {
+                val isRecentLoginRequired = recentErr is FirebaseAuthRecentLoginRequiredException ||
+                    (recentErr as? FirebaseAuthException)?.errorCode
+                        .equals("ERROR_REQUIRES_RECENT_LOGIN", ignoreCase = true)
+                if (!isRecentLoginRequired) throw recentErr
+
+                val activity = context.findActivity()
+                    ?: throw recentErr
+                val clientId = getDefaultWebClientId(context)
+                    ?: throw recentErr
+                val credentialManager = CredentialManager.create(context)
+                val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(signInOption)
+                    .build()
+                val cred = credentialManager.getCredential(activity, request).credential
+                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                    user.reauthenticate(GoogleAuthProvider.getCredential(token, null)).await()
+                    user.linkWithCredential(credential).await()
+                } else {
+                    throw recentErr
+                }
+            }
             onSuccess()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: GetCredentialCancellationException) {
+            onError("Google verification was cancelled. Tap Save Password again to finish.")
         } catch (e: Exception) {
             Log.e(TAG, "Linking password failed: ${e.message}", e)
             onError(friendlyEmailAuthError(e))
@@ -422,9 +450,9 @@ private fun friendlyEmailAuthError(error: Exception): String {
         "ERROR_OPERATION_NOT_ALLOWED" ->
             "Email/Password sign-in isn't enabled yet. Open Firebase Console -> $projectId -> Authentication -> Sign-in method -> enable Email/Password."
         "ERROR_INVALID_CREDENTIAL", "ERROR_WRONG_PASSWORD", "ERROR_USER_NOT_FOUND" ->
-            "Incorrect email or password. If you usually use Sign in with Google, tap \"Send Password Setup / Reset Link\" to add a password to your Gmail."
+            "Incorrect email or password. If you usually use Sign in with Google and haven't set a password yet, sign in with Google once and open Account -> Set School Login Password."
         "ERROR_EMAIL_ALREADY_IN_USE" ->
-            "An account with this email already exists (including Google Sign-In). Switch to Sign In, or tap \"Send Password Setup / Reset Link\" to set a password for your Gmail."
+            "This Gmail already has an account (from Sign in with Google). Sign in with Google once, then open Account -> Set School Login Password so all your synced data stays together."
         "ERROR_INVALID_EMAIL" ->
             "Please enter a valid email address (for example, yourname@gmail.com)."
         "ERROR_WEAK_PASSWORD" ->
@@ -434,7 +462,7 @@ private fun friendlyEmailAuthError(error: Exception): String {
         "ERROR_PROVIDER_ALREADY_LINKED" ->
             "A password is already set on this account."
         "ERROR_REQUIRES_RECENT_LOGIN" ->
-            "For security, tap \"Send password setup email instead\" below (or sign out and back in) to finish setting your password."
+            "For security, please confirm your Google account (or sign out and back in) and tap Save Password again."
         else -> {
             val msg = error.localizedMessage ?: error.message.orEmpty()
             when {

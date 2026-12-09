@@ -26,7 +26,7 @@
     <string name="auth_email_toggle_cta">Sign in with Gmail &amp; Password</string>
     <string name="auth_email_mode_sign_in">Sign In</string>
     <string name="auth_email_mode_sign_up">Create Account</string>
-    <string name="auth_email_school_hint">Works even when school networks block Google Sign-In. Already used Google before? Enter your same Gmail and tap \"Send Password Setup Link\" below to keep all your synced classes and notes.</string>
+    <string name="auth_email_school_hint">Works even when school networks block Google Sign-In. Already use Google Sign-In? Sign in with Google once, then open Account → Set School Login Password to add a password directly (no email needed).</string>
     <string name="auth_email_name_label">Display Name (optional)</string>
     <string name="auth_email_name_placeholder">Your name</string>
     <string name="auth_email_label">Gmail / Email Address</string>
@@ -37,8 +37,8 @@
     <string name="auth_email_submit_sign_in">Sign In with Email</string>
     <string name="auth_email_submit_sign_up">Create Account</string>
     <string name="auth_email_working">Signing in…</string>
-    <string name="auth_email_reset_cta">Send Password Setup / Reset Link</string>
-    <string name="auth_email_reset_sent">Password setup link sent to %1$s. Open the email to set your password, then sign in here.</string>
+    <string name="auth_email_reset_cta">Forgot Password? Send Reset Email</string>
+    <string name="auth_email_reset_sent">If a password is already set on %1$s, a reset email was sent (check inbox &amp; spam). If you only ever used Google Sign-In and never set a password yet, sign in with Google once and use Account → Set School Login Password.</string>
     <string name="auth_privacy_note">Your schedule, notes, and grades are private to your account. Canvas access tokens remain encrypted locally on your device.</string>
     <string name="account_set_school_password">Set School Login Password</string>
     <string name="account_email_login_ready_badge">Email Login Ready</string>

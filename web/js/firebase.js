@@ -868,10 +868,10 @@ export function friendlyAuthError(err) {
     code === 'auth/wrong-password' ||
     code === 'auth/user-not-found'
   ) {
-    return 'Incorrect email or password. If you usually sign in with Google, tap "Send Password Setup Link" to add a password to your Gmail.';
+    return 'Incorrect email or password. If you usually sign in with Google and haven’t set a password yet, sign in with Google once, then open Account → Set School Login Password.';
   }
   if (code === 'auth/email-already-in-use') {
-    return 'An account with this email already exists (including Google Sign-In). Switch to Sign In, or tap "Send Password Setup Link" to set a password for your Gmail.';
+    return 'This Gmail already has an account (from Sign in with Google). Sign in with Google once, then open Account → Set School Login Password so all your synced data stays in the same account.';
   }
   if (code === 'auth/invalid-email') {
     return 'Please enter a valid email address (for example, yourname@gmail.com).';
@@ -889,7 +889,7 @@ export function friendlyAuthError(err) {
     return 'A password is already set on this account.';
   }
   if (code === 'auth/requires-recent-login') {
-    return 'For security, tap "Send Password Setup Email" below (or sign out and back in) to finish setting your password.';
+    return 'For security, please confirm your Google sign-in popup (or sign out and sign back in) and tap Save Password again.';
   }
   return err?.message || 'Authentication failed. Please try again.';
 }
@@ -985,6 +985,20 @@ export async function linkPasswordToCurrentUser(password) {
   try {
     await authMod.linkWithCredential(user, credential);
   } catch (err) {
+    const code = String(err?.code || '').toLowerCase();
+    if (code === 'auth/requires-recent-login' && typeof authMod.reauthenticateWithPopup === 'function') {
+      try {
+        const provider = new authMod.GoogleAuthProvider();
+        provider.setCustomParameters({ login_hint: user.email, prompt: 'select_account' });
+        await authMod.reauthenticateWithPopup(user, provider);
+        await authMod.linkWithCredential(user, credential);
+        return;
+      } catch (reauthErr) {
+        const wrappedReauth = new Error(friendlyAuthError(reauthErr));
+        wrappedReauth.code = reauthErr?.code || '';
+        throw wrappedReauth;
+      }
+    }
     const wrapped = new Error(friendlyAuthError(err));
     wrapped.code = err?.code || '';
     throw wrapped;

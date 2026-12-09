@@ -84,7 +84,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import com.example.R
 import com.example.auth.currentUserHasPasswordLogin
 import com.example.auth.linkPasswordToCurrentAccount
-import com.example.auth.sendPasswordSetupEmail
 import com.example.data.repository.CloudSyncStatus
 import com.example.data.security.ConnectionMode
 import com.example.reminders.ClassReminderScheduler
@@ -1405,29 +1404,6 @@ fun AccountCoursesScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    TextButton(
-                        onClick = {
-                            dialogError = null
-                            isLinking = true
-                            sendPasswordSetupEmail(
-                                context = context,
-                                email = uiState.signedInEmail,
-                                scope = scope,
-                                onSuccess = {
-                                    isLinking = false
-                                    showLinkPasswordDialog = false
-                                    passwordLinkNotice = context.getString(R.string.auth_email_reset_sent, uiState.signedInEmail)
-                                },
-                                onError = { msg ->
-                                    isLinking = false
-                                    dialogError = msg
-                                }
-                            )
-                        },
-                        enabled = !isLinking
-                    ) {
-                        Text(stringResource(R.string.account_link_password_email_fallback))
-                    }
                 }
             },
             confirmButton = {

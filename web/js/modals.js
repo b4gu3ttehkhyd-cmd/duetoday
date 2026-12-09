@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=41';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=44';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -12,7 +12,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=27';
-import { resizeImageFileToAttachment } from './ai.js?v=41';
+import { resizeImageFileToAttachment } from './ai.js?v=44';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -733,7 +733,7 @@ export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
   const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
   const previewHost = el('div', { className: 'ai-attach-strip' });
   const resultsHost = el('div', { className: 'stack-sm' });
-  const statusEl = el('p', { className: 'muted', style: { margin: '0', fontSize: '13.5px' } }, 'Upload 1–3 screenshots of your Alma or school timetable.');
+  const statusEl = el('p', { className: 'muted', style: { margin: '0', fontSize: '13.5px' } }, 'Upload 1–5 screenshots of your Alma or school timetable.');
 
   const showError = (msg) => {
     errorBox.replaceChildren(el('span', {}, msg));
@@ -753,7 +753,7 @@ export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
       const files = Array.from(e.target.files || []);
       e.target.value = '';
       if (!files.length) return;
-      const slots = Math.max(0, 3 - attachments.length);
+      const slots = Math.max(0, 5 - attachments.length);
       for (const file of files.slice(0, slots)) {
         try {
           attachments.push(await resizeImageFileToAttachment(file, 1536, 0.82));
@@ -928,7 +928,7 @@ export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
           onClick: () => fileInput.click()
         },
         icon('image', 16),
-        'Choose Screenshots (up to 3)'
+        'Choose Screenshots (up to 5)'
       ),
       scanBtn
     ),
@@ -1102,16 +1102,18 @@ export function renderEmailAuthModal({
         syncDisabled();
         try {
           await onSendPasswordReset(email);
-          showSuccess(`Password setup/reset link sent to ${email}. Check your inbox (and spam folder), set your password, then sign in here.`);
+          showSuccess(
+            `If a password is already set on ${email}, a reset link was sent (check inbox & spam). If you only ever signed in with Google and haven’t set a password yet, Firebase won’t send an email — sign in with Google once and open Account → Set School Login Password.`
+          );
         } catch (err) {
-          showError(err?.message || 'Could not send password setup link.');
+          showError(err?.message || 'Could not send password reset email.');
         } finally {
           busy = false;
           syncDisabled();
         }
       }
     },
-    'Send Password Setup / Reset Link'
+    'Forgot Password? Send Reset Email'
   );
 
   function setMode(nextMode) {
@@ -1187,7 +1189,7 @@ export function renderEmailAuthModal({
       el(
         'span',
         { className: 'muted' },
-        'Already use Sign in with Google on Android or at home? Enter your same Gmail and tap "Send Password Setup / Reset Link" below so all your classes, Canvas grades, and notes stay synced.'
+        'Already use Sign in with Google on Android or at home? Sign in with Google once, then open Account → Set School Login Password to add a password directly (no email needed) so all your classes, Canvas grades, and notes stay synced.'
       )
     ),
     nameField,
@@ -1235,21 +1237,14 @@ export function renderEmailAuthModal({
   return createModalShell('Sign In with Gmail / Email', onClose, [form], []);
 }
 
-export function renderLinkPasswordModal({ email, onClose, onLinkPassword, onSendPasswordReset }) {
+export function renderLinkPasswordModal({ email, onClose, onLinkPassword }) {
   let busy = false;
 
   const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
-  const successBox = el('div', { className: 'info-callout', style: { display: 'none' } });
 
   const showError = (msg) => {
-    successBox.style.display = 'none';
     errorBox.replaceChildren(el('span', {}, msg));
     errorBox.style.display = 'flex';
-  };
-  const showSuccess = (msg) => {
-    errorBox.style.display = 'none';
-    successBox.replaceChildren(el('span', {}, msg));
-    successBox.style.display = 'flex';
   };
 
   const pass1 = el('input', {
@@ -1272,32 +1267,6 @@ export function renderLinkPasswordModal({ email, onClose, onLinkPassword, onSend
     'Save Password'
   );
 
-  const emailLinkBtn = el(
-    'button',
-    {
-      type: 'button',
-      className: 'btn btn-ghost btn-sm',
-      style: { paddingLeft: '0', alignSelf: 'flex-start' },
-      onClick: async () => {
-        if (busy || !email) return;
-        busy = true;
-        saveBtn.disabled = true;
-        emailLinkBtn.disabled = true;
-        try {
-          await onSendPasswordReset(email);
-          showSuccess(`Sent a password setup link to ${email}. Open the email to set your school login password.`);
-        } catch (err) {
-          showError(err?.message || 'Could not send password setup email.');
-        } finally {
-          busy = false;
-          saveBtn.disabled = false;
-          emailLinkBtn.disabled = false;
-        }
-      }
-    },
-    'Or send password setup email instead'
-  );
-
   const form = el(
     'form',
     {
@@ -1306,7 +1275,6 @@ export function renderLinkPasswordModal({ email, onClose, onLinkPassword, onSend
         e.preventDefault();
         if (busy) return;
         errorBox.style.display = 'none';
-        successBox.style.display = 'none';
         if (pass1.value.length < 6) {
           showError('Password must be at least 6 characters.');
           pass1.focus();
@@ -1333,7 +1301,6 @@ export function renderLinkPasswordModal({ email, onClose, onLinkPassword, onSend
       }
     },
     errorBox,
-    successBox,
     el(
       'div',
       { className: 'info-callout' },
@@ -1341,7 +1308,7 @@ export function renderLinkPasswordModal({ email, onClose, onLinkPassword, onSend
       el(
         'span',
         { className: 'muted' },
-        `Set a password for ${email || 'your account'} so you can log in with Gmail + password on school networks that block Sign in with Google. All your classes, Canvas data, and notes stay in this exact account.`
+        `Save a password directly onto ${email || 'your account'} so you can log in with Gmail + password on school networks that block Sign in with Google. All your classes, Canvas data, and notes stay in this exact account.`
       )
     ),
     el(
@@ -1362,7 +1329,6 @@ export function renderLinkPasswordModal({ email, onClose, onLinkPassword, onSend
       el('span', { className: 'field-label' }, 'Confirm Password'),
       pass2
     ),
-    emailLinkBtn,
     el(
       'div',
       { className: 'row-wrap', style: { justifyContent: 'flex-end', marginTop: '4px' } },

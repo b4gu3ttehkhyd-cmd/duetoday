@@ -1,5 +1,5 @@
-import { el } from './dom.js?v=41';
-import { createGenerativeModel } from './firebase.js?v=41';
+import { el } from './dom.js?v=44';
+import { createGenerativeModel } from './firebase.js?v=44';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -15,14 +15,11 @@ import {
   shortDayLabel
 } from './formatters.js?v=27';
 
-const PRIMARY_CHAT_MODEL = 'gemini-4-hydrogen';
-const FALLBACK_CHAT_MODEL = 'gemini-3.5-flash-lite';
-const PRIMARY_SCAN_MODEL = 'gemini-3.5-flash-lite';
-const FALLBACK_SCAN_MODEL = 'gemini-4-hydrogen';
-const PRIMARY_TIMEOUT_MS = 25000;
-const FALLBACK_TIMEOUT_MS = 35000;
-const SCAN_PRIMARY_TIMEOUT_MS = 25000;
-const SCAN_FALLBACK_TIMEOUT_MS = 40000;
+const STUDY_MODEL = 'gemini-4-hydrogen';
+const PRIMARY_TIMEOUT_MS = 35000;
+const RETRY_TIMEOUT_MS = 25000;
+const SCAN_PRIMARY_TIMEOUT_MS = 30000;
+const SCAN_RETRY_TIMEOUT_MS = 30000;
 
 const STUDY_SYSTEM_INSTRUCTION = `You are DueToday Study Helper, a calm, sharp, supportive academic tutor built directly inside the student's DueToday planner app.
 You receive a real-time [LIVE SYNCED STUDENT WORKSPACE] block containing the student's current courses, live Canvas grades, overdue/missing assignments, due-today and upcoming work, assignment descriptions, recurring weekly class schedule, and personal notes/reminders.
@@ -807,13 +804,13 @@ export async function streamStudyReply({ state, priorMessages, userPrompt, attac
 
   const outgoingParts = buildParts(userPrompt, attachments);
 
-  const runOnModel = async (modelName, thinkingLevel, timeoutMs) => {
+  const runOnModel = async (thinkingLevel, timeoutMs) => {
     const model = createGenerativeModel({
-      model: modelName,
+      model: STUDY_MODEL,
       systemInstruction: STUDY_SYSTEM_INSTRUCTION,
       generationConfig: {
         temperature: 0.4,
-        maxOutputTokens: 4096,
+        maxOutputTokens: 8192,
         thinkingConfig: { thinkingLevel }
       }
     });
@@ -863,12 +860,12 @@ export async function streamStudyReply({ state, priorMessages, userPrompt, attac
   };
 
   try {
-    return await runOnModel(PRIMARY_CHAT_MODEL, 'LOW', PRIMARY_TIMEOUT_MS);
+    return await runOnModel('MEDIUM', PRIMARY_TIMEOUT_MS);
   } catch (err) {
     if (!isTransientAiError(err)) {
       throw err;
     }
-    return runOnModel(FALLBACK_CHAT_MODEL, 'MINIMAL', FALLBACK_TIMEOUT_MS);
+    return runOnModel('LOW', RETRY_TIMEOUT_MS);
   }
 }
 
@@ -934,13 +931,13 @@ export async function analyzeScreenSnapshot({
     }
   ];
 
-  const runAnalyze = async (modelName, thinkingLevel, timeoutMs) => {
+  const runAnalyze = async (thinkingLevel, timeoutMs) => {
     const model = createGenerativeModel({
-      model: modelName,
+      model: STUDY_MODEL,
       systemInstruction: STUDY_SYSTEM_INSTRUCTION,
       generationConfig: {
         temperature: 0.3,
-        maxOutputTokens: 4096,
+        maxOutputTokens: 8192,
         thinkingConfig: { thinkingLevel }
       }
     });
@@ -959,12 +956,12 @@ export async function analyzeScreenSnapshot({
   };
 
   try {
-    return await runAnalyze(PRIMARY_CHAT_MODEL, 'LOW', PRIMARY_TIMEOUT_MS);
+    return await runAnalyze('MEDIUM', PRIMARY_TIMEOUT_MS);
   } catch (err) {
     if (!isTransientAiError(err)) {
       throw err;
     }
-    return runAnalyze(FALLBACK_CHAT_MODEL, 'MINIMAL', FALLBACK_TIMEOUT_MS);
+    return runAnalyze('LOW', RETRY_TIMEOUT_MS);
   }
 }
 
@@ -973,13 +970,13 @@ export async function extractScheduleFromAttachments(attachments) {
     throw new Error('Select at least one schedule screenshot first.');
   }
   const parts = [{ text: SCHEDULE_EXTRACTION_PROMPT }];
-  for (const att of attachments.slice(0, 3)) {
+  for (const att of attachments.slice(0, 5)) {
     parts.push({ inlineData: { mimeType: att.mimeType || 'image/jpeg', data: att.base64 } });
   }
 
-  const runScan = async (modelName, thinkingLevel, timeoutMs) => {
+  const runScan = async (thinkingLevel, timeoutMs) => {
     const model = createGenerativeModel({
-      model: modelName,
+      model: STUDY_MODEL,
       generationConfig: {
         temperature: 0.1,
         maxOutputTokens: 8192,
@@ -1006,14 +1003,14 @@ export async function extractScheduleFromAttachments(attachments) {
   };
 
   try {
-    const parsed = await runScan(PRIMARY_SCAN_MODEL, 'MINIMAL', SCAN_PRIMARY_TIMEOUT_MS);
+    const parsed = await runScan('LOW', SCAN_PRIMARY_TIMEOUT_MS);
     if (parsed.classes.length > 0) return parsed;
-    return await runScan(FALLBACK_SCAN_MODEL, 'LOW', SCAN_FALLBACK_TIMEOUT_MS);
+    return await runScan('MEDIUM', SCAN_RETRY_TIMEOUT_MS);
   } catch (err) {
     if (!isTransientAiError(err) && !(err instanceof SyntaxError)) {
       throw err;
     }
-    return runScan(FALLBACK_SCAN_MODEL, 'LOW', SCAN_FALLBACK_TIMEOUT_MS);
+    return runScan('MEDIUM', SCAN_RETRY_TIMEOUT_MS);
   }
 }
 

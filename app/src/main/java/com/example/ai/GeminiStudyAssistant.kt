@@ -33,10 +33,9 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val TAG = "GeminiStudyAssistant"
-private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
-private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val STUDY_MODEL_NAME = "gemini-4-hydrogen"
+private const val PRIMARY_TIMEOUT_MS = 35_000L
+private const val RETRY_TIMEOUT_MS = 25_000L
 private const val MAX_CHAT_IMAGE_PX = 1920
 private const val MAX_BINARY_FILE_BYTES = 10 * 1024 * 1024
 private const val MAX_TEXT_FILE_BYTES = 5 * 1024 * 1024
@@ -158,12 +157,12 @@ class GeminiStudyAssistant(private val appContext: Context) {
         }
     }
 
-    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+    private fun createModel(level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
-            modelName = modelName,
+            modelName = STUDY_MODEL_NAME,
             generationConfig = generationConfig {
                 temperature = 0.4f
-                maxOutputTokens = 4096
+                maxOutputTokens = 8192
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = level
                 }
@@ -172,12 +171,13 @@ class GeminiStudyAssistant(private val appContext: Context) {
         )
 
     private val primaryModel by lazy {
-        // gemini-4-hydrogen defaults to HIGH and rejects MINIMAL with HTTP 400; LOW keeps latency responsive.
-        createModel(modelName = PRIMARY_MODEL_NAME, level = ThinkingLevel.LOW)
+        // Strictly gemini-4-hydrogen (never Flash) with MEDIUM thinking for strong math accuracy.
+        createModel(level = ThinkingLevel.MEDIUM)
     }
 
-    private val fallbackModel by lazy {
-        createModel(modelName = FALLBACK_MODEL_NAME, level = ThinkingLevel.MINIMAL)
+    private val fastHydrogenModel by lazy {
+        // Retry still stays strictly on gemini-4-hydrogen with LOW thinking (MINIMAL throws HTTP 400).
+        createModel(level = ThinkingLevel.LOW)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -202,16 +202,16 @@ class GeminiStudyAssistant(private val appContext: Context) {
             return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            Log.w(TAG, "gemini-4-hydrogen (MEDIUM) timed out after ${PRIMARY_TIMEOUT_MS}ms; retrying on gemini-4-hydrogen (LOW)", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary model hit transient failure; falling back", e)
+            Log.w(TAG, "gemini-4-hydrogen hit transient failure; retrying on gemini-4-hydrogen (LOW)", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
+        return withTimeout(RETRY_TIMEOUT_MS) { block(fastHydrogenModel) }
     }
 
     private fun Content.Builder.appendAttachments(attachments: List<GeminiAttachment>) {

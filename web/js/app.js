@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=41';
+import { el, icon } from './dom.js?v=44';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -57,8 +57,8 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=41';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=41';
+} from './firebase.js?v=44';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=44';
 import {
   formatRelativePostedTime,
   renderAllAnnouncementsModal,
@@ -71,20 +71,20 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=41';
+} from './modals.js?v=44';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
   buildAssignmentHelpPrompt,
   extractScheduleFromAttachments,
   streamStudyReply
-} from './ai.js?v=41';
+} from './ai.js?v=44';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=41';
-import { createScreenAssistController } from './screen-assist.js?v=41';
+} from './gemini-tab.js?v=44';
+import { createScreenAssistController } from './screen-assist.js?v=44';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -94,8 +94,8 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=41';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=41';
+} from './canvas.js?v=44';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=44';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -106,9 +106,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=41';
+} from './focus-tab.js?v=44';
 
-const WEB_APP_VERSION = 'v41';
+const WEB_APP_VERSION = 'v44';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -3933,9 +3933,6 @@ function renderModal() {
           await linkPasswordToCurrentUser(password);
           showToast('School login password saved — you can now sign in with Gmail & password!');
           render();
-        },
-        onSendPasswordReset: async (email) => {
-          await sendPasswordResetForEmail(email);
         }
       })
     );

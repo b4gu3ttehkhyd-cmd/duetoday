@@ -31,10 +31,9 @@ import kotlin.math.roundToInt
 
 private const val TAG = "ScheduleExtractor"
 private const val MAX_IMAGE_DIMENSION_PX = 1440
-private const val PRIMARY_ATTEMPT_TIMEOUT_MS = 20_000L
-private const val FALLBACK_ATTEMPT_TIMEOUT_MS = 35_000L
-private const val PRIMARY_MODEL_NAME = "gemini-3.5-flash-lite"
-private const val FALLBACK_MODEL_NAME = "gemini-4-hydrogen"
+private const val PRIMARY_ATTEMPT_TIMEOUT_MS = 30_000L
+private const val RETRY_ATTEMPT_TIMEOUT_MS = 30_000L
+private const val SCAN_MODEL_NAME = "gemini-4-hydrogen"
 
 data class ExtractedClassDraft(
     val id: String = UUID.randomUUID().toString(),
@@ -120,18 +119,18 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
     }
 
     private val primaryModel by lazy {
-        // Ultra-fast multimodal JSON extraction (~3-6s) for interactive schedule scanning.
+        // Strictly gemini-4-hydrogen (never Flash) with LOW thinking for fast, accurate timetable JSON.
         Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL_NAME,
-            generationConfig = createScanConfig(ThinkingLevel.MINIMAL)
+            modelName = SCAN_MODEL_NAME,
+            generationConfig = createScanConfig(ThinkingLevel.LOW)
         )
     }
 
-    private val fallbackModel by lazy {
-        // gemini-4-hydrogen defaults to HIGH and rejects MINIMAL with HTTP 400; LOW keeps fallback responsive.
+    private val retryModel by lazy {
+        // Retry still stays strictly on gemini-4-hydrogen with MEDIUM thinking for dense/tricky grids.
         Firebase.ai.generativeModel(
-            modelName = FALLBACK_MODEL_NAME,
-            generationConfig = createScanConfig(ThinkingLevel.LOW)
+            modelName = SCAN_MODEL_NAME,
+            generationConfig = createScanConfig(ThinkingLevel.MEDIUM)
         )
     }
 
@@ -151,12 +150,10 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
             }
         }
 
-        // Try ultra-fast Gemini 3.5 Flash-Lite (MINIMAL thinking) first for 3-6s timetable scans;
-        // automatically fall back to Gemini 4 Hydrogen (LOW thinking) if Flash-Lite finds 0 classes,
-        // times out, hits a transient error, or emits malformed JSON.
+        // Use Gemini 4 Hydrogen exclusively (LOW thinking first, retrying on MEDIUM thinking if needed).
         val attempts = listOf(
-            Triple(PRIMARY_MODEL_NAME, primaryModel, PRIMARY_ATTEMPT_TIMEOUT_MS),
-            Triple(FALLBACK_MODEL_NAME, fallbackModel, FALLBACK_ATTEMPT_TIMEOUT_MS)
+            Triple("$SCAN_MODEL_NAME (LOW)", primaryModel, PRIMARY_ATTEMPT_TIMEOUT_MS),
+            Triple("$SCAN_MODEL_NAME (MEDIUM)", retryModel, RETRY_ATTEMPT_TIMEOUT_MS)
         )
 
         var lastError: Exception? = null
