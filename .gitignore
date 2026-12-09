@@ -17,4 +17,11 @@ local.properties
 .env
 debug.keystore
 *-debug.log
-
+/.build-outputs/
+/.aistudio/
+/public/assets/aistudio/
+/pages-dist/
+my-upload-key.jks
+firestore-debug.log
+.firebase/
+node_modules/

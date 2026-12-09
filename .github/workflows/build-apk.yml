@@ -98,7 +98,7 @@ jobs:
               print('::error::app/google-services.json is a placeholder. Add the GOOGLE_SERVICES_JSON secret in GitHub repo Settings -> Secrets and variables -> Actions.')
               raise SystemExit(1)
 
-          provisioned_project_id = repo_project_id if repo_is_valid else 'gen-lang-client-0770935430'
+          provisioned_project_id = repo_project_id if repo_is_valid else 'gen-lang-client-0478206806'
           if os.path.exists(xml_path):
               tree = ET.parse(xml_path)
               root = tree.getroot()
