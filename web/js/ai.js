@@ -1090,11 +1090,31 @@ export async function streamStudyReply({
     .filter((m) => !m.isError && !m.isStreaming && ((m.text && m.text.trim()) || m.attachments?.length))
     .slice(-16);
 
+  // Firebase AI Logic requires strictly alternating user -> model turns in chat history,
+  // and history must end on a model turn before sending a new user message.
+  const normalizedPrior = [];
   for (const msg of validPrior) {
-    history.push({
-      role: msg.role === 'user' ? 'user' : 'model',
-      parts: buildParts(msg.text, msg.attachments)
-    });
+    const role = msg.role === 'user' ? 'user' : 'model';
+    const parts = buildParts(msg.text, msg.attachments);
+    if (!parts.length) continue;
+    const prev = normalizedPrior[normalizedPrior.length - 1];
+    if (prev && prev.role === role) {
+      if (role === 'user') {
+        normalizedPrior[normalizedPrior.length - 1] = { role, parts };
+      } else {
+        prev.parts.push(...parts);
+      }
+    } else if (!prev && role === 'model') {
+      continue;
+    } else {
+      normalizedPrior.push({ role, parts });
+    }
+  }
+  while (normalizedPrior.length && normalizedPrior[normalizedPrior.length - 1].role === 'user') {
+    normalizedPrior.pop();
+  }
+  for (const entry of normalizedPrior) {
+    history.push(entry);
   }
 
   const outgoingParts = buildParts(userPrompt, attachments);

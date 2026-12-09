@@ -456,6 +456,37 @@ class GeminiStudyAssistant(private val appContext: Context) {
         preferredModel: AiModelChoice = AiModelChoice.AUTO,
         onStreamingText: (String) -> Unit
     ): Pair<String, AiModelChoice> {
+        val validPrior = priorMessages
+            .filter { !it.isError && !it.isStreaming && (it.text.isNotBlank() || it.attachments.isNotEmpty()) }
+            .takeLast(16)
+
+        // Firebase AI Logic requires strictly alternating user -> model turns in history,
+        // and history must end with a model turn before sending the next user message.
+        val normalizedPrior = mutableListOf<GeminiChatMessage>()
+        for (msg in validPrior) {
+            val prev = normalizedPrior.lastOrNull()
+            when {
+                prev == null && msg.role != ChatRole.USER -> continue
+                prev != null && prev.role == msg.role -> {
+                    if (msg.role == ChatRole.USER) {
+                        normalizedPrior[normalizedPrior.lastIndex] = msg
+                    } else {
+                        val mergedText = listOf(prev.text, msg.text)
+                            .filter { it.isNotBlank() }
+                            .joinToString("\n\n")
+                        normalizedPrior[normalizedPrior.lastIndex] = prev.copy(
+                            text = mergedText,
+                            attachments = prev.attachments + msg.attachments
+                        )
+                    }
+                }
+                else -> normalizedPrior.add(msg)
+            }
+        }
+        while (normalizedPrior.lastOrNull()?.role == ChatRole.USER) {
+            normalizedPrior.removeAt(normalizedPrior.lastIndex)
+        }
+
         val history = buildList {
             add(
                 content("user") {
@@ -467,20 +498,17 @@ class GeminiStudyAssistant(private val appContext: Context) {
                     text("Synced. I can see your current classes, Canvas grades, due dates, and personal notes. What would you like help with?")
                 }
             )
-            priorMessages
-                .filter { !it.isError && !it.isStreaming && (it.text.isNotBlank() || it.attachments.isNotEmpty()) }
-                .takeLast(16)
-                .forEach { msg ->
-                    val roleName = if (msg.role == ChatRole.USER) "user" else "model"
-                    add(
-                        content(roleName) {
-                            appendAttachments(msg.attachments)
-                            if (msg.text.isNotBlank()) {
-                                text(msg.text)
-                            }
+            normalizedPrior.forEach { msg ->
+                val roleName = if (msg.role == ChatRole.USER) "user" else "model"
+                add(
+                    content(roleName) {
+                        appendAttachments(msg.attachments)
+                        if (msg.text.isNotBlank()) {
+                            text(msg.text)
                         }
-                    )
-                }
+                    }
+                )
+            }
         }
 
         val outgoingContent = content("user") {
@@ -500,9 +528,6 @@ class GeminiStudyAssistant(private val appContext: Context) {
             }
         }
 
-        val validPrior = priorMessages
-            .filter { !it.isError && !it.isStreaming && (it.text.isNotBlank() || it.attachments.isNotEmpty()) }
-            .takeLast(16)
         val hardOrMath = isHardOrMathStudyPrompt(userPrompt, attachedFiles, validPrior)
 
         return runWithFallback(

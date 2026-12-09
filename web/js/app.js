@@ -97,7 +97,7 @@ import {
   isModelChoiceAllowed,
   normalizeAiModelChoice,
   streamStudyReply
-} from './ai.js?v=62';
+} from './ai.js?v=63';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
