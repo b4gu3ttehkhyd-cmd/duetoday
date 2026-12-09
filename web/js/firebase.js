@@ -12,6 +12,8 @@ let appCheckInstance = null;
 let loadedCanvasProxyUrl = DEFAULT_CANVAS_PROXY_URL;
 let loadedProjectId = '';
 let loadedDatabaseId = '(default)';
+let loadedAppCheckSummary = 'uninitialized';
+let firstWebAppCheckError = '';
 
 // Becomes true automatically if Firestore Web SDK hits WatchChangeAggregator/AsyncQueue
 // internal assertion (ca9/b815), seamlessly routing all reads/writes through Firestore REST.
@@ -1819,6 +1821,8 @@ export async function initFirebase() {
       (isDefaultDueTodayProject ? '6LcOdEMuAAAAAODr6pZzVefMn9T1cndOAVwx_Kup' : '')
   ).trim();
   const recaptchaSiteKey = String(config.recaptchaSiteKey || '').trim();
+  const appIdShort = resolvedWebAppId ? resolvedWebAppId.slice(-10) : 'none';
+  const apiKeyPrefix = String(firebaseConfig.apiKey || '').slice(0, 10);
   if (appCheckMod && !appCheckInstance) {
     try {
       if (recaptchaEnterpriseSiteKey && appCheckMod.ReCaptchaEnterpriseProvider) {
@@ -1826,15 +1830,23 @@ export async function initFirebase() {
           provider: new appCheckMod.ReCaptchaEnterpriseProvider(recaptchaEnterpriseSiteKey),
           isTokenAutoRefreshEnabled: true
         });
+        loadedAppCheckSummary = `reCAPTCHA-Ent(${recaptchaEnterpriseSiteKey.slice(0, 10)}…, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
       } else if (recaptchaSiteKey && appCheckMod.ReCaptchaV3Provider) {
         appCheckInstance = appCheckMod.initializeAppCheck(appInstance, {
           provider: new appCheckMod.ReCaptchaV3Provider(recaptchaSiteKey),
           isTokenAutoRefreshEnabled: true
         });
+        loadedAppCheckSummary = `reCAPTCHA-v3(${recaptchaSiteKey.slice(0, 10)}…, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
+      } else {
+        loadedAppCheckSummary = `not_configured(app=…${appIdShort}, key=${apiKeyPrefix}…)`;
       }
     } catch (err) {
+      loadedAppCheckSummary = `init_err(${err?.code || err?.message || 'unknown'})`;
+      firstWebAppCheckError = String(err?.message || err || '');
       console.warn('Web App Check initialization warning:', err?.message || err);
     }
+  } else if (!appCheckMod) {
+    loadedAppCheckSummary = 'sdk_module_missing';
   }
   authInstance = authMod.getAuth(appInstance);
   loadedProjectId = String(config.projectId || '').trim();
@@ -1872,6 +1884,42 @@ export function getCanvasProxyUrl() {
 
 export function isAiAvailable() {
   return Boolean(appInstance && firebaseModules?.aiMod);
+}
+
+export async function diagnoseWebAppCheck(timeoutMs = 8000) {
+  if (!appCheckInstance || !firebaseModules?.appCheckMod?.getToken) {
+    return `${loadedAppCheckSummary}${firstWebAppCheckError ? `: ${firstWebAppCheckError}` : ''}`;
+  }
+  try {
+    const res = await Promise.race([
+      firebaseModules.appCheckMod.getToken(appCheckInstance, false),
+      new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs))
+    ]);
+    const token = String(res?.token || '');
+    if (!token) {
+      return `${loadedAppCheckSummary}: empty token returned`;
+    }
+    let subTag = 'jwt';
+    try {
+      const parts = token.split('.');
+      if (parts.length >= 2) {
+        const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+        const payload = JSON.parse(atob(b64 + pad));
+        if (payload?.sub) subTag = `sub=…${String(payload.sub).slice(-10)}`;
+      }
+    } catch {
+      // ignore decode error
+    }
+    return `${loadedAppCheckSummary}: token_ok(${subTag})`;
+  } catch (err) {
+    const code = err?.code ? `${err.code}: ` : '';
+    const httpStatus = err?.customData?.httpStatus ? ` (HTTP ${err.customData.httpStatus})` : '';
+    const msg = String(err?.message || err || 'unknown error').slice(0, 180);
+    const detail = `${code}${msg}${httpStatus}`;
+    if (!firstWebAppCheckError) firstWebAppCheckError = detail;
+    return `${loadedAppCheckSummary}: ${detail}`;
+  }
 }
 
 export function createGenerativeModel({ model, generationConfig, systemInstruction }) {

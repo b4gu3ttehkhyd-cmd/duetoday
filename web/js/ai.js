@@ -1,5 +1,5 @@
 import { el } from './dom.js?v=50';
-import { createGenerativeModel } from './firebase.js?v=61';
+import { createGenerativeModel, diagnoseWebAppCheck } from './firebase.js?v=62';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -314,6 +314,26 @@ function formatFriendlyAiError(err, fallbackText = 'Could not reach Gemini right
     .replace(/AI:\s*Error fetching from https?:\/\/\S+:\s*/i, '')
     .trim();
   return new Error(stripped || fallbackText);
+}
+
+function isAppCheckAiError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return msg.includes('app check') || msg.includes('appcheck');
+}
+
+async function formatFriendlyAiErrorAsync(err, fallbackText = 'Could not reach Gemini right now. Please try again.') {
+  const base = formatFriendlyAiError(err, fallbackText);
+  if (isAppCheckAiError(err)) {
+    try {
+      const diag = await diagnoseWebAppCheck();
+      if (diag) {
+        return new Error(`${base.message} [${diag}]`);
+      }
+    } catch {
+      // ignore diagnostic failure
+    }
+  }
+  return base;
 }
 
 function orderAttemptsWithCooldown(attempts) {
@@ -1156,11 +1176,11 @@ export async function streamStudyReply({
       lastErr = err;
       markModelQuotaCooldown(attempt.model, err);
       if (!isTransientAiError(err) || i === attempts.length - 1) {
-        throw formatFriendlyAiError(err, 'Could not reach Gemini right now. Please try again.');
+        throw await formatFriendlyAiErrorAsync(err, 'Could not reach Gemini right now. Please try again.');
       }
     }
   }
-  throw formatFriendlyAiError(lastErr, 'Could not reach Gemini right now. Please try again.');
+  throw await formatFriendlyAiErrorAsync(lastErr, 'Could not reach Gemini right now. Please try again.');
 }
 
 const SCREEN_ASSIST_PROMPT = `Look at this live screenshot of the user's screen.
@@ -1268,11 +1288,11 @@ export async function analyzeScreenSnapshot({
       lastErr = err;
       markModelQuotaCooldown(attempt.model, err);
       if (!isTransientAiError(err) || i === attempts.length - 1) {
-        throw formatFriendlyAiError(err, 'Could not analyze this screen right now. Please try again.');
+        throw await formatFriendlyAiErrorAsync(err, 'Could not analyze this screen right now. Please try again.');
       }
     }
   }
-  throw formatFriendlyAiError(lastErr, 'Could not analyze this screen right now. Please try again.');
+  throw await formatFriendlyAiErrorAsync(lastErr, 'Could not analyze this screen right now. Please try again.');
 }
 
 export async function extractScheduleFromAttachments(attachments) {
@@ -1337,12 +1357,12 @@ export async function extractScheduleFromAttachments(attachments) {
         i === attempts.length - 1
       ) {
         if (emptyResult) return emptyResult;
-        throw formatFriendlyAiError(err, 'Could not scan your schedule right now. Please try again.');
+        throw await formatFriendlyAiErrorAsync(err, 'Could not scan your schedule right now. Please try again.');
       }
     }
   }
   if (emptyResult) return emptyResult;
-  throw formatFriendlyAiError(lastErr, 'Could not scan your schedule right now. Please try again.');
+  throw await formatFriendlyAiErrorAsync(lastErr, 'Could not scan your schedule right now. Please try again.');
 }
 
 function parseExtractedScheduleJson(rawJson) {
