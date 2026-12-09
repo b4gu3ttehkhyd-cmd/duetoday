@@ -99,7 +99,8 @@ class AlipayReceiptVerifier(private val appContext: Context) {
     }
 
     private val fallbackModel by lazy {
-        createVerifierModel(RECEIPT_FALLBACK_MODEL, ThinkingLevel.MINIMAL)
+        // gemini-3.8-flash rejects ThinkingLevel.MINIMAL with HTTP 400; use LOW.
+        createVerifierModel(RECEIPT_FALLBACK_MODEL, ThinkingLevel.LOW)
     }
 
     suspend fun prepareReceiptImage(uri: Uri): Result<PreparedReceiptImage> = withContext(Dispatchers.IO) {
@@ -147,14 +148,38 @@ class AlipayReceiptVerifier(private val appContext: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (primaryErr: Exception) {
-            Log.w(RECEIPT_TAG, "Primary receipt verifier failed, trying fallback", primaryErr)
-            try {
-                runModelStream(fallbackModel, prepared.scanBitmap, prompt, RECEIPT_FALLBACK_TIMEOUT_MS)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (fallbackErr: Exception) {
-                val msg = fallbackErr.localizedMessage ?: primaryErr.localizedMessage ?: "Gemini could not scan the receipt right now."
+            val primaryMsg = primaryErr.localizedMessage.orEmpty()
+            val primaryLower = primaryMsg.lowercase(Locale.US)
+            val isAppCheckErr = primaryLower.contains("app check") || primaryLower.contains("appcheck")
+            val isNonTransient = isAppCheckErr || Regex("\\b(?:400|401|403)\\b").containsMatchIn(primaryLower)
+            if (isAppCheckErr) {
+                val refresh = refreshAppCheckTokenForAi()
+                if (refresh.tokenObtained) {
+                    try {
+                        runModelStream(primaryModel, prepared.scanBitmap, prompt, RECEIPT_PRIMARY_TIMEOUT_MS)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (retryErr: Exception) {
+                        val msg = retryErr.localizedMessage ?: primaryMsg.ifBlank { "Gemini could not scan the receipt right now." }
+                        return@withContext Result.failure(IllegalStateException("$msg [${refresh.diagnostic}]"))
+                    }
+                } else {
+                    val base = primaryMsg.ifBlank { "App Check verification failed." }
+                    return@withContext Result.failure(IllegalStateException("$base [${refresh.diagnostic}]"))
+                }
+            } else if (isNonTransient) {
+                val msg = primaryMsg.ifBlank { "Gemini could not scan the receipt right now." }
                 return@withContext Result.failure(IllegalStateException(msg))
+            } else {
+                Log.w(RECEIPT_TAG, "Primary receipt verifier failed, trying fallback", primaryErr)
+                try {
+                    runModelStream(fallbackModel, prepared.scanBitmap, prompt, RECEIPT_FALLBACK_TIMEOUT_MS)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (fallbackErr: Exception) {
+                    val msg = fallbackErr.localizedMessage ?: primaryErr.localizedMessage ?: "Gemini could not scan the receipt right now."
+                    return@withContext Result.failure(IllegalStateException(msg))
+                }
             }
         }
 

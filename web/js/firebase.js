@@ -8,12 +8,16 @@ let appInstance = null;
 let authInstance = null;
 let dbInstance = null;
 let aiInstance = null;
+let aiAppInstance = null;
+let aiAppGeneration = 0;
 let appCheckInstance = null;
 let loadedCanvasProxyUrl = DEFAULT_CANVAS_PROXY_URL;
 let loadedProjectId = '';
 let loadedDatabaseId = '(default)';
 let loadedAppCheckSummary = 'uninitialized';
 let firstWebAppCheckError = '';
+let cachedAppCheckToken = '';
+let cachedAppCheckTokenExpMs = 0;
 
 // Becomes true automatically if Firestore Web SDK hits WatchChangeAggregator/AsyncQueue
 // internal assertion (ca9/b815), seamlessly routing all reads/writes through Firestore REST.
@@ -66,17 +70,13 @@ export function friendlyCloudError(err) {
   return msg || 'Cloud sync paused — showing saved data.';
 }
 
-async function getOptionalAppCheckToken(timeoutMs = 1200) {
-  if (!appCheckInstance || !firebaseModules?.appCheckMod?.getToken) return '';
-  try {
-    const res = await Promise.race([
-      firebaseModules.appCheckMod.getToken(appCheckInstance, false),
-      new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs))
-    ]);
-    return res?.token || '';
-  } catch {
-    return '';
+async function getOptionalAppCheckToken() {
+  // Never trigger a cold-boot reCAPTCHA Enterprise exchange during Firestore REST startup;
+  // only attach an App Check header if a verified non-expired token is already cached.
+  if (cachedAppCheckToken && Date.now() + 60_000 < cachedAppCheckTokenExpMs) {
+    return cachedAppCheckToken;
   }
+  return '';
 }
 
 async function getAuthHeaders() {
@@ -2235,8 +2235,36 @@ async function loadCoreFirebaseSdk() {
   return firebaseModules;
 }
 
-function initWebAppCheckIfReady(appCheckMod, config) {
-  if (!appInstance || appCheckInstance) return;
+function buildResolvedFirebaseConfig(config) {
+  const isDefaultDueTodayProject = String(config?.projectId || '').trim() === 'gen-lang-client-0478206806';
+  const resolvedWebAppId = String(
+    config?.webAppId || (isDefaultDueTodayProject ? '1:657237958495:web:4a1b433d3a59917ebd60ea' : '') || config?.appId || ''
+  ).trim();
+  return {
+    apiKey: config.apiKey,
+    authDomain: config.authDomain || `${config.projectId}.firebaseapp.com`,
+    projectId: config.projectId,
+    storageBucket: config.storageBucket || `${config.projectId}.firebasestorage.app`,
+    messagingSenderId: config.messagingSenderId || '',
+    appId: resolvedWebAppId
+  };
+}
+
+function isWebAppCheckThrottleText(msg) {
+  const lower = String(msg || '').toLowerCase();
+  return lower.includes('appcheck/throttled') || lower.includes('requests throttled');
+}
+
+function recordWebAppCheckError(detail) {
+  const clean = String(detail || '').trim();
+  if (!clean) return;
+  if (!firstWebAppCheckError || (isWebAppCheckThrottleText(firstWebAppCheckError) && !isWebAppCheckThrottleText(clean))) {
+    firstWebAppCheckError = clean;
+  }
+}
+
+function initWebAppCheckForApp(targetApp, appCheckMod, config) {
+  if (!targetApp) return null;
   const isDefaultDueTodayProject = String(config?.projectId || '').trim() === 'gen-lang-client-0478206806';
   const resolvedWebAppId = String(
     config?.webAppId || (isDefaultDueTodayProject ? '1:657237958495:web:4a1b433d3a59917ebd60ea' : '') || config?.appId || ''
@@ -2248,37 +2276,49 @@ function initWebAppCheckIfReady(appCheckMod, config) {
   const recaptchaSiteKey = String(config?.recaptchaSiteKey || '').trim();
   const appIdShort = resolvedWebAppId ? resolvedWebAppId.slice(-10) : 'none';
   const apiKeyPrefix = String(config?.apiKey || '').slice(0, 10);
+  const host = typeof window !== 'undefined' && window.location?.hostname ? window.location.hostname : 'unknown';
 
   if (appCheckMod) {
     try {
       if (recaptchaEnterpriseSiteKey && appCheckMod.ReCaptchaEnterpriseProvider) {
-        appCheckInstance = appCheckMod.initializeAppCheck(appInstance, {
+        const instance = appCheckMod.initializeAppCheck(targetApp, {
           provider: new appCheckMod.ReCaptchaEnterpriseProvider(recaptchaEnterpriseSiteKey),
           isTokenAutoRefreshEnabled: true
         });
-        loadedAppCheckSummary = `reCAPTCHA-Ent(${recaptchaEnterpriseSiteKey.slice(0, 10)}…, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
+        loadedAppCheckSummary = `reCAPTCHA-Ent(${recaptchaEnterpriseSiteKey.slice(0, 10)}…, host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
+        return instance;
       } else if (recaptchaSiteKey && appCheckMod.ReCaptchaV3Provider) {
-        appCheckInstance = appCheckMod.initializeAppCheck(appInstance, {
+        const instance = appCheckMod.initializeAppCheck(targetApp, {
           provider: new appCheckMod.ReCaptchaV3Provider(recaptchaSiteKey),
           isTokenAutoRefreshEnabled: true
         });
-        loadedAppCheckSummary = `reCAPTCHA-v3(${recaptchaSiteKey.slice(0, 10)}…, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
+        loadedAppCheckSummary = `reCAPTCHA-v3(${recaptchaSiteKey.slice(0, 10)}…, host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
+        return instance;
       } else {
-        loadedAppCheckSummary = `not_configured(app=…${appIdShort}, key=${apiKeyPrefix}…)`;
+        loadedAppCheckSummary = `not_configured(host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
+        return null;
       }
     } catch (err) {
       loadedAppCheckSummary = `init_err(${err?.code || err?.message || 'unknown'})`;
-      firstWebAppCheckError = String(err?.message || err || '');
+      recordWebAppCheckError(String(err?.message || err || ''));
       console.warn('Web App Check initialization warning:', err?.message || err);
+      return null;
     }
   } else {
     loadedAppCheckSummary = 'sdk_module_missing';
+    return null;
   }
 }
 
-export async function ensureFirebaseAiReady() {
+function initWebAppCheckIfReady(appCheckMod, config) {
+  const targetApp = aiAppInstance || appInstance;
+  if (!targetApp || appCheckInstance) return;
+  appCheckInstance = initWebAppCheckForApp(targetApp, appCheckMod, config);
+}
+
+export async function ensureFirebaseAiReady({ initAppCheck = true } = {}) {
   if (firebaseModules?.aiMod) {
-    if (!appCheckInstance && firebaseModules.appCheckMod && loadedFirebaseConfig) {
+    if (initAppCheck && !appCheckInstance && firebaseModules.appCheckMod && loadedFirebaseConfig) {
       initWebAppCheckIfReady(firebaseModules.appCheckMod, loadedFirebaseConfig);
     }
     return Boolean(appInstance && firebaseModules?.aiMod);
@@ -2294,13 +2334,44 @@ export async function ensureFirebaseAiReady() {
         aiMod,
         appCheckMod
       };
-      if (appInstance && loadedFirebaseConfig) {
-        initWebAppCheckIfReady(appCheckMod, loadedFirebaseConfig);
-      }
       return Boolean(appInstance && aiMod);
     });
   }
-  return aiSdkLoadPromise;
+  const ok = await aiSdkLoadPromise;
+  if (ok && initAppCheck && !appCheckInstance && firebaseModules?.appCheckMod && loadedFirebaseConfig) {
+    initWebAppCheckIfReady(firebaseModules.appCheckMod, loadedFirebaseConfig);
+  }
+  return ok;
+}
+
+/**
+ * Recovers from an in-memory 24h @firebase/app-check throttle lockout (which can occur after
+ * a transient 403 or browser sleep) by spinning up a clean secondary FirebaseApp for AI calls.
+ */
+export async function resetWebAiAppCheckIfThrottled() {
+  if (!firebaseModules?.appMod || !firebaseModules?.aiMod || !loadedFirebaseConfig) {
+    return false;
+  }
+  const { appMod, appCheckMod } = firebaseModules;
+  const oldSecondary = aiAppInstance && aiAppInstance !== appInstance ? aiAppInstance : null;
+  aiInstance = null;
+  appCheckInstance = null;
+  cachedAppCheckToken = '';
+  cachedAppCheckTokenExpMs = 0;
+  if (oldSecondary && typeof appMod.deleteApp === 'function') {
+    try {
+      await appMod.deleteApp(oldSecondary);
+    } catch {
+      // Ignore cleanup errors on secondary app
+    }
+  }
+  aiAppGeneration += 1;
+  const freshConfig = buildResolvedFirebaseConfig(loadedFirebaseConfig);
+  aiAppInstance = appMod.initializeApp(freshConfig, `duetoday-ai-${aiAppGeneration}`);
+  if (appCheckMod) {
+    appCheckInstance = initWebAppCheckForApp(aiAppInstance, appCheckMod, loadedFirebaseConfig);
+  }
+  return Boolean(aiAppInstance);
 }
 
 function readCachedFirebaseConfig() {
@@ -2371,11 +2442,12 @@ export async function initFirebase() {
   installGlobalAssertionGuard();
 
   const cachedConfig = readCachedFirebaseConfig();
-  const configPromise = cachedConfig ? Promise.resolve(cachedConfig) : fetchFreshFirebaseConfig();
-  if (cachedConfig) {
-    // Refresh cached config in background without stalling startup
-    fetchFreshFirebaseConfig().catch(() => {});
-  }
+  // Prefer fresh firebase-config.json (with fast fallback to cache if offline) so updated
+  // App Check keys, webAppId, or project configs apply immediately on the first load.
+  const configPromise = Promise.race([
+    fetchFreshFirebaseConfig(),
+    new Promise((resolve) => setTimeout(() => resolve(null), 2500))
+  ]).then((fresh) => fresh || cachedConfig || fetchFreshFirebaseConfig());
 
   let config = null;
   let sdk = null;
@@ -2392,18 +2464,7 @@ export async function initFirebase() {
 
   loadedFirebaseConfig = config;
   const { appMod, authMod, fsMod } = sdk;
-  const isDefaultDueTodayProject = String(config.projectId || '').trim() === 'gen-lang-client-0478206806';
-  const resolvedWebAppId = String(
-    config.webAppId || (isDefaultDueTodayProject ? '1:657237958495:web:4a1b433d3a59917ebd60ea' : '') || config.appId || ''
-  ).trim();
-  const firebaseConfig = {
-    apiKey: config.apiKey,
-    authDomain: config.authDomain || `${config.projectId}.firebaseapp.com`,
-    projectId: config.projectId,
-    storageBucket: config.storageBucket || `${config.projectId}.firebasestorage.app`,
-    messagingSenderId: config.messagingSenderId || '',
-    appId: resolvedWebAppId
-  };
+  const firebaseConfig = buildResolvedFirebaseConfig(config);
 
   appInstance = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(firebaseConfig);
   authInstance = authMod.getAuth(appInstance);
@@ -2431,8 +2492,9 @@ export async function initFirebase() {
   aiInstance = null;
   loadedCanvasProxyUrl = String(config.canvasProxyUrl || DEFAULT_CANVAS_PROXY_URL).trim().replace(/\/+$/, '');
 
-  // Preload Firebase AI Logic & App Check in the background right after core boot finishes
-  ensureFirebaseAiReady().catch(() => {});
+  // Preload Firebase AI & App Check JS modules in background without invoking reCAPTCHA on cold boot;
+  // App Check initializes lazily on first user-triggered AI request for higher attestation trust.
+  ensureFirebaseAiReady({ initAppCheck: false }).catch(() => {});
 
   // Only block boot for redirect sign-in if the user actually initiated a redirect login;
   // otherwise check in the background so normal visits never stall up to 3 seconds.
@@ -2481,6 +2543,10 @@ export async function diagnoseWebAppCheck(timeoutMs = 8000) {
       const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
       const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
       const payload = JSON.parse(atob(b64 + pad));
+      if (payload?.exp) {
+        cachedAppCheckToken = token;
+        cachedAppCheckTokenExpMs = Number(payload.exp) * 1000;
+      }
       const sub = payload?.sub ? `sub=…${String(payload.sub).slice(-10)}` : '';
       const aud = Array.isArray(payload?.aud) ? payload.aud.join(',') : String(payload?.aud || '');
       const audShort = aud ? `aud=${aud.slice(0, 28)}` : '';
@@ -2493,11 +2559,10 @@ export async function diagnoseWebAppCheck(timeoutMs = 8000) {
     }
   };
   try {
-    const fetchFn = firebaseModules.appCheckMod.getLimitedUseToken
-      ? () => firebaseModules.appCheckMod.getLimitedUseToken(appCheckInstance)
-      : () => firebaseModules.appCheckMod.getToken(appCheckInstance, false);
+    // Use standard cached getToken() (never getLimitedUseToken) so diagnostics do not burn
+    // reCAPTCHA Enterprise assessments or trigger a 24h throttle lockout.
     const res = await Promise.race([
-      fetchFn(),
+      firebaseModules.appCheckMod.getToken(appCheckInstance, false),
       new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs))
     ]);
     const token = String(res?.token || '');
@@ -2510,8 +2575,14 @@ export async function diagnoseWebAppCheck(timeoutMs = 8000) {
     const httpStatus = err?.customData?.httpStatus ? ` (HTTP ${err.customData.httpStatus})` : '';
     const msg = String(err?.message || err || 'unknown error').slice(0, 180);
     const detail = `${code}${msg}${httpStatus}`;
-    if (!firstWebAppCheckError) firstWebAppCheckError = detail;
-    return `${loadedAppCheckSummary}, aiAC=${aiHasAc}: ${detail}`;
+    recordWebAppCheckError(detail);
+    const rootCause =
+      firstWebAppCheckError &&
+      !isWebAppCheckThrottleText(firstWebAppCheckError) &&
+      isWebAppCheckThrottleText(detail)
+        ? `first=${firstWebAppCheckError} | `
+        : '';
+    return `${loadedAppCheckSummary}, aiAC=${aiHasAc}: ${rootCause}${detail}`;
   }
 }
 
@@ -2522,11 +2593,17 @@ export function createGenerativeModel({ model, generationConfig, systemInstructi
   if (!authInstance?.currentUser) {
     throw new Error('Sign in to your DueToday account to use Gemini features.');
   }
-  const { aiMod } = firebaseModules;
+  const { aiMod, appCheckMod } = firebaseModules;
+  const targetApp = aiAppInstance || appInstance;
+  if (!appCheckInstance && appCheckMod && loadedFirebaseConfig) {
+    appCheckInstance = initWebAppCheckForApp(targetApp, appCheckMod, loadedFirebaseConfig);
+  }
   if (!aiInstance) {
-    aiInstance = aiMod.getAI(appInstance, {
-      backend: new aiMod.GoogleAIBackend(),
-      useLimitedUseAppCheckTokens: Boolean(appCheckInstance)
+    // Use standard cached App Check tokens (useLimitedUseAppCheckTokens: false, matching Android)
+    // so every message does not execute a fresh reCAPTCHA Enterprise exchange or fail client-side
+    // with a 24-hour appCheck/throttled lockout before reaching Gemini.
+    aiInstance = aiMod.getAI(targetApp, {
+      backend: new aiMod.GoogleAIBackend()
     });
   }
   const params = { model };

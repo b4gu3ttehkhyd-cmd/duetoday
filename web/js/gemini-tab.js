@@ -15,7 +15,7 @@ import {
   recommendCircleToSearchModel,
   renderFormattedAiText,
   verifyAlipayReceiptScreenshot
-} from './ai.js?v=68';
+} from './ai.js?v=69';
 
 const MAX_CHAT_ATTACHMENTS = 5;
 const ACCEPTED_FILE_TYPES =
@@ -807,7 +807,7 @@ function renderAiPaywallView({
         requestedPlan: selectedPlan,
         alipayNote: cleanNameNote,
         alipayPhone: cleanPhone,
-        receiptImageBase64: preparedReceipt?.previewDataUrl || '',
+        receiptImageBase64: preparedReceipt?.previewBase64DataUrl || preparedReceipt?.previewDataUrl || '',
         receiptHash: preparedReceipt?.receiptHash || '',
         aiVerified: false,
         aiSummary: lastFailedVerification?.summary || receiptScanError || '',
@@ -867,7 +867,7 @@ function renderAiPaywallView({
           'div',
           { className: 'ai-receipt-preview-row' },
           el('img', {
-            src: preparedReceipt.previewDataUrl,
+            src: preparedReceipt.previewBase64DataUrl || preparedReceipt.previewDataUrl || '',
             alt: 'Uploaded AlipayHK receipt preview',
             className: 'ai-receipt-thumb'
           }),

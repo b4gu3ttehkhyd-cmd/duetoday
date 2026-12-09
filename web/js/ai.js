@@ -1,5 +1,10 @@
 import { el } from './dom.js?v=50';
-import { createGenerativeModel, diagnoseWebAppCheck, ensureFirebaseAiReady } from './firebase.js?v=68';
+import {
+  createGenerativeModel,
+  diagnoseWebAppCheck,
+  ensureFirebaseAiReady,
+  resetWebAiAppCheckIfThrottled
+} from './firebase.js?v=69';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -565,6 +570,11 @@ function formatFriendlyAiError(err, fallbackText = 'Could not reach Gemini right
 function isAppCheckAiError(err) {
   const msg = String(err?.message || err || '').toLowerCase();
   return msg.includes('app check') || msg.includes('appcheck');
+}
+
+function isAppCheckThrottleError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return msg.includes('appcheck/throttled') || msg.includes('requests throttled');
 }
 
 async function formatFriendlyAiErrorAsync(err, fallbackText = 'Could not reach Gemini right now. Please try again.') {
@@ -1490,6 +1500,7 @@ export async function streamStudyReply({
 
   if (!hasPaidAccess) {
     let lastFreeErr = null;
+    let recoveredAppCheck = false;
     for (let pass = 0; pass < 2; pass += 1) {
       try {
         const outcome = await runOnModel(FREE_LITE_MODEL, 'MINIMAL', FALLBACK_TIMEOUT_MS);
@@ -1506,6 +1517,12 @@ export async function streamStudyReply({
       } catch (err) {
         lastFreeErr = err;
         markModelQuotaCooldown(FREE_LITE_MODEL, err);
+        if (!recoveredAppCheck && isAppCheckThrottleError(err)) {
+          recoveredAppCheck = true;
+          if (await resetWebAiAppCheckIfThrottled()) {
+            continue;
+          }
+        }
         if (pass === 0 && isRetryableBurstError(err)) {
           await sleepMs(parseTransientRetryDelayMs(err));
           continue;
@@ -1522,6 +1539,7 @@ export async function streamStudyReply({
   }
 
   let lastErr = null;
+  let recoveredAppCheck = false;
   for (let pass = 0; pass < 2; pass += 1) {
     let hadRetryableBurst = false;
     const passAttempts = pass === 0 ? attempts : orderAttemptsWithCooldown(attempts).slice(0, 2);
@@ -1542,6 +1560,13 @@ export async function streamStudyReply({
       } catch (err) {
         lastErr = err;
         markModelQuotaCooldown(attempt.model, err);
+        if (!recoveredAppCheck && isAppCheckThrottleError(err)) {
+          recoveredAppCheck = true;
+          if (await resetWebAiAppCheckIfThrottled()) {
+            i -= 1;
+            continue;
+          }
+        }
         if (isRetryableBurstError(err)) {
           hadRetryableBurst = true;
         }
@@ -1660,6 +1685,7 @@ export async function analyzeScreenSnapshot({
   }
 
   let lastErr = null;
+  let recoveredAppCheck = false;
   for (let pass = 0; pass < 2; pass += 1) {
     let hadRetryableBurst = false;
     const passAttempts = pass === 0 ? attempts : orderAttemptsWithCooldown(attempts).slice(0, 2);
@@ -1672,6 +1698,13 @@ export async function analyzeScreenSnapshot({
       } catch (err) {
         lastErr = err;
         markModelQuotaCooldown(attempt.model, err);
+        if (!recoveredAppCheck && isAppCheckThrottleError(err)) {
+          recoveredAppCheck = true;
+          if (await resetWebAiAppCheckIfThrottled()) {
+            i -= 1;
+            continue;
+          }
+        }
         if (isRetryableBurstError(err)) {
           hadRetryableBurst = true;
         }
@@ -1735,6 +1768,7 @@ export async function extractScheduleFromAttachments(attachments) {
 
   let lastErr = null;
   let emptyResult = null;
+  let recoveredThrottle = false;
   for (let i = 0; i < attempts.length; i += 1) {
     const attempt = attempts[i];
     try {
@@ -1745,6 +1779,14 @@ export async function extractScheduleFromAttachments(attachments) {
       if (i === attempts.length - 1) return parsed;
     } catch (err) {
       lastErr = err;
+      if (!recoveredThrottle && isAppCheckThrottleError(err)) {
+        recoveredThrottle = true;
+        const resetOk = await resetWebAiAppCheckIfThrottled().catch(() => false);
+        if (resetOk) {
+          i -= 1;
+          continue;
+        }
+      }
       markModelQuotaCooldown(attempt.model, err);
       if (
         isDailyQuotaError(err) ||
@@ -2294,6 +2336,7 @@ export async function prepareAlipayReceiptFile(file) {
     scanBase64,
     scanMimeType: 'image/jpeg',
     previewBase64DataUrl,
+    previewDataUrl: previewBase64DataUrl,
     receiptHash
   };
 }
@@ -2380,8 +2423,8 @@ export async function verifyAlipayReceiptScreenshot(preparedReceipt, requestedPl
   ].join('\n');
 
   let rawJson = '';
-  try {
-    rawJson = await runReceiptVerifierModel(
+  const runPrimaryVerifier = () =>
+    runReceiptVerifierModel(
       HYDROGEN_MODEL,
       'LOW',
       preparedReceipt.scanBase64,
@@ -2389,16 +2432,45 @@ export async function verifyAlipayReceiptScreenshot(preparedReceipt, requestedPl
       prompt,
       28000
     );
-  } catch (primaryErr) {
-    console.warn('Primary web receipt verifier failed, trying fallback:', primaryErr?.message || primaryErr);
-    rawJson = await runReceiptVerifierModel(
+  const runFallbackVerifier = () =>
+    // gemini-3.8-flash rejects 'MINIMAL' with HTTP 400; use 'LOW'.
+    runReceiptVerifierModel(
       FLASH_38_MODEL,
-      'MINIMAL',
+      'LOW',
       preparedReceipt.scanBase64,
       preparedReceipt.scanMimeType || 'image/jpeg',
       prompt,
       22000
     );
+
+  try {
+    rawJson = await runPrimaryVerifier();
+  } catch (primaryErr) {
+    if (isAppCheckThrottleError(primaryErr) && (await resetWebAiAppCheckIfThrottled())) {
+      try {
+        rawJson = await runPrimaryVerifier();
+      } catch (retryErr) {
+        throw await formatFriendlyAiErrorAsync(
+          retryErr,
+          'Could not scan your receipt right now. Please try again or submit for manual review.'
+        );
+      }
+    } else if (!isTransientAiError(primaryErr)) {
+      throw await formatFriendlyAiErrorAsync(
+        primaryErr,
+        'Could not scan your receipt right now. Please try again or submit for manual review.'
+      );
+    } else {
+      console.warn('Primary web receipt verifier failed, trying fallback:', primaryErr?.message || primaryErr);
+      try {
+        rawJson = await runFallbackVerifier();
+      } catch (fallbackErr) {
+        throw await formatFriendlyAiErrorAsync(
+          fallbackErr,
+          'Could not scan your receipt right now. Please try again or submit for manual review.'
+        );
+      }
+    }
   }
 
   let parsed;
