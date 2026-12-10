@@ -75,7 +75,7 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=74';
+} from './firebase.js?v=75';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=50';
 import {
   formatRelativePostedTime,
@@ -91,7 +91,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=74';
+} from './modals.js?v=75';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -101,13 +101,13 @@ import {
   normalizeAiModelChoice,
   normalizeAiSourceMode,
   streamStudyReply
-} from './ai.js?v=74';
+} from './ai.js?v=75';
 import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=74';
-import { createScreenAssistController } from './screen-assist.js?v=74';
+} from './gemini-tab.js?v=75';
+import { createScreenAssistController } from './screen-assist.js?v=75';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -131,7 +131,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=50';
 
-const WEB_APP_VERSION = 'v74';
+const WEB_APP_VERSION = 'v75';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },

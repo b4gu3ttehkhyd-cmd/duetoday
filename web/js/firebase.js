@@ -2218,7 +2218,7 @@ export async function revokeAiAccessAdmin({
 
 const FB_CONFIG_CACHE_KEY = 'duetoday_fb_cfg_v1';
 const FB_IDB_PURGED_KEY = 'duetoday_idb_purged_v1';
-const FB_APPCHECK_IDB_PURGED_KEY = 'duetoday_ac_idb_purged_v74';
+const FB_APPCHECK_IDB_PURGED_KEY = 'duetoday_ac_idb_purged_v75';
 const FB_REDIRECT_PENDING_KEY = 'duetoday_auth_redirect_pending';
 
 let aiSdkLoadPromise = null;
@@ -2543,12 +2543,17 @@ function initWebAppCheckForApp(targetApp, appCheckMod, config) {
   const apiKeyPrefix = apiKey.slice(0, 10);
   const host = typeof window !== 'undefined' && window.location?.hostname ? window.location.hostname : 'unknown';
 
+  const debugToken = readOptionalWebAppCheckDebugToken();
+  if (!debugToken && config?.enforceAppCheck !== true) {
+    loadedAppCheckSummary = `unenforced(host=${host}, app=…${appIdShort})`;
+    return null;
+  }
+
   if (!appCheckMod) {
     loadedAppCheckSummary = 'sdk_module_missing';
     return null;
   }
 
-  const debugToken = readOptionalWebAppCheckDebugToken();
   const hasAnyKey = Boolean(recaptchaEnterpriseSiteKey || recaptchaSiteKey || debugToken);
   if (!hasAnyKey) {
     loadedAppCheckSummary = `not_configured(host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
@@ -2711,9 +2716,11 @@ export async function ensureFirebaseAiReady({ initAppCheck = true } = {}) {
   }
   if (!aiSdkLoadPromise) {
     const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}`;
+    const shouldLoadAppCheck =
+      loadedFirebaseConfig?.enforceAppCheck === true || Boolean(readOptionalWebAppCheckDebugToken());
     aiSdkLoadPromise = Promise.all([
       import(`${base}/firebase-ai.js`).catch(() => null),
-      import(`${base}/firebase-app-check.js`).catch(() => null)
+      shouldLoadAppCheck ? import(`${base}/firebase-app-check.js`).catch(() => null) : Promise.resolve(null)
     ]).then(([aiMod, appCheckMod]) => {
       firebaseModules = {
         ...(firebaseModules || {}),

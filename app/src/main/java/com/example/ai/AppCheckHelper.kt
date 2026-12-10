@@ -160,25 +160,12 @@ fun configureAppCheck(context: Context, intent: Intent?): Boolean {
             activeAppCheckProviderSummary = "Debug($appMeta)"
             Log.d(TAG, "DebugAppCheckProviderFactory installed ($appMeta).")
             warmUpAppCheckOnce()
-        } else if (recaptchaSiteKey.isNotEmpty()) {
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                RecaptchaAppCheckProviderFactory.getInstance(recaptchaSiteKey)
-            )
-            providerInstalled.set(true)
-            activeAppCheckProviderSummary = "reCAPTCHA(${recaptchaSiteKey.take(10)}…, $appMeta)"
-            Log.d(TAG, "RecaptchaAppCheckProviderFactory installed ($appMeta).")
-            warmUpAppCheckOnce()
-        } else if (BuildConfig.DEBUG) {
-            Log.w(TAG, "No debug token or recaptcha_site_key found; falling back to DebugAppCheckProviderFactory.")
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                DebugAppCheckProviderFactory.getInstance()
-            )
-            providerInstalled.set(true)
-            activeAppCheckProviderSummary = "DebugFallback($appMeta)"
-            warmUpAppCheckOnce()
         } else {
-            activeAppCheckProviderSummary = "missing_recaptcha_site_key($appMeta)"
-            Log.e(TAG, "recaptcha_site_key string resource not found or blank.")
+            // App Check is unenforced for Firebase AI Logic — do not attach reCAPTCHA
+            // attestation on client startup so Gemini 4 Neon and all models work directly
+            // without 403 App attestation failures on sideloaded APKs or restricted networks.
+            activeAppCheckProviderSummary = "unenforced($appMeta)"
+            Log.d(TAG, "Firebase App Check skipped (unenforced mode, $appMeta).")
         }
     } catch (e: Throwable) {
         activeAppCheckProviderSummary = "init_error:${e.javaClass.simpleName}"
@@ -199,6 +186,12 @@ data class AppCheckRefreshResult(
  * if backoff is active.
  */
 suspend fun refreshAppCheckTokenForAi(timeoutMs: Long = 10_000L): AppCheckRefreshResult {
+    if (!providerInstalled.get()) {
+        return AppCheckRefreshResult(
+            tokenObtained = false,
+            diagnostic = "provider=$activeAppCheckProviderSummary (unenforced — verify Firebase AI Logic App Check is set to Unenforced in Firebase Console)"
+        )
+    }
     // Try non-forced cached/in-flight fetch first so we don't needlessly burn attestation quota.
     val cachedAttempt = try {
         val result = withTimeout(timeoutMs) {
