@@ -31,14 +31,18 @@ import com.google.firebase.auth.userProfileChangeRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 private const val TAG = "Auth"
+private const val AUTO_SIGN_IN_TIMEOUT_MS = 6_000L
+private const val AUTH_NETWORK_TIMEOUT_MS = 20_000L
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -86,21 +90,37 @@ fun attemptAutoSignIn(
         .build()
 
     scope.launch {
+        var settled = false
         try {
-            val cred = credentialManager.getCredential(activity, request).credential
+            val cred = withTimeout(AUTO_SIGN_IN_TIMEOUT_MS) {
+                credentialManager.getCredential(activity, request).credential
+            }
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                withTimeout(AUTH_NETWORK_TIMEOUT_MS) {
+                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                }
+                settled = true
                 onAuthSuccess()
             } else {
+                settled = true
                 onUnauthenticated()
             }
+        } catch (_: TimeoutCancellationException) {
+            settled = true
+            onUnauthenticated()
         } catch (e: CancellationException) {
             throw e
         } catch (_: NoCredentialException) {
+            settled = true
             onUnauthenticated()
         } catch (_: Exception) {
+            settled = true
             onUnauthenticated()
+        } finally {
+            if (!settled) {
+                onUnauthenticated()
+            }
         }
     }
 }
@@ -138,22 +158,32 @@ fun onGoogleSignInClicked(
 
     scope.launch {
         val startMs = System.currentTimeMillis()
+        var settled = false
         try {
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                withTimeout(AUTH_NETWORK_TIMEOUT_MS) {
+                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                }
+                settled = true
                 onAuthSuccess()
             } else {
+                settled = true
                 onAuthError("Unexpected credential type returned by Google Sign-In.")
             }
+        } catch (_: TimeoutCancellationException) {
+            settled = true
+            onAuthError("Google sign-in timed out. Check your internet connection or try Gmail & Password sign-in.")
         } catch (e: NoCredentialException) {
             Log.w(TAG, "No Google credential available: ${e.message}", e)
+            settled = true
             onAuthError(buildOAuthConfigDiagnostic(context, e.message, "No Google account available"))
         } catch (e: GetCredentialCancellationException) {
             val elapsedMs = System.currentTimeMillis() - startMs
             val msg = e.message.orEmpty()
             Log.w(TAG, "Google Sign-In flow cancelled/rejected after ${elapsedMs}ms: $msg", e)
+            settled = true
             if (isDeveloperConfigError(msg) || elapsedMs < 600L) {
                 onAuthError(buildOAuthConfigDiagnostic(context, msg, "signing certificate mismatch"))
             } else {
@@ -164,10 +194,15 @@ fun onGoogleSignInClicked(
         } catch (e: Exception) {
             val msg = e.localizedMessage ?: e.message.orEmpty()
             Log.e(TAG, "Google Sign-In failed: $msg", e)
+            settled = true
             if (isDeveloperConfigError(msg)) {
                 onAuthError(buildOAuthConfigDiagnostic(context, msg, "OAuth SHA-1 mismatch"))
             } else {
                 onAuthError(msg.ifBlank { "Sign in with Google failed. Please try again." })
+            }
+        } finally {
+            if (!settled) {
+                onAuthCancelled()
             }
         }
     }
@@ -270,15 +305,26 @@ fun signInWithEmailCredential(
     }
 
     scope.launch {
+        var settled = false
         try {
-            val credential = EmailAuthProvider.getCredential(cleanEmail, password)
-            Firebase.auth.signInWithCredential(credential).await()
+            withTimeout(AUTH_NETWORK_TIMEOUT_MS) {
+                Firebase.auth.signInWithEmailAndPassword(cleanEmail, password).await()
+            }
+            settled = true
             onAuthSuccess()
+        } catch (_: TimeoutCancellationException) {
+            settled = true
+            onAuthError("Sign-in timed out. Check your internet connection and try again.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Email credential sign-in failed: ${e.message}", e)
+            settled = true
             onAuthError(friendlyEmailAuthError(e))
+        } finally {
+            if (!settled) {
+                onAuthError("Sign-in was interrupted. Please try again.")
+            }
         }
     }
 }
@@ -311,20 +357,34 @@ fun createAccountWithEmail(
     }
 
     scope.launch {
+        var settled = false
         try {
-            val result = Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+            val result = withTimeout(AUTH_NETWORK_TIMEOUT_MS) {
+                Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+            }
             val user = result.user
             if (cleanName.isNotEmpty() && user != null) {
                 runCatching {
-                    user.updateProfile(userProfileChangeRequest { this.displayName = cleanName }).await()
+                    withTimeout(6_000L) {
+                        user.updateProfile(userProfileChangeRequest { this.displayName = cleanName }).await()
+                    }
                 }
             }
+            settled = true
             onAuthSuccess()
+        } catch (_: TimeoutCancellationException) {
+            settled = true
+            onAuthError("Account creation timed out. Check your internet connection and try again.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Email account creation failed: ${e.message}", e)
+            settled = true
             onAuthError(friendlyEmailAuthError(e))
+        } finally {
+            if (!settled) {
+                onAuthError("Account creation was interrupted. Please try again.")
+            }
         }
     }
 }
@@ -351,14 +411,26 @@ fun sendPasswordSetupEmail(
     }
 
     scope.launch {
+        var settled = false
         try {
-            Firebase.auth.sendPasswordResetEmail(cleanEmail).await()
+            withTimeout(AUTH_NETWORK_TIMEOUT_MS) {
+                Firebase.auth.sendPasswordResetEmail(cleanEmail).await()
+            }
+            settled = true
             onSuccess()
+        } catch (_: TimeoutCancellationException) {
+            settled = true
+            onError("Request timed out. Check your internet connection and try again.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Password setup email failed: ${e.message}", e)
+            settled = true
             onError(friendlyEmailAuthError(e))
+        } finally {
+            if (!settled) {
+                onError("Request was interrupted. Please try again.")
+            }
         }
     }
 }

@@ -1913,32 +1913,36 @@ class MainViewModel(
             if (!silent) {
                 _geminiState.update { it.copy(adminPresenceLoading = true, adminPresenceError = null) }
             }
-            val result = repository.fetchAllUserPresenceAdmin()
-            result.fold(
-                onSuccess = { users ->
-                    _geminiState.update {
-                        it.copy(
-                            adminPresenceUsers = users,
-                            adminPresenceLoading = false,
-                            adminPresenceError = null
-                        )
+            try {
+                val result = repository.fetchAllUserPresenceAdmin()
+                result.fold(
+                    onSuccess = { users ->
+                        _geminiState.update {
+                            it.copy(
+                                adminPresenceUsers = users,
+                                adminPresenceLoading = false,
+                                adminPresenceError = null
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        val needsVerify = err is AdminEmailUnverifiedException
+                        _geminiState.update {
+                            it.copy(
+                                adminPresenceLoading = false,
+                                adminNeedsEmailVerification = it.adminNeedsEmailVerification || needsVerify,
+                                adminPresenceError = if (silent && !needsVerify) {
+                                    it.adminPresenceError
+                                } else {
+                                    err.localizedMessage ?: "Could not load active users."
+                                }
+                            )
+                        }
                     }
-                },
-                onFailure = { err ->
-                    val needsVerify = err is AdminEmailUnverifiedException
-                    _geminiState.update {
-                        it.copy(
-                            adminPresenceLoading = false,
-                            adminNeedsEmailVerification = it.adminNeedsEmailVerification || needsVerify,
-                            adminPresenceError = if (silent && !needsVerify) {
-                                it.adminPresenceError
-                            } else {
-                                err.localizedMessage ?: "Could not load active users."
-                            }
-                        )
-                    }
-                }
-            )
+                )
+            } finally {
+                _geminiState.update { it.copy(adminPresenceLoading = false) }
+            }
         }
     }
 
@@ -1979,52 +1983,56 @@ class MainViewModel(
             if (!silent) {
                 _geminiState.update { it.copy(adminAiLoading = true, adminAiError = null) }
             }
-            val result = repository.fetchAllAiPaymentRequestsAdmin()
-            result.fold(
-                onSuccess = { items ->
-                    _geminiState.update {
-                        it.copy(
-                            adminAiRequests = items,
-                            adminAiLoading = false,
-                            adminAiError = null,
-                            adminNeedsEmailVerification = false,
-                            adminVerificationEmailSent = false
-                        )
-                    }
-                    if (silent) {
-                        val attentionItems = items.filter { it.request.needsAdminAttention() }
-                        val newestTs = attentionItems.maxOfOrNull { it.request.updatedAtMillis.coerceAtLeast(it.request.createdAtMillis) } ?: 0L
-                        if (attentionItems.isNotEmpty() && newestTs > lastAdminAlertedTsMillis) {
-                            lastAdminAlertedTsMillis = newestTs
-                            val autoCount = attentionItems.count { it.request.isAutoApproved() }
-                            val pendingCount = attentionItems.count { it.request.isPending() }
-                            val alertText = when {
-                                autoCount > 0 && pendingCount > 0 ->
-                                    "AlipayHK Admin: $autoCount auto-unlocked receipt(s) & $pendingCount pending to check."
-                                autoCount > 0 ->
-                                    "AlipayHK Admin: $autoCount auto-unlocked receipt(s) ready to review."
-                                else ->
-                                    "AlipayHK Admin: $pendingCount payment request(s) waiting for review."
+            try {
+                val result = repository.fetchAllAiPaymentRequestsAdmin()
+                result.fold(
+                    onSuccess = { items ->
+                        _geminiState.update {
+                            it.copy(
+                                adminAiRequests = items,
+                                adminAiLoading = false,
+                                adminAiError = null,
+                                adminNeedsEmailVerification = false,
+                                adminVerificationEmailSent = false
+                            )
+                        }
+                        if (silent) {
+                            val attentionItems = items.filter { it.request.needsAdminAttention() }
+                            val newestTs = attentionItems.maxOfOrNull { it.request.updatedAtMillis.coerceAtLeast(it.request.createdAtMillis) } ?: 0L
+                            if (attentionItems.isNotEmpty() && newestTs > lastAdminAlertedTsMillis) {
+                                lastAdminAlertedTsMillis = newestTs
+                                val autoCount = attentionItems.count { it.request.isAutoApproved() }
+                                val pendingCount = attentionItems.count { it.request.isPending() }
+                                val alertText = when {
+                                    autoCount > 0 && pendingCount > 0 ->
+                                        "AlipayHK Admin: $autoCount auto-unlocked receipt(s) & $pendingCount pending to check."
+                                    autoCount > 0 ->
+                                        "AlipayHK Admin: $autoCount auto-unlocked receipt(s) ready to review."
+                                    else ->
+                                        "AlipayHK Admin: $pendingCount payment request(s) waiting for review."
+                                }
+                                showSnackbar(alertText)
                             }
-                            showSnackbar(alertText)
+                        }
+                    },
+                    onFailure = { err ->
+                        val needsVerify = err is AdminEmailUnverifiedException
+                        _geminiState.update {
+                            it.copy(
+                                adminAiLoading = false,
+                                adminNeedsEmailVerification = needsVerify,
+                                adminAiError = if (silent && !needsVerify) {
+                                    it.adminAiError
+                                } else {
+                                    err.localizedMessage ?: "Could not load requests."
+                                }
+                            )
                         }
                     }
-                },
-                onFailure = { err ->
-                    val needsVerify = err is AdminEmailUnverifiedException
-                    _geminiState.update {
-                        it.copy(
-                            adminAiLoading = false,
-                            adminNeedsEmailVerification = needsVerify,
-                            adminAiError = if (silent && !needsVerify) {
-                                it.adminAiError
-                            } else {
-                                err.localizedMessage ?: "Could not load requests."
-                            }
-                        )
-                    }
-                }
-            )
+                )
+            } finally {
+                _geminiState.update { it.copy(adminAiLoading = false) }
+            }
         }
     }
 

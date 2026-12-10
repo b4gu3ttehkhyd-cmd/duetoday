@@ -78,7 +78,7 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=82';
+} from './firebase.js?v=83';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=81';
 import {
   formatRelativePostedTime,
@@ -94,7 +94,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=82';
+} from './modals.js?v=83';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -1789,6 +1789,7 @@ async function refreshAdminAiRequests({ silent = false } = {}) {
   } finally {
     state.adminAiLoading = false;
     render();
+    if (state.modal?.type === 'adminAi') renderModal();
   }
 }
 
@@ -1822,12 +1823,13 @@ async function refreshAdminPresence({ silent = false } = {}) {
   } finally {
     state.adminPresenceLoading = false;
     render();
+    if (state.modal?.type === 'adminAi') renderModal();
   }
 }
 
 async function refreshAdminPanel({ silent = false } = {}) {
   if (!isAdminUser(state.user)) return;
-  await Promise.all([
+  await Promise.allSettled([
     refreshAdminAiRequests({ silent }),
     refreshAdminPresence({ silent: true })
   ]);
@@ -4938,56 +4940,61 @@ async function bootstrap() {
 
   let initialAuthResolved = false;
   onAuthChanged(async (user) => {
-    const nextUid = user?.uid || '';
-    if (!user || nextUid !== activeAuthUid) {
-      clearPresenceSessionCache();
-      resetWorkspaceStateForAccountSwitch();
-    } else {
-      stopCanvasAutoSyncLoop();
-      stopFocusTicker();
-      if (unsubWorkspace) {
-        unsubWorkspace();
-        unsubWorkspace = null;
+    try {
+      const nextUid = user?.uid || '';
+      if (!user || nextUid !== activeAuthUid) {
+        clearPresenceSessionCache();
+        resetWorkspaceStateForAccountSwitch();
+      } else {
+        stopCanvasAutoSyncLoop();
+        stopFocusTicker();
+        if (unsubWorkspace) {
+          unsubWorkspace();
+          unsubWorkspace = null;
+        }
+        state.syncError = null;
+        state.cloudCanvasLoaded = false;
       }
-      state.syncError = null;
-      state.cloudCanvasLoaded = false;
-    }
 
-    activeAuthUid = nextUid;
-    state.user = user;
-    state.booting = false;
+      activeAuthUid = nextUid;
+      state.user = user;
+      state.booting = false;
+      state.authBusy = false;
 
-    if (user) {
-      state.showLanding = false;
-      state.authError = null;
-      if (document.visibilityState === 'visible') {
-        setUserPresenceCloud(user, true).catch(() => {});
-      }
-      state.canvasConn = loadSavedCanvasConnection(user.uid);
-      const cachedData = loadCachedCanvasData(user.uid);
-      if (cachedData) {
-        if (cachedData.courses.length) state.courses = cachedData.courses;
-        if (cachedData.items.length) state.items = dedupeAcademicItems(cachedData.items);
-        if (cachedData.announcements?.length) state.announcements = cachedData.announcements;
-      }
-      const cachedChats = loadCachedGeminiChats(user.uid);
-      if (cachedChats.length) {
-        state.geminiChats = cachedChats;
-      }
-      reconcileFocusTimer();
-      attachWorkspaceSubscription(user);
-      startCanvasAutoSyncLoop({ triggerIfStale: true });
-      if (isAdminUser(user)) {
-        refreshAdminAiRequests({ silent: true });
-      }
-    } else {
-      if (!initialAuthResolved) {
+      if (user) {
+        state.showLanding = false;
+        state.authError = null;
+        try {
+          if (document.visibilityState === 'visible') {
+            setUserPresenceCloud(user, true).catch(() => {});
+          }
+          state.canvasConn = loadSavedCanvasConnection(user.uid);
+          const cachedData = loadCachedCanvasData(user.uid);
+          if (cachedData) {
+            if (cachedData.courses.length) state.courses = cachedData.courses;
+            if (cachedData.items.length) state.items = dedupeAcademicItems(cachedData.items);
+            if (cachedData.announcements?.length) state.announcements = cachedData.announcements;
+          }
+          const cachedChats = loadCachedGeminiChats(user.uid);
+          if (cachedChats.length) {
+            state.geminiChats = cachedChats;
+          }
+          reconcileFocusTimer();
+          attachWorkspaceSubscription(user);
+          startCanvasAutoSyncLoop({ triggerIfStale: true });
+          if (isAdminUser(user)) {
+            refreshAdminAiRequests({ silent: true });
+          }
+        } catch (setupErr) {
+          console.warn('Workspace startup warning:', setupErr?.message || setupErr);
+        }
+      } else if (!initialAuthResolved) {
         state.showLanding = true;
       }
+    } finally {
+      initialAuthResolved = true;
+      render();
     }
-
-    initialAuthResolved = true;
-    render();
   });
 }
 

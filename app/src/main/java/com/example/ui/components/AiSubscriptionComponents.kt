@@ -2950,7 +2950,7 @@ fun AdminAiAccessDialog(
                                     }
                                     OutlinedButton(
                                         onClick = onRefresh,
-                                        enabled = !isLoading,
+                                        enabled = !anyLoading,
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                         modifier = Modifier.testTag("admin_verify_refresh_button")
                                     ) {

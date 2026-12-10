@@ -1707,8 +1707,8 @@ async function ensureVerifiedAdminSession() {
   if (!isAdminUser(user)) throw new Error('Admin account required.');
   if (!user.emailVerified) {
     try {
-      await user.reload();
-      await user.getIdToken(true);
+      await withFirestoreTimeout(user.reload(), 6000, 'Admin session reload');
+      await withFirestoreTimeout(user.getIdToken(true), 6000, 'Admin token refresh');
     } catch {
       // ignore refresh errors
     }
@@ -1727,7 +1727,7 @@ export async function sendAdminVerificationEmailCloud() {
   if (!user) throw new Error('Sign in required.');
   if (user.emailVerified) return;
   const { authMod } = firebaseModules || (await loadFirebaseSdk());
-  await authMod.sendEmailVerification(user);
+  await withAuthTimeout(authMod.sendEmailVerification(user), 15_000, 'Send verification email');
 }
 
 export async function fetchAllAiPaymentRequestsAdmin() {
@@ -1740,8 +1740,10 @@ export async function fetchAllAiPaymentRequestsAdmin() {
     const msg = String(err?.message || '');
     if (msg.includes('PERMISSION_DENIED') || msg.includes('403')) {
       try {
-        await authInstance?.currentUser?.reload();
-        await authInstance?.currentUser?.getIdToken(true);
+        if (authInstance?.currentUser) {
+          await withFirestoreTimeout(authInstance.currentUser.reload(), 6000, 'Admin session reload');
+          await withFirestoreTimeout(authInstance.currentUser.getIdToken(true), 6000, 'Admin token refresh');
+        }
       } catch {
         // ignore
       }
@@ -2369,8 +2371,10 @@ export async function fetchAllUserPresenceAdmin() {
     const msg = String(err?.message || '');
     if (msg.includes('PERMISSION_DENIED') || msg.includes('403')) {
       try {
-        await authInstance?.currentUser?.reload();
-        await authInstance?.currentUser?.getIdToken(true);
+        if (authInstance?.currentUser) {
+          await withFirestoreTimeout(authInstance.currentUser.reload(), 6000, 'Admin session reload');
+          await withFirestoreTimeout(authInstance.currentUser.getIdToken(true), 6000, 'Admin token refresh');
+        }
       } catch {
         // ignore
       }
@@ -3178,8 +3182,9 @@ export async function initFirebase() {
   // App Check initializes lazily on first user-triggered AI request for higher attestation trust.
   ensureFirebaseAiReady({ initAppCheck: false }).catch(() => {});
 
-  // Only block boot for redirect sign-in if the user actually initiated a redirect login;
-  // otherwise check in the background so normal visits never stall up to 3 seconds.
+  // Only invoke getRedirectResult when this tab explicitly initiated a redirect sign-in.
+  // Calling getRedirectResult unconditionally on normal visits can stall Firebase Auth's internal
+  // auth queue on networks/browsers that restrict third-party iframes, blocking both Google and Email sign-in.
   let hasPendingRedirect = false;
   try {
     hasPendingRedirect = sessionStorage.getItem(FB_REDIRECT_PENDING_KEY) === '1';
@@ -3198,8 +3203,6 @@ export async function initFirebase() {
     } catch (err) {
       console.warn('Redirect sign-in check:', err?.code || err?.message);
     }
-  } else {
-    authMod.getRedirectResult(authInstance).catch(() => {});
   }
 
   return { ready: true, config };
@@ -3307,6 +3310,24 @@ export function onAuthChanged(callback) {
   return firebaseModules.authMod.onAuthStateChanged(authInstance, callback);
 }
 
+function withAuthTimeout(promise, ms = 20_000, label = 'Sign-in') {
+  let timer = null;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(
+          `${label} timed out. Check your internet connection (or try Email Sign-In Link if school Wi-Fi blocks Google).`
+        );
+        err.code = 'auth/timeout';
+        reject(err);
+      }, ms);
+    })
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 export async function signInWithGoogleAccount() {
   if (!authInstance || !firebaseModules) {
     throw new Error('Firebase cloud sync is not configured for this preview.');
@@ -3315,9 +3336,37 @@ export async function signInWithGoogleAccount() {
   const provider = new authMod.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
 
+  let unsubAuthRace = null;
+  let timeoutId = null;
   try {
-    await authMod.signInWithPopup(authInstance, provider);
+    const popupPromise = authMod.signInWithPopup(authInstance, provider);
+    // Under strict Cross-Origin-Opener-Policy (COOP) headers, signInWithPopup can stay pending
+    // even after Google auth succeeds and onAuthStateChanged fires. Resolve immediately if a user arrives.
+    const authCompletedPromise = new Promise((resolve) => {
+      const startUid = authInstance.currentUser?.uid || '';
+      unsubAuthRace = authMod.onAuthStateChanged(authInstance, (user) => {
+        if (user && user.uid && user.uid !== startUid) {
+          resolve({ user });
+        }
+      });
+    });
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => {
+        const err = new Error(
+          'Google sign-in took too long or the popup was blocked. Try again, or use Sign In with Email / Email Link.'
+        );
+        err.code = 'auth/timeout';
+        reject(err);
+      }, 60_000);
+    });
+
+    const result = await Promise.race([popupPromise, authCompletedPromise, timeoutPromise]);
+    return result?.user || authInstance.currentUser || null;
   } catch (err) {
+    // If Firebase Auth actually completed in the background despite a popup race error, succeed cleanly.
+    if (authInstance?.currentUser) {
+      return authInstance.currentUser;
+    }
     const code = err?.code || '';
     if (
       code === 'auth/popup-blocked' ||
@@ -3328,8 +3377,8 @@ export async function signInWithGoogleAccount() {
       } catch {
         // Ignore session storage issues
       }
-      await authMod.signInWithRedirect(authInstance, provider);
-      return;
+      await withAuthTimeout(authMod.signInWithRedirect(authInstance, provider), 15_000, 'Google redirect sign-in');
+      return null;
     }
     if (code === 'auth/unauthorized-domain') {
       const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
@@ -3338,11 +3387,23 @@ export async function signInWithGoogleAccount() {
       );
     }
     throw err;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (typeof unsubAuthRace === 'function') {
+      try {
+        unsubAuthRace();
+      } catch {
+        // ignore
+      }
+    }
   }
 }
 
 export function friendlyAuthError(err) {
   const code = String(err?.code || '').toLowerCase();
+  if (code === 'auth/timeout') {
+    return err?.message || 'Sign-in timed out. Please check your connection and try again.';
+  }
   if (code === 'auth/operation-not-allowed') {
     const pid = loadedProjectId || 'your Firebase project';
     return `Email/Password or Email Link sign-in isn't enabled yet. Open Firebase Console → ${pid} → Authentication → Sign-in method → Email/Password and enable both Email/Password and Email link (passwordless sign-in).`;
@@ -3402,7 +3463,12 @@ export async function signInWithEmailAccount(email, password) {
     throw new Error('Password must be at least 6 characters.');
   }
   try {
-    await firebaseModules.authMod.signInWithEmailAndPassword(authInstance, cleanEmail, cleanPassword);
+    const cred = await withAuthTimeout(
+      firebaseModules.authMod.signInWithEmailAndPassword(authInstance, cleanEmail, cleanPassword),
+      20_000,
+      'Email sign-in'
+    );
+    return cred?.user || authInstance.currentUser || null;
   } catch (err) {
     const wrapped = new Error(friendlyAuthError(err));
     wrapped.code = err?.code || '';
@@ -3424,15 +3490,23 @@ export async function createEmailAccount(email, password, displayName = '') {
     throw new Error('Password must be at least 6 characters.');
   }
   try {
-    const cred = await firebaseModules.authMod.createUserWithEmailAndPassword(
-      authInstance,
-      cleanEmail,
-      cleanPassword
+    const cred = await withAuthTimeout(
+      firebaseModules.authMod.createUserWithEmailAndPassword(
+        authInstance,
+        cleanEmail,
+        cleanPassword
+      ),
+      20_000,
+      'Account creation'
     );
     if (cleanName && cred?.user && firebaseModules.authMod.updateProfile) {
-      await firebaseModules.authMod.updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+      await withAuthTimeout(
+        firebaseModules.authMod.updateProfile(cred.user, { displayName: cleanName }),
+        6000,
+        'Profile update'
+      ).catch(() => {});
     }
-    return cred?.user || null;
+    return cred?.user || authInstance.currentUser || null;
   } catch (err) {
     const wrapped = new Error(friendlyAuthError(err));
     wrapped.code = err?.code || '';
@@ -3449,7 +3523,11 @@ export async function sendPasswordResetForEmail(email) {
     throw new Error('Enter your Gmail or email address first so we know where to send the link.');
   }
   try {
-    await firebaseModules.authMod.sendPasswordResetEmail(authInstance, cleanEmail);
+    await withAuthTimeout(
+      firebaseModules.authMod.sendPasswordResetEmail(authInstance, cleanEmail),
+      20_000,
+      'Password reset'
+    );
   } catch (err) {
     const wrapped = new Error(friendlyAuthError(err));
     wrapped.code = err?.code || '';
@@ -3469,10 +3547,14 @@ export async function sendSignInLinkForEmail(email) {
   }
   const continueUrl = `${window.location.origin}${window.location.pathname}`;
   try {
-    await firebaseModules.authMod.sendSignInLinkToEmail(authInstance, cleanEmail, {
-      url: continueUrl,
-      handleCodeInApp: true
-    });
+    await withAuthTimeout(
+      firebaseModules.authMod.sendSignInLinkToEmail(authInstance, cleanEmail, {
+        url: continueUrl,
+        handleCodeInApp: true
+      }),
+      20_000,
+      'Sending sign-in link'
+    );
     try {
       window.localStorage.setItem(EMAIL_LINK_STORAGE_KEY, cleanEmail);
     } catch {
@@ -3525,14 +3607,18 @@ export async function completeSignInWithEmailLink(email, href = '') {
   }
   const targetUrl = href || (typeof window !== 'undefined' ? window.location.href : '');
   try {
-    const result = await firebaseModules.authMod.signInWithEmailLink(authInstance, cleanEmail, targetUrl);
+    const result = await withAuthTimeout(
+      firebaseModules.authMod.signInWithEmailLink(authInstance, cleanEmail, targetUrl),
+      20_000,
+      'Email link sign-in'
+    );
     try {
       window.localStorage.removeItem(EMAIL_LINK_STORAGE_KEY);
     } catch {
       // Ignore storage errors
     }
     clearPendingEmailLinkUrl();
-    return result?.user || null;
+    return result?.user || authInstance.currentUser || null;
   } catch (err) {
     clearPendingEmailLinkUrl();
     const wrapped = new Error(friendlyAuthError(err));

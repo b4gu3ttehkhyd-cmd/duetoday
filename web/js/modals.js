@@ -1892,7 +1892,7 @@ export function renderAdminAiModal({
     )
   );
 
-  if (presenceError && !error) {
+  if (presenceError && !needsEmailVerification) {
     presenceHost.appendChild(
       el(
         'div',

@@ -301,11 +301,17 @@ fun DueTodayAuthGate(
     }
 
     val authFlow = remember { Firebase.auth.authStateFlow() }
-    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    val streamUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    var fallbackUser by remember { mutableStateOf<com.google.firebase.auth.FirebaseUser?>(null) }
+    LaunchedEffect(streamUser?.uid) {
+        if (streamUser != null) {
+            fallbackUser = null
+        }
+    }
 
-    val user = currentUser
+    val user = streamUser ?: fallbackUser
     if (user == null) {
-        AuthScreen(onAuthSuccess = { /* authStateFlow switches to authenticated app automatically */ })
+        AuthScreen(onAuthSuccess = { fallbackUser = Firebase.auth.currentUser })
         return
     }
 
@@ -374,7 +380,8 @@ fun DueTodayAuthGate(
                 signOutGoogle(
                     credentialManager = credentialManager,
                     scope = scope,
-                    onBeforeSignOut = { mainViewModel.prepareForSignOut() }
+                    onBeforeSignOut = { mainViewModel.prepareForSignOut() },
+                    onSignOutComplete = { fallbackUser = null }
                 )
             },
             viewModel = mainViewModel

@@ -2248,66 +2248,68 @@ class CloudSyncRepository(
     suspend fun fetchAllAiPaymentRequestsAdmin(): Result<List<AdminAiRequestItem>> {
         val path = "ai_payment_requests"
         return try {
-            ensureAdminVerified().getOrElse { return Result.failure(it) }
-            ensureNetworkEnabled()
+            withTimeout(20_000L) {
+                ensureAdminVerified().getOrElse { return@withTimeout Result.failure(it) }
+                ensureNetworkEnabled()
 
-            suspend fun loadFromServer(): List<AdminAiRequestItem> = withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
-                val snap = aiPaymentRequestsCollection().get(Source.SERVER).await()
-                val requests = snap.toObjects(
-                    CloudAiPaymentRequest::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-                coroutineScope {
-                    requests.map { req ->
-                        async {
-                            val studentUid = req.userId.ifBlank { req.id }
-                            val sub = runCatching {
-                                val subSnap = aiSubscriptionDocRef(studentUid).get(Source.SERVER).await()
-                                if (subSnap.exists()) {
-                                    subSnap.toObject(
-                                        CloudAiSubscription::class.java,
-                                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                                    )
-                                } else {
-                                    null
-                                }
-                            }.getOrNull()
-                            AdminAiRequestItem(request = req, subscription = sub)
-                        }
-                    }.map { it.await() }
-                }.sortedWith(
-                    compareBy<AdminAiRequestItem> {
-                        val st = it.request.status.uppercase()
-                        when {
-                            st == "PENDING" -> 0
-                            st == "AUTO_APPROVED" && it.request.needsAdminReview -> 1
-                            st == "AUTO_APPROVED" || st == "APPROVED" -> 2
-                            else -> 3
-                        }
-                    }.thenByDescending { it.request.updatedAtMillis.coerceAtLeast(it.request.createdAtMillis) }
-                )
-            }
-
-            val items = try {
-                loadFromServer()
-            } catch (e: Exception) {
-                val fsErr = (e as? FirebaseFirestoreException) ?: (e.cause as? FirebaseFirestoreException)
-                if (fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                    runCatching { withTimeout(8_000L) { auth.currentUser?.reload()?.await() } }
-                    runCatching { withTimeout(8_000L) { auth.currentUser?.getIdToken(true)?.await() } }
-                    if (auth.currentUser?.isEmailVerified != true) {
-                        return Result.failure(
-                            AdminEmailUnverifiedException(
-                                "Admin access requires a verified email. Sign in with Google, or tap Send Verification Email below and click the link in your inbox."
-                            )
-                        )
-                    }
-                    loadFromServer()
-                } else {
-                    throw e
+                suspend fun loadFromServer(): List<AdminAiRequestItem> = withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
+                    val snap = aiPaymentRequestsCollection().get(Source.SERVER).await()
+                    val requests = snap.toObjects(
+                        CloudAiPaymentRequest::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                    coroutineScope {
+                        requests.map { req ->
+                            async {
+                                val studentUid = req.userId.ifBlank { req.id }
+                                val sub = runCatching {
+                                    val subSnap = aiSubscriptionDocRef(studentUid).get(Source.SERVER).await()
+                                    if (subSnap.exists()) {
+                                        subSnap.toObject(
+                                            CloudAiSubscription::class.java,
+                                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                }.getOrNull()
+                                AdminAiRequestItem(request = req, subscription = sub)
+                            }
+                        }.map { it.await() }
+                    }.sortedWith(
+                        compareBy<AdminAiRequestItem> {
+                            val st = it.request.status.uppercase()
+                            when {
+                                st == "PENDING" -> 0
+                                st == "AUTO_APPROVED" && it.request.needsAdminReview -> 1
+                                st == "AUTO_APPROVED" || st == "APPROVED" -> 2
+                                else -> 3
+                            }
+                        }.thenByDescending { it.request.updatedAtMillis.coerceAtLeast(it.request.createdAtMillis) }
+                    )
                 }
+
+                val items = try {
+                    loadFromServer()
+                } catch (e: Exception) {
+                    val fsErr = (e as? FirebaseFirestoreException) ?: (e.cause as? FirebaseFirestoreException)
+                    if (fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        runCatching { withTimeout(6_000L) { auth.currentUser?.reload()?.await() } }
+                        runCatching { withTimeout(6_000L) { auth.currentUser?.getIdToken(true)?.await() } }
+                        if (auth.currentUser?.isEmailVerified != true) {
+                            return@withTimeout Result.failure(
+                                AdminEmailUnverifiedException(
+                                    "Admin access requires a verified email. Sign in with Google, or tap Send Verification Email below and click the link in your inbox."
+                                )
+                            )
+                        }
+                        loadFromServer()
+                    } else {
+                        throw e
+                    }
+                }
+                Result.success(items)
             }
-            Result.success(items)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.LIST, path)
             Result.failure(friendlyCloudError(e))
@@ -2770,41 +2772,43 @@ class CloudSyncRepository(
     suspend fun fetchAllUserPresenceAdmin(): Result<List<CloudUserPresence>> {
         val path = "user_presence"
         return try {
-            ensureAdminVerified().getOrElse { return Result.failure(it) }
-            ensureNetworkEnabled()
+            withTimeout(20_000L) {
+                ensureAdminVerified().getOrElse { return@withTimeout Result.failure(it) }
+                ensureNetworkEnabled()
 
-            suspend fun loadFromServer(): List<CloudUserPresence> =
-                withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
-                    val snap = userPresenceCollection().get(Source.SERVER).await()
-                    snap.toObjects(
-                        CloudUserPresence::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedWith(
-                        compareByDescending<CloudUserPresence> { it.online }
-                            .thenByDescending { it.lastChangedAtMillis }
-                    )
-                }
-
-            val users = try {
-                loadFromServer()
-            } catch (e: Exception) {
-                val fsErr = unwrapFirestoreException(e)
-                if (fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                    runCatching { withTimeout(8_000L) { auth.currentUser?.reload()?.await() } }
-                    runCatching { withTimeout(8_000L) { auth.currentUser?.getIdToken(true)?.await() } }
-                    if (auth.currentUser?.isEmailVerified != true) {
-                        return Result.failure(
-                            AdminEmailUnverifiedException(
-                                "Admin access requires a verified email. Sign in with Google, or tap Send Verification Email below and click the link in your inbox."
-                            )
+                suspend fun loadFromServer(): List<CloudUserPresence> =
+                    withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
+                        val snap = userPresenceCollection().get(Source.SERVER).await()
+                        snap.toObjects(
+                            CloudUserPresence::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).sortedWith(
+                            compareByDescending<CloudUserPresence> { it.online }
+                                .thenByDescending { it.lastChangedAtMillis }
                         )
                     }
+
+                val users = try {
                     loadFromServer()
-                } else {
-                    throw e
+                } catch (e: Exception) {
+                    val fsErr = unwrapFirestoreException(e)
+                    if (fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        runCatching { withTimeout(6_000L) { auth.currentUser?.reload()?.await() } }
+                        runCatching { withTimeout(6_000L) { auth.currentUser?.getIdToken(true)?.await() } }
+                        if (auth.currentUser?.isEmailVerified != true) {
+                            return@withTimeout Result.failure(
+                                AdminEmailUnverifiedException(
+                                    "Admin access requires a verified email. Sign in with Google, or tap Send Verification Email below and click the link in your inbox."
+                                )
+                            )
+                        }
+                        loadFromServer()
+                    } else {
+                        throw e
+                    }
                 }
+                Result.success(users)
             }
-            Result.success(users)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.LIST, path)
             Result.failure(friendlyCloudError(e))
