@@ -15,8 +15,8 @@ import {
   recommendCircleToSearchModel,
   renderFormattedAiText,
   verifyAlipayReceiptScreenshot
-} from './ai.js?v=77';
-import { clearAppCheckThrottleStorage } from './firebase.js?v=77';
+} from './ai.js?v=80';
+import { clearAppCheckThrottleStorage } from './firebase.js?v=80';
 
 function isAppCheckRecoveryErrorText(text) {
   const lower = String(text || '').toLowerCase();
@@ -69,6 +69,10 @@ function isImageFile(file) {
 }
 
 const seenMessageIds = new Set();
+const seenAttachmentIds = new Set();
+let emptyStateAnimated = false;
+let paywallAnimated = false;
+let screenPanelAnimated = false;
 
 function formatChatRelativeTime(ms) {
   const ts = Number(ms) || 0;
@@ -312,8 +316,7 @@ function formatShortExpiryDate(ms) {
   return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-function renderAutoRoutingGuideCard(aiAccess, activeModelChoice) {
-  let expanded = activeModelChoice === 'AUTO';
+export function renderAutoRoutingGuideModal({ aiAccess, onClose }) {
   const hydrogenUnlocked = isModelChoiceAllowed('HYDROGEN', aiAccess);
   const neonUnlocked = isModelChoiceAllowed('NEON', aiAccess);
   const flashUnlocked = isModelChoiceAllowed('FLASH_38', aiAccess);
@@ -342,79 +345,97 @@ function renderAutoRoutingGuideCard(aiAccess, activeModelChoice) {
     }
   ];
 
-  const chevronEl = el('span', { className: 'ai-auto-guide-chevron', 'aria-hidden': 'true' }, expanded ? '▲' : '▼');
-  const summaryEl = el(
-    'span',
-    { className: 'ai-auto-guide-summary', style: { display: expanded ? 'none' : 'block' } },
-    'Math → 4 Hydrogen · Proofs & Code → 4 Neon · Quick Q&A → 3.8 Flash'
-  );
-  const bodyEl = el(
+  const backdrop = el(
     'div',
-    { className: 'ai-auto-guide-body', style: { display: expanded ? 'flex' : 'none' } },
-    el(
-      'p',
-      { className: 'muted', style: { margin: '0', fontSize: '12.5px', lineHeight: '1.45' } },
-      'Auto switches models per question from your unlocked packs so you get top accuracy without wasting higher-tier requests.'
-    ),
-    el(
-      'div',
-      { className: 'ai-auto-rule-list' },
-      ...rules.map((r) =>
-        el(
-          'div',
-          { className: `ai-auto-rule-row ${r.tierClass}${r.unlocked ? '' : ' is-locked'}` },
-          el(
-            'div',
-            { className: 'ai-auto-rule-head' },
-            el('strong', {}, r.title),
-            el(
-              'span',
-              { className: `ai-auto-rule-badge ${r.tierClass}${r.unlocked ? '' : ' is-locked'}` },
-              r.unlocked ? r.model : `${r.model} · Locked`
-            )
-          ),
-          el('span', { className: 'ai-auto-rule-desc' }, r.desc)
-        )
-      )
-    ),
-    el(
-      'span',
-      { className: 'muted', style: { fontSize: '11.5px' } },
-      'Only uses packs you own — automatically falls back if a model is locked or out of requests.'
-    )
-  );
-
-  const toggleBtn = el(
-    'button',
     {
-      type: 'button',
-      className: 'ai-auto-guide-toggle',
-      'aria-expanded': String(expanded),
-      onClick: () => {
-        expanded = !expanded;
-        toggleBtn.setAttribute('aria-expanded', String(expanded));
-        bodyEl.style.display = expanded ? 'flex' : 'none';
-        summaryEl.style.display = expanded ? 'none' : 'block';
-        chevronEl.textContent = expanded ? '▲' : '▼';
+      className: 'modal-backdrop',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': 'How Auto Smart Routing Works',
+      onClick: (e) => {
+        if (e.target === backdrop) onClose?.();
       }
     },
-    el('span', { className: 'ai-auto-guide-icon' }, icon('sparkle', 16)),
     el(
       'div',
-      { className: 'ai-auto-guide-heading' },
-      el('strong', {}, 'How Auto Smart Routing Works'),
-      summaryEl
-    ),
-    chevronEl
+      { className: 'modal-sheet ai-auto-guide-modal' },
+      el(
+        'div',
+        { className: 'row-between', style: { gap: '10px' } },
+        el(
+          'div',
+          { className: 'row-gap', style: { gap: '10px' } },
+          el('span', { className: 'ai-auto-guide-icon' }, icon('sparkle', 16)),
+          el('h2', { className: 'heading-md', style: { margin: '0' } }, 'How Auto Smart Routing Works')
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'icon-btn',
+            'aria-label': 'Close dialog',
+            onClick: () => onClose?.()
+          },
+          icon('close', 20)
+        )
+      ),
+      el(
+        'p',
+        { className: 'muted', style: { margin: '0', fontSize: '13px', lineHeight: '1.5' } },
+        'Auto switches models per question from your unlocked packs so you get top accuracy without wasting higher-tier requests.'
+      ),
+      el(
+        'div',
+        { className: 'ai-auto-rule-list is-modal' },
+        ...rules.map((r, idx) =>
+          el(
+            'div',
+            {
+              className: `ai-auto-rule-row ${r.tierClass}${r.unlocked ? '' : ' is-locked'}`,
+              style: { '--stagger-i': String(idx) }
+            },
+            el(
+              'div',
+              { className: 'ai-auto-rule-head' },
+              el('strong', {}, r.title),
+              el(
+                'span',
+                { className: `ai-auto-rule-badge ${r.tierClass}${r.unlocked ? '' : ' is-locked'}` },
+                r.unlocked ? r.model : `${r.model} · Locked`
+              )
+            ),
+            el('span', { className: 'ai-auto-rule-desc' }, r.desc)
+          )
+        )
+      ),
+      el(
+        'span',
+        { className: 'muted', style: { fontSize: '12px', lineHeight: '1.45' } },
+        'Only uses packs you own — automatically falls back if a model is locked or out of requests.'
+      ),
+      el(
+        'div',
+        { className: 'row-wrap', style: { justifyContent: 'flex-end', marginTop: '2px' } },
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            onClick: () => onClose?.()
+          },
+          'Got it'
+        )
+      )
+    )
   );
-
-  return el('div', { className: 'ai-auto-guide-card' }, toggleBtn, bodyEl);
+  return backdrop;
 }
 
 function renderAiPaywallView({
   aiAccess,
   aiPaymentRequest,
   initialOption = null,
+  isEntering = false,
   onBackToChat = null,
   onAutoUnlockWithReceipt,
   onSubmitPaymentRequest,
@@ -1230,7 +1251,7 @@ function renderAiPaywallView({
 
   return el(
     'div',
-    { className: 'ai-paywall-shell' },
+    { className: `ai-paywall-shell${isEntering ? ' is-entering' : ''}` },
     el(
       'div',
       { className: 'ai-paywall-card' },
@@ -1352,10 +1373,18 @@ export function renderGeminiTab(container, {
   onCloseTopUp,
   selectedModel = 'AUTO',
   onSelectModel,
+  onOpenAutoGuide,
   selectedSourceMode = 'STANDARD',
   onSelectSourceMode,
+  isEntering = false,
   onToast
 }) {
+  if (isEntering) {
+    emptyStateAnimated = false;
+    paywallAnimated = false;
+    screenPanelAnimated = false;
+    seenAttachmentIds.clear();
+  }
   const activeSourceMode = normalizeAiSourceMode(selectedSourceMode);
   const digest = buildStudyDigest(state);
   const suggestions = buildSuggestedPrompts(state);
@@ -1516,11 +1545,12 @@ export function renderGeminiTab(container, {
             'button',
             {
               type: 'button',
-              className: 'btn btn-ghost btn-sm ai-active-plan-manage-btn',
+              className: 'ai-upgrade-cta-btn is-tonal ai-active-plan-manage-btn',
               disabled: isStreaming,
               onClick: onOpenTopUp
             },
-            aiAccess?.canAddModels ? 'Plans & Top Up' : 'My Plan'
+            el('span', { className: 'ai-upgrade-cta-sparkle' }, icon('sparkle', 13)),
+            el('span', {}, aiAccess?.canAddModels ? 'Plans & Top Up' : 'My Plan')
           )
         : null
     );
@@ -1533,18 +1563,21 @@ export function renderGeminiTab(container, {
         { className: 'ai-free-lite-bar-info' },
         icon('sparkle', 14),
         el('strong', {}, `Gemini 3.5 Lite · ${freeLeft}/${freeLimit} free`),
-        el('span', { className: 'muted', style: { fontSize: '12px' } }, 'Photos only')
+        el('span', { className: 'ai-free-lite-note' }, 'Photos only')
       ),
       onOpenTopUp
         ? el(
             'button',
             {
               type: 'button',
-              className: 'btn btn-tonal btn-sm ai-active-plan-manage-btn',
+              className: 'ai-upgrade-cta-btn',
               disabled: isStreaming,
+              title: 'Unlock Gemini 4 Neon, 4 Hydrogen, PDFs & Live Screen from HK$8',
               onClick: onOpenTopUp
             },
-            'Upgrade'
+            el('span', { className: 'ai-upgrade-cta-sparkle' }, icon('sparkle', 14)),
+            el('span', {}, 'Upgrade'),
+            el('span', { className: 'ai-upgrade-cta-tag' }, 'From HK$8')
           )
         : null
     );
@@ -1581,6 +1614,20 @@ export function renderGeminiTab(container, {
             el('span', {}, pillLabel)
           );
         }),
+        onOpenAutoGuide
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'ai-model-pill is-how-it-works',
+                disabled: isStreaming,
+                title: 'See how Auto Smart Routing chooses between 4 Hydrogen, 4 Neon, and 3.8 Flash',
+                onClick: onOpenAutoGuide
+              },
+              icon('sparkle', 12),
+              el('span', {}, 'How it works')
+            )
+          : null,
         hasPaidAccess && !isAdmin && onOpenTopUp && !showTopUpPaywall
           ? el(
               'button',
@@ -1601,11 +1648,14 @@ export function renderGeminiTab(container, {
   const feed = el('div', { className: 'ai-chat-feed' });
 
   if (showingPaywall) {
+    const animatePaywall = !paywallAnimated;
+    paywallAnimated = true;
     feed.appendChild(
       renderAiPaywallView({
         aiAccess,
         aiPaymentRequest,
         initialOption: paywallPreselectOption || null,
+        isEntering: animatePaywall,
         onBackToChat: canChat && showTopUpPaywall ? onCloseTopUp : null,
         onAutoUnlockWithReceipt,
         onSubmitPaymentRequest,
@@ -1613,6 +1663,7 @@ export function renderGeminiTab(container, {
       })
     );
   } else {
+    paywallAnimated = false;
     if (!aiAvailable) {
       feed.appendChild(
         el(
@@ -1626,129 +1677,41 @@ export function renderGeminiTab(container, {
 
   if (!messages.length) {
     seenMessageIds.clear();
-    const activeModelLabel = !hasPaidAccess
-      ? 'Gemini 3.5 Lite · Free'
-      : activeModelChoice === 'AUTO'
-        ? 'Auto Smart Routing'
-        : AI_MODEL_OPTIONS.find((m) => m.id === activeModelChoice)?.label || activeModelChoice;
-    const syncPills = [];
-    if (digest.overdueCount > 0) syncPills.push(el('span', { className: 'ai-hero-stat is-alert' }, `${digest.overdueCount} overdue`));
-    if (digest.dueTodayCount > 0) syncPills.push(el('span', { className: 'ai-hero-stat' }, `${digest.dueTodayCount} due today`));
-    if (digest.classesTodayCount > 0) {
-      syncPills.push(
-        el(
-          'span',
-          { className: 'ai-hero-stat' },
-          `${digest.classesTodayCount} ${digest.classesTodayCount === 1 ? 'class' : 'classes'} today`
-        )
-      );
-    }
-    if (digest.courseCount > 0) syncPills.push(el('span', { className: 'ai-hero-stat' }, `${digest.courseCount} courses synced`));
-
+    const animateEmpty = !emptyStateAnimated;
+    emptyStateAnimated = true;
     feed.appendChild(
       el(
         'div',
-        { className: 'ai-welcome-card' },
-        el(
-          'div',
-          { className: 'ai-welcome-hero-top' },
-          el('div', { className: 'ai-welcome-icon' }, icon('sparkle', 24)),
-          el(
-            'span',
-            { className: 'ai-welcome-mode-pill' },
-            icon('sparkle', 13),
-            el('span', {}, activeModelLabel)
-          )
-        ),
-        el('h2', { className: 'heading-md ai-welcome-title' }, 'Your Canvas & schedule-aware tutor'),
+        { className: `ai-empty-chat${animateEmpty ? ' is-entering' : ''}` },
+        el('h2', { className: 'ai-empty-title' }, 'What can I help you with?'),
         el(
           'p',
-          { className: 'muted ai-welcome-body' },
-          hasPaidAccess
-            ? 'Plan study blocks around today’s classes, solve math & science worksheets step by step, or drop photos, PDFs, and notes right into the bar below.'
-            : `Ask anything, plan study blocks around today’s classes & Canvas deadlines, or attach homework photos — ${freeLeft} of ${freeLimit} free requests left.`
+          { className: 'ai-empty-subtitle' },
+          'I can help with your classes, assignments, study plans, and notes.'
         ),
-        syncPills.length ? el('div', { className: 'ai-hero-stats-row' }, ...syncPills) : null,
-        el(
-          'div',
-          { className: 'ai-suggestion-grid' },
-          ...suggestions.slice(0, 4).map((promptText, idx) =>
-            el(
-              'button',
-              {
-                type: 'button',
-                className: `ai-suggestion-chip is-tone-${idx % 3}`,
-                disabled: isStreaming || !aiAvailable,
-                onClick: () => onSendPrompt(promptText)
-              },
-              el('span', { className: 'ai-suggestion-icon' }, icon('sparkle', 15)),
-              el('span', {}, promptText)
+        suggestions.length
+          ? el(
+              'div',
+              { className: 'ai-prompt-pills' },
+              ...suggestions.slice(0, 4).map((promptText, idx) =>
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'ai-prompt-pill',
+                    style: { '--stagger-i': String(idx) },
+                    disabled: isStreaming || !aiAvailable,
+                    onClick: () => onSendPrompt(promptText)
+                  },
+                  promptText
+                )
+              )
             )
-          )
-        )
+          : null
       )
     );
-
-    if (hasPaidAccess) {
-      feed.appendChild(renderAutoRoutingGuideCard(aiAccess, activeModelChoice));
-    }
-
-    if (savedChats.length > 0) {
-      const recentSlice = savedChats.slice(0, 4);
-      feed.appendChild(
-        el(
-          'div',
-          { className: 'ai-recent-chats-card' },
-          el(
-            'div',
-            { className: 'row-between', style: { gap: '8px' } },
-            el(
-              'div',
-              { className: 'row-gap', style: { gap: '7px' } },
-              icon('history', 16),
-              el('strong', { style: { fontSize: '14px' } }, 'Continue a recent chat')
-            ),
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-ghost btn-sm',
-                onClick: () => onToggleHistory?.(true)
-              },
-              savedChats.length > 4 ? `All ${savedChats.length} chats` : 'Manage chats'
-            )
-          ),
-          el(
-            'div',
-            { className: 'ai-recent-chats-grid' },
-            ...recentSlice.map((chat) => {
-              const cid = chat.chatId || chat.docId;
-              const titleText = (chat.title || '').trim() || 'New Chat';
-              const previewText = (chat.preview || '').trim() || `${chat.messageCount || 0} messages`;
-              const timeText = formatChatRelativeTime(chat.updatedAtMillis || chat.createdAtMillis);
-              return el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'ai-recent-chat-btn',
-                  disabled: isStreaming,
-                  onClick: () => onSelectChat?.(cid)
-                },
-                el(
-                  'div',
-                  { className: 'ai-recent-chat-top' },
-                  icon('chat', 15),
-                  el('span', { className: 'ai-recent-chat-title' }, titleText),
-                  timeText ? el('span', { className: 'ai-recent-chat-time' }, timeText) : null
-                ),
-                el('span', { className: 'ai-recent-chat-preview' }, previewText)
-              );
-            })
-          )
-        )
-      );
-    }
   } else {
+    emptyStateAnimated = false;
     for (const msg of messages) {
       feed.appendChild(renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry, onToast }));
     }
@@ -1808,6 +1771,9 @@ export function renderGeminiTab(container, {
     }
   });
 
+  if (!attachments.length) {
+    seenAttachmentIds.clear();
+  }
   const attachmentStrip = attachments.length
     ? el(
         'div',
@@ -2247,9 +2213,11 @@ export function renderGeminiTab(container, {
       drawInTabTrail([]);
     });
 
+    const animateScreenPanel = !screenPanelAnimated;
+    screenPanelAnimated = true;
     screenPanel = el(
       'div',
-      { className: 'ai-screen-panel' },
+      { className: `ai-screen-panel${animateScreenPanel ? ' is-entering' : ''}` },
       el(
         'div',
         { className: 'ai-screen-header' },
@@ -2353,6 +2321,8 @@ export function renderGeminiTab(container, {
       circlePickerWrap,
       answerBody
     );
+  } else {
+    screenPanelAnimated = false;
   }
 
   // Gemini-app-style Saved Chats sidebar (desktop) / slide-over drawer (mobile)
@@ -2507,10 +2477,12 @@ export function renderGeminiTab(container, {
 }
 
 function renderComposerAttachment(att, onRemoveAttachment) {
+  const isNew = Boolean(att.id && !seenAttachmentIds.has(att.id));
+  if (att.id) seenAttachmentIds.add(att.id);
   if (att.previewUrl) {
     return el(
       'div',
-      { className: 'ai-attach-thumb', title: att.name || 'Image' },
+      { className: `ai-attach-thumb${isNew ? ' is-new' : ''}`, title: att.name || 'Image' },
       el('img', { src: att.previewUrl, alt: att.name || 'Attached image' }),
       el(
         'button',
@@ -2528,7 +2500,7 @@ function renderComposerAttachment(att, onRemoveAttachment) {
   const sizeLabel = att.sizeBytes ? formatFileSize(att.sizeBytes) : '';
   return el(
     'div',
-    { className: 'ai-attach-file', title: att.name || 'Attached file' },
+    { className: `ai-attach-file${isNew ? ' is-new' : ''}`, title: att.name || 'Attached file' },
     el(
       'div',
       { className: 'ai-attach-file-badge' },

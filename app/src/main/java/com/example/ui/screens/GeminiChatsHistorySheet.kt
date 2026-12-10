@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,8 +57,11 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ai.GeminiChatCodec
 import com.example.ai.SavedGeminiChat
+import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.pressScale
+import com.example.ui.theme.staggeredEntrance
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun GeminiChatsHistorySheet(
     savedChats: List<SavedGeminiChat>,
@@ -126,7 +131,8 @@ fun GeminiChatsHistorySheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 28.dp, horizontal = 12.dp),
+                        .padding(vertical = 28.dp, horizontal = 12.dp)
+                        .staggeredEntrance(index = 0, offsetYPx = 16f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -170,7 +176,13 @@ fun GeminiChatsHistorySheet(
                         val relTime = remember(chat.updatedAtMillis) {
                             GeminiChatCodec.formatRelativeTime(chat.updatedAtMillis)
                         }
+                        val rowInteraction = remember(chat.chatId) { MutableInteractionSource() }
                         Surface(
+                            onClick = {
+                                onSelectChat(chat.chatId)
+                                onDismiss()
+                            },
+                            interactionSource = rowInteraction,
                             shape = RoundedCornerShape(14.dp),
                             color = if (isActive) {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
@@ -184,11 +196,11 @@ fun GeminiChatsHistorySheet(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    onSelectChat(chat.chatId)
-                                    onDismiss()
-                                }
+                                .animateItem(
+                                    fadeInSpec = DueTodayMotion.entranceTween(200),
+                                    placementSpec = DueTodayMotion.spatialSpring()
+                                )
+                                .pressScale(rowInteraction, 0.97f)
                                 .testTag("gemini_saved_chat_${chat.chatId}")
                         ) {
                             Row(

@@ -75,7 +75,7 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=77';
+} from './firebase.js?v=80';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=50';
 import {
   formatRelativePostedTime,
@@ -91,7 +91,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=77';
+} from './modals.js?v=80';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -101,13 +101,14 @@ import {
   normalizeAiModelChoice,
   normalizeAiSourceMode,
   streamStudyReply
-} from './ai.js?v=77';
+} from './ai.js?v=80';
 import {
+  renderAutoRoutingGuideModal,
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=77';
-import { createScreenAssistController } from './screen-assist.js?v=77';
+} from './gemini-tab.js?v=80';
+import { createScreenAssistController } from './screen-assist.js?v=80';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -223,6 +224,7 @@ let lastSwUpdateCheckMs = 0;
 
 // UI motion & scroll preservation state (kept separate from background sync renders)
 let pendingNavAnim = null;
+let pendingFocusGeminiInput = false;
 let pendingModalCloseTimer = null;
 let pendingGeminiCloseTimer = null;
 let lastProgressPct = null;
@@ -703,6 +705,9 @@ function openGeminiOverlay({ topUp = false, preselect = null } = {}) {
   state.geminiOpen = true;
   state.geminiTopUpOpen = Boolean(topUp);
   state.geminiPaywallPreselect = preselect || null;
+  if (!topUp) {
+    pendingFocusGeminiInput = true;
+  }
   render();
 }
 
@@ -1645,6 +1650,7 @@ function handleNewGeminiChat() {
   if (window.innerWidth < 980) {
     state.geminiHistoryOpen = false;
   }
+  pendingFocusGeminiInput = true;
   render();
 }
 
@@ -2478,6 +2484,9 @@ function render() {
     newMain.scrollTop = switchedTab ? 0 : prevMainScrollTop;
   }
 
+  const shouldFocusGeminiComposer = pendingFocusGeminiInput && state.geminiOpen && !state.geminiTopUpOpen && !state.modal;
+  pendingFocusGeminiInput = false;
+
   const restoreTarget = restoreDueSearch
     ? appRoot.querySelector('input[type="search"]')
     : restoreGeminiInput
@@ -2491,6 +2500,17 @@ function render() {
       } catch {
         // Ignore unsupported selection APIs
       }
+    }
+  } else if (shouldFocusGeminiComposer) {
+    const geminiTextarea = appRoot.querySelector('textarea.ai-composer-input');
+    if (geminiTextarea && !geminiTextarea.disabled) {
+      requestAnimationFrame(() => {
+        try {
+          geminiTextarea.focus({ preventScroll: true });
+        } catch {
+          geminiTextarea.focus();
+        }
+      });
     }
   }
 }
@@ -2758,8 +2778,10 @@ function renderWorkspaceShell(navAnim) {
       },
       selectedModel: state.selectedAiModel,
       onSelectModel: (choiceId) => handleSelectAiModel(choiceId, { fromPip: false }),
+      onOpenAutoGuide: () => openModal({ type: 'autoRoutingGuide', aiAccess }),
       selectedSourceMode: state.selectedAiSourceMode,
       onSelectSourceMode: handleSelectAiSourceMode,
+      isEntering: navAnim === 'gemini-in',
       onToast: showToast
     });
     geminiOverlay = el(
@@ -4401,6 +4423,14 @@ function renderModal() {
           showToast('School login password saved — you can now sign in with Gmail & password!');
           render();
         }
+      })
+    );
+  } else if (state.modal.type === 'autoRoutingGuide') {
+    const aiAccess = state.modal.aiAccess || evaluateAiAccess(state.user, state.aiSubscription);
+    modalRoot.appendChild(
+      renderAutoRoutingGuideModal({
+        aiAccess,
+        onClose: closeModal
       })
     );
   } else if (state.modal.type === 'adminAi') {

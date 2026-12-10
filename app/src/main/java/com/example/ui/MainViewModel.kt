@@ -1724,74 +1724,79 @@ class MainViewModel(
                     receiptScanSummary = null
                 )
             }
-            val prepared = alipayReceiptVerifier.prepareReceiptImage(receiptUri).getOrElse { err ->
-                _geminiState.update {
-                    it.copy(
-                        isScanningReceipt = false,
-                        isSubmittingPaymentRequest = false,
-                        receiptScanError = err.localizedMessage ?: "Could not load receipt screenshot."
-                    )
-                }
-                return@launch
-            }
-            val verification = alipayReceiptVerifier.verifyReceipt(prepared, option).getOrElse { err ->
-                if (!prepared.scanBitmap.isRecycled) prepared.scanBitmap.recycle()
-                _geminiState.update {
-                    it.copy(
-                        isScanningReceipt = false,
-                        isSubmittingPaymentRequest = false,
-                        receiptScanError = err.localizedMessage ?: "Gemini couldn't scan the receipt right now. You can try again or submit for manual review."
-                    )
-                }
-                return@launch
-            }
-            if (!prepared.scanBitmap.isRecycled) prepared.scanBitmap.recycle()
-
-            if (!verification.verified) {
-                _geminiState.update {
-                    it.copy(
-                        isScanningReceipt = false,
-                        isSubmittingPaymentRequest = false,
-                        receiptScanError = verification.reason,
-                        receiptScanSummary = verification.summary
-                    )
-                }
-                return@launch
-            }
-
-            // Verified by Gemini! Immediately unlock access and queue receipt for Jeffrey's audit
-            _geminiState.update { it.copy(isScanningReceipt = false) }
-            val unlockRes = repository.submitAutoVerifiedAiPayment(
-                option = option,
-                alipayNote = cleanNote,
-                alipayPhone = cleanPhone,
-                receiptImageBase64 = verification.previewBase64DataUrl,
-                receiptHash = verification.receiptHash,
-                aiSummary = verification.summary,
-                aiExtractedAmountHkd = verification.extractedAmountHkd
-            )
-            _geminiState.update { it.copy(isSubmittingPaymentRequest = false) }
-            unlockRes.fold(
-                onSuccess = {
+            try {
+                val prepared = alipayReceiptVerifier.prepareReceiptImage(receiptUri).getOrElse { err ->
                     _geminiState.update {
                         it.copy(
-                            openToTopUp = false,
-                            paywallPreselectOption = null,
-                            receiptScanError = null,
+                            receiptScanError = err.localizedMessage ?: "Could not load receipt screenshot."
+                        )
+                    }
+                    return@launch
+                }
+                val verification = try {
+                    alipayReceiptVerifier.verifyReceipt(prepared, option).getOrElse { err ->
+                        _geminiState.update {
+                            it.copy(
+                                receiptScanError = err.localizedMessage
+                                    ?: "Gemini couldn't scan the receipt right now. You can try again or submit for manual review."
+                            )
+                        }
+                        return@launch
+                    }
+                } finally {
+                    if (!prepared.scanBitmap.isRecycled) prepared.scanBitmap.recycle()
+                }
+
+                if (!verification.verified) {
+                    _geminiState.update {
+                        it.copy(
+                            receiptScanError = verification.reason,
                             receiptScanSummary = verification.summary
                         )
                     }
-                    showSnackbar("Receipt verified! ${option.displayName} unlocked immediately.")
-                },
-                onFailure = { err ->
-                    _geminiState.update {
-                        it.copy(
-                            receiptScanError = err.localizedMessage ?: "Could not unlock access right now."
-                        )
-                    }
-                    showSnackbar(err.localizedMessage ?: "Could not unlock access right now.")
+                    return@launch
                 }
-            )
+
+                // Verified by Gemini! Immediately unlock access and queue receipt for Jeffrey's audit
+                _geminiState.update { it.copy(isScanningReceipt = false) }
+                val unlockRes = repository.submitAutoVerifiedAiPayment(
+                    option = option,
+                    alipayNote = cleanNote,
+                    alipayPhone = cleanPhone,
+                    receiptImageBase64 = verification.previewBase64DataUrl,
+                    receiptHash = verification.receiptHash,
+                    aiSummary = verification.summary,
+                    aiExtractedAmountHkd = verification.extractedAmountHkd
+                )
+                unlockRes.fold(
+                    onSuccess = {
+                        _geminiState.update {
+                            it.copy(
+                                openToTopUp = false,
+                                paywallPreselectOption = null,
+                                receiptScanError = null,
+                                receiptScanSummary = verification.summary
+                            )
+                        }
+                        showSnackbar("Receipt verified! ${option.displayName} unlocked immediately.")
+                    },
+                    onFailure = { err ->
+                        _geminiState.update {
+                            it.copy(
+                                receiptScanError = err.localizedMessage ?: "Could not unlock access right now."
+                            )
+                        }
+                        showSnackbar(err.localizedMessage ?: "Could not unlock access right now.")
+                    }
+                )
+            } finally {
+                _geminiState.update {
+                    it.copy(
+                        isScanningReceipt = false,
+                        isSubmittingPaymentRequest = false
+                    )
+                }
+            }
         }
     }
 
@@ -1814,42 +1819,45 @@ class MainViewModel(
         }
         viewModelScope.launch {
             _geminiState.update { it.copy(isSubmittingPaymentRequest = true, receiptScanError = null) }
-            var previewBase64 = ""
-            var receiptHash = ""
-            if (receiptUri != null) {
-                alipayReceiptVerifier.prepareReceiptImage(receiptUri).onSuccess { prep ->
-                    previewBase64 = prep.previewBase64DataUrl
-                    receiptHash = prep.receiptHash
-                    if (!prep.scanBitmap.isRecycled) prep.scanBitmap.recycle()
-                }
-            }
-            val result = repository.submitAiPaymentRequest(
-                option = option,
-                alipayNote = cleanNote,
-                alipayPhone = cleanPhone,
-                receiptImageBase64 = previewBase64,
-                receiptHash = receiptHash,
-                aiVerified = false,
-                aiSummary = _geminiState.value.receiptScanSummary.orEmpty(),
-                aiExtractedAmountHkd = 0.0
-            )
-            _geminiState.update { it.copy(isSubmittingPaymentRequest = false) }
-            result.fold(
-                onSuccess = {
-                    val msg = when (option) {
-                        AiPaymentOption.TOPUP_100 ->
-                            "Top-up request (+100 requests · HK$5) sent for admin review!"
-                        AiPaymentOption.BUNDLE_ALL ->
-                            "All-in-One Bundle (HK$50) request sent for admin review!"
-                        else ->
-                            "${option.displayName} (HK$${option.priceHkd}) request sent for admin review!"
+            try {
+                var previewBase64 = ""
+                var receiptHash = ""
+                if (receiptUri != null) {
+                    alipayReceiptVerifier.prepareReceiptImage(receiptUri).onSuccess { prep ->
+                        previewBase64 = prep.previewBase64DataUrl
+                        receiptHash = prep.receiptHash
+                        if (!prep.scanBitmap.isRecycled) prep.scanBitmap.recycle()
                     }
-                    showSnackbar(msg)
-                },
-                onFailure = { err ->
-                    showSnackbar(err.localizedMessage ?: "Could not submit payment request.")
                 }
-            )
+                val result = repository.submitAiPaymentRequest(
+                    option = option,
+                    alipayNote = cleanNote,
+                    alipayPhone = cleanPhone,
+                    receiptImageBase64 = previewBase64,
+                    receiptHash = receiptHash,
+                    aiVerified = false,
+                    aiSummary = _geminiState.value.receiptScanSummary.orEmpty(),
+                    aiExtractedAmountHkd = 0.0
+                )
+                result.fold(
+                    onSuccess = {
+                        val msg = when (option) {
+                            AiPaymentOption.TOPUP_100 ->
+                                "Top-up request (+100 requests · HK$5) sent for admin review!"
+                            AiPaymentOption.BUNDLE_ALL ->
+                                "All-in-One Bundle (HK$50) request sent for admin review!"
+                            else ->
+                                "${option.displayName} (HK$${option.priceHkd}) request sent for admin review!"
+                        }
+                        showSnackbar(msg)
+                    },
+                    onFailure = { err ->
+                        showSnackbar(err.localizedMessage ?: "Could not submit payment request.")
+                    }
+                )
+            } finally {
+                _geminiState.update { it.copy(isSubmittingPaymentRequest = false) }
+            }
         }
     }
 

@@ -5,7 +5,7 @@ import {
   diagnoseWebAppCheck,
   ensureFirebaseAiReady,
   resetWebAiAppCheckIfThrottled
-} from './firebase.js?v=77';
+} from './firebase.js?v=80';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -2356,7 +2356,7 @@ export async function prepareAlipayReceiptFile(file) {
   const receiptHash = await sha256HexBytes(arrayBuf);
   const img = await loadHtmlImageFromFile(file);
 
-  const scanDataUrl = renderScaledJpegDataUrl(img, 1440, 0.88);
+  const scanDataUrl = renderScaledJpegDataUrl(img, 1024, 0.82);
   const scanBase64 = scanDataUrl.split(',')[1] || '';
 
   const maxPreviewChars = 185000;
@@ -2394,40 +2394,33 @@ function cleanReceiptJsonText(raw) {
 }
 
 async function runReceiptVerifierModel(modelName, thinkingLevel, scanBase64, mimeType, prompt, timeoutMs) {
-  await ensureFirebaseAiReady();
-  const model = createGenerativeModel({
-    model: modelName,
-    generationConfig: {
-      temperature: 0,
-      maxOutputTokens: 2048,
-      responseMimeType: 'application/json',
-      responseSchema: RECEIPT_VERIFICATION_SCHEMA,
-      thinkingConfig: { thinkingLevel }
-    }
-  });
-  const payload = [
-    {
-      role: 'user',
-      parts: [
+  return withTimeoutPromise(
+    async () => {
+      await ensureFirebaseAiReady();
+      const model = createGenerativeModel({
+        model: modelName,
+        generationConfig: {
+          temperature: 0,
+          maxOutputTokens: 4096,
+          responseMimeType: 'application/json',
+          responseSchema: RECEIPT_VERIFICATION_SCHEMA,
+          thinkingConfig: { thinkingLevel }
+        }
+      });
+      const parts = [
         { inlineData: { mimeType, data: scanBase64 } },
         { text: prompt }
-      ]
-    }
-  ];
-  const timeoutPromise = new Promise((_, reject) =>
-    setTimeout(() => reject(new Error('Receipt scan timed out.')), timeoutMs)
+      ];
+      // Use unary generateContent() rather than generateContentStream() for structured JSON
+      // receipt scanning: avoids SSE stream-parse hangs and lets the timeout cover the full call.
+      const result = await model.generateContent(parts);
+      const fullText = extractTextFromResponse(result?.response).trim();
+      if (!fullText) throw new Error('Empty verification response from Gemini.');
+      return fullText;
+    },
+    timeoutMs,
+    'Receipt scan'
   );
-  const streamResult = await Promise.race([
-    model.generateContentStream({ contents: payload }),
-    timeoutPromise
-  ]);
-  let fullText = '';
-  for await (const chunk of streamResult.stream) {
-    const piece = typeof chunk.text === 'function' ? chunk.text() : '';
-    if (piece) fullText += piece;
-  }
-  if (!fullText.trim()) throw new Error('Empty verification response from Gemini.');
-  return fullText;
 }
 
 export async function verifyAlipayReceiptScreenshot(preparedReceipt, requestedPlan) {
@@ -2461,55 +2454,64 @@ export async function verifyAlipayReceiptScreenshot(preparedReceipt, requestedPl
     `- Return strict JSON matching the schema.`
   ].join('\n');
 
-  let rawJson = '';
-  const runPrimaryVerifier = () =>
-    runReceiptVerifierModel(
-      HYDROGEN_MODEL,
-      'LOW',
-      preparedReceipt.scanBase64,
-      preparedReceipt.scanMimeType || 'image/jpeg',
-      prompt,
-      28000
-    );
-  const runFallbackVerifier = () =>
-    // gemini-3.8-flash rejects 'MINIMAL' with HTTP 400; use 'LOW'.
-    runReceiptVerifierModel(
-      FLASH_38_MODEL,
-      'LOW',
-      preparedReceipt.scanBase64,
-      preparedReceipt.scanMimeType || 'image/jpeg',
-      prompt,
-      22000
-    );
+  const scanMimeType = preparedReceipt.scanMimeType || 'image/jpeg';
+  // Primary uses Gemini 4 Hydrogen (LOW thinking, 18s timeout) and fails over cleanly to
+  // ultra-fast Gemini 3.5 Flash-Lite (MINIMAL thinking, 22s timeout) on timeouts or transient errors.
+  const attempts = orderAttemptsWithCooldown([
+    { model: HYDROGEN_MODEL, thinkingLevel: 'LOW', timeoutMs: 18000 },
+    { model: FREE_LITE_MODEL, thinkingLevel: 'MINIMAL', timeoutMs: 22000 }
+  ]);
 
-  try {
-    rawJson = await runPrimaryVerifier();
-  } catch (primaryErr) {
-    if (isAppCheckThrottleError(primaryErr) && (await resetWebAiAppCheckIfThrottled())) {
-      try {
-        rawJson = await runPrimaryVerifier();
-      } catch (retryErr) {
-        throw await formatFriendlyAiErrorAsync(
-          retryErr,
-          'Could not scan your receipt right now. Please try again or submit for manual review.'
-        );
-      }
-    } else if (isAppCheckAiError(primaryErr) || !isTransientAiError(primaryErr)) {
-      throw await formatFriendlyAiErrorAsync(
-        primaryErr,
-        'Could not scan your receipt right now. Please try again or submit for manual review.'
+  let rawJson = '';
+  let lastErr = null;
+  let recoveredAppCheck = false;
+  for (let i = 0; i < attempts.length; i += 1) {
+    const attempt = attempts[i];
+    try {
+      rawJson = await runReceiptVerifierModel(
+        attempt.model,
+        attempt.thinkingLevel,
+        preparedReceipt.scanBase64,
+        scanMimeType,
+        prompt,
+        attempt.timeoutMs
       );
-    } else {
-      console.warn('Primary web receipt verifier failed, trying fallback:', primaryErr?.message || primaryErr);
-      try {
-        rawJson = await runFallbackVerifier();
-      } catch (fallbackErr) {
+      modelQuotaCooldownUntil.delete(attempt.model);
+      break;
+    } catch (err) {
+      lastErr = err;
+      markModelQuotaCooldown(attempt.model, err);
+      if (!recoveredAppCheck && isAppCheckThrottleError(err)) {
+        recoveredAppCheck = true;
+        if (await resetWebAiAppCheckIfThrottled().catch(() => false)) {
+          i -= 1;
+          continue;
+        }
+      }
+      const isLast = i === attempts.length - 1;
+      if (isAppCheckAiError(err) || !isTransientAiError(err) || isLast) {
+        const msg = String(err?.message || '').toLowerCase();
+        if (msg.includes('timed out')) {
+          throw new Error(
+            'Receipt scan timed out waiting for Gemini. Your screenshot is saved — tap Retry or "Submit for Manual Admin Review Instead".'
+          );
+        }
         throw await formatFriendlyAiErrorAsync(
-          fallbackErr,
+          err,
           'Could not scan your receipt right now. Please try again or submit for manual review.'
         );
       }
+      console.warn(
+        `Receipt verifier (${attempt.model}) failed, failing over to next model:`,
+        err?.message || err
+      );
     }
+  }
+  if (!rawJson && lastErr) {
+    throw await formatFriendlyAiErrorAsync(
+      lastErr,
+      'Could not scan your receipt right now. Please try again or submit for manual review.'
+    );
   }
 
   let parsed;

@@ -20,6 +20,8 @@ import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -31,10 +33,10 @@ import kotlin.math.roundToInt
 
 private const val RECEIPT_TAG = "AlipayReceiptVerifier"
 private const val RECEIPT_PRIMARY_MODEL = "gemini-4-hydrogen"
-private const val RECEIPT_FALLBACK_MODEL = "gemini-3.8-flash"
-private const val RECEIPT_PRIMARY_TIMEOUT_MS = 28_000L
+private const val RECEIPT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+private const val RECEIPT_PRIMARY_TIMEOUT_MS = 18_000L
 private const val RECEIPT_FALLBACK_TIMEOUT_MS = 22_000L
-private const val MAX_SCAN_DIMENSION_PX = 1440
+private const val MAX_SCAN_DIMENSION_PX = 1024
 private const val MAX_PREVIEW_DIMENSION_PX = 680
 private const val MAX_PREVIEW_DATA_URL_CHARS = 185_000
 
@@ -85,7 +87,7 @@ class AlipayReceiptVerifier(private val appContext: Context) {
             modelName = modelName,
             generationConfig = generationConfig {
                 temperature = 0.0f
-                maxOutputTokens = 2048
+                maxOutputTokens = 4096
                 responseMimeType = "application/json"
                 responseSchema = verificationSchema
                 thinkingConfig = thinkingConfig {
@@ -99,8 +101,8 @@ class AlipayReceiptVerifier(private val appContext: Context) {
     }
 
     private val fallbackModel by lazy {
-        // gemini-3.8-flash rejects ThinkingLevel.MINIMAL with HTTP 400; use LOW.
-        createVerifierModel(RECEIPT_FALLBACK_MODEL, ThinkingLevel.LOW)
+        // Ultra-fast automatic fallback for latency spikes, timeouts, or 429/503s.
+        createVerifierModel(RECEIPT_FALLBACK_MODEL, ThinkingLevel.MINIMAL)
     }
 
     suspend fun prepareReceiptImage(uri: Uri): Result<PreparedReceiptImage> = withContext(Dispatchers.IO) {
@@ -145,6 +147,26 @@ class AlipayReceiptVerifier(private val appContext: Context) {
 
         val rawJson = try {
             runModelStream(primaryModel, prepared.scanBitmap, prompt, RECEIPT_PRIMARY_TIMEOUT_MS)
+        } catch (e: TimeoutCancellationException) {
+            // TimeoutCancellationException extends CancellationException: catch it BEFORE
+            // CancellationException so timeouts fail over to the ultra-fast fallback model
+            // instead of silently cancelling the caller's coroutine!
+            currentCoroutineContext().ensureActive()
+            Log.w(RECEIPT_TAG, "Primary receipt verifier timed out after ${RECEIPT_PRIMARY_TIMEOUT_MS}ms, trying fast fallback", e)
+            try {
+                runModelStream(fallbackModel, prepared.scanBitmap, prompt, RECEIPT_FALLBACK_TIMEOUT_MS)
+            } catch (fallbackTimeout: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(RECEIPT_TAG, "Fallback receipt verifier also timed out after ${RECEIPT_FALLBACK_TIMEOUT_MS}ms", fallbackTimeout)
+                return@withContext Result.failure(
+                    IllegalStateException("Receipt scan timed out waiting for Gemini. Your screenshot is attached — tap Retry or \"Submit for Manual Admin Review Instead\".")
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (fallbackErr: Exception) {
+                val msg = fallbackErr.localizedMessage ?: "Receipt scan timed out. Please try again or submit for manual review."
+                return@withContext Result.failure(IllegalStateException(msg))
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (primaryErr: Exception) {
@@ -157,6 +179,11 @@ class AlipayReceiptVerifier(private val appContext: Context) {
                 if (refresh.tokenObtained) {
                     try {
                         runModelStream(primaryModel, prepared.scanBitmap, prompt, RECEIPT_PRIMARY_TIMEOUT_MS)
+                    } catch (retryTimeout: TimeoutCancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        return@withContext Result.failure(
+                            IllegalStateException("Receipt scan timed out after refreshing verification [${refresh.diagnostic}]. Please retry or submit for manual review.")
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (retryErr: Exception) {
@@ -174,6 +201,11 @@ class AlipayReceiptVerifier(private val appContext: Context) {
                 Log.w(RECEIPT_TAG, "Primary receipt verifier failed, trying fallback", primaryErr)
                 try {
                     runModelStream(fallbackModel, prepared.scanBitmap, prompt, RECEIPT_FALLBACK_TIMEOUT_MS)
+                } catch (fallbackTimeout: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    return@withContext Result.failure(
+                        IllegalStateException("Receipt scan timed out waiting for Gemini. Your screenshot is attached — tap Retry or \"Submit for Manual Admin Review Instead\".")
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (fallbackErr: Exception) {
@@ -227,7 +259,7 @@ class AlipayReceiptVerifier(private val appContext: Context) {
                     )
                 }
                 suspiciousTampering -> "This image looks edited or doesn't match a real AlipayHK receipt. Please upload an unedited screenshot or submit for manual review."
-                !isAlipayHk -> "This doesn't look like an AlipayHK transfer receipt screenshot. Please upload your AlipayHK payment confirmation or transaction detail screen."
+                !isAlipayHk -> "This doesn't look like an AlipayHK transfer receipt screenshot. Please upload your AlipayHK confirmation or transaction detail screen."
                 !isCompleted -> "Payment doesn't appear completed yet (look for 已成功過數 / 成功 / Successful). Please wait for completion and upload the receipt."
                 !recipientTextOk -> "Recipient didn't match Jeffrey Ho (852-66****08). Please verify you paid the QR code above and upload that receipt."
                 !currencyIsHkd -> "Currency must be HKD (HK$). Please upload the HKD payment receipt."

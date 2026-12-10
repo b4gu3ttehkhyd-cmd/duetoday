@@ -590,4 +590,7 @@
     <string name="gemini_web_sources_title">Web Sources</string>
     <string name="gemini_web_searched_queries">Searched: %1$s</string>
     <string name="gemini_web_source_open_cd">Open web source %1$s</string>
+    <string name="ai_how_it_works_pill">How it works</string>
+    <string name="gemini_empty_title">What can I help you with?</string>
+    <string name="gemini_empty_subtitle">I can help with your classes, assignments, study plans, and notes.</string>
 </resources>

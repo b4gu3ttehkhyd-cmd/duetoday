@@ -34,10 +34,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -86,10 +95,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -115,6 +127,9 @@ import com.example.data.cloud.AiPlanTier
 import com.example.data.cloud.CloudAiPaymentRequest
 import com.example.data.cloud.evaluateAiAccess
 import com.example.data.cloud.formatShortExpiryDate
+import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.pressScale
+import com.example.ui.theme.staggeredEntrance
 
 @Composable
 fun AiPlanStatusRow(
@@ -141,12 +156,16 @@ fun AiPlanStatusRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val badgeInteraction = remember { MutableInteractionSource() }
                 Surface(
                     onClick = onOpenTopUp,
+                    interactionSource = badgeInteraction,
                     shape = RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                    modifier = Modifier.testTag("ai_active_plan_badge")
+                    modifier = Modifier
+                        .pressScale(badgeInteraction, 0.96f)
+                        .testTag("ai_active_plan_badge")
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -277,12 +296,16 @@ fun AiPlanStatusRow(
             }
         } else if (accessStatus.allowed) {
             Spacer(modifier = Modifier.width(8.dp))
+            val manageInteraction = remember { MutableInteractionSource() }
             Surface(
                 onClick = onOpenTopUp,
+                interactionSource = manageInteraction,
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                modifier = Modifier.testTag("gemini_add_model_pill_button")
+                modifier = Modifier
+                    .pressScale(manageInteraction, 0.95f)
+                    .testTag("gemini_add_model_pill_button")
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -318,23 +341,54 @@ fun FreeGeminiLiteStatusRow(
     onOpenUpgrade: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val upgradeTransition = rememberInfiniteTransition(label = "gemini_upgrade_cta")
+    val shimmerProgress by upgradeTransition.animateFloat(
+        initialValue = -0.6f,
+        targetValue = 1.8f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "upgrade_shimmer"
+    )
+    val sparklePulse by upgradeTransition.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.14f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = DueTodayMotion.EaseInOutStandard),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "upgrade_sparkle_pulse"
+    )
+    val upgradeInteraction = remember { MutableInteractionSource() }
+    val upgradeGradient = remember {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFF2563EB),
+                Color(0xFF4F46E5),
+                Color(0xFF7C3AED)
+            )
+        )
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .staggeredEntrance(index = 0, offsetYPx = 14f),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
             modifier = Modifier
                 .weight(1f, fill = false)
                 .testTag("gemini_free_lite_status_pill")
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -357,18 +411,75 @@ fun FreeGeminiLiteStatusRow(
         Spacer(modifier = Modifier.width(8.dp))
         Surface(
             onClick = onOpenUpgrade,
+            interactionSource = upgradeInteraction,
             shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)),
-            modifier = Modifier.testTag("gemini_free_upgrade_button")
+            color = Color.Transparent,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+            modifier = Modifier
+                .pressScale(upgradeInteraction, pressedScale = 0.94f)
+                .testTag("gemini_free_upgrade_button")
         ) {
-            Text(
-                text = "Upgrade",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .background(upgradeGradient)
+                    .drawWithContent {
+                        drawContent()
+                        if (shimmerProgress in 0f..1.4f) {
+                            val startX = size.width * shimmerProgress - size.width * 0.35f
+                            val endX = startX + size.width * 0.45f
+                            drawRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = 0.28f),
+                                        Color.Transparent
+                                    ),
+                                    start = Offset(startX, 0f),
+                                    end = Offset(endX, size.height)
+                                )
+                            )
+                        }
+                    }
+                    .padding(horizontal = 13.dp, vertical = 7.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier
+                            .size(15.dp)
+                            .graphicsLayer {
+                                scaleX = sparklePulse
+                                scaleY = sparklePulse
+                            }
+                    )
+                    Text(
+                        text = "Upgrade",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White.copy(alpha = 0.22f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "HK\$8+",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -382,6 +493,7 @@ fun AiModelSelectorRow(
     pendingAdminCount: Int = 0,
     onOpenAdminDialog: (() -> Unit)? = null,
     onOpenTopUp: (() -> Unit)? = null,
+    onOpenAutoGuide: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val effectiveSelected = selectedModel.effectiveFor(accessStatus)
@@ -409,26 +521,61 @@ fun AiModelSelectorRow(
                     choice.shortLabel
                 }
                 val isDepleted = bucket != null && bucket.isOwned && bucket.remaining <= 0
+                val chipInteraction = remember(choice) { MutableInteractionSource() }
+                val targetContainer = when {
+                    isSelected -> MaterialTheme.colorScheme.primaryContainer
+                    isDepleted -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+                    !allowed -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                }
+                val targetBorder = when {
+                    isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                    isDepleted -> MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                }
+                val targetTextColor = when {
+                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                    isDepleted -> MaterialTheme.colorScheme.onErrorContainer
+                    !allowed -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                val animatedContainer by animateColorAsState(
+                    targetValue = targetContainer,
+                    animationSpec = DueTodayMotion.fastFadeTween(180),
+                    label = "model_chip_bg_${choice.name}"
+                )
+                val animatedBorder by animateColorAsState(
+                    targetValue = targetBorder,
+                    animationSpec = DueTodayMotion.fastFadeTween(180),
+                    label = "model_chip_border_${choice.name}"
+                )
+                val animatedTextColor by animateColorAsState(
+                    targetValue = targetTextColor,
+                    animationSpec = DueTodayMotion.fastFadeTween(180),
+                    label = "model_chip_text_${choice.name}"
+                )
+                val selectedBump by animateFloatAsState(
+                    targetValue = if (isSelected) 1.03f else 1f,
+                    animationSpec = DueTodayMotion.expressiveSpring(),
+                    label = "model_chip_bump_${choice.name}"
+                )
                 Surface(
                     onClick = { if (enabled) onSelectModel(choice) },
+                    interactionSource = chipInteraction,
                     enabled = enabled,
                     shape = RoundedCornerShape(999.dp),
-                    color = when {
-                        isSelected -> MaterialTheme.colorScheme.primaryContainer
-                        isDepleted -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                        !allowed -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
-                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                    },
+                    color = animatedContainer,
                     border = BorderStroke(
                         width = if (isSelected) 1.25.dp else 1.dp,
-                        color = when {
-                            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                            isDepleted -> MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
-                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-                        }
+                        color = animatedBorder
                     ),
                     modifier = Modifier
                         .heightIn(min = 34.dp)
+                        .graphicsLayer {
+                            scaleX = selectedBump
+                            scaleY = selectedBump
+                        }
+                        .pressScale(chipInteraction, 0.94f)
                         .testTag("ai_model_chip_${choice.storageValue.lowercase()}")
                 ) {
                     Row(
@@ -455,12 +602,45 @@ fun AiModelSelectorRow(
                             text = chipLabel,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = when {
-                                isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                                isDepleted -> MaterialTheme.colorScheme.onErrorContainer
-                                !allowed -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            color = animatedTextColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            if (onOpenAutoGuide != null) {
+                val guideInteraction = remember { MutableInteractionSource() }
+                Surface(
+                    onClick = onOpenAutoGuide,
+                    interactionSource = guideInteraction,
+                    enabled = enabled,
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 34.dp)
+                        .pressScale(guideInteraction, 0.94f)
+                        .testTag("ai_how_it_works_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.ai_how_it_works_pill),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
                         )
                     }
@@ -469,12 +649,15 @@ fun AiModelSelectorRow(
         }
 
         if (accessStatus.isAdmin && onOpenAdminDialog != null) {
+            val adminInteraction = remember { MutableInteractionSource() }
             Surface(
                 onClick = onOpenAdminDialog,
+                interactionSource = adminInteraction,
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 modifier = Modifier
                     .heightIn(min = 34.dp)
+                    .pressScale(adminInteraction, 0.94f)
                     .testTag("gemini_admin_ai_button")
             ) {
                 Row(
@@ -502,23 +685,39 @@ fun AiModelSelectorRow(
                 }
             }
         } else if (!accessStatus.isAdmin && accessStatus.allowed && onOpenTopUp != null) {
+            val addInteraction = remember { MutableInteractionSource() }
+            val addGradient = remember {
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF2563EB),
+                        Color(0xFF4F46E5),
+                        Color(0xFF7C3AED)
+                    )
+                )
+            }
             Surface(
                 onClick = onOpenTopUp,
+                interactionSource = addInteraction,
                 shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
+                color = Color.Transparent,
+                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
                 modifier = Modifier
                     .heightIn(min = 34.dp)
+                    .pressScale(addInteraction, 0.94f)
                     .testTag("gemini_add_model_pill_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    modifier = Modifier
+                        .background(addGradient)
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Add,
                         contentDescription = stringResource(R.string.ai_add_model_pill_cta),
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        tint = Color.White,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
@@ -528,10 +727,125 @@ fun AiModelSelectorRow(
                             "Top Up"
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
                         maxLines = 1
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AiAutoRoutingGuideDialog(
+    accessStatus: AiAccessStatus,
+    onDismiss: () -> Unit
+) {
+    val hydrogenAllowed = AiModelChoice.HYDROGEN.isAllowedFor(accessStatus)
+    val neonAllowed = AiModelChoice.NEON.isAllowedFor(accessStatus)
+    val flashAllowed = AiModelChoice.FLASH_38.isAllowedFor(accessStatus)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 540.dp)
+                .testTag("ai_auto_routing_guide_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.ai_auto_guide_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(R.string.ai_admin_close)
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.ai_auto_guide_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                AutoRoutingRuleRow(
+                    icon = Icons.Outlined.Functions,
+                    badge = "4 Hydrogen",
+                    title = stringResource(R.string.ai_auto_rule_hydrogen_title),
+                    desc = stringResource(R.string.ai_auto_rule_hydrogen_desc),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    unlocked = hydrogenAllowed,
+                    modifier = Modifier.staggeredEntrance(index = 0, offsetYPx = 18f)
+                )
+                AutoRoutingRuleRow(
+                    icon = Icons.Outlined.Psychology,
+                    badge = "4 Neon",
+                    title = stringResource(R.string.ai_auto_rule_neon_title),
+                    desc = stringResource(R.string.ai_auto_rule_neon_desc),
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    unlocked = neonAllowed,
+                    modifier = Modifier.staggeredEntrance(index = 1, offsetYPx = 18f)
+                )
+                AutoRoutingRuleRow(
+                    icon = Icons.Outlined.Bolt,
+                    badge = "3.8 Flash",
+                    title = stringResource(R.string.ai_auto_rule_flash_title),
+                    desc = stringResource(R.string.ai_auto_rule_flash_desc),
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    unlocked = flashAllowed,
+                    modifier = Modifier.staggeredEntrance(index = 2, offsetYPx = 18f)
+                )
+                Text(
+                    text = stringResource(R.string.ai_auto_guide_fallback_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    FilledTonalButton(onClick = onDismiss) {
+                        Text(text = "Got it")
+                    }
                 }
             }
         }
@@ -673,13 +987,14 @@ private fun AutoRoutingRuleRow(
     desc: String,
     containerColor: Color,
     contentColor: Color,
-    unlocked: Boolean
+    unlocked: Boolean,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(13.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = if (unlocked) 0.94f else 0.58f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
@@ -882,7 +1197,8 @@ fun AiPaywallContent(
 
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.primaryContainer
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.staggeredEntrance(index = 0, offsetYPx = 16f)
             ) {
                 Text(
                     text = stringResource(R.string.ai_paywall_eyebrow),
@@ -903,7 +1219,8 @@ fun AiPaywallContent(
                 },
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                modifier = Modifier.staggeredEntrance(index = 1, offsetYPx = 18f)
             )
 
             Text(
@@ -923,7 +1240,8 @@ fun AiPaywallContent(
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                modifier = Modifier.staggeredEntrance(index = 2, offsetYPx = 18f)
             )
 
             if (!accessStatus.isAdmin && (accessStatus.activeModelBuckets.isNotEmpty() || accessStatus.allowed)) {
