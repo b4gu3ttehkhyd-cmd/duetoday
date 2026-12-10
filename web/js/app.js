@@ -131,7 +131,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=50';
 
-const WEB_APP_VERSION = 'v54';
+const WEB_APP_VERSION = 'v73';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
