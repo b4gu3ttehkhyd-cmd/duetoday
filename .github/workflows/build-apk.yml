@@ -278,10 +278,12 @@ jobs:
               ).strip().rstrip('/')
               web_api_key = (os.environ.get('FIREBASE_WEB_API_KEY') or '').strip()
               default_web_app_id = '1:657237958495:web:4a1b433d3a59917ebd60ea' if project_id == 'gen-lang-client-0478206806' else ''
-              default_recaptcha_enterprise_key = '6LcOdEMuAAAAAODr6pZzVefMn9T1cndOAVwx_Kup' if project_id == 'gen-lang-client-0478206806' else ''
+              default_recaptcha_enterprise_key = '6LdC5UMuAAAAAMbjVkR4_AnJxxZirobLebtam8-p' if project_id == 'gen-lang-client-0478206806' else ''
               web_app_id = (os.environ.get('FIREBASE_WEB_APP_ID') or default_web_app_id).strip()
               recaptcha_site_key = (os.environ.get('RECAPTCHA_V3_SITE_KEY') or '').strip()
               explicit_enterprise_key = (os.environ.get('RECAPTCHA_ENTERPRISE_SITE_KEY') or '').strip()
+              if explicit_enterprise_key == '6LcOdEMuAAAAAODr6pZzVefMn9T1cndOAVwx_Kup':
+                  explicit_enterprise_key = ''
               recaptcha_enterprise_site_key = (
                   explicit_enterprise_key or ('' if recaptcha_site_key else default_recaptcha_enterprise_key)
               ).strip()

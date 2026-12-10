@@ -2218,7 +2218,7 @@ export async function revokeAiAccessAdmin({
 
 const FB_CONFIG_CACHE_KEY = 'duetoday_fb_cfg_v1';
 const FB_IDB_PURGED_KEY = 'duetoday_idb_purged_v1';
-const FB_APPCHECK_IDB_PURGED_KEY = 'duetoday_ac_idb_purged_v72';
+const FB_APPCHECK_IDB_PURGED_KEY = 'duetoday_ac_idb_purged_v74';
 const FB_REDIRECT_PENDING_KEY = 'duetoday_auth_redirect_pending';
 
 let aiSdkLoadPromise = null;
@@ -2533,8 +2533,10 @@ function initWebAppCheckForApp(targetApp, appCheckMod, config) {
   ).trim();
   const apiKey = String(config?.apiKey || '').trim();
   const explicitV3Key = String(config?.recaptchaSiteKey || '').trim();
-  const explicitEnterpriseKey = String(config?.recaptchaEnterpriseSiteKey || '').trim();
-  const defaultEnterpriseKey = isDefaultDueTodayProject ? '6LcOdEMuAAAAAODr6pZzVefMn9T1cndOAVwx_Kup' : '';
+  const rawExplicitEnterpriseKey = String(config?.recaptchaEnterpriseSiteKey || '').trim();
+  const explicitEnterpriseKey =
+    rawExplicitEnterpriseKey === '6LcOdEMuAAAAAODr6pZzVefMn9T1cndOAVwx_Kup' ? '' : rawExplicitEnterpriseKey;
+  const defaultEnterpriseKey = isDefaultDueTodayProject ? '6LdC5UMuAAAAAMbjVkR4_AnJxxZirobLebtam8-p' : '';
   const recaptchaEnterpriseSiteKey = explicitEnterpriseKey || (!explicitV3Key ? defaultEnterpriseKey : '');
   const recaptchaSiteKey = explicitV3Key;
   const appIdShort = resolvedWebAppId ? resolvedWebAppId.slice(-10) : 'none';
