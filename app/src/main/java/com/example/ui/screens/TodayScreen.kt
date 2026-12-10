@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -100,6 +101,7 @@ fun TodayScreen(
     onOpenGemini: () -> Unit,
     onAnnouncementClick: (AnnouncementEntity) -> Unit = {},
     onOpenAllAnnouncements: () -> Unit = {},
+    onOpenWidgetStudio: () -> Unit = {},
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
 ) {
@@ -206,7 +208,28 @@ fun TodayScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    IconButton(
+                        onClick = onOpenWidgetStudio,
+                        modifier = Modifier.testTag("today_widgets_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Widgets,
+                            contentDescription = stringResource(R.string.today_widgets_button_cd),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
 
                 if (uiState.account.isConnected) {
                     FilledTonalButton(

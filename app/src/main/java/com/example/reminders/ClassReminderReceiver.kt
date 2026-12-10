@@ -8,6 +8,7 @@ import com.example.data.local.DueTodayDatabase
 import com.example.data.security.SecureCredentialsStore
 import com.example.ui.focus.FocusMode
 import com.example.ui.util.DueDateFormatter
+import com.example.widgets.DueTodayWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -127,6 +128,7 @@ class ClassReminderReceiver : BroadcastReceiver() {
                     items = allItems,
                     notes = allNotes
                 )
+                DueTodayWidgetUpdater.refreshAllNow(appContext)
             } finally {
                 pendingResult.finish()
             }

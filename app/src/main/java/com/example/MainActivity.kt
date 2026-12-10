@@ -154,6 +154,8 @@ import com.example.ui.theme.DueTodayTheme
 import com.example.ui.theme.elegantTabTransition
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.tickerContentTransform
+import com.example.ui.widgets.WidgetStudioScreen
+import com.example.widgets.WidgetRenderer
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
@@ -165,6 +167,8 @@ import kotlinx.coroutines.runBlocking
 
 class MainActivity : ComponentActivity() {
     private var pendingSharedImages by mutableStateOf<List<Uri>>(emptyList())
+    private var pendingWidgetTab by mutableStateOf<AppTab?>(null)
+    private var pendingWidgetQuickAction by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -173,13 +177,20 @@ class MainActivity : ComponentActivity() {
         extractSharedImageUris(intent)?.let { uris ->
             pendingSharedImages = uris
         }
+        extractWidgetLaunchDirective(intent)
         enableEdgeToEdge()
         setContent {
             DueTodayTheme {
                 DueTodayAuthGate(
                     firebaseReady = firebaseReady,
                     sharedImageUris = pendingSharedImages,
-                    onConsumeSharedImages = { pendingSharedImages = emptyList() }
+                    onConsumeSharedImages = { pendingSharedImages = emptyList() },
+                    widgetLaunchTab = pendingWidgetTab,
+                    widgetQuickAction = pendingWidgetQuickAction,
+                    onConsumeWidgetDirective = {
+                        pendingWidgetTab = null
+                        pendingWidgetQuickAction = null
+                    }
                 )
             }
         }
@@ -190,6 +201,21 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         extractSharedImageUris(intent)?.let { uris ->
             pendingSharedImages = uris
+        }
+        extractWidgetLaunchDirective(intent)
+    }
+
+    private fun extractWidgetLaunchDirective(intent: Intent?) {
+        if (intent == null) return
+        val tabName = intent.getStringExtra(WidgetRenderer.EXTRA_WIDGET_LAUNCH_TAB)
+        if (!tabName.isNullOrBlank()) {
+            pendingWidgetTab = runCatching { AppTab.valueOf(tabName) }.getOrNull()
+            intent.removeExtra(WidgetRenderer.EXTRA_WIDGET_LAUNCH_TAB)
+        }
+        val quickAction = intent.getStringExtra(WidgetRenderer.EXTRA_WIDGET_QUICK_ACTION)
+        if (!quickAction.isNullOrBlank()) {
+            pendingWidgetQuickAction = quickAction
+            intent.removeExtra(WidgetRenderer.EXTRA_WIDGET_QUICK_ACTION)
         }
     }
 
@@ -289,7 +315,10 @@ private val appDestinations = listOf(
 fun DueTodayAuthGate(
     firebaseReady: Boolean = true,
     sharedImageUris: List<Uri> = emptyList(),
-    onConsumeSharedImages: () -> Unit = {}
+    onConsumeSharedImages: () -> Unit = {},
+    widgetLaunchTab: AppTab? = null,
+    widgetQuickAction: String? = null,
+    onConsumeWidgetDirective: () -> Unit = {}
 ) {
     val appContext = LocalContext.current.applicationContext
     val isFirebaseInitialized = remember(firebaseReady) {
@@ -386,6 +415,9 @@ fun DueTodayAuthGate(
         DueTodayApp(
             sharedImageUris = sharedImageUris,
             onConsumeSharedImages = onConsumeSharedImages,
+            widgetLaunchTab = widgetLaunchTab,
+            widgetQuickAction = widgetQuickAction,
+            onConsumeWidgetDirective = onConsumeWidgetDirective,
             onSignOut = {
                 signOutGoogle(
                     credentialManager = credentialManager,
@@ -407,13 +439,16 @@ fun DueTodayAuthGate(
 fun DueTodayApp(
     sharedImageUris: List<Uri> = emptyList(),
     onConsumeSharedImages: () -> Unit = {},
+    widgetLaunchTab: AppTab? = null,
+    widgetQuickAction: String? = null,
+    onConsumeWidgetDirective: () -> Unit = {},
     onSignOut: () -> Unit = {},
     viewModel: MainViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val isFocusRunning by remember(viewModel) {
-        viewModel.focusState.map { it.isRunning }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = false)
+    val focusState by viewModel.focusState.collectAsStateWithLifecycle()
+    val isFocusRunning = focusState.isRunning
+    var showWidgetStudio by rememberSaveable { mutableStateOf(false) }
     val importState by viewModel.screenshotImportState.collectAsStateWithLifecycle()
     val geminiState by viewModel.geminiState.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
@@ -456,6 +491,17 @@ fun DueTodayApp(
         if (sharedImageUris.isNotEmpty()) {
             viewModel.importScheduleFromScreenshots(sharedImageUris)
             onConsumeSharedImages()
+        }
+    }
+
+    LaunchedEffect(widgetLaunchTab, widgetQuickAction) {
+        if (widgetLaunchTab != null || widgetQuickAction != null) {
+            widgetLaunchTab?.let { viewModel.selectTab(it) }
+            when (widgetQuickAction) {
+                WidgetRenderer.QUICK_ACTION_ADD_NOTE -> viewModel.openAddNoteSheet()
+                WidgetRenderer.QUICK_ACTION_WIDGET_STUDIO -> showWidgetStudio = true
+            }
+            onConsumeWidgetDirective()
         }
     }
 
@@ -879,6 +925,7 @@ fun DueTodayApp(
                                 onLaunchScheduleImport = launchSchedulePhotoPicker,
                                 onConnectOrSyncWorkspace = launchWorkspaceSyncOrConnect,
                                 onOpenUpdateDownload = launchUpdateDownload,
+                                onOpenWidgetStudio = { showWidgetStudio = true },
                                 onSignOut = onSignOut,
                                 onRequestToggleItem = onRequestToggleItem,
                                 onRequestToggleNote = onRequestToggleNote,
@@ -1125,6 +1172,24 @@ fun DueTodayApp(
         )
     }
 
+    // Full-screen Samsung One UI Widget Studio Overlay
+    AnimatedVisibility(
+        visible = showWidgetStudio,
+        enter = fadeIn(tween(340, easing = DueTodayMotion.EaseElegant)) +
+            slideInVertically(tween(380, easing = DueTodayMotion.EaseElegant)) { it / 14 },
+        exit = fadeOut(tween(240, easing = DueTodayMotion.EaseInOutStandard)) +
+            slideOutVertically(tween(260, easing = DueTodayMotion.EaseInOutStandard)) { it / 14 }
+    ) {
+        BackHandler {
+            showWidgetStudio = false
+        }
+        WidgetStudioScreen(
+            uiState = uiState,
+            focusState = focusState,
+            onDismiss = { showWidgetStudio = false }
+        )
+    }
+
     if (geminiState.showAdminAiDialog && geminiState.aiAccessStatus.isAdmin) {
         AdminAiAccessDialog(
             requests = geminiState.adminAiRequests,
@@ -1190,6 +1255,7 @@ private fun MainTabContent(
     onLaunchScheduleImport: () -> Unit,
     onConnectOrSyncWorkspace: () -> Unit,
     onOpenUpdateDownload: (String) -> Unit,
+    onOpenWidgetStudio: () -> Unit,
     onSignOut: () -> Unit,
     onRequestToggleItem: (AcademicItemEntity) -> Unit,
     onRequestToggleNote: (PersonalNoteEntity) -> Unit,
@@ -1238,6 +1304,7 @@ private fun MainTabContent(
                 onOpenGemini = { viewModel.openGeminiHelper() },
                 onAnnouncementClick = { viewModel.openAnnouncementDetail(it) },
                 onOpenAllAnnouncements = { viewModel.openAllAnnouncementsSheet() },
+                onOpenWidgetStudio = onOpenWidgetStudio,
                 listState = todayListState
             )
 
@@ -1320,6 +1387,7 @@ private fun MainTabContent(
                 onOpenGeminiHelper = { viewModel.openGeminiHelper() },
                 onOpenTopUp = { viewModel.openGeminiHelper(openTopUp = true) },
                 onOpenAdminAiDialog = { viewModel.openAdminAiDialog() },
+                onOpenWidgetStudio = onOpenWidgetStudio,
                 listState = accountListState
             )
         }

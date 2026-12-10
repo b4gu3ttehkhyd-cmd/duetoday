@@ -599,4 +599,34 @@
     <string name="ai_how_it_works_pill">How it works</string>
     <string name="gemini_empty_title">What can I help you with?</string>
     <string name="gemini_empty_subtitle">I can help with your classes, assignments, study plans, and notes.</string>
+
+    <!-- Samsung One UI & Customizable Home Screen Widgets -->
+    <string name="widget_today_overview_name">DueToday · Today Pulse</string>
+    <string name="widget_today_overview_desc">Daily progress ring, classes count, due count, and urgent tasks with check-off.</string>
+    <string name="widget_class_schedule_name">DueToday · Class Timetable</string>
+    <string name="widget_class_schedule_desc">Live countdown for your current or next class plus today\'s periods.</string>
+    <string name="widget_deadlines_name">DueToday · Deadlines Checklist</string>
+    <string name="widget_deadlines_desc">Interactive Canvas deadlines checklist you can check off from your Home screen.</string>
+    <string name="widget_focus_timer_name">DueToday · Focus Timer</string>
+    <string name="widget_focus_timer_desc">Live Pomodoro study countdown with Start, Pause, and Reset controls.</string>
+    <string name="widget_notes_name">DueToday · Notes &amp; To-Dos</string>
+    <string name="widget_notes_desc">Pinned personal notes and reminders with quick check-off and + Add shortcut.</string>
+    <string name="widget_grades_name">DueToday · Grades Pulse</string>
+    <string name="widget_grades_desc">Live Canvas course grades and overall average score at a glance.</string>
+
+    <string name="widget_cd_refresh">Refresh widget</string>
+    <string name="widget_cd_customize">Customize widget</string>
+    <string name="widget_cd_focus_toggle">Start or pause focus timer</string>
+    <string name="widget_studio_eyebrow">SAMSUNG ONE UI &amp; HOME SCREEN</string>
+    <string name="widget_studio_title">Widget Studio</string>
+    <string name="widget_studio_back_cd">Close Widget Studio</string>
+    <string name="widget_studio_choose_kind">Choose a widget to customize</string>
+    <string name="widget_studio_add_to_home">Add %1$s to Home Screen</string>
+    <string name="widget_config_eyebrow">WIDGET SETTINGS</string>
+    <string name="widget_config_apply">Apply to Home Screen Widget</string>
+    <string name="widget_config_applying">Updating Widget…</string>
+    <string name="account_widgets_title">Samsung &amp; Home Widgets</string>
+    <string name="account_widgets_subtitle">Customize 6 interactive One UI widgets with transparency, AMOLED black, Color Palette &amp; Smart Stacks.</string>
+    <string name="account_widgets_open_cta">Open Widget Studio</string>
+    <string name="today_widgets_button_cd">Open Widget Studio</string>
 </resources>

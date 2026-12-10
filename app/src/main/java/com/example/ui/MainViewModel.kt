@@ -61,6 +61,7 @@ import com.example.ui.focus.FocusMode
 import com.example.ui.focus.FocusTimerUiState
 import com.example.ui.util.DueBucket
 import com.example.ui.util.DueDateFormatter
+import com.example.widgets.DueTodayWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -592,6 +593,7 @@ class MainViewModel(
     fun onAppResumed() {
         setPresenceOnline(true)
         reconcileFocusTimer()
+        DueTodayWidgetUpdater.refreshAllAsync(appContext)
         val now = System.currentTimeMillis()
         if (repository.cloudSyncStatus.value is CloudSyncStatus.Error) {
             repository.startCloudSync(viewModelScope)
@@ -1021,6 +1023,7 @@ class MainViewModel(
                             )
                         }
                         scheduleWorkspaceAutoSync()
+                        DueTodayWidgetUpdater.refreshAllAsync(appContext)
                     },
                     onFailure = { error ->
                         controls.update {
@@ -1079,6 +1082,7 @@ class MainViewModel(
                 )
             }
             scheduleWorkspaceAutoSync()
+            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 
@@ -1236,6 +1240,7 @@ class MainViewModel(
                 )
             }
             scheduleWorkspaceAutoSync()
+            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 
@@ -1250,6 +1255,7 @@ class MainViewModel(
                 )
             }
             scheduleWorkspaceAutoSync()
+            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 
@@ -1560,6 +1566,7 @@ class MainViewModel(
                 )
             }
             scheduleWorkspaceAutoSync()
+            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 
@@ -1579,6 +1586,7 @@ class MainViewModel(
                 )
             }
             scheduleWorkspaceAutoSync()
+            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 
@@ -1586,6 +1594,7 @@ class MainViewModel(
         viewModelScope.launch {
             repository.toggleNotePinned(note)
             scheduleWorkspaceAutoSync()
+            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 
@@ -1603,6 +1612,7 @@ class MainViewModel(
                 )
             }
             scheduleWorkspaceAutoSync()
+            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 
@@ -2214,6 +2224,7 @@ class MainViewModel(
             taskTitle = next.linkedTaskTitle
         )
         startFocusTickerIfNeeded()
+        DueTodayWidgetUpdater.refreshAllAsync(appContext)
     }
 
     fun pauseFocusTimer() {
@@ -2230,6 +2241,7 @@ class MainViewModel(
         focusTimerStore.saveState(next, now)
         _focusState.value = next
         ClassReminderScheduler.cancelFocusTimerEnd(appContext)
+        DueTodayWidgetUpdater.refreshAllAsync(appContext)
     }
 
     fun resetFocusTimer() {
@@ -2246,6 +2258,7 @@ class MainViewModel(
         focusTimerStore.saveState(next, now)
         _focusState.value = next
         ClassReminderScheduler.cancelFocusTimerEnd(appContext)
+        DueTodayWidgetUpdater.refreshAllAsync(appContext)
     }
 
     fun skipFocusPhase() {

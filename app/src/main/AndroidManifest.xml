@@ -50,6 +50,93 @@
             android:name=".ai.ScreenAssistService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <!-- Customizable Samsung One UI Home Screen Widgets -->
+        <activity
+            android:name=".widgets.WidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_studio_title"
+            android:theme="@style/Theme.MyApplication">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".widgets.WidgetActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".widgets.TodayOverviewWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_today_overview_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_today_overview" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.ClassScheduleWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_class_schedule_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_class_schedule" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.DeadlinesWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_deadlines_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_deadlines_list" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.FocusTimerWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_focus_timer_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_focus_timer" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.NotesWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_notes_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_pinned_notes" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.GradesWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_grades_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_grades_pulse" />
+        </receiver>
     </application>
 
 </manifest>
