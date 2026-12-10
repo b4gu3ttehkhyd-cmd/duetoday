@@ -13,6 +13,8 @@ object WidgetConfigStore {
     private const val PREFS_NAME = "duetoday_widget_configs"
     private const val PREFIX_INSTANCE = "widget_instance_"
     private const val PREFIX_TEMPLATE = "widget_template_"
+    private const val PREFIX_CLASS_DAY_OFFSET = "widget_class_day_offset_"
+    private const val PREFIX_CLASS_DAY_STAMP = "widget_class_day_stamp_"
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -43,11 +45,46 @@ object WidgetConfigStore {
             .apply()
     }
 
+    fun getClassDayOffset(context: Context, appWidgetId: Int, nowMillis: Long): Int {
+        val p = prefs(context)
+        val todayStamp = localDayStamp(nowMillis)
+        val savedStamp = p.getInt(PREFIX_CLASS_DAY_STAMP + appWidgetId, -1)
+        if (savedStamp != todayStamp) return 0
+        return p.getInt(PREFIX_CLASS_DAY_OFFSET + appWidgetId, 0)
+    }
+
+    fun shiftClassDayOffset(
+        context: Context,
+        appWidgetId: Int,
+        delta: Int,
+        nowMillis: Long
+    ): Int {
+        val current = getClassDayOffset(context, appWidgetId, nowMillis)
+        val next = if (delta == 0) 0 else ((current + delta) % 7)
+        val normalized = when {
+            next > 6 -> next - 7
+            next < -6 -> next + 7
+            else -> next
+        }
+        prefs(context).edit()
+            .putInt(PREFIX_CLASS_DAY_OFFSET + appWidgetId, normalized)
+            .putInt(PREFIX_CLASS_DAY_STAMP + appWidgetId, localDayStamp(nowMillis))
+            .apply()
+        return normalized
+    }
+
+    private fun localDayStamp(nowMillis: Long): Int {
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
+        return cal.get(java.util.Calendar.YEAR) * 1000 + cal.get(java.util.Calendar.DAY_OF_YEAR)
+    }
+
     fun deleteForWidgets(context: Context, appWidgetIds: IntArray) {
         if (appWidgetIds.isEmpty()) return
         val editor = prefs(context).edit()
         appWidgetIds.forEach { id ->
             editor.remove(PREFIX_INSTANCE + id)
+            editor.remove(PREFIX_CLASS_DAY_OFFSET + id)
+            editor.remove(PREFIX_CLASS_DAY_STAMP + id)
         }
         editor.apply()
     }

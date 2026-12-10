@@ -28,17 +28,20 @@
             android:orientation="horizontal">
 
             <LinearLayout
+                android:id="@+id/widget_header_title_group"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:orientation="vertical">
+                android:orientation="vertical"
+                android:paddingVertical="2dp">
 
                 <TextView
                     android:id="@+id/widget_eyebrow"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:ellipsize="end"
                     android:maxLines="1"
-                    android:text="QUICK NOTES"
+                    android:text="PINNED FIRST ▾"
                     android:textColor="#F3C35F"
                     android:textSize="10sp"
                     android:textStyle="bold" />
@@ -49,7 +52,7 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:text="Notes &amp; To-Dos"
+                    android:text="Notes"
                     android:textColor="#F4F6FA"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -57,275 +60,50 @@
 
             <ImageView
                 android:id="@+id/widget_btn_add_note"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:contentDescription="@string/notes_add_fab"
-                android:padding="4dp"
+                android:padding="6dp"
                 android:src="@drawable/ic_widget_add" />
 
             <ImageView
                 android:id="@+id/widget_btn_settings"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:layout_marginStart="2dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:contentDescription="@string/widget_cd_customize"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:src="@drawable/ic_widget_settings" />
         </LinearLayout>
 
-        <!-- Up to 5 interactive note rows -->
-        <LinearLayout
-            android:id="@+id/widget_notes_container"
+        <!-- Scrollable interactive notes list -->
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="8dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:layout_marginTop="6dp"
+            android:layout_weight="1">
 
-            <!-- Note 1 -->
-            <LinearLayout
-                android:id="@+id/widget_note_row_1"
+            <ListView
+                android:id="@+id/widget_list_view"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3.5dp">
-
-                <ImageView
-                    android:id="@+id/widget_note_1_check"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="@string/cd_mark_note_done"
-                    android:padding="2dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="7dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/widget_note_1_title"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Bring lab goggles tomorrow"
-                        android:textColor="#F4F6FA"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_note_1_sub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Pinned · 8:00 AM"
-                        android:textColor="#A5B0C2"
-                        android:textSize="10sp" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- Note 2 -->
-            <LinearLayout
-                android:id="@+id/widget_note_row_2"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3.5dp">
-
-                <ImageView
-                    android:id="@+id/widget_note_2_check"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="@string/cd_mark_note_done"
-                    android:padding="2dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="7dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/widget_note_2_title"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Email robotics advisor"
-                        android:textColor="#F4F6FA"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_note_2_sub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Tonight 7:00 PM"
-                        android:textColor="#A5B0C2"
-                        android:textSize="10sp" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- Note 3 -->
-            <LinearLayout
-                android:id="@+id/widget_note_row_3"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3.5dp"
-                android:visibility="gone">
-
-                <ImageView
-                    android:id="@+id/widget_note_3_check"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="@string/cd_mark_note_done"
-                    android:padding="2dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="7dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/widget_note_3_title"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text=""
-                        android:textColor="#F4F6FA"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_note_3_sub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text=""
-                        android:textColor="#A5B0C2"
-                        android:textSize="10sp" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- Note 4 -->
-            <LinearLayout
-                android:id="@+id/widget_note_row_4"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3.5dp"
-                android:visibility="gone">
-
-                <ImageView
-                    android:id="@+id/widget_note_4_check"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="@string/cd_mark_note_done"
-                    android:padding="2dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="7dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/widget_note_4_title"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text=""
-                        android:textColor="#F4F6FA"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_note_4_sub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text=""
-                        android:textColor="#A5B0C2"
-                        android:textSize="10sp" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- Note 5 -->
-            <LinearLayout
-                android:id="@+id/widget_note_row_5"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3.5dp"
-                android:visibility="gone">
-
-                <ImageView
-                    android:id="@+id/widget_note_5_check"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="@string/cd_mark_note_done"
-                    android:padding="2dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="7dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/widget_note_5_title"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text=""
-                        android:textColor="#F4F6FA"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_note_5_sub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text=""
-                        android:textColor="#A5B0C2"
-                        android:textSize="10sp" />
-                </LinearLayout>
-            </LinearLayout>
+                android:layout_height="match_parent"
+                android:cacheColorHint="@android:color/transparent"
+                android:divider="@null"
+                android:dividerHeight="0dp"
+                android:listSelector="@android:color/transparent"
+                android:overScrollMode="never"
+                android:scrollbars="none" />
 
             <TextView
                 android:id="@+id/widget_empty_text"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_height="match_parent"
                 android:ellipsize="end"
+                android:gravity="center_vertical"
                 android:maxLines="2"
-                android:text="No active notes — tap + to jot a quick reminder"
+                android:text="No notes yet — tap + to capture a quick reminder"
                 android:textColor="#A5B0C2"
                 android:textSize="12sp"
                 android:visibility="gone" />
-        </LinearLayout>
+        </FrameLayout>
     </LinearLayout>
 </FrameLayout>

@@ -236,6 +236,7 @@
     <string name="detail_open_in_canvas">Open in Canvas</string>
     <string name="detail_status_submitted">Submitted</string>
     <string name="detail_status_graded">Graded</string>
+    <string name="detail_status_graded_missing">Graded · Missing</string>
     <string name="detail_status_missing">Missing</string>
     <string name="detail_status_done_local">Checked off</string>
     <string name="detail_status_pending">To Do</string>
@@ -617,6 +618,11 @@
     <string name="widget_cd_refresh">Refresh widget</string>
     <string name="widget_cd_customize">Customize widget</string>
     <string name="widget_cd_focus_toggle">Start or pause focus timer</string>
+    <string name="widget_cd_prev_day">Previous day classes</string>
+    <string name="widget_cd_next_day">Next day classes</string>
+    <string name="widget_cd_cycle_filter">Switch widget filter</string>
+    <string name="widget_cd_cycle_mode">Switch focus timer mode</string>
+    <string name="widget_cd_add_5m">Add 5 minutes to focus timer</string>
     <string name="widget_studio_eyebrow">SAMSUNG ONE UI &amp; HOME SCREEN</string>
     <string name="widget_studio_title">Widget Studio</string>
     <string name="widget_studio_back_cd">Close Widget Studio</string>

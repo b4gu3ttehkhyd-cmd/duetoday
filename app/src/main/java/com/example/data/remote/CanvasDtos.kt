@@ -58,6 +58,8 @@ data class CanvasAssignmentSubmissionDto(
     val missing: Boolean? = null,
     val excused: Boolean? = null,
     val late: Boolean? = null,
+    val score: Double? = null,
+    val grade: String? = null,
     @Json(name = "submitted_at") val submittedAt: String? = null,
     @Json(name = "graded_at") val gradedAt: String? = null
 )

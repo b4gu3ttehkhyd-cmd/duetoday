@@ -10,7 +10,7 @@
     android:minResizeHeight="110dp"
     android:minResizeWidth="180dp"
     android:minWidth="250dp"
-    android:previewLayout="@layout/widget_deadlines_list"
+    android:previewLayout="@layout/widget_preview_deadlines_list"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="3"
     android:targetCellWidth="4"

@@ -28,10 +28,12 @@
             android:orientation="horizontal">
 
             <LinearLayout
+                android:id="@+id/widget_header_title_group"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:orientation="vertical">
+                android:orientation="vertical"
+                android:paddingVertical="2dp">
 
                 <TextView
                     android:id="@+id/widget_eyebrow"
@@ -50,7 +52,7 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:text="DueToday"
+                    android:text="Today's Pulse"
                     android:textColor="#F4F6FA"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -58,39 +60,39 @@
 
             <ImageView
                 android:id="@+id/widget_btn_refresh"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:contentDescription="@string/widget_cd_refresh"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:src="@drawable/ic_widget_refresh" />
 
             <ImageView
                 android:id="@+id/widget_btn_settings"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:layout_marginStart="2dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:contentDescription="@string/widget_cd_customize"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:src="@drawable/ic_widget_settings" />
         </LinearLayout>
 
-        <!-- Pulse ring + 3 stats strip -->
+        <!-- Pulse ring + 3 clickable stat summaries -->
         <LinearLayout
             android:id="@+id/widget_stats_strip"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <FrameLayout
-                android:layout_width="46dp"
-                android:layout_height="46dp">
+                android:id="@+id/widget_progress_ring_group"
+                android:layout_width="44dp"
+                android:layout_height="44dp">
 
                 <ImageView
                     android:id="@+id/widget_progress_ring"
-                    android:layout_width="46dp"
-                    android:layout_height="46dp"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
                     android:contentDescription="@null" />
 
                 <TextView
@@ -100,25 +102,27 @@
                     android:gravity="center"
                     android:text="100%"
                     android:textColor="#F4F6FA"
-                    android:textSize="11sp"
+                    android:textSize="10.5sp"
                     android:textStyle="bold" />
             </FrameLayout>
 
             <LinearLayout
+                android:id="@+id/widget_stat_classes_col"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
+                android:layout_marginStart="8dp"
                 android:layout_weight="1"
                 android:gravity="center"
-                android:orientation="vertical">
+                android:orientation="vertical"
+                android:paddingVertical="2dp">
 
                 <TextView
                     android:id="@+id/widget_stat_classes_val"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="3"
+                    android:text="0"
                     android:textColor="#F4F6FA"
-                    android:textSize="16sp"
+                    android:textSize="15.5sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -132,19 +136,21 @@
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/widget_stat_due_col"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:gravity="center"
-                android:orientation="vertical">
+                android:orientation="vertical"
+                android:paddingVertical="2dp">
 
                 <TextView
                     android:id="@+id/widget_stat_due_val"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="2"
+                    android:text="0"
                     android:textColor="#5DAEFF"
-                    android:textSize="16sp"
+                    android:textSize="15.5sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -163,7 +169,8 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:gravity="center"
-                android:orientation="vertical">
+                android:orientation="vertical"
+                android:paddingVertical="2dp">
 
                 <TextView
                     android:id="@+id/widget_stat_overdue_val"
@@ -171,7 +178,7 @@
                     android:layout_height="wrap_content"
                     android:text="0"
                     android:textColor="#F28B82"
-                    android:textSize="16sp"
+                    android:textSize="15.5sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -185,150 +192,35 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Urgent / Up Next items (up to 3 rows) -->
-        <LinearLayout
-            android:id="@+id/widget_items_container"
+        <!-- Scrollable urgent / today tasks list (tap any row to check off directly) -->
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="8dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:layout_marginTop="6dp"
+            android:layout_weight="1">
 
-            <!-- Row 1 -->
-            <LinearLayout
-                android:id="@+id/widget_row_1"
+            <ListView
+                android:id="@+id/widget_list_view"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3dp">
-
-                <ImageView
-                    android:id="@+id/widget_row_1_check"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="@string/cd_mark_item_done"
-                    android:padding="2dp" />
-
-                <TextView
-                    android:id="@+id/widget_row_1_title"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Biology Lab Report"
-                    android:textColor="#F4F6FA"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/widget_row_1_badge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text="In 3h"
-                    android:textColor="#5DAEFF"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Row 2 -->
-            <LinearLayout
-                android:id="@+id/widget_row_2"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3dp">
-
-                <ImageView
-                    android:id="@+id/widget_row_2_check"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="@string/cd_mark_item_done"
-                    android:padding="2dp" />
-
-                <TextView
-                    android:id="@+id/widget_row_2_title"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Calculus Problem Set 4"
-                    android:textColor="#F4F6FA"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/widget_row_2_badge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text="Tomorrow"
-                    android:textColor="#A5B0C2"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Row 3 -->
-            <LinearLayout
-                android:id="@+id/widget_row_3"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3dp"
-                android:visibility="gone">
-
-                <ImageView
-                    android:id="@+id/widget_row_3_check"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="@string/cd_mark_item_done"
-                    android:padding="2dp" />
-
-                <TextView
-                    android:id="@+id/widget_row_3_title"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text=""
-                    android:textColor="#F4F6FA"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/widget_row_3_badge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text=""
-                    android:textColor="#A5B0C2"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
+                android:layout_height="match_parent"
+                android:cacheColorHint="@android:color/transparent"
+                android:divider="@null"
+                android:dividerHeight="0dp"
+                android:listSelector="@android:color/transparent"
+                android:overScrollMode="never"
+                android:scrollbars="none" />
 
             <TextView
                 android:id="@+id/widget_empty_text"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_height="match_parent"
                 android:ellipsize="end"
+                android:gravity="center_vertical"
                 android:maxLines="2"
                 android:text="All clear for today — tap to plan ahead"
                 android:textColor="#A5B0C2"
                 android:textSize="12sp"
                 android:visibility="gone" />
-        </LinearLayout>
+        </FrameLayout>
     </LinearLayout>
 </FrameLayout>

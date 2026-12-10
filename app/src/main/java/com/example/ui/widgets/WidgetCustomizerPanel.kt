@@ -356,32 +356,26 @@ fun WidgetCustomizerPanel(
                 testTag = "widget_show_badges_switch"
             )
 
-            if (config.kind != DueTodayWidgetKind.FOCUS_TIMER) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-                Text(
-                    text = "Max Visible Rows",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                val options = when (config.kind) {
-                    DueTodayWidgetKind.TODAY_OVERVIEW -> listOf(1, 2, 3)
-                    DueTodayWidgetKind.CLASS_SCHEDULE, DueTodayWidgetKind.PINNED_NOTES -> listOf(2, 3, 4, 5)
-                    else -> listOf(2, 3, 4, 5, 6)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    options.forEach { count ->
-                        FilterChip(
-                            selected = config.maxItems == count,
-                            onClick = { onConfigChange(config.copy(maxItems = count)) },
-                            label = { Text("$count", maxLines = 1) },
-                            modifier = Modifier.testTag("widget_max_items_$count")
-                        )
-                    }
-                }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+            val interactionTip = when (config.kind) {
+                DueTodayWidgetKind.TODAY_OVERVIEW ->
+                    "Scrollable task list · Tap any task row to check it off right on your Home screen."
+                DueTodayWidgetKind.CLASS_SCHEDULE ->
+                    "Scrollable daily timetable · Tap ◀ / ▶ on the widget to browse every day of the week."
+                DueTodayWidgetKind.DEADLINES_LIST ->
+                    "Scrollable deadlines list · Tap any row to check off, or tap the filter pill to switch views."
+                DueTodayWidgetKind.FOCUS_TIMER ->
+                    "Tap Play/Pause, Reset, Mode (Focus/Break), or +5m directly on your Home screen."
+                DueTodayWidgetKind.PINNED_NOTES ->
+                    "Scrollable notes list · Tap any note to mark done, or tap the top filter label to cycle views."
+                DueTodayWidgetKind.GRADES_PULSE ->
+                    "Scrollable Canvas grades · Tap the Avg pill on the widget to toggle percentages vs letter grades."
             }
+            Text(
+                text = interactionTip,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             when (config.kind) {
                 DueTodayWidgetKind.DEADLINES_LIST -> {

@@ -10,7 +10,7 @@
     android:minResizeHeight="110dp"
     android:minResizeWidth="110dp"
     android:minWidth="250dp"
-    android:previewLayout="@layout/widget_grades_pulse"
+    android:previewLayout="@layout/widget_preview_grades_pulse"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"
     android:targetCellWidth="4"

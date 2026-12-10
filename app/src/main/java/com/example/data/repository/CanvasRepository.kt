@@ -1285,7 +1285,7 @@ class CanvasRepository(
                 }
                 val coursesDef = async { runCatchingNonCancellation { api.getActiveCourses() } }
                 val plannerDef = async {
-                    val startIso = CanvasDateParser.formatIsoDateOnlyOffsetDays(-14, now)
+                    val startIso = CanvasDateParser.formatIsoDateOnlyOffsetDays(-35, now)
                     val endIso = CanvasDateParser.formatIsoDateOnlyOffsetDays(45, now)
                     runCatchingNonCancellation { api.getPlannerItems(startIso, endIso) }
                 }
@@ -1525,9 +1525,10 @@ class CanvasRepository(
                     item.plannerOverride?.dismissed == true
                 val submitted = sub?.submitted == true || sub?.excused == true || overrideDone
                 val graded = sub?.graded == true
-                val missing = !submitted && !graded && sub?.missing == true
+                // Keep missing=true even when graded (e.g., teacher entered a 0 for a missing assignment)
+                val missing = !submitted && sub?.missing == true
 
-                // Skip past calendar events (e.g. finished lectures) from the 14-day lookback window
+                // Skip past calendar events (e.g. finished lectures) from the lookback window
                 if (itemType == "EVENT" && !missing && dueMillis != null && dueMillis < startOfTodayMillis) {
                     continue
                 }
@@ -1546,7 +1547,7 @@ class CanvasRepository(
                 val existing = mergedItems[stableKey]
                 val mergedSubmitted = submitted || (existing?.canvasSubmitted == true)
                 val mergedGraded = graded || (existing?.canvasGraded == true)
-                val mergedMissing = !mergedSubmitted && !mergedGraded && (missing || (existing?.canvasMissing == true))
+                val mergedMissing = !mergedSubmitted && (missing || (existing?.canvasMissing == true))
                 val desc = UrlSecurityValidator.stripHtmlToPlainText(plannable.description ?: plannable.details)
 
                 mergedItems[stableKey] = AcademicItemEntity(
@@ -1583,11 +1584,13 @@ class CanvasRepository(
                 val existing = mergedItems[stableKey]
                 val desc = UrlSecurityValidator.stripHtmlToPlainText(asgn.description)
                 val sub = asgn.submission
+                // Do NOT treat workflowState == "graded" as submitted — teachers often grade missing work 0
                 val submittedOrExcused = sub?.excused == true ||
                     sub?.submittedAt != null ||
-                    sub?.workflowState in setOf("submitted", "graded", "pending_review") ||
+                    sub?.workflowState in setOf("submitted", "pending_review") ||
                     (existing?.canvasSubmitted == true)
                 val graded = sub?.workflowState == "graded" || sub?.gradedAt != null || (existing?.canvasGraded == true)
+                val isMissing = !submittedOrExcused && (sub?.missing != false)
 
                 mergedItems[stableKey] = AcademicItemEntity(
                     id = stableKey,
@@ -1603,7 +1606,7 @@ class CanvasRepository(
                     htmlUrl = resolveAbsoluteUrl(asgn.htmlUrl) ?: existing?.htmlUrl,
                     canvasSubmitted = submittedOrExcused,
                     canvasGraded = graded,
-                    canvasMissing = !submittedOrExcused && !graded,
+                    canvasMissing = isMissing,
                     localCompleted = preservedLocalDone.contains(stableKey),
                     syncedAtMillis = now
                 )
@@ -1639,12 +1642,22 @@ class CanvasRepository(
                     val existing = mergedItems[stableKey]
                     val dueMillis = CanvasDateParser.parseIsoToEpochMillis(asgn.dueAt)
                     val sub = asgn.submission
-                    val submitted = sub?.workflowState in setOf("submitted", "graded", "pending_review") ||
+                    val submitted = sub?.workflowState in setOf("submitted", "pending_review") ||
                         sub?.submittedAt != null ||
                         sub?.excused == true ||
                         (existing?.canvasSubmitted == true)
                     val graded = sub?.workflowState == "graded" || sub?.gradedAt != null || (existing?.canvasGraded == true)
-                    val missing = !submitted && !graded && (sub?.missing == true || (existing?.canvasMissing == true))
+                    val gradedZeroWhileUnsubmitted = !submitted &&
+                        graded &&
+                        sub?.score != null &&
+                        sub.score <= 0.0 &&
+                        dueMillis != null &&
+                        dueMillis < now
+                    val missing = !submitted && (
+                        sub?.missing == true ||
+                            gradedZeroWhileUnsubmitted ||
+                            (existing?.canvasMissing == true)
+                        )
                     val desc = UrlSecurityValidator.stripHtmlToPlainText(asgn.description)
 
                     mergedItems[stableKey] = AcademicItemEntity(

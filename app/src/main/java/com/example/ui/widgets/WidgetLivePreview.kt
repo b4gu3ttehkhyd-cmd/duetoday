@@ -506,10 +506,15 @@ private fun PreviewTodayOverview(
                             modifier = Modifier.weight(1f)
                         )
                         if (config.showBadges) {
-                            Text(
-                                text = DueDateFormatter.formatCountdownBadge(
+                            val badgeLabel = if (item.canvasMissing && !item.isDone) {
+                                "Missing"
+                            } else {
+                                DueDateFormatter.formatCountdownBadge(
                                     item.dueAtMillis, item.isAllDay, item.isDone, snapshot.nowMillis
-                                ),
+                                )
+                            }
+                            Text(
+                                text = badgeLabel,
                                 color = Color(if (isLate) palette.urgentColor else palette.accentColor),
                                 fontSize = (9.5f * scale).sp,
                                 fontWeight = FontWeight.Bold,
@@ -727,19 +732,36 @@ private fun PreviewDeadlines(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val subLabel = buildString {
+                            append(item.courseName.ifBlank { "Canvas" })
+                            if (item.canvasMissing && item.canvasGraded && !item.isDone) {
+                                append(" · Graded · Missing")
+                            }
+                        }
                         Text(
-                            text = item.courseName.ifBlank { "Canvas" },
-                            color = Color(palette.secondaryTextColor),
+                            text = subLabel,
+                            color = Color(
+                                if (item.canvasMissing && item.canvasGraded && !item.isDone) {
+                                    palette.urgentColor
+                                } else {
+                                    palette.secondaryTextColor
+                                }
+                            ),
                             fontSize = (9.5f * scale).sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                     if (config.showBadges) {
-                        Text(
-                            text = DueDateFormatter.formatCountdownBadge(
+                        val badgeLabel = if (item.canvasMissing && !item.isDone) {
+                            "Missing"
+                        } else {
+                            DueDateFormatter.formatCountdownBadge(
                                 item.dueAtMillis, item.isAllDay, item.isDone, snapshot.nowMillis
-                            ),
+                            )
+                        }
+                        Text(
+                            text = badgeLabel,
                             color = Color(if (isLate) palette.urgentColor else palette.accentColor),
                             fontSize = (10f * scale).sp,
                             fontWeight = FontWeight.Bold,

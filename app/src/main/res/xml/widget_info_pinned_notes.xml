@@ -10,7 +10,7 @@
     android:minResizeHeight="110dp"
     android:minResizeWidth="110dp"
     android:minWidth="110dp"
-    android:previewLayout="@layout/widget_pinned_notes"
+    android:previewLayout="@layout/widget_preview_pinned_notes"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"
     android:targetCellWidth="2"

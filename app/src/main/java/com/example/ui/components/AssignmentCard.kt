@@ -201,10 +201,12 @@ fun AssignmentCard(
                         color = badgeContainer
                     ) {
                         Text(
-                            text = if (item.canvasSubmitted || item.canvasGraded) {
-                                stringResource(R.string.detail_status_submitted)
-                            } else {
-                                countdownText
+                            text = when {
+                                item.canvasMissing && !item.isDone ->
+                                    stringResource(R.string.detail_status_missing)
+                                item.canvasSubmitted || (item.canvasGraded && !item.canvasMissing) ->
+                                    stringResource(R.string.detail_status_submitted)
+                                else -> countdownText
                             },
                             style = MonoBadgeStyle,
                             color = badgeContent,
@@ -263,18 +265,27 @@ fun AssignmentCard(
                     }
 
                     if (item.canvasGraded) {
+                        val gradedWhileMissing = item.canvasMissing && !item.isDone
+                        val chipTint = if (gradedWhileMissing) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Outlined.CheckCircle,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary,
+                                tint = chipTint,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = stringResource(R.string.detail_status_graded),
+                                text = stringResource(
+                                    if (gradedWhileMissing) R.string.detail_status_graded_missing
+                                    else R.string.detail_status_graded
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.tertiary
+                                color = chipTint
                             )
                         }
                     }

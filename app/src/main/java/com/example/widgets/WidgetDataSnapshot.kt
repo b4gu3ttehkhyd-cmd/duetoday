@@ -124,6 +124,19 @@ data class WidgetDataSnapshot(
         )
     }
 
+    fun todayPulseItems(): List<AcademicItemEntity> {
+        val urgent = (overdueItems + dueTodayPendingItems).distinctBy { it.id }
+        val urgentIds = urgent.map { it.id }.toSet()
+        val upcomingRest = allItems
+            .filter { !it.isDone && !urgentIds.contains(it.id) }
+            .sortedWith(
+                compareBy<AcademicItemEntity> { it.dueAtMillis == null }
+                    .thenBy { it.dueAtMillis ?: Long.MAX_VALUE }
+                    .thenBy { it.title }
+            )
+        return (urgent + upcomingRest).take(30)
+    }
+
     fun visibleClasses(config: WidgetStyleConfig): Pair<String, List<ClassSessionEntity>> {
         val activeToday = if (config.showFinishedClasses) {
             todayClasses
@@ -144,6 +157,56 @@ data class WidgetDataSnapshot(
             return "Tomorrow · ${DueDateFormatter.shortDayLabel(tomorrowIso)}" to tomorrowClasses
         }
         return DueDateFormatter.fullDayLabel(todayIso) to emptyList()
+    }
+
+    data class ClassDaySelection(
+        val fullDayHeader: String,
+        val shortPillLabel: String,
+        val isTodayLive: Boolean,
+        val targetIsoDay: Int,
+        val sessions: List<ClassSessionEntity>
+    )
+
+    fun visibleClassesForOffset(config: WidgetStyleConfig, dayOffset: Int): ClassDaySelection {
+        if (dayOffset == 0) {
+            val (label, list) = visibleClasses(config)
+            val showingTomorrowAuto = label.startsWith("Tomorrow")
+            val targetIso = if (showingTomorrowAuto) {
+                if (todayIso == 7) 1 else todayIso + 1
+            } else {
+                todayIso
+            }
+            return ClassDaySelection(
+                fullDayHeader = label,
+                shortPillLabel = if (showingTomorrowAuto) "Tmrw" else "Today",
+                isTodayLive = !showingTomorrowAuto,
+                targetIsoDay = targetIso,
+                sessions = list
+            )
+        }
+        val targetIso = (((todayIso - 1 + dayOffset) % 7) + 7) % 7 + 1
+        val dayClasses = allClasses
+            .filter { it.dayOfWeek == targetIso }
+            .sortedBy { it.startMinuteOfDay }
+        val shortDay = DueDateFormatter.shortDayLabel(targetIso)
+        val fullDay = DueDateFormatter.fullDayLabel(targetIso)
+        val header = when (dayOffset) {
+            1 -> "Tomorrow · $fullDay"
+            -1 -> "Yesterday · $fullDay"
+            else -> fullDay
+        }
+        val pill = when (dayOffset) {
+            1 -> "Tmrw"
+            -1 -> "Yest"
+            else -> shortDay
+        }
+        return ClassDaySelection(
+            fullDayHeader = header,
+            shortPillLabel = pill,
+            isTodayLive = false,
+            targetIsoDay = targetIso,
+            sessions = dayClasses
+        )
     }
 
     fun filteredNotes(config: WidgetStyleConfig): List<PersonalNoteEntity> {

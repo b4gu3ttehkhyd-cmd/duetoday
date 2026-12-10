@@ -116,6 +116,9 @@ object DueTodayWidgetUpdater {
         )
         runCatching {
             manager.updateAppWidget(appWidgetId, views)
+            if (kind != DueTodayWidgetKind.FOCUS_TIMER) {
+                manager.notifyAppWidgetViewDataChanged(appWidgetId, com.example.R.id.widget_list_view)
+            }
         }
     }
 

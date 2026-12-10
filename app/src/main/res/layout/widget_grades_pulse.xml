@@ -28,15 +28,18 @@
             android:orientation="horizontal">
 
             <LinearLayout
+                android:id="@+id/widget_header_title_group"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:orientation="vertical">
+                android:orientation="vertical"
+                android:paddingVertical="2dp">
 
                 <TextView
                     android:id="@+id/widget_eyebrow"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:ellipsize="end"
                     android:maxLines="1"
                     android:text="CANVAS GRADES"
                     android:textColor="#7AD1B8"
@@ -55,289 +58,80 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <TextView
+            <!-- Tap to toggle % + Letter vs Letter Only in-place -->
+            <FrameLayout
                 android:id="@+id/widget_grades_avg_pill"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
-                android:maxLines="1"
-                android:text="Avg 93%"
-                android:textColor="#7AD1B8"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp">
+
+                <ImageView
+                    android:id="@+id/widget_grades_avg_pill_bg"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@null"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/widget_pill_bg" />
+
+                <TextView
+                    android:id="@+id/widget_grades_avg_text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:paddingHorizontal="9dp"
+                    android:text="Avg 93%"
+                    android:textColor="#7AD1B8"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
+
+            <ImageView
+                android:id="@+id/widget_btn_refresh"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:contentDescription="@string/widget_cd_refresh"
+                android:padding="7dp"
+                android:src="@drawable/ic_widget_refresh" />
 
             <ImageView
                 android:id="@+id/widget_btn_settings"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:contentDescription="@string/widget_cd_customize"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:src="@drawable/ic_widget_settings" />
         </LinearLayout>
 
-        <!-- Up to 6 course grade rows -->
-        <LinearLayout
-            android:id="@+id/widget_grades_container"
+        <!-- Scrollable course grades list -->
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="8dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:layout_marginTop="6dp"
+            android:layout_weight="1">
 
-            <!-- Grade 1 -->
-            <LinearLayout
-                android:id="@+id/widget_grade_row_1"
+            <ListView
+                android:id="@+id/widget_list_view"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3.5dp">
-
-                <ImageView
-                    android:id="@+id/widget_grade_1_dot"
-                    android:layout_width="9dp"
-                    android:layout_height="9dp"
-                    android:contentDescription="@null" />
-
-                <TextView
-                    android:id="@+id/widget_grade_1_name"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="AP Biology"
-                    android:textColor="#F4F6FA"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/widget_grade_1_score"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text="A · 95%"
-                    android:textColor="#7AD1B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Grade 2 -->
-            <LinearLayout
-                android:id="@+id/widget_grade_row_2"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3.5dp">
-
-                <ImageView
-                    android:id="@+id/widget_grade_2_dot"
-                    android:layout_width="9dp"
-                    android:layout_height="9dp"
-                    android:contentDescription="@null" />
-
-                <TextView
-                    android:id="@+id/widget_grade_2_name"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="AP Calculus BC"
-                    android:textColor="#F4F6FA"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/widget_grade_2_score"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text="A- · 91%"
-                    android:textColor="#7AD1B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Grade 3 -->
-            <LinearLayout
-                android:id="@+id/widget_grade_row_3"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3.5dp">
-
-                <ImageView
-                    android:id="@+id/widget_grade_3_dot"
-                    android:layout_width="9dp"
-                    android:layout_height="9dp"
-                    android:contentDescription="@null" />
-
-                <TextView
-                    android:id="@+id/widget_grade_3_name"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="English Literature"
-                    android:textColor="#F4F6FA"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/widget_grade_3_score"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text="A · 94%"
-                    android:textColor="#7AD1B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Grade 4 -->
-            <LinearLayout
-                android:id="@+id/widget_grade_row_4"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3.5dp"
-                android:visibility="gone">
-
-                <ImageView
-                    android:id="@+id/widget_grade_4_dot"
-                    android:layout_width="9dp"
-                    android:layout_height="9dp"
-                    android:contentDescription="@null" />
-
-                <TextView
-                    android:id="@+id/widget_grade_4_name"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text=""
-                    android:textColor="#F4F6FA"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/widget_grade_4_score"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text=""
-                    android:textColor="#7AD1B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Grade 5 -->
-            <LinearLayout
-                android:id="@+id/widget_grade_row_5"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3.5dp"
-                android:visibility="gone">
-
-                <ImageView
-                    android:id="@+id/widget_grade_5_dot"
-                    android:layout_width="9dp"
-                    android:layout_height="9dp"
-                    android:contentDescription="@null" />
-
-                <TextView
-                    android:id="@+id/widget_grade_5_name"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text=""
-                    android:textColor="#F4F6FA"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/widget_grade_5_score"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text=""
-                    android:textColor="#7AD1B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Grade 6 -->
-            <LinearLayout
-                android:id="@+id/widget_grade_row_6"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="3.5dp"
-                android:visibility="gone">
-
-                <ImageView
-                    android:id="@+id/widget_grade_6_dot"
-                    android:layout_width="9dp"
-                    android:layout_height="9dp"
-                    android:contentDescription="@null" />
-
-                <TextView
-                    android:id="@+id/widget_grade_6_name"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text=""
-                    android:textColor="#F4F6FA"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/widget_grade_6_score"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text=""
-                    android:textColor="#7AD1B8"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
+                android:layout_height="match_parent"
+                android:cacheColorHint="@android:color/transparent"
+                android:divider="@null"
+                android:dividerHeight="0dp"
+                android:listSelector="@android:color/transparent"
+                android:overScrollMode="never"
+                android:scrollbars="none" />
 
             <TextView
                 android:id="@+id/widget_empty_text"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_height="match_parent"
                 android:ellipsize="end"
+                android:gravity="center_vertical"
                 android:maxLines="2"
-                android:text="Sync Canvas to display live course grades here"
+                android:text="Link Canvas in Account to display live class grades"
                 android:textColor="#A5B0C2"
                 android:textSize="12sp"
                 android:visibility="gone" />
-        </LinearLayout>
+        </FrameLayout>
     </LinearLayout>
 </FrameLayout>

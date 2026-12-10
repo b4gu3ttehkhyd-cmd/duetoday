@@ -37,7 +37,7 @@ interface CanvasApiService {
 
     @GET("api/v1/users/self/missing_submissions")
     suspend fun getMissingSubmissions(
-        @Query("per_page") perPage: Int = 50
+        @Query("per_page") perPage: Int = 100
     ): List<CanvasAssignmentDto>
 
     @GET("api/v1/users/self/upcoming_events")

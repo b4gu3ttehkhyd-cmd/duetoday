@@ -71,10 +71,13 @@ fun AssignmentDetailSheet(
     val hasSafeUrl = UrlSecurityValidator.isSafeExternalWebUrl(item.htmlUrl)
 
     val statusText = when {
-        item.canvasGraded -> stringResource(R.string.detail_status_graded)
+        item.canvasMissing && item.canvasGraded && !item.localCompleted ->
+            stringResource(R.string.detail_status_graded_missing)
+        item.canvasMissing && !item.localCompleted ->
+            stringResource(R.string.detail_status_missing)
         item.canvasSubmitted -> stringResource(R.string.detail_status_submitted)
+        item.canvasGraded -> stringResource(R.string.detail_status_graded)
         item.localCompleted -> stringResource(R.string.detail_status_done_local)
-        item.canvasMissing -> stringResource(R.string.detail_status_missing)
         else -> stringResource(R.string.detail_status_pending)
     }
 

@@ -28,15 +28,18 @@
             android:orientation="horizontal">
 
             <LinearLayout
+                android:id="@+id/widget_header_title_group"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:orientation="vertical">
+                android:orientation="vertical"
+                android:paddingVertical="2dp">
 
                 <TextView
                     android:id="@+id/widget_eyebrow"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:ellipsize="end"
                     android:maxLines="1"
                     android:text="CANVAS DEADLINES"
                     android:textColor="#F08A62"
@@ -49,406 +52,87 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:text="Upcoming Tasks"
+                    android:text="Deadlines"
                     android:textColor="#F4F6FA"
                     android:textSize="15sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/widget_count_pill"
+            <!-- Interactive Filter Cycle Pill (tap to cycle filter right on home screen!) -->
+            <FrameLayout
+                android:id="@+id/widget_filter_pill"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
-                android:maxLines="1"
-                android:text="4 due"
-                android:textColor="#F08A62"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:contentDescription="@string/widget_cd_cycle_filter">
+
+                <ImageView
+                    android:id="@+id/widget_filter_pill_bg"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@null"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/widget_pill_bg" />
+
+                <TextView
+                    android:id="@+id/widget_filter_pill_text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:paddingHorizontal="9dp"
+                    android:text="7d · 4 ▾"
+                    android:textColor="#F08A62"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
 
             <ImageView
                 android:id="@+id/widget_btn_refresh"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:contentDescription="@string/widget_cd_refresh"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:src="@drawable/ic_widget_refresh" />
 
             <ImageView
                 android:id="@+id/widget_btn_settings"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:layout_marginStart="2dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:contentDescription="@string/widget_cd_customize"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:src="@drawable/ic_widget_settings" />
         </LinearLayout>
 
-        <!-- Up to 6 interactive deadline rows -->
-        <LinearLayout
-            android:id="@+id/widget_deadlines_container"
+        <!-- Scrollable interactive deadlines checklist -->
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="8dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:layout_marginTop="6dp"
+            android:layout_weight="1">
 
-            <!-- Row 1 -->
-            <LinearLayout
-                android:id="@+id/widget_dl_row_1"
+            <ListView
+                android:id="@+id/widget_list_view"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="4dp">
-
-                <ImageView
-                    android:id="@+id/widget_dl_1_check"
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:contentDescription="@string/cd_mark_item_done"
-                    android:padding="2dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/widget_dl_1_title"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Lab 5 Analysis Essay"
-                        android:textColor="#F4F6FA"
-                        android:textSize="12.5sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_dl_1_sub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Chemistry Honors"
-                        android:textColor="#A5B0C2"
-                        android:textSize="10.5sp" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/widget_dl_1_badge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text="In 2h"
-                    android:textColor="#F08A62"
-                    android:textSize="10.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Row 2 -->
-            <LinearLayout
-                android:id="@+id/widget_dl_row_2"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="4dp">
-
-                <ImageView
-                    android:id="@+id/widget_dl_2_check"
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:contentDescription="@string/cd_mark_item_done"
-                    android:padding="2dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/widget_dl_2_title"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="World History Reading Quiz"
-                        android:textColor="#F4F6FA"
-                        android:textSize="12.5sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_dl_2_sub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="AP World History"
-                        android:textColor="#A5B0C2"
-                        android:textSize="10.5sp" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/widget_dl_2_badge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text="Tomorrow"
-                    android:textColor="#A5B0C2"
-                    android:textSize="10.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Row 3 -->
-            <LinearLayout
-                android:id="@+id/widget_dl_row_3"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="4dp">
-
-                <ImageView
-                    android:id="@+id/widget_dl_3_check"
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:contentDescription="@string/cd_mark_item_done"
-                    android:padding="2dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/widget_dl_3_title"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Calculus Derivatives Sheet"
-                        android:textColor="#F4F6FA"
-                        android:textSize="12.5sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_dl_3_sub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="AP Calculus BC"
-                        android:textColor="#A5B0C2"
-                        android:textSize="10.5sp" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/widget_dl_3_badge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text="In 3d"
-                    android:textColor="#A5B0C2"
-                    android:textSize="10.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Row 4 -->
-            <LinearLayout
-                android:id="@+id/widget_dl_row_4"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="4dp"
-                android:visibility="gone">
-
-                <ImageView
-                    android:id="@+id/widget_dl_4_check"
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:contentDescription="@string/cd_mark_item_done"
-                    android:padding="2dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/widget_dl_4_title"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text=""
-                        android:textColor="#F4F6FA"
-                        android:textSize="12.5sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_dl_4_sub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text=""
-                        android:textColor="#A5B0C2"
-                        android:textSize="10.5sp" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/widget_dl_4_badge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text=""
-                    android:textColor="#A5B0C2"
-                    android:textSize="10.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Row 5 -->
-            <LinearLayout
-                android:id="@+id/widget_dl_row_5"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="4dp"
-                android:visibility="gone">
-
-                <ImageView
-                    android:id="@+id/widget_dl_5_check"
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:contentDescription="@string/cd_mark_item_done"
-                    android:padding="2dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/widget_dl_5_title"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text=""
-                        android:textColor="#F4F6FA"
-                        android:textSize="12.5sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_dl_5_sub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text=""
-                        android:textColor="#A5B0C2"
-                        android:textSize="10.5sp" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/widget_dl_5_badge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text=""
-                    android:textColor="#A5B0C2"
-                    android:textSize="10.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Row 6 -->
-            <LinearLayout
-                android:id="@+id/widget_dl_row_6"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="4dp"
-                android:visibility="gone">
-
-                <ImageView
-                    android:id="@+id/widget_dl_6_check"
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:contentDescription="@string/cd_mark_item_done"
-                    android:padding="2dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/widget_dl_6_title"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text=""
-                        android:textColor="#F4F6FA"
-                        android:textSize="12.5sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_dl_6_sub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text=""
-                        android:textColor="#A5B0C2"
-                        android:textSize="10.5sp" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/widget_dl_6_badge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:maxLines="1"
-                    android:text=""
-                    android:textColor="#A5B0C2"
-                    android:textSize="10.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
+                android:layout_height="match_parent"
+                android:cacheColorHint="@android:color/transparent"
+                android:divider="@null"
+                android:dividerHeight="0dp"
+                android:listSelector="@android:color/transparent"
+                android:overScrollMode="never"
+                android:scrollbars="none" />
 
             <TextView
                 android:id="@+id/widget_empty_text"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_height="match_parent"
                 android:ellipsize="end"
+                android:gravity="center_vertical"
                 android:maxLines="2"
                 android:text="You're all caught up on Canvas deadlines!"
                 android:textColor="#A5B0C2"
                 android:textSize="12sp"
                 android:visibility="gone" />
-        </LinearLayout>
+        </FrameLayout>
     </LinearLayout>
 </FrameLayout>

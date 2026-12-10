@@ -385,10 +385,11 @@ class GoogleWorkspaceSyncManager(
             }
 
             val statusLabel = when {
-                item.canvasGraded -> "Graded"
+                item.canvasMissing && item.canvasGraded && !item.localCompleted -> "Missing (Graded)"
+                item.canvasMissing && !item.localCompleted -> "Missing"
                 item.canvasSubmitted -> "Submitted"
+                item.canvasGraded -> "Graded"
                 item.localCompleted -> "Checked off"
-                item.canvasMissing -> "Missing"
                 else -> "To Do"
             }
 
