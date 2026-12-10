@@ -5,7 +5,7 @@ import {
   diagnoseWebAppCheck,
   ensureFirebaseAiReady,
   resetWebAiAppCheckIfThrottled
-} from './firebase.js?v=75';
+} from './firebase.js?v=76';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -615,8 +615,13 @@ async function formatFriendlyAiErrorAsync(err, fallbackText = 'Could not reach G
       );
     }
     if (isHttp403) {
+      const serverReason = String(base.message || '')
+        .replace(/https?:\/\/\S+/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 260);
       return new Error(
-        `App Check verification was rejected (HTTP 403) for this site. Tap "Reset Verification & Reload" to retry; if this persists, verify your GitHub Pages domain is allowed on the reCAPTCHA Enterprise key and Firebase Web API key.${cleanDiag ? ` (${cleanDiag})` : ''}`
+        `${serverReason || 'App Check verification was rejected (HTTP 403) for this site.'}${cleanDiag ? ` (${cleanDiag})` : ''}`
       );
     }
     if (cleanDiag) {

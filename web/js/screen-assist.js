@@ -5,7 +5,7 @@ import {
   isModelChoiceAllowed,
   recommendCircleToSearchModel,
   renderFormattedAiText
-} from './ai.js?v=75';
+} from './ai.js?v=76';
 
 const MAX_CAPTURE_WIDTH = 1600;
 const PIP_WIDTH = 500;
