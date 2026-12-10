@@ -303,23 +303,33 @@ fun DueTodayAuthGate(
     val authFlow = remember { Firebase.auth.authStateFlow() }
     val streamUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
     var fallbackUser by remember { mutableStateOf<com.google.firebase.auth.FirebaseUser?>(null) }
+    var justSignedOut by remember { mutableStateOf(false) }
+    var authSessionGeneration by remember { mutableStateOf(0) }
     LaunchedEffect(streamUser?.uid) {
         if (streamUser != null) {
             fallbackUser = null
+            justSignedOut = false
         }
     }
 
     val user = streamUser ?: fallbackUser
     if (user == null) {
-        AuthScreen(onAuthSuccess = { fallbackUser = Firebase.auth.currentUser })
+        AuthScreen(
+            skipAutoSignIn = justSignedOut,
+            onAuthSuccess = {
+                justSignedOut = false
+                fallbackUser = Firebase.auth.currentUser
+            }
+        )
         return
     }
 
     val scope = rememberCoroutineScope()
     val credentialManager = remember(appContext) { CredentialManager.create(appContext) }
+    val sessionKey = "${user.uid}_$authSessionGeneration"
 
-    key(user.uid) {
-        val factory = remember(user.uid) {
+    key(sessionKey) {
+        val factory = remember(sessionKey) {
             viewModelFactory {
                 initializer {
                     val databaseId = appContext.getString(R.string.firestore_database_id)
@@ -356,7 +366,7 @@ fun DueTodayAuthGate(
                 }
             }
         }
-        val mainViewModel: MainViewModel = viewModel(key = user.uid, factory = factory)
+        val mainViewModel: MainViewModel = viewModel(key = sessionKey, factory = factory)
 
         // Auto-sync Canvas and track event-only online/offline presence on foreground/background transitions
         val lifecycleOwner = LocalLifecycleOwner.current
@@ -381,7 +391,11 @@ fun DueTodayAuthGate(
                     credentialManager = credentialManager,
                     scope = scope,
                     onBeforeSignOut = { mainViewModel.prepareForSignOut() },
-                    onSignOutComplete = { fallbackUser = null }
+                    onSignOutComplete = {
+                        justSignedOut = true
+                        authSessionGeneration += 1
+                        fallbackUser = null
+                    }
                 )
             },
             viewModel = mainViewModel

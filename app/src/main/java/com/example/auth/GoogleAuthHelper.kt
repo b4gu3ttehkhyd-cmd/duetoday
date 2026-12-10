@@ -30,19 +30,25 @@ import com.google.firebase.auth.auth
 import com.google.firebase.auth.userProfileChangeRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "Auth"
-private const val AUTO_SIGN_IN_TIMEOUT_MS = 6_000L
+private const val AUTO_SIGN_IN_TIMEOUT_MS = 3_500L
+private const val CREDENTIAL_PICKER_TIMEOUT_MS = 45_000L
 private const val AUTH_NETWORK_TIMEOUT_MS = 20_000L
+private const val SIGN_OUT_CLEAR_TIMEOUT_MS = 3_000L
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -53,7 +59,29 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 }
 
 /**
+ * Signs into Firebase Auth with a Google ID token, automatically retrying once if the first
+ * attempt hits a stale keep-alive TCP socket timeout inside a long-lived process.
+ */
+private suspend fun signInFirebaseWithGoogleIdToken(idToken: String) {
+    val credential = GoogleAuthProvider.getCredential(idToken, null)
+    try {
+        withTimeout(10_000L) {
+            Firebase.auth.signInWithCredential(credential).await()
+        }
+    } catch (firstTimeout: TimeoutCancellationException) {
+        if (Firebase.auth.currentUser != null) return
+        Log.w(TAG, "First Firebase signInWithCredential attempt timed out; retrying once with fresh connection.")
+        delay(250L)
+        withTimeout(15_000L) {
+            Firebase.auth.signInWithCredential(credential).await()
+        }
+    }
+}
+
+/**
  * Silent Google auto sign-in for returning users using a single GetGoogleIdOption per request.
+ * Returns the launched [Job] so interactive sign-in can cancel it immediately without overlapping
+ * Credential Manager requests on the same Activity.
  */
 fun attemptAutoSignIn(
     context: Context,
@@ -61,24 +89,24 @@ fun attemptAutoSignIn(
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
-) {
+): Job? {
     if (FirebaseApp.getApps(context).isEmpty()) {
         onUnauthenticated()
-        return
+        return null
     }
     if (Firebase.auth.currentUser != null) {
         onAuthSuccess()
-        return
+        return null
     }
     val clientId = getDefaultWebClientId(context)
     if (clientId == null) {
         onUnauthenticated()
-        return
+        return null
     }
     val activity = context.findActivity()
     if (activity == null) {
         onUnauthenticated()
-        return
+        return null
     }
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
@@ -89,17 +117,16 @@ fun attemptAutoSignIn(
         .addCredentialOption(googleIdOption)
         .build()
 
-    scope.launch {
+    return scope.launch {
         var settled = false
         try {
+            val activeCredentialManager = CredentialManager.create(activity)
             val cred = withTimeout(AUTO_SIGN_IN_TIMEOUT_MS) {
-                credentialManager.getCredential(activity, request).credential
+                activeCredentialManager.getCredential(activity, request).credential
             }
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                withTimeout(AUTH_NETWORK_TIMEOUT_MS) {
-                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                }
+                signInFirebaseWithGoogleIdToken(token)
                 settled = true
                 onAuthSuccess()
             } else {
@@ -160,12 +187,15 @@ fun onGoogleSignInClicked(
         val startMs = System.currentTimeMillis()
         var settled = false
         try {
-            val cred = credentialManager.getCredential(activity, request).credential
+            // Create an Activity-scoped CredentialManager instance so no stale post-sign-out
+            // binder state from a previous session can stall the Google account picker.
+            val activeCredentialManager = CredentialManager.create(activity)
+            val cred = withTimeout(CREDENTIAL_PICKER_TIMEOUT_MS) {
+                activeCredentialManager.getCredential(activity, request).credential
+            }
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                withTimeout(AUTH_NETWORK_TIMEOUT_MS) {
-                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                }
+                signInFirebaseWithGoogleIdToken(token)
                 settled = true
                 onAuthSuccess()
             } else {
@@ -174,7 +204,7 @@ fun onGoogleSignInClicked(
             }
         } catch (_: TimeoutCancellationException) {
             settled = true
-            onAuthError("Google sign-in timed out. Check your internet connection or try Gmail & Password sign-in.")
+            onAuthError("Google sign-in timed out. Tap Continue with Google to retry, or use Gmail & Password.")
         } catch (e: NoCredentialException) {
             Log.w(TAG, "No Google credential available: ${e.message}", e)
             settled = true
@@ -262,12 +292,16 @@ fun signOutGoogle(
     scope.launch {
         withContext(NonCancellable) {
             try {
-                onBeforeSignOut()
+                withTimeoutOrNull(4_000L) {
+                    onBeforeSignOut()
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Pre-sign-out cleanup warning: ${e.message}")
             }
             try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                withTimeoutOrNull(SIGN_OUT_CLEAR_TIMEOUT_MS) {
+                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clear credential state: ${e.message}")
             } finally {

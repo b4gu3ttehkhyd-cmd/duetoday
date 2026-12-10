@@ -96,6 +96,7 @@ import com.example.ui.theme.tickerContentTransform
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
+    skipAutoSignIn: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -104,7 +105,8 @@ fun AuthScreen(
 
     var isSigningIn by remember { mutableStateOf(false) }
     var isEmailBusy by remember { mutableStateOf(false) }
-    var isCheckingAutoSignIn by remember { mutableStateOf(true) }
+    var isCheckingAutoSignIn by remember { mutableStateOf(!skipAutoSignIn) }
+    var autoSignInJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
 
@@ -115,9 +117,14 @@ fun AuthScreen(
     var displayNameText by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
 
-    // Silent auto sign-in for returning users using single GetGoogleIdOption per request
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
+    // Silent auto sign-in for returning users (skipped immediately after explicit sign-out so
+    // Credential Manager does not overlap with clearCredentialState or a fresh Google Sign-In tap).
+    LaunchedEffect(skipAutoSignIn) {
+        if (skipAutoSignIn) {
+            isCheckingAutoSignIn = false
+            return@LaunchedEffect
+        }
+        autoSignInJob = attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
             onAuthSuccess = {
@@ -318,6 +325,9 @@ fun AuthScreen(
                 val signInInteraction = remember { MutableInteractionSource() }
                 Button(
                     onClick = {
+                        autoSignInJob?.cancel()
+                        autoSignInJob = null
+                        isCheckingAutoSignIn = false
                         errorMessage = null
                         infoMessage = null
                         isSigningIn = true
@@ -338,7 +348,7 @@ fun AuthScreen(
                             }
                         )
                     },
-                    enabled = !isSigningIn && !isEmailBusy && !isCheckingAutoSignIn,
+                    enabled = !isSigningIn && !isEmailBusy,
                     interactionSource = signInInteraction,
                     shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.buttonColors(

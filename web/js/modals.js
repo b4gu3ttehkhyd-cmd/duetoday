@@ -1256,8 +1256,8 @@ export function renderEmailAuthModal({
               type: 'button',
               className: 'btn btn-ghost btn-sm',
               onClick: () => {
-                onClose();
                 onGoogleFallback();
+                onClose();
               }
             },
             'Use Google Popup Instead'

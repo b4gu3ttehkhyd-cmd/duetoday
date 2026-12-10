@@ -176,7 +176,11 @@ class CanvasRepository(
 
     suspend fun prepareForSignOutCleanup() = withContext(Dispatchers.IO) {
         withContext(NonCancellable) {
-            runCatching { updateUserPresence(online = false) }
+            runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+                    updateUserPresence(online = false)
+                }
+            }
         }
         stopCloudSync()
         isolationMutex.withLock {

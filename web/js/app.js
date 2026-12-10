@@ -94,7 +94,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=83';
+} from './modals.js?v=84';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -757,11 +757,15 @@ window.addEventListener('keydown', (e) => {
 });
 
 async function handleSignIn() {
+  if (state.authBusy) return;
+  // Start signInWithPopup synchronously inside the click gesture BEFORE calling render(),
+  // because destroying/rebuilding the clicked button first can drop browser popup activation.
+  const signInPromise = signInWithGoogleAccount();
   state.authBusy = true;
   state.authError = null;
   render();
   try {
-    await signInWithGoogleAccount();
+    await signInPromise;
   } catch (err) {
     const code = err?.code || '';
     if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
