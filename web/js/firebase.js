@@ -2509,6 +2509,70 @@ async function exchangeWebAppCheckToken({ projectId, appId, apiKey, mode, siteKe
   }
 }
 
+async function fetchWorkerCustomAppCheckToken({ workerBaseUrl, appId, timeoutMs = 10000 }) {
+  if (authInstance && typeof authInstance.authStateReady === 'function') {
+    await Promise.race([
+      authInstance.authStateReady().catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 3000))
+    ]);
+  }
+  const user = authInstance?.currentUser || null;
+  if (!user || typeof user.getIdToken !== 'function') {
+    throw new Error('Sign in with Google first so DueToday can verify your session for Gemini AI.');
+  }
+
+  const endpoint = `${workerBaseUrl.replace(/\/+$/, '')}/appcheck-token`;
+  const requestOnce = async (forceRefreshIdToken) => {
+    const idToken = await user.getIdToken(forceRefreshIdToken);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ appId }),
+        signal: controller.signal
+      });
+      const json = await res.json().catch(() => ({}));
+      return { res, json };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let { res, json } = await requestOnce(false);
+  if (res.status === 401) {
+    ({ res, json } = await requestOnce(true));
+  }
+  if (!res.ok) {
+    const errMsg = String(json?.error || '').trim() || `HTTP ${res.status}`;
+    const err = new Error(
+      res.status === 405 || res.status === 404
+        ? `Cloudflare Worker /appcheck-token is not deployed yet (${errMsg}). Redeploy cloudflare-worker/worker.js.`
+        : `Worker App Check HTTP ${res.status}: ${errMsg}`
+    );
+    err.httpStatus = res.status;
+    err.serverMessage = errMsg;
+    throw err;
+  }
+
+  const token = String(json?.token || '').trim();
+  if (!token) {
+    throw new Error('Cloudflare Worker returned an empty App Check token.');
+  }
+  const parsedExp = Number(json?.expireTimeMillis);
+  const expireTimeMillis =
+    Number.isFinite(parsedExp) && parsedExp > Date.now()
+      ? parsedExp
+      : parseAppCheckExpireTimeMs(token, json?.ttl);
+  cachedAppCheckToken = token;
+  cachedAppCheckTokenExpMs = expireTimeMillis;
+  return { token, expireTimeMillis };
+}
+
 function readOptionalWebAppCheckDebugToken() {
   try {
     if (typeof self !== 'undefined' && typeof self.FIREBASE_APPCHECK_DEBUG_TOKEN === 'string' && self.FIREBASE_APPCHECK_DEBUG_TOKEN.trim()) {
@@ -2539,41 +2603,47 @@ function initWebAppCheckForApp(targetApp, appCheckMod, config) {
   const defaultEnterpriseKey = isDefaultDueTodayProject ? '6LdC5UMuAAAAAMbjVkR4_AnJxxZirobLebtam8-p' : '';
   const recaptchaEnterpriseSiteKey = explicitEnterpriseKey || (!explicitV3Key ? defaultEnterpriseKey : '');
   const recaptchaSiteKey = explicitV3Key;
+  const workerBaseUrl = String(
+    config?.appCheckWorkerUrl || config?.canvasProxyUrl || loadedCanvasProxyUrl || DEFAULT_CANVAS_PROXY_URL
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const useWorkerProvider = Boolean(workerBaseUrl && (isDefaultDueTodayProject || config?.appCheckWorkerUrl));
   const appIdShort = resolvedWebAppId ? resolvedWebAppId.slice(-10) : 'none';
   const apiKeyPrefix = apiKey.slice(0, 10);
   const host = typeof window !== 'undefined' && window.location?.hostname ? window.location.hostname : 'unknown';
 
   const debugToken = readOptionalWebAppCheckDebugToken();
-  if (!debugToken && config?.enforceAppCheck !== true) {
-    loadedAppCheckSummary = `unenforced(host=${host}, app=…${appIdShort})`;
-    return null;
-  }
 
   if (!appCheckMod) {
     loadedAppCheckSummary = 'sdk_module_missing';
     return null;
   }
 
-  const hasAnyKey = Boolean(recaptchaEnterpriseSiteKey || recaptchaSiteKey || debugToken);
-  if (!hasAnyKey) {
+  const hasAnyProvider = Boolean(useWorkerProvider || recaptchaEnterpriseSiteKey || recaptchaSiteKey || debugToken);
+  if (!hasAnyProvider) {
     loadedAppCheckSummary = `not_configured(host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…)`;
     return null;
   }
 
-  // Use CustomProvider backed by official Firebase App Check exchange REST endpoints so we:
-  // 1) Automatically fall back between reCAPTCHA Enterprise and reCAPTCHA v3 if the key was
-  //    registered under the other provider in Firebase Console -> App Check.
-  // 2) Never get trapped in @firebase/app-check's 24-hour client-side throttle lockout.
-  // 3) Preserve the exact HTTP 403 JSON error message from firebaseappcheck.googleapis.com.
-  if (appCheckMod.CustomProvider && projectId && resolvedWebAppId && apiKey) {
-    const primaryMode = !explicitEnterpriseKey && explicitV3Key ? 'v3' : 'enterprise';
+  // Use CustomProvider backed by the DueToday Cloudflare Worker (/appcheck-token) so
+  // Firebase AI Logic can stay Enforced (required for Gemini 4 Neon / 3.8 Flash) without
+  // reCAPTCHA / Fraud Defense false-positive 403 rejections.
+  if (appCheckMod.CustomProvider && projectId && resolvedWebAppId && (useWorkerProvider || apiKey)) {
+    const primaryMode = useWorkerProvider
+      ? 'worker'
+      : !explicitEnterpriseKey && explicitV3Key
+        ? 'v3'
+        : 'enterprise';
     const primaryKey = primaryMode === 'v3' ? recaptchaSiteKey : recaptchaEnterpriseSiteKey;
     const primaryLabel = debugToken
       ? 'DebugToken'
-      : primaryMode === 'v3'
-        ? `reCAPTCHA-v3(${primaryKey.slice(0, 10)}…)`
-        : `reCAPTCHA-Ent(${primaryKey.slice(0, 10)}…)`;
-    loadedAppCheckSummary = `${primaryLabel}, host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…`;
+      : primaryMode === 'worker'
+        ? 'WorkerCustom'
+        : primaryMode === 'v3'
+          ? `reCAPTCHA-v3(${primaryKey.slice(0, 10)}…)`
+          : `reCAPTCHA-Ent(${primaryKey.slice(0, 10)}…)`;
+    loadedAppCheckSummary = `${primaryLabel}, host=${host}, app=…${appIdShort}`;
 
     let inFlightTokenPromise = null;
     try {
@@ -2587,7 +2657,7 @@ function initWebAppCheckForApp(targetApp, appCheckMod, config) {
           }
           inFlightTokenPromise = (async () => {
             const activeDebugToken = readOptionalWebAppCheckDebugToken();
-            if (activeDebugToken) {
+            if (activeDebugToken && apiKey) {
               try {
                 const tok = await exchangeWebAppCheckToken({
                   projectId,
@@ -2600,12 +2670,30 @@ function initWebAppCheckForApp(targetApp, appCheckMod, config) {
                 verifiedAppCheckMode = 'debug';
                 firstWebAppCheckError = '';
                 lastWebAppCheckError = '';
-                loadedAppCheckSummary = `DebugToken(ok), host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…`;
+                loadedAppCheckSummary = `DebugToken(ok), host=${host}, app=…${appIdShort}`;
                 return tok;
               } catch (dbgErr) {
                 const msg = String(dbgErr?.message || dbgErr || 'Debug token exchange failed');
                 recordWebAppCheckError(`debug: ${msg}`);
                 throw dbgErr;
+              }
+            }
+
+            if (useWorkerProvider) {
+              try {
+                const tok = await fetchWorkerCustomAppCheckToken({
+                  workerBaseUrl,
+                  appId: resolvedWebAppId
+                });
+                verifiedAppCheckMode = 'worker';
+                firstWebAppCheckError = '';
+                lastWebAppCheckError = '';
+                loadedAppCheckSummary = `WorkerCustom(ok), host=${host}, app=…${appIdShort}`;
+                return tok;
+              } catch (workerErr) {
+                const detail = String(workerErr?.message || workerErr || 'Worker App Check failed').slice(0, 260);
+                recordWebAppCheckError(detail);
+                throw workerErr;
               }
             }
 
@@ -2643,7 +2731,6 @@ function initWebAppCheckForApp(targetApp, appCheckMod, config) {
                 const tag = attempt.mode === 'v3' ? 'v3' : 'ent';
                 const detail = String(err?.message || err || 'unknown error').slice(0, 220);
                 errors.push(`${tag}=[${detail}]`);
-                // If API key or API-disabled error, switching v3/Enterprise won't change it — fail fast
                 const lower = detail.toLowerCase();
                 if (
                   lower.includes('api key') ||
@@ -2716,11 +2803,9 @@ export async function ensureFirebaseAiReady({ initAppCheck = true } = {}) {
   }
   if (!aiSdkLoadPromise) {
     const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}`;
-    const shouldLoadAppCheck =
-      loadedFirebaseConfig?.enforceAppCheck === true || Boolean(readOptionalWebAppCheckDebugToken());
     aiSdkLoadPromise = Promise.all([
       import(`${base}/firebase-ai.js`).catch(() => null),
-      shouldLoadAppCheck ? import(`${base}/firebase-app-check.js`).catch(() => null) : Promise.resolve(null)
+      import(`${base}/firebase-app-check.js`).catch(() => null)
     ]).then(([aiMod, appCheckMod]) => {
       firebaseModules = {
         ...(firebaseModules || {}),
