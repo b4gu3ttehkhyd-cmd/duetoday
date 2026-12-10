@@ -15,7 +15,47 @@ import {
   recommendCircleToSearchModel,
   renderFormattedAiText,
   verifyAlipayReceiptScreenshot
-} from './ai.js?v=71';
+} from './ai.js?v=72';
+import { clearAppCheckThrottleStorage } from './firebase.js?v=72';
+
+function isAppCheckRecoveryErrorText(text) {
+  const lower = String(text || '').toLowerCase();
+  return (
+    lower.includes('app check') ||
+    lower.includes('appcheck') ||
+    lower.includes('throttled') ||
+    lower.includes('reset verification') ||
+    lower.includes('verification was temporarily locked') ||
+    lower.includes('verification was rejected')
+  );
+}
+
+function buildResetVerificationReloadButton(disabled = false) {
+  let resetting = false;
+  const btn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-outline btn-sm',
+      disabled,
+      onClick: async () => {
+        if (resetting) return;
+        resetting = true;
+        btn.disabled = true;
+        btn.textContent = 'Resetting…';
+        try {
+          await clearAppCheckThrottleStorage();
+        } catch {
+          // Proceed with reload even if IndexedDB cleanup timed out
+        }
+        window.location.reload();
+      }
+    },
+    icon('refresh', 14),
+    'Reset Verification & Reload'
+  );
+  return btn;
+}
 
 const MAX_CHAT_ATTACHMENTS = 5;
 const ACCEPTED_FILE_TYPES =
@@ -825,36 +865,38 @@ function renderAiPaywallView({
   const renderReceiptErrorBox = () => {
     receiptErrorHost.replaceChildren();
     if (!receiptScanError) return;
+    const errorButtons = [
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-outline btn-sm',
+          disabled: busy || scanning,
+          onClick: () => receiptFileInput.click()
+        },
+        'Pick Another Screenshot'
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-tonal btn-sm',
+          disabled: busy || scanning,
+          onClick: submitManualFallback
+        },
+        'Submit for Manual Admin Review Instead'
+      )
+    ];
+    if (isAppCheckRecoveryErrorText(receiptScanError)) {
+      errorButtons.push(buildResetVerificationReloadButton(busy || scanning));
+    }
     receiptErrorHost.appendChild(
       el(
         'div',
         { className: 'ai-receipt-scan-error' },
         el('strong', {}, 'Auto-verification could not confirm this receipt'),
         el('span', {}, receiptScanError),
-        el(
-          'div',
-          { className: 'row-wrap', style: { gap: '8px', marginTop: '4px' } },
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-outline btn-sm',
-              disabled: busy || scanning,
-              onClick: () => receiptFileInput.click()
-            },
-            'Pick Another Screenshot'
-          ),
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-tonal btn-sm',
-              disabled: busy || scanning,
-              onClick: submitManualFallback
-            },
-            'Submit for Manual Admin Review Instead'
-          )
-        )
+        el('div', { className: 'row-wrap', style: { gap: '8px', marginTop: '4px' } }, ...errorButtons)
       )
     );
   };
@@ -2650,6 +2692,9 @@ function renderChatMessageBubble(msg, { isStreaming, onSaveAsNote, onRetry, onTo
         'Try Again'
       )
     );
+    if (isAppCheckRecoveryErrorText(msg.text)) {
+      actions.push(buildResetVerificationReloadButton(false));
+    }
   }
 
   return el(

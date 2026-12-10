@@ -1,10 +1,11 @@
 import { el } from './dom.js?v=50';
 import {
+  clearAppCheckThrottleStorage,
   createGenerativeModel,
   diagnoseWebAppCheck,
   ensureFirebaseAiReady,
   resetWebAiAppCheckIfThrottled
-} from './firebase.js?v=71';
+} from './firebase.js?v=72';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -579,14 +580,47 @@ function isAppCheckThrottleError(err) {
 
 async function formatFriendlyAiErrorAsync(err, fallbackText = 'Could not reach Gemini right now. Please try again.') {
   const base = formatFriendlyAiError(err, fallbackText);
-  if (isAppCheckAiError(err)) {
+  if (isAppCheckAiError(err) || isAppCheckThrottleError(err)) {
+    const raw = String(err?.message || err || '');
+    let diag = '';
     try {
-      const diag = await diagnoseWebAppCheck();
-      if (diag) {
-        return new Error(`${base.message} [${diag}]`);
-      }
+      diag = await diagnoseWebAppCheck();
     } catch {
       // ignore diagnostic failure
+    }
+    const combined = `${raw} ${diag}`.toLowerCase();
+    const isThrottled =
+      isAppCheckThrottleError(err) ||
+      combined.includes('appcheck/throttled') ||
+      combined.includes('requests throttled');
+    const isHttp403 =
+      combined.includes('http 403') ||
+      /\b403\b/.test(combined) ||
+      combined.includes('permission_denied') ||
+      combined.includes('forbidden');
+
+    if (isThrottled || isHttp403) {
+      await clearAppCheckThrottleStorage().catch(() => {});
+    }
+
+    const cleanDiag = String(diag || '')
+      .replace(/https?:\/\/\S+/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 260);
+
+    if (isThrottled) {
+      return new Error(
+        `App Check verification was temporarily locked out in this browser from a previous 403 error. Stale local verification data has been cleared — tap "Reset Verification & Reload" below to reconnect immediately.${cleanDiag ? ` (${cleanDiag})` : ''}`
+      );
+    }
+    if (isHttp403) {
+      return new Error(
+        `App Check verification was rejected (HTTP 403) for this site. Tap "Reset Verification & Reload" to retry; if this persists, verify your GitHub Pages domain is allowed on the reCAPTCHA Enterprise key and Firebase Web API key.${cleanDiag ? ` (${cleanDiag})` : ''}`
+      );
+    }
+    if (cleanDiag) {
+      return new Error(`${base.message} (${cleanDiag})`);
     }
   }
   return base;
@@ -1570,7 +1604,7 @@ export async function streamStudyReply({
         if (isRetryableBurstError(err)) {
           hadRetryableBurst = true;
         }
-        if (!isTransientAiError(err)) {
+        if (isAppCheckAiError(err) || !isTransientAiError(err)) {
           throw await formatFriendlyAiErrorAsync(err, 'Could not reach Gemini right now. Please try again.');
         }
       }
@@ -1708,7 +1742,7 @@ export async function analyzeScreenSnapshot({
         if (isRetryableBurstError(err)) {
           hadRetryableBurst = true;
         }
-        if (!isTransientAiError(err)) {
+        if (isAppCheckAiError(err) || !isTransientAiError(err)) {
           throw await formatFriendlyAiErrorAsync(err, 'Could not analyze this screen right now. Please try again.');
         }
       }
@@ -2455,7 +2489,7 @@ export async function verifyAlipayReceiptScreenshot(preparedReceipt, requestedPl
           'Could not scan your receipt right now. Please try again or submit for manual review.'
         );
       }
-    } else if (!isTransientAiError(primaryErr)) {
+    } else if (isAppCheckAiError(primaryErr) || !isTransientAiError(primaryErr)) {
       throw await formatFriendlyAiErrorAsync(
         primaryErr,
         'Could not scan your receipt right now. Please try again or submit for manual review.'

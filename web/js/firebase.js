@@ -16,6 +16,10 @@ let loadedProjectId = '';
 let loadedDatabaseId = '(default)';
 let loadedAppCheckSummary = 'uninitialized';
 let firstWebAppCheckError = '';
+let lastWebAppCheckError = '';
+let lastWebAppCheckErrorAtMs = 0;
+let verifiedAppCheckMode = '';
+let appCheckThrottledInSession = false;
 let cachedAppCheckToken = '';
 let cachedAppCheckTokenExpMs = 0;
 
@@ -71,8 +75,11 @@ export function friendlyCloudError(err) {
 }
 
 async function getOptionalAppCheckToken() {
-  // Never trigger a cold-boot reCAPTCHA Enterprise exchange during Firestore REST startup;
-  // only attach an App Check header if a verified non-expired token is already cached.
+  // Never trigger a cold-boot reCAPTCHA Enterprise exchange or poke a throttled App Check
+  // session during Firestore REST requests; only attach a verified non-expired cached token.
+  if (appCheckThrottledInSession) {
+    return '';
+  }
   if (cachedAppCheckToken && Date.now() + 60_000 < cachedAppCheckTokenExpMs) {
     return cachedAppCheckToken;
   }
@@ -2211,6 +2218,7 @@ export async function revokeAiAccessAdmin({
 
 const FB_CONFIG_CACHE_KEY = 'duetoday_fb_cfg_v1';
 const FB_IDB_PURGED_KEY = 'duetoday_idb_purged_v1';
+const FB_APPCHECK_IDB_PURGED_KEY = 'duetoday_ac_idb_purged_v72';
 const FB_REDIRECT_PENDING_KEY = 'duetoday_auth_redirect_pending';
 
 let aiSdkLoadPromise = null;
@@ -2260,8 +2268,64 @@ function recordWebAppCheckError(detail) {
   if (!clean) return;
   lastWebAppCheckError = clean;
   lastWebAppCheckErrorAtMs = Date.now();
+  if (isWebAppCheckThrottleText(clean)) {
+    appCheckThrottledInSession = true;
+  }
   if (!firstWebAppCheckError || (isWebAppCheckThrottleText(firstWebAppCheckError) && !isWebAppCheckThrottleText(clean))) {
     firstWebAppCheckError = clean;
+  }
+}
+
+export async function clearAppCheckThrottleStorage({ preserveConfigCache = false } = {}) {
+  cachedAppCheckToken = '';
+  cachedAppCheckTokenExpMs = 0;
+  firstWebAppCheckError = '';
+  lastWebAppCheckError = '';
+  lastWebAppCheckErrorAtMs = 0;
+  verifiedAppCheckMode = '';
+  appCheckThrottledInSession = false;
+
+  if (!preserveConfigCache) {
+    try {
+      localStorage.removeItem(FB_CONFIG_CACHE_KEY);
+    } catch {
+      // Ignore storage removal errors
+    }
+  }
+
+  try {
+    if (typeof indexedDB !== 'undefined') {
+      const dbNames = new Set(['firebase-app-check-database']);
+      if (typeof indexedDB.databases === 'function') {
+        const dbs = await Promise.race([
+          indexedDB.databases(),
+          new Promise((resolve) => setTimeout(() => resolve([]), 1000))
+        ]);
+        for (const d of dbs || []) {
+          if (typeof d?.name === 'string' && d.name.startsWith('firebase-app-check')) {
+            dbNames.add(d.name);
+          }
+        }
+      }
+      await Promise.all(
+        Array.from(dbNames).map(
+          (name) =>
+            new Promise((resolve) => {
+              try {
+                const req = indexedDB.deleteDatabase(name);
+                req.onsuccess = () => resolve();
+                req.onerror = () => resolve();
+                req.onblocked = () => resolve();
+                setTimeout(resolve, 600);
+              } catch {
+                resolve();
+              }
+            })
+        )
+      );
+    }
+  } catch {
+    // Non-fatal IndexedDB cleanup
   }
 }
 
@@ -2676,9 +2740,14 @@ export async function resetWebAiAppCheckIfThrottled() {
   const oldSecondary = aiAppInstance && aiAppInstance !== appInstance ? aiAppInstance : null;
   aiInstance = null;
   appCheckInstance = null;
-  cachedAppCheckToken = '';
-  cachedAppCheckTokenExpMs = 0;
-  verifiedAppCheckMode = '';
+  await clearAppCheckThrottleStorage();
+  const refreshedCfg = await Promise.race([
+    fetchFreshFirebaseConfig(),
+    new Promise((resolve) => setTimeout(() => resolve(null), 2000))
+  ]).catch(() => null);
+  if (refreshedCfg && refreshedCfg.apiKey && refreshedCfg.projectId) {
+    loadedFirebaseConfig = refreshedCfg;
+  }
   if (oldSecondary && typeof appMod.deleteApp === 'function') {
     try {
       await appMod.deleteApp(oldSecondary);
@@ -2813,6 +2882,17 @@ export async function initFirebase() {
   aiInstance = null;
   loadedCanvasProxyUrl = String(config.canvasProxyUrl || DEFAULT_CANVAS_PROXY_URL).trim().replace(/\/+$/, '');
 
+  // Run one-time stale App Check throttle IDB purge before loading firebase-app-check.js
+  // so browsers previously trapped in a 24-hour appCheck/throttled lockout recover immediately.
+  try {
+    if (!localStorage.getItem(FB_APPCHECK_IDB_PURGED_KEY)) {
+      localStorage.setItem(FB_APPCHECK_IDB_PURGED_KEY, '1');
+      await clearAppCheckThrottleStorage({ preserveConfigCache: true });
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
   // Preload Firebase AI & App Check JS modules in background without invoking reCAPTCHA on cold boot;
   // App Check initializes lazily on first user-triggered AI request for higher attestation trust.
   ensureFirebaseAiReady({ initAppCheck: false }).catch(() => {});
@@ -2854,7 +2934,12 @@ export function isAiAvailable() {
 
 export async function diagnoseWebAppCheck(timeoutMs = 8000) {
   const aiHasAc = aiInstance ? (aiInstance.appCheck ? 'yes' : 'no') : 'none';
-  if (lastWebAppCheckError && Date.now() - lastWebAppCheckErrorAtMs < 15_000) {
+  if (
+    lastWebAppCheckError &&
+    (appCheckThrottledInSession ||
+      isWebAppCheckThrottleText(lastWebAppCheckError) ||
+      Date.now() - lastWebAppCheckErrorAtMs < 15_000)
+  ) {
     return `${loadedAppCheckSummary}, aiAC=${aiHasAc}: ${lastWebAppCheckError}`;
   }
   if (!appCheckInstance || !firebaseModules?.appCheckMod?.getToken) {
@@ -2921,11 +3006,12 @@ export function createGenerativeModel({ model, generationConfig, systemInstructi
     appCheckInstance = initWebAppCheckForApp(targetApp, appCheckMod, loadedFirebaseConfig);
   }
   if (!aiInstance) {
-    // Use standard cached App Check tokens (useLimitedUseAppCheckTokens: false, matching Android)
+    // Use standard cached App Check tokens (useLimitedUseAppCheckTokens: false, Replay Protection OFF)
     // so every message does not execute a fresh reCAPTCHA Enterprise exchange or fail client-side
     // with a 24-hour appCheck/throttled lockout before reaching Gemini.
     aiInstance = aiMod.getAI(targetApp, {
-      backend: new aiMod.GoogleAIBackend()
+      backend: new aiMod.GoogleAIBackend(),
+      useLimitedUseAppCheckTokens: false
     });
   }
   const params = { model };
