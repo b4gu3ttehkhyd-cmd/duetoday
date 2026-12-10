@@ -4,62 +4,91 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Privacy Policy — DueToday</title>
+  <meta
+    name="description"
+    content="Learn how DueToday protects your Google account, Canvas LMS coursework, class schedule, and personal study notes."
+  />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=27" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css?v=81" />
 </head>
 <body>
-  <main style="max-width: 720px; margin: 40px auto; padding: 0 20px 64px;">
-    <article class="card stack-md" style="padding: 28px;">
-      <div class="row-gap" style="gap: 12px;">
-        <img src="./icons/icon.svg" alt="DueToday" width="36" height="36" />
-        <div>
-          <p class="eyebrow" style="margin: 0;">DUETODAY</p>
-          <h1 class="heading-lg" style="margin: 0;">Privacy Policy</h1>
+  <div class="legal-shell">
+    <header class="legal-topbar">
+      <div class="legal-topbar-inner">
+        <a href="./" class="brand-lockup brand-link">
+          <img src="./icons/icon.svg" alt="DueToday" class="brand-icon" width="36" height="36" />
+          <div class="brand-text">
+            <span class="brand-name">DueToday</span>
+            <span class="brand-tagline">Academic Planner</span>
+          </div>
+        </a>
+        <a href="./" class="btn btn-outline btn-sm">Back to DueToday</a>
+      </div>
+    </header>
+
+    <main class="legal-main">
+      <article class="card legal-card stack-md">
+        <div class="legal-header">
+          <span class="eyebrow">LEGAL &amp; DATA PRIVACY</span>
+          <h1 class="heading-xl" style="font-size: clamp(26px, 4vw, 34px);">Privacy Policy</h1>
+          <div class="row-wrap" style="gap: 10px; margin-top: 4px;">
+            <span class="badge badge-neutral">Effective December 4, 2026</span>
+            <span class="badge badge-tertiary">Zero Ads &middot; Private Workspace</span>
+          </div>
         </div>
-      </div>
 
-      <p class="muted" style="margin: 0;">Last updated: December 4, 2026</p>
+        <hr class="legal-divider" />
 
-      <section class="stack-sm">
-        <h2 class="heading-sm">1. Information We Access</h2>
-        <p>
-          When you sign in with Google, DueToday receives your basic Google profile information
-          (name, email address, and Firebase user ID) solely to authenticate you and isolate your
-          personal academic workspace across your devices.
-        </p>
-      </section>
+        <section class="legal-section">
+          <h2 class="heading-md">1. Information We Access</h2>
+          <p>
+            When you sign in with Google or Email, DueToday receives your basic account profile information
+            (name, email address, and Firebase user ID) solely to authenticate you and isolate your
+            personal academic workspace across your devices.
+          </p>
+        </section>
 
-      <section class="stack-sm">
-        <h2 class="heading-sm">2. Planner &amp; Canvas Data</h2>
-        <p>
-          Your courses, assignments, grades, class schedule, and personal notes are stored privately
-          under your authenticated user workspace in Cloud Firestore. Canvas LMS credentials and
-          API tokens are used strictly to retrieve your own coursework from your school's Canvas server.
-        </p>
-      </section>
+        <section class="legal-section">
+          <h2 class="heading-md">2. Planner &amp; Canvas LMS Data</h2>
+          <p>
+            Your courses, assignments, grades, announcements, class schedule, and personal notes are stored privately
+            under your authenticated user workspace in Cloud Firestore. Canvas LMS credentials and
+            API tokens are used strictly to retrieve your own coursework from your school&rsquo;s Canvas server.
+          </p>
+        </section>
 
-      <section class="stack-sm">
-        <h2 class="heading-sm">3. How Your Data Is Used</h2>
-        <p>
-          DueToday uses your data only to display your planner, sync your progress across Android,
-          iOS, and Web, and send reminders or study assistance you explicitly request. We do not sell,
-          rent, or share your personal information with advertisers or third-party data brokers.
-        </p>
-      </section>
+        <section class="legal-section">
+          <h2 class="heading-md">3. How Your Data Is Used</h2>
+          <p>
+            DueToday uses your data only to display your planner, sync your progress across Android,
+            iOS, and Web, and deliver reminders or study assistance you explicitly request. We do not sell,
+            rent, or share your personal information with advertisers or third-party data brokers.
+          </p>
+        </section>
 
-      <section class="stack-sm">
-        <h2 class="heading-sm">4. Data Deletion &amp; Contact</h2>
-        <p>
-          You can disconnect your Canvas integration, delete notes or classes, or sign out at any time
-          directly inside the app. For support or data deletion requests, contact
-          <a href="mailto:b4gu3ttehkhyd@gmail.com">b4gu3ttehkhyd@gmail.com</a>.
-        </p>
-      </section>
+        <section class="legal-section">
+          <h2 class="heading-md">4. Data Control, Deletion &amp; Contact</h2>
+          <p>
+            You can disconnect your Canvas integration, delete notes or class sessions, or sign out at any time
+            directly inside the app. For support or full account data deletion requests, please contact
+            <a href="mailto:b4gu3ttehkhyd@gmail.com">b4gu3ttehkhyd@gmail.com</a>.
+          </p>
+        </section>
 
-      <div style="padding-top: 8px;">
-        <a href="./" class="btn btn-tonal btn-sm">Back to DueToday</a>
-      </div>
-    </article>
-  </main>
+        <hr class="legal-divider" />
+
+        <div class="row-between" style="flex-wrap: wrap; gap: 12px;">
+          <a href="./" class="btn btn-primary btn-sm">Return to DueToday</a>
+          <span class="muted" style="font-size: 13px;">Questions? <a href="mailto:b4gu3ttehkhyd@gmail.com">b4gu3ttehkhyd@gmail.com</a></span>
+        </div>
+      </article>
+    </main>
+  </div>
 </body>
 </html>

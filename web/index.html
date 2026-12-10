@@ -3,11 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>DueToday — Academic Planner for Android, iOS &amp; Web</title>
+  <title>DueToday — Academic Planner &amp; Canvas Sync for Web, Android &amp; iOS</title>
   <meta
     name="description"
-    content="Track your Canvas deadlines, weekly class schedule, live grades, and personal notes across Android, iPhone, and the web."
+    content="A calm, unified academic workspace. Sync your Canvas LMS deadlines, live grades, weekly class schedule, focus sessions, and study notes across Android, iPhone, and Web."
   />
+
+  <!-- Open Graph / Link Preview Metadata -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="DueToday — Academic Planner &amp; Canvas Sync" />
+  <meta
+    property="og:description"
+    content="Every class, grade, and Canvas deadline organized in one calm cross-platform hub."
+  />
+  <meta property="og:image" content="./icons/apple-touch-icon.png" />
+  <meta name="twitter:card" content="summary" />
 
   <!-- PWA & iOS Safari Home Screen App Support -->
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -18,7 +28,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="DueToday" />
   <meta name="theme-color" content="#1F3A5F" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#11141A" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#0F131A" media="(prefers-color-scheme: dark)" />
 
   <!-- Preconnect to Firebase & Google Fonts for faster startup -->
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
@@ -39,17 +49,21 @@
     />
   </noscript>
 
-  <link rel="stylesheet" href="./styles.css?v=80" />
-  <link rel="modulepreload" href="./js/app.js?v=80" />
+  <link rel="stylesheet" href="./styles.css?v=81" />
+  <link rel="modulepreload" href="./js/app.js?v=81" />
   <link rel="modulepreload" href="./js/firebase.js?v=80" />
-  <link rel="modulepreload" href="./js/dom.js?v=50" />
+  <link rel="modulepreload" href="./js/dom.js?v=81" />
+  <link rel="modulepreload" href="./js/landing.js?v=81" />
   <link rel="modulepreload" href="./js/formatters.js?v=27" />
 </head>
 <body>
   <div id="app-root" class="app-root">
     <div class="boot-screen" aria-live="polite">
-      <img src="./icons/icon.svg" alt="DueToday" class="boot-logo" width="60" height="60" />
-      <p class="boot-label">Loading DueToday…</p>
+      <div class="boot-brand">
+        <img src="./icons/icon.svg" alt="DueToday" class="boot-logo" width="60" height="60" />
+        <div class="boot-spinner" aria-hidden="true"></div>
+      </div>
+      <p class="boot-label">Preparing your workspace…</p>
     </div>
   </div>
 
@@ -64,6 +78,6 @@
     </div>
   </noscript>
 
-  <script type="module" src="./js/app.js?v=80"></script>
+  <script type="module" src="./js/app.js?v=81"></script>
 </body>
 </html>

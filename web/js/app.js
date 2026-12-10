@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=50';
+import { el, icon } from './dom.js?v=81';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -76,7 +76,7 @@ import {
   updateShowCompletedPref,
   withFirestoreTimeout
 } from './firebase.js?v=80';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=50';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=81';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -132,7 +132,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=50';
 
-const WEB_APP_VERSION = 'v77';
+const WEB_APP_VERSION = 'v81';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -2524,6 +2524,10 @@ function staggerNode(node, idx, enabled) {
 }
 
 function renderWorkspaceShell(navAnim) {
+  const railName = state.profile?.displayName || state.user?.displayName || 'DueToday Student';
+  const railEmail = state.profile?.email || state.user?.email || '';
+  const railInitial = (railName.trim()[0] || 'D').toUpperCase();
+
   const desktopRail = el(
     'aside',
     { className: 'desktop-rail', 'aria-label': 'Primary navigation' },
@@ -2532,13 +2536,19 @@ function renderWorkspaceShell(navAnim) {
       {},
       el(
         'div',
-        { className: 'brand-lockup' },
-        el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'brand-icon', width: '38', height: '38' }),
-        el('span', { className: 'brand-name' }, 'DueToday')
+        { className: 'brand-lockup', style: { padding: '2px 6px' } },
+        el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'brand-icon', width: '36', height: '36' }),
+        el(
+          'div',
+          { className: 'brand-text' },
+          el('span', { className: 'brand-name' }, 'DueToday'),
+          el('span', { className: 'brand-tagline' }, 'Academic Planner')
+        )
       ),
       el(
         'nav',
         { className: 'rail-nav-list' },
+        el('span', { className: 'rail-section-label' }, 'Workspace'),
         ...TABS.map((tab) =>
           el(
             'button',
@@ -2547,21 +2557,22 @@ function renderWorkspaceShell(navAnim) {
               className: `rail-btn${!state.geminiOpen && state.activeTab === tab.id ? ' active' : ''}`,
               onClick: () => navigateToTab(tab.id)
             },
-            icon(tab.icon, 20),
+            icon(tab.icon, 19),
             el('span', { style: { flex: '1' } }, tab.label),
             tab.id === 'focus' && state.focus?.isRunning
               ? el('span', { className: 'rail-dot', 'aria-label': 'Timer running' })
               : null
           )
         ),
+        el('span', { className: 'rail-section-label', style: { marginTop: '6px' } }, 'Study AI'),
         el(
           'button',
           {
             type: 'button',
-            className: `rail-btn${state.geminiOpen ? ' active' : ''}`,
+            className: `rail-btn rail-btn-ai${state.geminiOpen ? ' active' : ''}`,
             onClick: openGeminiOverlay
           },
-          icon('sparkle', 20),
+          icon('sparkle', 19),
           el('span', { style: { flex: '1' } }, 'Ask Gemini'),
           screenAssistState.active || screenAssistState.pipOpen
             ? el('span', { className: 'rail-dot', 'aria-label': 'Gemini Live active' })
@@ -2572,6 +2583,22 @@ function renderWorkspaceShell(navAnim) {
     el(
       'div',
       { className: 'rail-footer' },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'rail-user-card',
+          title: 'Open Account & Sync Settings',
+          onClick: () => navigateToTab('account')
+        },
+        el('div', { className: 'rail-user-avatar' }, railInitial),
+        el(
+          'div',
+          { className: 'rail-user-meta' },
+          el('span', { className: 'rail-user-name' }, railName),
+          railEmail ? el('span', { className: 'rail-user-email' }, railEmail) : null
+        )
+      ),
       el(
         'button',
         {
@@ -2967,7 +2994,12 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
           { className: 'stack-sm', style: { gap: '2px', minWidth: '0' } },
           el('span', { className: 'eyebrow' }, formatHeaderDate(nowMs)),
           el('h1', { className: 'heading-lg' }, `Hi, ${firstName}`),
-          el('span', { className: 'muted', style: { fontSize: '12.5px' } }, syncSubtitle)
+          el(
+            'span',
+            { className: 'sync-status-pill' },
+            el('span', { className: `sync-status-dot${connected || state.items.length ? '' : ' idle'}`, 'aria-hidden': 'true' }),
+            syncSubtitle
+          )
         ),
         connected
           ? el(
@@ -3646,7 +3678,7 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
           'div',
           { className: 'stack-sm', style: { gap: '2px' } },
           el('span', { className: 'eyebrow' }, 'CANVAS DEADLINES'),
-          el('h1', { className: 'heading-lg' }, 'When Stuff Is Due')
+          el('h1', { className: 'heading-lg' }, 'Upcoming Deadlines')
         ),
         el(
           'div',
