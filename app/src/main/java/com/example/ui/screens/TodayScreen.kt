@@ -172,19 +172,38 @@ fun TodayScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = when {
-                            uiState.account.isConnected -> stringResource(
-                                R.string.today_last_synced,
-                                DueDateFormatter.formatRelativeSyncTime(uiState.account.lastSyncEpochMillis, nowMillis)
-                            )
-                            uiState.allItems.isNotEmpty() -> stringResource(R.string.account_google_sync_active)
-                            else -> stringResource(R.string.today_not_synced)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        uiState.isSyncing -> MaterialTheme.colorScheme.secondary
+                                        uiState.account.isConnected || uiState.allItems.isNotEmpty() -> MaterialTheme.colorScheme.tertiary
+                                        else -> MaterialTheme.colorScheme.outline
+                                    }
+                                )
+                        )
+                        Text(
+                            text = when {
+                                uiState.account.isConnected -> stringResource(
+                                    R.string.today_last_synced,
+                                    DueDateFormatter.formatRelativeSyncTime(uiState.account.lastSyncEpochMillis, nowMillis)
+                                )
+                                uiState.allItems.isNotEmpty() -> stringResource(R.string.account_google_sync_active)
+                                else -> stringResource(R.string.today_not_synced)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(10.dp))
@@ -358,7 +377,8 @@ fun TodayScreen(
                 Brush.linearGradient(
                     colors = listOf(
                         primaryColor,
-                        primaryColor.copy(alpha = 0.86f)
+                        primaryColor.copy(alpha = 0.92f),
+                        primaryColor.copy(alpha = 0.82f)
                     )
                 )
             }
@@ -366,20 +386,21 @@ fun TodayScreen(
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = Color.Transparent,
+                border = BorderStroke(1.dp, onPrimary.copy(alpha = 0.14f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.large)
                     .background(pulseGradient)
                     .drawBehind {
                         drawCircle(
-                            color = secondaryColor.copy(alpha = 0.24f),
-                            radius = size.height * 0.72f,
-                            center = Offset(size.width * 0.92f, size.height * 0.15f)
+                            color = secondaryColor.copy(alpha = 0.22f),
+                            radius = size.height * 0.76f,
+                            center = Offset(size.width * 0.94f, size.height * 0.12f)
                         )
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.06f),
-                            radius = size.height * 0.55f,
-                            center = Offset(size.width * 0.12f, size.height * 0.95f)
+                            color = Color.White.copy(alpha = 0.055f),
+                            radius = size.height * 0.62f,
+                            center = Offset(size.width * 0.08f, size.height * 0.96f)
                         )
                     }
             ) {
@@ -936,7 +957,7 @@ private fun IosGradeGridCard(
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.52f)),
         modifier = modifier
     ) {
         Column(

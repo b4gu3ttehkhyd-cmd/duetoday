@@ -67,12 +67,15 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -81,6 +84,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -147,6 +151,7 @@ import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.DueTodayTheme
+import com.example.ui.theme.elegantTabTransition
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.tickerContentTransform
 import com.google.firebase.Firebase
@@ -347,12 +352,15 @@ fun DueTodayAuthGate(
         }
         val mainViewModel: MainViewModel = viewModel(key = user.uid, factory = factory)
 
-        // Auto-sync Canvas and cloud state whenever the app opens or resumes from background
+        // Auto-sync Canvas and track event-only online/offline presence on foreground/background transitions
         val lifecycleOwner = LocalLifecycleOwner.current
         DisposableEffect(lifecycleOwner, mainViewModel) {
             val observer = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) {
-                    mainViewModel.onAppResumed()
+                when (event) {
+                    Lifecycle.Event.ON_START -> mainViewModel.setPresenceOnline(true)
+                    Lifecycle.Event.ON_RESUME -> mainViewModel.onAppResumed()
+                    Lifecycle.Event.ON_STOP -> mainViewModel.setPresenceOnline(false)
+                    else -> Unit
                 }
             }
             lifecycleOwner.lifecycle.addObserver(observer)
@@ -582,14 +590,14 @@ fun DueTodayApp(
         targetState = uiState.shouldShowConnectScreen,
         transitionSpec = {
             if (targetState) {
-                (fadeIn(tween(240, easing = DueTodayMotion.EaseOutExpo)) +
-                    slideInVertically(tween(260, easing = DueTodayMotion.EaseOutExpo)) { it / 14 })
-                    .togetherWith(fadeOut(tween(170, easing = DueTodayMotion.EaseInOutStandard)))
+                (fadeIn(tween(380, easing = DueTodayMotion.EaseElegant)) +
+                    slideInVertically(tween(420, easing = DueTodayMotion.EaseElegant)) { it / 16 })
+                    .togetherWith(fadeOut(tween(260, easing = DueTodayMotion.EaseInOutStandard)))
             } else {
-                fadeIn(tween(240, easing = DueTodayMotion.EaseOutExpo))
+                fadeIn(tween(400, easing = DueTodayMotion.EaseElegant))
                     .togetherWith(
-                        fadeOut(tween(180, easing = DueTodayMotion.EaseInOutStandard)) +
-                            slideOutVertically(tween(180, easing = DueTodayMotion.EaseInOutStandard)) { it / 14 }
+                        fadeOut(tween(260, easing = DueTodayMotion.EaseInOutStandard)) +
+                            slideOutVertically(tween(280, easing = DueTodayMotion.EaseInOutStandard)) { it / 16 }
                     )
             }.using(SizeTransform(clip = false))
         },
@@ -639,46 +647,62 @@ fun DueTodayApp(
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     bottomBar = {
                         if (!useNavigationRail) {
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface
-                            ) {
-                                appDestinations.forEach { dest ->
-                                    val selected = uiState.selectedTab == dest.tab
-                                    val iconScale by animateFloatAsState(
-                                        targetValue = if (selected) 1.1f else 1f,
-                                        animationSpec = DueTodayMotion.expressiveSpring(),
-                                        label = "nav_bar_icon_scale_${dest.tab.name}"
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                )
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 0.dp
+                                ) {
+                                    val navItemColors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { viewModel.selectTab(dest.tab) },
-                                        icon = {
-                                            BadgedBox(
-                                                badge = {
-                                                    if (dest.tab == AppTab.FOCUS && isFocusRunning) {
-                                                        Badge(containerColor = MaterialTheme.colorScheme.tertiary)
+                                    appDestinations.forEach { dest ->
+                                        val selected = uiState.selectedTab == dest.tab
+                                        val iconScale by animateFloatAsState(
+                                            targetValue = if (selected) 1.07f else 1f,
+                                            animationSpec = DueTodayMotion.elegantNavSpring(),
+                                            label = "nav_bar_icon_scale_${dest.tab.name}"
+                                        )
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { viewModel.selectTab(dest.tab) },
+                                            colors = navItemColors,
+                                            icon = {
+                                                BadgedBox(
+                                                    badge = {
+                                                        if (dest.tab == AppTab.FOCUS && isFocusRunning) {
+                                                            Badge(containerColor = MaterialTheme.colorScheme.tertiary)
+                                                        }
                                                     }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                        contentDescription = stringResource(dest.labelRes),
+                                                        modifier = Modifier.graphicsLayer {
+                                                            scaleX = iconScale
+                                                            scaleY = iconScale
+                                                        }
+                                                    )
                                                 }
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                    contentDescription = stringResource(dest.labelRes),
-                                                    modifier = Modifier.graphicsLayer {
-                                                        scaleX = iconScale
-                                                        scaleY = iconScale
-                                                    }
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = stringResource(dest.labelRes),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
-                                            }
-                                        },
-                                        label = {
-                                            Text(
-                                                text = stringResource(dest.labelRes),
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        },
-                                        modifier = Modifier.testTag(dest.testTag)
-                                    )
+                                            },
+                                            modifier = Modifier.testTag(dest.testTag)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -762,6 +786,13 @@ fun DueTodayApp(
                             .consumeWindowInsets(innerPadding)
                     ) {
                         if (useNavigationRail) {
+                            val railColors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             NavigationRail(
                                 containerColor = MaterialTheme.colorScheme.surface,
                                 modifier = Modifier.fillMaxHeight()
@@ -769,13 +800,14 @@ fun DueTodayApp(
                                 appDestinations.forEach { dest ->
                                     val selected = uiState.selectedTab == dest.tab
                                     val iconScale by animateFloatAsState(
-                                        targetValue = if (selected) 1.1f else 1f,
-                                        animationSpec = DueTodayMotion.expressiveSpring(),
+                                        targetValue = if (selected) 1.07f else 1f,
+                                        animationSpec = DueTodayMotion.elegantNavSpring(),
                                         label = "nav_rail_icon_scale_${dest.tab.name}"
                                     )
                                     NavigationRailItem(
                                         selected = selected,
                                         onClick = { viewModel.selectTab(dest.tab) },
+                                        colors = railColors,
                                         icon = {
                                             BadgedBox(
                                                 badge = {
@@ -797,6 +829,7 @@ fun DueTodayApp(
                                         label = {
                                             Text(
                                                 text = stringResource(dest.labelRes),
+                                                style = MaterialTheme.typography.labelSmall,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
@@ -805,6 +838,10 @@ fun DueTodayApp(
                                     )
                                 }
                             }
+                            VerticalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                            )
                         }
 
                         Box(
@@ -1019,10 +1056,10 @@ fun DueTodayApp(
     // Full-screen Gemini Study Helper Overlay (automatically synced with live coursework)
     AnimatedVisibility(
         visible = geminiState.isOpen,
-        enter = fadeIn(tween(240, easing = DueTodayMotion.EaseOutExpo)) +
-            slideInVertically(tween(260, easing = DueTodayMotion.EaseOutExpo)) { it / 8 },
-        exit = fadeOut(tween(180, easing = DueTodayMotion.EaseInOutStandard)) +
-            slideOutVertically(tween(200, easing = DueTodayMotion.EaseInOutStandard)) { it / 8 }
+        enter = fadeIn(tween(400, easing = DueTodayMotion.EaseElegant)) +
+            slideInVertically(tween(440, easing = DueTodayMotion.EaseElegant)) { it / 12 },
+        exit = fadeOut(tween(260, easing = DueTodayMotion.EaseInOutStandard)) +
+            slideOutVertically(tween(300, easing = DueTodayMotion.EaseInOutStandard)) { it / 12 }
     ) {
         BackHandler {
             viewModel.closeGeminiHelper()
@@ -1070,14 +1107,17 @@ fun DueTodayApp(
     if (geminiState.showAdminAiDialog && geminiState.aiAccessStatus.isAdmin) {
         AdminAiAccessDialog(
             requests = geminiState.adminAiRequests,
+            presenceUsers = geminiState.adminPresenceUsers,
             isLoading = geminiState.adminAiLoading,
+            isPresenceLoading = geminiState.adminPresenceLoading,
             busyStudentUid = geminiState.adminAiBusyUid,
             errorMessage = geminiState.adminAiError,
+            presenceErrorMessage = geminiState.adminPresenceError,
             needsEmailVerification = geminiState.adminNeedsEmailVerification,
             verificationEmailSent = geminiState.adminVerificationEmailSent,
             isSendingVerificationEmail = geminiState.adminSendingVerificationEmail,
             onSendVerificationEmail = { viewModel.sendAdminVerificationEmail() },
-            onRefresh = { viewModel.refreshAdminAiRequests(silent = false) },
+            onRefresh = { viewModel.refreshAdminPanel() },
             onMarkReviewed = { item -> viewModel.markStudentPaymentReviewed(item) },
             onApprovePlan = { item, plan -> viewModel.approveStudentAiAccess(item, plan) },
             onApproveTopUp = { item -> viewModel.approveStudentAiTopUp(item) },
@@ -1144,9 +1184,7 @@ private fun MainTabContent(
     AnimatedContent(
         targetState = uiState.selectedTab,
         transitionSpec = {
-            fadeIn(animationSpec = tween(durationMillis = 110))
-                .togetherWith(fadeOut(animationSpec = tween(durationMillis = 75)))
-                .using(SizeTransform(clip = false))
+            elegantTabTransition(isForward = targetState.ordinal >= initialState.ordinal)
         },
         label = "main_tab_transition",
         modifier = modifier

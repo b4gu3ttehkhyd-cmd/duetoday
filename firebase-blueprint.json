@@ -734,6 +734,59 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CloudUserPresence": {
+      "title": "User Online/Offline Presence",
+      "description": "Event-driven online/offline status written only when a signed-in user opens, backgrounds, closes, or signs out of the app or web workspace (no polling/heartbeats).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name."
+        },
+        "online": {
+          "type": "boolean",
+          "description": "True when the user is currently active in the app or web workspace; false when closed, backgrounded, or signed out."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["ANDROID", "WEB", "IOS_PWA"],
+          "description": "Platform where the latest online/offline transition occurred."
+        },
+        "lastChangedAtMillis": {
+          "type": "integer",
+          "description": "Client epoch millis of the latest online/offline state change."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "displayName",
+        "online",
+        "platform",
+        "lastChangedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -776,6 +829,10 @@
     "/ai_payment_requests/{requestId}": {
       "schema": { "$ref": "#/entities/CloudAiPaymentRequest" },
       "description": "Student AlipayHK payment requests awaiting admin review and approval."
+    },
+    "/user_presence/{userId}": {
+      "schema": { "$ref": "#/entities/CloudUserPresence" },
+      "description": "Event-driven online/offline user presence readable by admins."
     }
   }
 }

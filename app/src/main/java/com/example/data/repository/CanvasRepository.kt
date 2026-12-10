@@ -14,6 +14,7 @@ import com.example.data.cloud.AiPlanTier
 import com.example.data.cloud.CloudAiPaymentRequest
 import com.example.data.cloud.CloudAiSubscription
 import com.example.data.cloud.CloudSyncRepository
+import com.example.data.cloud.CloudUserPresence
 import com.example.data.cloud.TOPUP_REQUESTS_AMOUNT
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.AnnouncementEntity
@@ -45,6 +46,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -173,6 +175,9 @@ class CanvasRepository(
     }
 
     suspend fun prepareForSignOutCleanup() = withContext(Dispatchers.IO) {
+        withContext(NonCancellable) {
+            runCatching { updateUserPresence(online = false) }
+        }
         stopCloudSync()
         isolationMutex.withLock {
             canvasDao.clearAll()
@@ -2127,6 +2132,26 @@ class CanvasRepository(
         val syncRepo = cloudSync
             ?: return Result.failure(IOException("Cloud sync unavailable."))
         return syncRepo.sendAdminVerificationEmail()
+    }
+
+    suspend fun updateUserPresence(online: Boolean): Result<Unit> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        val uid = signedInUserId?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IOException("Sign in required."))
+        return syncRepo.updateUserPresence(
+            userId = uid,
+            email = signedInEmail,
+            displayName = signedInDisplayName,
+            online = online,
+            platform = "ANDROID"
+        )
+    }
+
+    suspend fun fetchAllUserPresenceAdmin(): Result<List<CloudUserPresence>> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.fetchAllUserPresenceAdmin()
     }
 
     private fun startOfDayMillis(nowMillis: Long): Long {

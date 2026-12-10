@@ -32,33 +32,42 @@ import androidx.compose.ui.graphics.graphicsLayer
  */
 object DueTodayMotion {
     val EaseOutExpo = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val EaseElegant = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
     val EaseInOutStandard = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
 
     fun <T> spatialSpring(
+        dampingRatio: Float = 0.88f,
+        stiffness: Float = Spring.StiffnessLow
+    ) = spring<T>(
+        dampingRatio = dampingRatio,
+        stiffness = stiffness
+    )
+
+    fun <T> elegantNavSpring(
         dampingRatio: Float = 0.86f,
-        stiffness: Float = Spring.StiffnessMediumLow
+        stiffness: Float = 320f
     ) = spring<T>(
         dampingRatio = dampingRatio,
         stiffness = stiffness
     )
 
     fun <T> expressiveSpring(
-        dampingRatio: Float = 0.68f,
-        stiffness: Float = Spring.StiffnessMedium
+        dampingRatio: Float = 0.74f,
+        stiffness: Float = Spring.StiffnessMediumLow
     ) = spring<T>(
         dampingRatio = dampingRatio,
         stiffness = stiffness
     )
 
-    fun <T> fastFadeTween(durationMillis: Int = 200) = tween<T>(
+    fun <T> fastFadeTween(durationMillis: Int = 260) = tween<T>(
         durationMillis = durationMillis,
-        easing = EaseOutExpo
+        easing = EaseElegant
     )
 
-    fun <T> entranceTween(durationMillis: Int = 240, delayMillis: Int = 0) = tween<T>(
+    fun <T> entranceTween(durationMillis: Int = 380, delayMillis: Int = 0) = tween<T>(
         durationMillis = durationMillis,
         delayMillis = delayMillis,
-        easing = EaseOutExpo
+        easing = EaseElegant
     )
 }
 
@@ -74,8 +83,8 @@ fun Modifier.pressScale(
     val scale by animateFloatAsState(
         targetValue = if (isPressed) pressedScale else 1f,
         animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = Spring.StiffnessMedium
+            dampingRatio = 0.78f,
+            stiffness = Spring.StiffnessMediumLow
         ),
         label = "press_scale"
     )
@@ -92,14 +101,14 @@ fun Modifier.pressScale(
 fun Modifier.staggeredEntrance(
     index: Int = 0,
     key: Any? = Unit,
-    offsetYPx: Float = 26f
+    offsetYPx: Float = 22f
 ): Modifier = composed {
     val progress = remember(key) { Animatable(0f) }
     LaunchedEffect(key) {
-        val delayMs = (index.coerceIn(0, 6)) * 28
+        val delayMs = (index.coerceIn(0, 6)) * 38
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = DueTodayMotion.entranceTween(durationMillis = 250, delayMillis = delayMs)
+            animationSpec = DueTodayMotion.entranceTween(durationMillis = 380, delayMillis = delayMs)
         )
     }
     this.graphicsLayer {
@@ -110,21 +119,55 @@ fun Modifier.staggeredEntrance(
 }
 
 /**
- * Directional horizontal slide + fade transition for tabs and day-of-week switching.
+ * Slower, editorial directional tab switching transition with gentle glide,
+ * subtle depth scale, and unhurried deceleration curve.
+ */
+fun elegantTabTransition(isForward: Boolean): ContentTransform {
+    val enterSlide = slideInHorizontally(
+        animationSpec = tween(durationMillis = 480, easing = DueTodayMotion.EaseElegant)
+    ) { width -> if (isForward) width / 16 else -width / 16 }
+    val enterFade = fadeIn(
+        animationSpec = tween(durationMillis = 440, delayMillis = 40, easing = DueTodayMotion.EaseElegant)
+    )
+    val enterScale = scaleIn(
+        initialScale = 0.986f,
+        animationSpec = tween(durationMillis = 480, easing = DueTodayMotion.EaseElegant)
+    )
+
+    val exitSlide = slideOutHorizontally(
+        animationSpec = tween(durationMillis = 320, easing = DueTodayMotion.EaseInOutStandard)
+    ) { width -> if (isForward) -width / 22 else width / 22 }
+    val exitFade = fadeOut(
+        animationSpec = tween(durationMillis = 260, easing = DueTodayMotion.EaseInOutStandard)
+    )
+    val exitScale = scaleOut(
+        targetScale = 0.992f,
+        animationSpec = tween(durationMillis = 300, easing = DueTodayMotion.EaseInOutStandard)
+    )
+
+    return ContentTransform(
+        targetContentEnter = enterSlide + enterFade + enterScale,
+        initialContentExit = exitSlide + exitFade + exitScale,
+        sizeTransform = SizeTransform(clip = false)
+    )
+}
+
+/**
+ * Directional horizontal slide + fade transition for day-of-week and section switching.
  */
 fun <S> directionalSlideTransition(
     isForward: (initial: S, target: S) -> Boolean
 ): AnimatedContentTransitionScope<S>.() -> ContentTransform = {
     val forward = isForward(initialState, targetState)
     val enterSlide = slideInHorizontally(
-        animationSpec = tween(durationMillis = 230, easing = DueTodayMotion.EaseOutExpo)
-    ) { width -> if (forward) width / 12 else -width / 12 }
+        animationSpec = tween(durationMillis = 380, easing = DueTodayMotion.EaseElegant)
+    ) { width -> if (forward) width / 14 else -width / 14 }
     val exitSlide = slideOutHorizontally(
-        animationSpec = tween(durationMillis = 190, easing = DueTodayMotion.EaseInOutStandard)
-    ) { width -> if (forward) -width / 14 else width / 14 }
+        animationSpec = tween(durationMillis = 260, easing = DueTodayMotion.EaseInOutStandard)
+    ) { width -> if (forward) -width / 18 else width / 18 }
 
-    (enterSlide + fadeIn(animationSpec = tween(220, easing = DueTodayMotion.EaseOutExpo)))
-        .togetherWith(exitSlide + fadeOut(animationSpec = tween(160, easing = DueTodayMotion.EaseInOutStandard)))
+    (enterSlide + fadeIn(animationSpec = tween(360, easing = DueTodayMotion.EaseElegant)))
+        .togetherWith(exitSlide + fadeOut(animationSpec = tween(220, easing = DueTodayMotion.EaseInOutStandard)))
         .using(SizeTransform(clip = false))
 }
 
@@ -132,10 +175,13 @@ fun <S> directionalSlideTransition(
  * Smooth pop + fade transition for numbers, labels, and badges.
  */
 fun tickerContentTransform(): ContentTransform = ContentTransform(
-    targetContentEnter = fadeIn(animationSpec = tween(180)) + scaleIn(
-        initialScale = 0.9f,
-        animationSpec = DueTodayMotion.expressiveSpring()
+    targetContentEnter = fadeIn(animationSpec = tween(240, easing = DueTodayMotion.EaseElegant)) + scaleIn(
+        initialScale = 0.92f,
+        animationSpec = DueTodayMotion.elegantNavSpring()
     ),
-    initialContentExit = fadeOut(animationSpec = tween(130)) + scaleOut(targetScale = 0.9f),
+    initialContentExit = fadeOut(animationSpec = tween(180, easing = DueTodayMotion.EaseInOutStandard)) + scaleOut(
+        targetScale = 0.94f,
+        animationSpec = tween(180, easing = DueTodayMotion.EaseInOutStandard)
+    ),
     sizeTransform = SizeTransform(clip = false)
 )

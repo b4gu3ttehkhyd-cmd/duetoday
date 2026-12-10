@@ -1210,3 +1210,108 @@ test("AiPaymentRequests: student submits PENDING request; only admin lists and a
     })
   );
 });
+
+// --- EVENT-DRIVEN USER PRESENCE (ADMIN ONLINE MONITOR) ---
+
+test("UserPresence: owner toggles online/offline; only verified admins can list; cross-user & invalid payloads denied", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@gmail.com", email_verified: true }).firestore();
+  const fakeAdminDb = testEnv.authenticatedContext("fake_admin", { email: "jeffreythepie@gmail.com", email_verified: false }).firestore();
+  const adminDb = adminDbCtx();
+  const hkaaAdminDb = secondaryAdminDbCtx();
+  const created = new Date(Date.now() - 10000);
+  const nowMs = Date.now() - 10000;
+
+  const validPresence = {
+    userId: ALICE_UID,
+    email: "alice@gmail.com",
+    displayName: "Alice Student",
+    online: true,
+    platform: "ANDROID",
+    lastChangedAtMillis: nowMs,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection("user_presence").doc(ALICE_UID).set(validPresence));
+  await assertFails(unauthDb.collection("user_presence").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("user_presence").get());
+
+  // Reject invalid platform enum or ghost field on create
+  await assertFails(
+    aliceDb.collection("user_presence").doc(ALICE_UID).set({
+      ...validPresence,
+      platform: "DESKTOP_UNKNOWN",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("user_presence").doc(ALICE_UID).set({
+      ...validPresence,
+      isOnline: true,
+    })
+  );
+
+  // Owner creates online presence doc
+  await assertSucceeds(aliceDb.collection("user_presence").doc(ALICE_UID).set(validPresence));
+  await assertSucceeds(aliceDb.collection("user_presence").doc(ALICE_UID).get());
+
+  // Non-admins (Alice, Bob, unverified admin) cannot list /user_presence; Bob cannot read Alice
+  await assertFails(aliceDb.collection("user_presence").get());
+  await assertFails(bobDb.collection("user_presence").get());
+  await assertFails(fakeAdminDb.collection("user_presence").get());
+  await assertFails(bobDb.collection("user_presence").doc(ALICE_UID).get());
+
+  // Verified admins (primary & secondary) can list and read /user_presence
+  await assertSucceeds(adminDb.collection("user_presence").get());
+  await assertSucceeds(hkaaAdminDb.collection("user_presence").get());
+  await assertSucceeds(adminDb.collection("user_presence").doc(ALICE_UID).get());
+
+  // Owner flips offline on close/background (single lightweight update)
+  await assertSucceeds(
+    aliceDb.collection("user_presence").doc(ALICE_UID).update({
+      online: false,
+      platform: "WEB",
+      lastChangedAtMillis: Date.now() - 500,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner flips back online on IOS_PWA
+  await assertSucceeds(
+    aliceDb.collection("user_presence").doc(ALICE_UID).update({
+      online: true,
+      platform: "IOS_PWA",
+      lastChangedAtMillis: Date.now() - 200,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Reject mutating immutable createdAt or userId
+  await assertFails(
+    aliceDb.collection("user_presence").doc(ALICE_UID).update({
+      createdAt: new Date(Date.now() - 100),
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("user_presence").doc(ALICE_UID).update({
+      userId: BOB_UID,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Bob cannot update or delete Alice's presence
+  await assertFails(
+    bobDb.collection("user_presence").doc(ALICE_UID).update({
+      online: false,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertFails(bobDb.collection("user_presence").doc(ALICE_UID).delete());
+
+  // Owner or admin can delete
+  await assertSucceeds(aliceDb.collection("user_presence").doc(ALICE_UID).delete());
+});
+

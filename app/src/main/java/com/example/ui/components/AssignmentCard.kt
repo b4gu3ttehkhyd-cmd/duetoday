@@ -100,7 +100,7 @@ fun AssignmentCard(
     val borderColor = if (isOverdue) {
         MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
     } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
     }
     val titleColor = if (item.isDone) {
         MaterialTheme.colorScheme.onSurfaceVariant

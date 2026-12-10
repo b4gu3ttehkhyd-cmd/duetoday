@@ -166,7 +166,7 @@
     <!-- Upcoming / Due Dates Screen -->
     <string name="due_eyebrow">CANVAS DEADLINES</string>
     <string name="due_sync_short">Sync</string>
-    <string name="schedule_title">When Stuff Is Due</string>
+    <string name="schedule_title">Upcoming Deadlines</string>
     <string name="schedule_search_placeholder">Search assignments, quizzes, courses…</string>
     <string name="schedule_filter_all_courses">All Courses</string>
     <string name="schedule_filter_pending">To Do</string>
@@ -545,9 +545,15 @@
     <string name="ai_add_model_pill_cta">+ Add Model</string>
     <string name="ai_admin_button">Admin</string>
     <string name="ai_admin_button_count">Admin (%1$d)</string>
-    <string name="ai_admin_dialog_title">Admin AI Access (AlipayHK)</string>
-    <string name="ai_admin_dialog_subtitle">Review AI-verified AlipayHK receipts, approve 30-day model packs, reset usage, or revoke access.</string>
+    <string name="ai_admin_dialog_title">Admin Console</string>
+    <string name="ai_admin_dialog_subtitle">See who is currently online and manage student AlipayHK AI requests.</string>
     <string name="ai_admin_refresh">Refresh</string>
+    <string name="ai_admin_tab_presence">Active Users</string>
+    <string name="ai_admin_tab_requests">AI Requests</string>
+    <string name="ai_admin_presence_note">Updates only when users open, background, close, or sign out — no constant syncing.</string>
+    <string name="ai_admin_presence_online_section">Online Now</string>
+    <string name="ai_admin_presence_offline_section">Recently Offline</string>
+    <string name="ai_admin_presence_empty">No signed-in user activity recorded yet.</string>
     <string name="ai_admin_empty">No student AlipayHK requests yet.</string>
     <string name="ai_admin_mark_checked">Mark Checked</string>
     <string name="ai_admin_view_receipt_hint">Tap to inspect full AlipayHK receipt</string>
@@ -564,9 +570,9 @@
     <string name="ai_admin_verify_email_sent">Verification email sent — check your inbox, then tap I Verified.</string>
     <string name="ai_admin_verify_refresh_cta">I Verified — Refresh</string>
     <string name="account_ai_card_title">Gemini AI Packs</string>
-    <string name="account_ai_admin_title">Admin AI Access (AlipayHK)</string>
-    <string name="account_ai_admin_desc">You have unlimited Neon 4, Hydrogen 4 &amp; Flash 3.8 access. Manage student AlipayHK requests here.</string>
-    <string name="account_ai_open_admin">Manage Requests</string>
+    <string name="account_ai_admin_title">Admin Console</string>
+    <string name="account_ai_admin_desc">Unlimited AI access. Check who is online and manage student AlipayHK requests.</string>
+    <string name="account_ai_open_admin">Open Admin Console</string>
     <string name="account_ai_open_helper">Open Study Helper</string>
     <string name="account_ai_add_model_cta">Add Model</string>
     <string name="account_ai_unlock_cta">Unlock with AlipayHK</string>

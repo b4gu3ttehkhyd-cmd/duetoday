@@ -27,6 +27,7 @@ import {
   approveAiAccessAdmin,
   approveAiTopUpAdmin,
   clearPendingEmailLinkUrl,
+  clearPresenceSessionCache,
   completeSignInWithEmailLink,
   consumeAiRequestQuotaCloud,
   consumeFreeLiteQuotaCloud,
@@ -39,6 +40,7 @@ import {
   ensureUserProfile,
   evaluateAiAccess,
   fetchAllAiPaymentRequestsAdmin,
+  fetchAllUserPresenceAdmin,
   friendlyCloudError,
   getCanvasProxyUrl,
   getPendingEmailLinkAddress,
@@ -63,6 +65,7 @@ import {
   sendAdminVerificationEmailCloud,
   sendPasswordResetForEmail,
   sendSignInLinkForEmail,
+  setUserPresenceCloud,
   signInWithEmailAccount,
   signInWithGoogleAccount,
   signOutAccount,
@@ -75,7 +78,7 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=80';
+} from './firebase.js?v=82';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=81';
 import {
   formatRelativePostedTime,
@@ -91,7 +94,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=80';
+} from './modals.js?v=82';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -132,7 +135,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=50';
 
-const WEB_APP_VERSION = 'v81';
+const WEB_APP_VERSION = 'v82';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -192,12 +195,16 @@ const state = {
   selectedAiModel: loadSavedAiModelChoice(),
   selectedAiSourceMode: loadSavedAiSourceMode(),
 
-  // AlipayHK Gemini Subscription & Admin approval state
+  // AlipayHK Gemini Subscription & Admin Console state
   aiSubscription: null,
   aiPaymentRequest: null,
   adminAiRequests: [],
   adminAiLoading: false,
   adminAiError: '',
+  adminPresenceUsers: [],
+  adminPresenceLoading: false,
+  adminPresenceError: '',
+  adminModalTab: 'presence',
   adminNeedsEmailVerification: false,
   adminVerificationEmailSent: false,
 
@@ -727,7 +734,7 @@ function closeGeminiOverlay() {
       state.geminiTopUpOpen = false;
       state.geminiPaywallPreselect = null;
       render();
-    }, 200);
+    }, 310);
   } else {
     state.geminiOpen = false;
     state.geminiTopUpOpen = false;
@@ -806,6 +813,9 @@ function resetWorkspaceStateForAccountSwitch() {
   state.adminAiRequests = [];
   state.adminAiLoading = false;
   state.adminAiError = '';
+  state.adminPresenceUsers = [];
+  state.adminPresenceLoading = false;
+  state.adminPresenceError = '';
   state.canvasConn = null;
   state.cloudCanvasLoaded = false;
   state.canvasSyncing = false;
@@ -821,6 +831,11 @@ function resetWorkspaceStateForAccountSwitch() {
 
 async function handleSignOut() {
   try {
+    const leavingUser = state.user;
+    if (leavingUser) {
+      await setUserPresenceCloud(leavingUser, false).catch(() => {});
+    }
+    clearPresenceSessionCache();
     activeAuthUid = '';
     resetWorkspaceStateForAccountSwitch();
     await signOutAccount();
@@ -1788,10 +1803,40 @@ async function handleSendAdminVerificationEmail() {
   }
 }
 
+async function refreshAdminPresence({ silent = false } = {}) {
+  if (!isAdminUser(state.user)) return;
+  state.adminPresenceLoading = true;
+  state.adminPresenceError = '';
+  if (state.modal?.type === 'adminAi') renderModal();
+  try {
+    state.adminPresenceUsers = await fetchAllUserPresenceAdmin();
+    state.adminNeedsEmailVerification = false;
+    state.adminVerificationEmailSent = false;
+  } catch (err) {
+    if (err?.code === 'ADMIN_EMAIL_UNVERIFIED') {
+      state.adminNeedsEmailVerification = true;
+      state.adminAiError = err?.message || state.adminAiError;
+    }
+    state.adminPresenceError = err?.message || 'Could not load active users.';
+    if (!silent) showToast(state.adminPresenceError);
+  } finally {
+    state.adminPresenceLoading = false;
+    render();
+  }
+}
+
+async function refreshAdminPanel({ silent = false } = {}) {
+  if (!isAdminUser(state.user)) return;
+  await Promise.all([
+    refreshAdminAiRequests({ silent }),
+    refreshAdminPresence({ silent: true })
+  ]);
+}
+
 function openAdminAiModal() {
   if (!isAdminUser(state.user)) return;
   openModal({ type: 'adminAi' });
-  refreshAdminAiRequests({ silent: true });
+  refreshAdminPanel({ silent: false });
 }
 
 async function handleSubmitAiPaymentRequest({
@@ -4471,10 +4516,17 @@ function renderModal() {
         requests: state.adminAiRequests,
         loading: state.adminAiLoading,
         error: state.adminAiError,
+        presenceUsers: state.adminPresenceUsers,
+        presenceLoading: state.adminPresenceLoading,
+        presenceError: state.adminPresenceError,
+        activeTab: state.adminModalTab,
+        onTabChange: (tab) => {
+          state.adminModalTab = tab;
+        },
         needsEmailVerification: state.adminNeedsEmailVerification,
         verificationEmailSent: state.adminVerificationEmailSent,
         onSendVerificationEmail: handleSendAdminVerificationEmail,
-        onRefresh: () => refreshAdminAiRequests({ silent: false }),
+        onRefresh: () => refreshAdminPanel({ silent: false }),
         onApprove: async (req, plan) => {
           const uid = req.studentUid || req.userId || req.docId;
           try {
@@ -4561,7 +4613,18 @@ function renderAiSubscriptionAccountCard() {
     ? countAdminAttentionRequests(state.adminAiRequests)
     : 0;
 
+  const onlineUsersCount = access.isAdmin
+    ? (state.adminPresenceUsers || []).filter((u) => Boolean(u?.online)).length
+    : 0;
+
   if (access.isAdmin) {
+    const adminBtnParts = [];
+    if (onlineUsersCount > 0) adminBtnParts.push(`${onlineUsersCount} online`);
+    if (pendingCount > 0) adminBtnParts.push(`${pendingCount} pending`);
+    const adminBtnLabel = adminBtnParts.length
+      ? `Open Admin Console (${adminBtnParts.join(' · ')})`
+      : 'Open Admin Console';
+
     return el(
       'div',
       { className: 'card stack-md' },
@@ -4571,8 +4634,12 @@ function renderAiSubscriptionAccountCard() {
         el(
           'div',
           { className: 'stack-sm', style: { gap: '2px' } },
-          el('h2', { className: 'heading-md' }, 'Admin AI Access (AlipayHK)'),
-          el('span', { className: 'muted', style: { fontSize: '13px' } }, 'Your admin account has unlimited Neon 4, Hydrogen 4 & Flash 3.8 access. Review and approve student payments below.')
+          el('h2', { className: 'heading-md' }, 'Admin Console'),
+          el(
+            'span',
+            { className: 'muted', style: { fontSize: '13px' } },
+            'See who is currently online (updated only on sign-in, leave, or sign-out) and review student AlipayHK AI requests.'
+          )
         ),
         el('span', { className: 'badge badge-primary' }, 'Admin · Unlimited')
       ),
@@ -4587,7 +4654,7 @@ function renderAiSubscriptionAccountCard() {
             onClick: openAdminAiModal
           },
           icon('lock', 16),
-          pendingCount > 0 ? `Review AlipayHK Requests (${pendingCount})` : 'Manage Student AI Access'
+          adminBtnLabel
         )
       )
     );
@@ -4806,12 +4873,24 @@ async function bootstrap() {
       if (document.visibilityState === 'visible') {
         reconcileFocusTimer();
         checkForAppUpdate({ silent: true, forceReload: false });
+        if (state.user) {
+          setUserPresenceCloud(state.user, true).catch(() => {});
+        }
         if (state.user && isCanvasConnected() && !state.canvasSyncing) {
           const last = state.canvasConn?.lastSyncMillis || 0;
           if (Date.now() - last > CANVAS_RESUME_STALE_MS) {
             runCanvasSync({ silent: true });
           }
         }
+      } else if (document.visibilityState === 'hidden') {
+        if (state.user) {
+          setUserPresenceCloud(state.user, false, { keepalive: true }).catch(() => {});
+        }
+      }
+    });
+    window.addEventListener('pagehide', () => {
+      if (state.user) {
+        setUserPresenceCloud(state.user, false, { keepalive: true }).catch(() => {});
       }
     });
     window.addEventListener('online', () => {
@@ -4820,6 +4899,9 @@ async function bootstrap() {
         render();
       }
       if (state.user) {
+        if (document.visibilityState === 'visible') {
+          setUserPresenceCloud(state.user, true).catch(() => {});
+        }
         reconnectCloudSync(state.user.uid).then((res) => {
           if (!state.user) return;
           if (!res?.ok) {
@@ -4847,6 +4929,9 @@ async function bootstrap() {
       if (e.persisted) {
         reconcileFocusTimer();
         checkForAppUpdate({ silent: true, forceReload: false });
+        if (state.user && document.visibilityState === 'visible') {
+          setUserPresenceCloud(state.user, true).catch(() => {});
+        }
       }
     });
   }
@@ -4855,6 +4940,7 @@ async function bootstrap() {
   onAuthChanged(async (user) => {
     const nextUid = user?.uid || '';
     if (!user || nextUid !== activeAuthUid) {
+      clearPresenceSessionCache();
       resetWorkspaceStateForAccountSwitch();
     } else {
       stopCanvasAutoSyncLoop();
@@ -4874,6 +4960,9 @@ async function bootstrap() {
     if (user) {
       state.showLanding = false;
       state.authError = null;
+      if (document.visibilityState === 'visible') {
+        setUserPresenceCloud(user, true).catch(() => {});
+      }
       state.canvasConn = loadSavedCanvasConnection(user.uid);
       const cachedData = loadCachedCanvasData(user.uid);
       if (cachedData) {

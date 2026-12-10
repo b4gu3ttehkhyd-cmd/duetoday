@@ -1,10 +1,10 @@
-const CACHE_NAME = 'duetoday-shell-v81';
+const CACHE_NAME = 'duetoday-shell-v82';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './privacy.html',
-  './styles.css?v=81',
-  './js/app.js?v=81',
+  './styles.css?v=82',
+  './js/app.js?v=82',
   './js/ai.js?v=80',
   './js/canvas.js?v=50',
   './js/canvas-modal.js?v=50',
@@ -12,8 +12,8 @@ const APP_SHELL_ASSETS = [
   './js/gemini-tab.js?v=80',
   './js/screen-assist.js?v=80',
   './js/landing.js?v=81',
-  './js/modals.js?v=80',
-  './js/firebase.js?v=80',
+  './js/modals.js?v=82',
+  './js/firebase.js?v=82',
   './js/formatters.js?v=27',
   './js/dom.js?v=81',
   './manifest.webmanifest',

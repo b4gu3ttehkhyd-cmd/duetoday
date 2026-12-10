@@ -397,6 +397,18 @@ service cloud.firestore {
         );
     }
 
+    function isValidUserPresence(data, userId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.email is string && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.online is bool &&
+        data.platform in ['ANDROID', 'WEB', 'IOS_PWA'] &&
+        data.lastChangedAtMillis is int && data.lastChangedAtMillis >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- Collection Rules ---
 
     // Owner-private User Profile & Preferences (isolates PII like email)
@@ -736,19 +748,6 @@ service cloud.firestore {
               'lastAutoReceiptHash',
               'updatedAt'
             ])) ||
-            // Student owner: bounded auto-unlock after Gemini verifies a fresh AlipayHK receipt
-            (isOwner(userId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'email', 'displayName', 'plan', 'monthlyLimit',
-                'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy',
-                'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
-                'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
-                'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
-                'lastAutoReceiptHash',
-                'updatedAt'
-              ]) &&
-              isValidAutoReceiptGrantUpdate(userId)
-            ) ||
             // Student owner: consume +1 of their 100 free Gemini 3.5 Flash-Lite requests
             (isOwner(userId) && isValidFreeLiteConsume()) ||
             // Student owner: strictly consume +1 request on a single active model bucket, or legacy monthly pool
@@ -774,6 +773,22 @@ service cloud.firestore {
                   )
                 )
               )
+            ) ||
+            // Student owner: bounded auto-unlock after Gemini verifies a fresh AlipayHK receipt
+            (isOwner(userId) &&
+              incoming().approvedBy == 'auto-gemini' &&
+              ('lastAutoReceiptHash' in incoming()) &&
+              incoming().diff(existing()).affectedKeys().hasAny(['lastAutoReceiptHash']) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'email', 'displayName', 'plan', 'monthlyLimit',
+                'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy',
+                'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
+                'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
+                'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
+                'lastAutoReceiptHash',
+                'updatedAt'
+              ]) &&
+              isValidAutoReceiptGrantUpdate(userId)
             )
           );
 
@@ -840,6 +855,36 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(requestId) && (isOwner(requestId) || isAdmin());
+    }
+
+    // Event-driven User Online/Offline Presence (owner updates on open/close; only admin lists)
+    match /user_presence/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'email', 'displayName', 'online', 'platform',
+          'lastChangedAtMillis', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'email', 'displayName', 'online', 'platform',
+          'lastChangedAtMillis', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserPresence(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserPresence(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'displayName', 'online', 'platform',
+          'lastChangedAtMillis', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
   }
 }

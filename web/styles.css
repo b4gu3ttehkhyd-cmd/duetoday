@@ -58,6 +58,7 @@
   --rail-width: 256px;
 
   --ease-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-elegant: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
   --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -2533,11 +2534,11 @@ a:hover {
 }
 
 .gemini-overlay.is-entering {
-  animation: geminiSlideIn 0.26s var(--ease-expo) both;
+  animation: geminiSlideIn 0.44s var(--ease-elegant) both;
 }
 
 .gemini-overlay.closing {
-  animation: geminiSlideOut 0.2s var(--ease-standard) forwards;
+  animation: geminiSlideOut 0.3s var(--ease-standard) forwards;
   pointer-events: none;
 }
 
@@ -3263,50 +3264,50 @@ a:hover {
 /* --- Cohesive Motion & Keyframes --- */
 
 .workspace-stack.anim-tab-next {
-  animation: tabSlideNext 0.24s var(--ease-expo) both;
+  animation: tabSlideNext 0.52s var(--ease-elegant) both;
 }
 
 .workspace-stack.anim-tab-prev {
-  animation: tabSlidePrev 0.24s var(--ease-expo) both;
+  animation: tabSlidePrev 0.52s var(--ease-elegant) both;
 }
 
 .workspace-stack.anim-tab-fade {
-  animation: tabFadeSlideIn 0.24s var(--ease-expo) both;
+  animation: tabFadeSlideIn 0.48s var(--ease-elegant) both;
 }
 
 .day-list-anim.slide-next {
-  animation: daySlideNext 0.24s var(--ease-expo) both;
+  animation: daySlideNext 0.44s var(--ease-elegant) both;
 }
 
 .day-list-anim.slide-prev {
-  animation: daySlidePrev 0.24s var(--ease-expo) both;
+  animation: daySlidePrev 0.44s var(--ease-elegant) both;
 }
 
 .anim-stagger {
-  animation: staggerFadeUp 0.28s var(--ease-expo) backwards;
-  animation-delay: calc(var(--stagger-i, 0) * 24ms);
+  animation: staggerFadeUp 0.46s var(--ease-elegant) backwards;
+  animation-delay: calc(var(--stagger-i, 0) * 42ms);
 }
 
 .landing-inner.anim-landing-enter > * {
-  animation: staggerFadeUp 0.34s var(--ease-expo) backwards;
-  animation-delay: calc(var(--stagger-i, 0) * 45ms);
+  animation: staggerFadeUp 0.5s var(--ease-elegant) backwards;
+  animation-delay: calc(var(--stagger-i, 0) * 52ms);
 }
 
 .gemini-overlay.is-entering .ai-header-row {
-  animation: staggerFadeUp 0.28s var(--ease-expo) 20ms both;
+  animation: staggerFadeUp 0.42s var(--ease-elegant) 40ms both;
 }
 
 .gemini-overlay.is-entering .ai-free-lite-bar,
 .gemini-overlay.is-entering .ai-active-plan-bar {
-  animation: staggerFadeUp 0.3s var(--ease-expo) 55ms both;
+  animation: staggerFadeUp 0.44s var(--ease-elegant) 85ms both;
 }
 
 .gemini-overlay.is-entering .ai-model-bar {
-  animation: staggerFadeUp 0.3s var(--ease-expo) 90ms both;
+  animation: staggerFadeUp 0.44s var(--ease-elegant) 125ms both;
 }
 
 .gemini-overlay.is-entering .ai-composer-card {
-  animation: staggerFadeUp 0.34s var(--ease-expo) 120ms both;
+  animation: staggerFadeUp 0.48s var(--ease-elegant) 160ms both;
 }
 
 .ai-msg-row.user.is-new {
@@ -3359,32 +3360,32 @@ a:hover {
 }
 
 @keyframes tabSlideNext {
-  from { opacity: 0; transform: translate3d(20px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  from { opacity: 0; transform: translate3d(26px, 0, 0) scale(0.992); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 @keyframes tabSlidePrev {
-  from { opacity: 0; transform: translate3d(-20px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  from { opacity: 0; transform: translate3d(-26px, 0, 0) scale(0.992); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 @keyframes tabFadeSlideIn {
-  from { opacity: 0; transform: translate3d(0, 10px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.992); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 @keyframes daySlideNext {
-  from { opacity: 0; transform: translate3d(24px, 0, 0); }
+  from { opacity: 0; transform: translate3d(28px, 0, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @keyframes daySlidePrev {
-  from { opacity: 0; transform: translate3d(-24px, 0, 0); }
+  from { opacity: 0; transform: translate3d(-28px, 0, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @keyframes staggerFadeUp {
-  from { opacity: 0; transform: translate3d(0, 12px, 0); }
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
@@ -5273,4 +5274,205 @@ a:hover {
   transform: translateY(-1px);
 }
 
+/* =====================================================================
+   Signed-In Workspace Editorial Polish & Admin Presence Console
+   ===================================================================== */
 
+.workspace-main {
+  background-image:
+    radial-gradient(900px 420px at 85% -12%, rgba(31, 58, 95, 0.045), transparent 65%),
+    radial-gradient(640px 360px at 10% -8%, rgba(46, 111, 94, 0.035), transparent 60%);
+}
+
+[data-theme="dark"] .workspace-main {
+  background-image:
+    radial-gradient(900px 420px at 85% -12%, rgba(158, 194, 247, 0.06), transparent 65%),
+    radial-gradient(640px 360px at 10% -8%, rgba(114, 198, 174, 0.045), transparent 60%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .workspace-main {
+    background-image:
+      radial-gradient(900px 420px at 85% -12%, rgba(158, 194, 247, 0.06), transparent 65%),
+      radial-gradient(640px 360px at 10% -8%, rgba(114, 198, 174, 0.045), transparent 60%);
+  }
+}
+
+.desktop-rail {
+  border-right: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+
+.rail-item {
+  transition:
+    background-color 0.34s var(--ease-elegant),
+    color 0.34s var(--ease-elegant),
+    transform 0.34s var(--ease-elegant),
+    box-shadow 0.34s var(--ease-elegant);
+}
+
+.rail-item:hover:not(.active) {
+  transform: translateX(2px);
+}
+
+.rail-item.active {
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+.mobile-bottom-nav {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border-top: 1px solid var(--glass-border);
+}
+
+.mobile-nav-item,
+.mobile-nav-pill {
+  transition:
+    background-color 0.36s var(--ease-elegant),
+    color 0.36s var(--ease-elegant),
+    transform 0.36s var(--ease-elegant);
+}
+
+.card,
+.item-card,
+.grade-card {
+  border-color: var(--border-subtle);
+  box-shadow: var(--shadow-xs);
+  transition:
+    border-color 0.32s var(--ease-elegant),
+    box-shadow 0.32s var(--ease-elegant),
+    transform 0.32s var(--ease-elegant),
+    background-color 0.32s var(--ease-elegant);
+}
+
+.item-card:hover,
+.grade-card:hover {
+  border-color: var(--outline);
+  box-shadow: var(--shadow-sm);
+}
+
+.pulse-card {
+  box-shadow: var(--shadow-md);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+/* --- Admin Console Segmented Tabs & Online Presence --- */
+
+.admin-seg-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border-subtle);
+}
+
+.admin-seg-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 9px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition:
+    background-color 0.32s var(--ease-elegant),
+    color 0.32s var(--ease-elegant),
+    box-shadow 0.32s var(--ease-elegant);
+}
+
+.admin-seg-btn:hover:not(.active) {
+  color: var(--ink);
+}
+
+.admin-seg-btn.active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: var(--shadow-xs);
+}
+
+.admin-presence-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 8px 2px 2px;
+}
+
+.admin-presence-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border-subtle);
+  transition: border-color 0.28s var(--ease-elegant), background-color 0.28s var(--ease-elegant);
+}
+
+.admin-presence-card.is-online {
+  background: var(--surface);
+  border-color: rgba(16, 185, 129, 0.34);
+}
+
+.admin-presence-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.admin-presence-dot.is-online {
+  background: #10B981;
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.2);
+}
+
+.admin-presence-dot.is-offline {
+  background: var(--outline);
+}
+
+.admin-presence-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.admin-presence-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-presence-email {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-presence-sub {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.admin-presence-card.is-online .admin-presence-sub {
+  color: var(--tertiary);
+}

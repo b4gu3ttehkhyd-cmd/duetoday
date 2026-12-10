@@ -476,6 +476,13 @@ class CloudSyncRepository(
         db.collection("ai_payment_requests")
     private fun aiPaymentRequestDocRef(userId: String) =
         aiPaymentRequestsCollection().document(userId)
+    private fun userPresenceCollection() =
+        db.collection("user_presence")
+    private fun userPresenceDocRef(userId: String) =
+        userPresenceCollection().document(userId)
+
+    @Volatile
+    private var presenceDocExistsUid: String? = null
 
     // --- Real-Time Snapshot Streams ---
 
@@ -2684,6 +2691,127 @@ class CloudSyncRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    /**
+     * Event-driven online/offline presence write.
+     * Called strictly on foreground/background/sign-out transitions (no polling/heartbeats).
+     */
+    suspend fun updateUserPresence(
+        userId: String,
+        email: String,
+        displayName: String,
+        online: Boolean,
+        platform: String = "ANDROID"
+    ): Result<Unit> {
+        val uid = try {
+            requireUserId(userId)
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        val path = "user_presence/$uid"
+        val nowMs = System.currentTimeMillis()
+        val docRef = userPresenceDocRef(uid)
+        val updatePayload = CloudPayloadMappers.userPresenceUpdateMap(
+            email = email,
+            displayName = displayName,
+            online = online,
+            platform = platform,
+            changedAtMillis = nowMs
+        )
+        val createPayload = CloudPayloadMappers.userPresenceCreateMap(
+            userId = uid,
+            email = email,
+            displayName = displayName,
+            online = online,
+            platform = platform,
+            changedAtMillis = nowMs
+        )
+        return try {
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                if (presenceDocExistsUid == uid) {
+                    try {
+                        docRef.update(updatePayload).await()
+                    } catch (e: Exception) {
+                        val fsErr = unwrapFirestoreException(e)
+                        if (fsErr?.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                            docRef.set(createPayload).await()
+                        } else {
+                            throw e
+                        }
+                    }
+                } else {
+                    val exists = runCatching { docRef.get(Source.SERVER).await().exists() }.getOrDefault(false)
+                    if (exists) {
+                        docRef.update(updatePayload).await()
+                    } else {
+                        docRef.set(createPayload).await()
+                    }
+                    presenceDocExistsUid = uid
+                }
+            }
+            Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    /**
+     * Admin-only on-demand fetch of all user presence records (no constant live syncing).
+     */
+    suspend fun fetchAllUserPresenceAdmin(): Result<List<CloudUserPresence>> {
+        val path = "user_presence"
+        return try {
+            ensureAdminVerified().getOrElse { return Result.failure(it) }
+            ensureNetworkEnabled()
+
+            suspend fun loadFromServer(): List<CloudUserPresence> =
+                withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
+                    val snap = userPresenceCollection().get(Source.SERVER).await()
+                    snap.toObjects(
+                        CloudUserPresence::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareByDescending<CloudUserPresence> { it.online }
+                            .thenByDescending { it.lastChangedAtMillis }
+                    )
+                }
+
+            val users = try {
+                loadFromServer()
+            } catch (e: Exception) {
+                val fsErr = unwrapFirestoreException(e)
+                if (fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    runCatching { withTimeout(8_000L) { auth.currentUser?.reload()?.await() } }
+                    runCatching { withTimeout(8_000L) { auth.currentUser?.getIdToken(true)?.await() } }
+                    if (auth.currentUser?.isEmailVerified != true) {
+                        return Result.failure(
+                            AdminEmailUnverifiedException(
+                                "Admin access requires a verified email. Sign in with Google, or tap Send Verification Email below and click the link in your inbox."
+                            )
+                        )
+                    }
+                    loadFromServer()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(users)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
             Result.failure(friendlyCloudError(e))
         }
     }

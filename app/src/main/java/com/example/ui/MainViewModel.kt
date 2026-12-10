@@ -32,6 +32,7 @@ import com.example.data.cloud.AiPlanTier
 import com.example.data.cloud.AiSourceMode
 import com.example.data.cloud.CloudAiPaymentRequest
 import com.example.data.cloud.CloudAiSubscription
+import com.example.data.cloud.CloudUserPresence
 import com.example.data.cloud.TOPUP_REQUESTS_AMOUNT
 import com.example.data.cloud.evaluateAiAccess
 import com.example.data.cloud.isAdminAiEmail
@@ -63,6 +64,7 @@ import com.example.ui.util.DueDateFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,6 +76,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.UUID
 
@@ -130,10 +133,16 @@ data class GeminiStudyUiState(
     val adminAiError: String? = null,
     val adminNeedsEmailVerification: Boolean = false,
     val adminVerificationEmailSent: Boolean = false,
-    val adminSendingVerificationEmail: Boolean = false
+    val adminSendingVerificationEmail: Boolean = false,
+    val adminPresenceUsers: List<CloudUserPresence> = emptyList(),
+    val adminPresenceLoading: Boolean = false,
+    val adminPresenceError: String? = null
 ) {
     val pendingAdminRequestsCount: Int
         get() = adminAiRequests.count { it.request.needsAdminAttention() }
+
+    val onlineUsersCount: Int
+        get() = adminPresenceUsers.count { it.online }
 }
 
 @Immutable
@@ -307,6 +316,10 @@ class MainViewModel(
         AppUpdateUiState(installedSummary = appUpdateChecker.installedVersionSummary())
     )
     val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
+
+    @Volatile
+    private var lastPublishedPresenceOnline: Boolean? = null
+    private var presenceWriteJob: Job? = null
 
     private val focusTimerStore = FocusTimerStore(appContext)
     private val _focusState = MutableStateFlow(focusTimerStore.loadState())
@@ -558,7 +571,26 @@ class MainViewModel(
         }
     }
 
+    /**
+     * Event-driven presence update called strictly on ON_START (online=true) and ON_STOP (online=false).
+     * Deduplicated in memory so there is never constant syncing or polling.
+     */
+    fun setPresenceOnline(online: Boolean) {
+        if (lastPublishedPresenceOnline == online) return
+        lastPublishedPresenceOnline = online
+        presenceWriteJob?.cancel()
+        presenceWriteJob = viewModelScope.launch(Dispatchers.IO) {
+            val result = withContext(NonCancellable) {
+                repository.updateUserPresence(online = online)
+            }
+            if (result.isFailure && lastPublishedPresenceOnline == online) {
+                lastPublishedPresenceOnline = null
+            }
+        }
+    }
+
     fun onAppResumed() {
+        setPresenceOnline(true)
         reconcileFocusTimer()
         val now = System.currentTimeMillis()
         if (repository.cloudSyncStatus.value is CloudSyncStatus.Error) {
@@ -836,6 +868,8 @@ class MainViewModel(
     }
 
     suspend fun prepareForSignOut() {
+        lastPublishedPresenceOnline = false
+        presenceWriteJob?.cancel()
         workspaceAutoSyncJob?.cancel()
         focusTickerJob?.cancel()
         geminiStreamJob?.cancel()
@@ -1864,7 +1898,48 @@ class MainViewModel(
     fun openAdminAiDialog() {
         if (!isAdminAiEmail(signedInEmail)) return
         _geminiState.update { it.copy(showAdminAiDialog = true) }
+        refreshAdminPanel()
+    }
+
+    fun refreshAdminPanel() {
+        if (!isAdminAiEmail(signedInEmail)) return
         refreshAdminAiRequests(silent = false)
+        refreshAdminPresence(silent = false)
+    }
+
+    fun refreshAdminPresence(silent: Boolean = false) {
+        if (!isAdminAiEmail(signedInEmail)) return
+        viewModelScope.launch {
+            if (!silent) {
+                _geminiState.update { it.copy(adminPresenceLoading = true, adminPresenceError = null) }
+            }
+            val result = repository.fetchAllUserPresenceAdmin()
+            result.fold(
+                onSuccess = { users ->
+                    _geminiState.update {
+                        it.copy(
+                            adminPresenceUsers = users,
+                            adminPresenceLoading = false,
+                            adminPresenceError = null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val needsVerify = err is AdminEmailUnverifiedException
+                    _geminiState.update {
+                        it.copy(
+                            adminPresenceLoading = false,
+                            adminNeedsEmailVerification = it.adminNeedsEmailVerification || needsVerify,
+                            adminPresenceError = if (silent && !needsVerify) {
+                                it.adminPresenceError
+                            } else {
+                                err.localizedMessage ?: "Could not load active users."
+                            }
+                        )
+                    }
+                }
+            )
+        }
     }
 
     fun closeAdminAiDialog() {

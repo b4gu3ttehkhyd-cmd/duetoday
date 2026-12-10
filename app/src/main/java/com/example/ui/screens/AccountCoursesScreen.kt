@@ -413,6 +413,7 @@ fun AccountCoursesScreen(
                 accessStatus = geminiState.aiAccessStatus,
                 paymentRequest = geminiState.aiPaymentRequest,
                 pendingAdminCount = geminiState.pendingAdminRequestsCount,
+                onlineUsersCount = geminiState.onlineUsersCount,
                 onOpenGeminiHelper = onOpenGeminiHelper,
                 onOpenTopUp = onOpenTopUp,
                 onOpenAdminDialog = onOpenAdminAiDialog

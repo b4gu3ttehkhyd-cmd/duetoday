@@ -1743,6 +1743,11 @@ export function renderAdminAiModal({
   requests = [],
   loading = false,
   error = '',
+  presenceUsers = [],
+  presenceLoading = false,
+  presenceError = '',
+  activeTab = 'presence',
+  onTabChange,
   needsEmailVerification = false,
   verificationEmailSent = false,
   onSendVerificationEmail,
@@ -1755,7 +1760,8 @@ export function renderAdminAiModal({
   onClose
 }) {
   let busyUid = null;
-  const listHost = el('div', { className: 'stack-sm', style: { maxHeight: '58vh', overflowY: 'auto' } });
+  let currentTab = activeTab === 'requests' ? 'requests' : 'presence';
+  const listHost = el('div', { className: 'stack-sm', style: { maxHeight: '56vh', overflowY: 'auto' } });
 
   const openReceiptLightbox = (imageSrc, caption) => {
     if (!imageSrc) return;
@@ -1827,6 +1833,166 @@ export function renderAdminAiModal({
     (r) => String(r.status || '').toUpperCase() === 'AUTO_APPROVED' && Boolean(r.needsAdminReview)
   ).length;
   const activeCount = requests.filter((r) => hasAnyActiveBucket(r.subscription)).length;
+  const onlineUsers = (presenceUsers || []).filter((u) => Boolean(u.online));
+  const offlineUsers = (presenceUsers || []).filter((u) => !u.online);
+  const anyLoading = loading || presenceLoading;
+
+  const formatPresenceAgo = (ms) => {
+    const n = Number(ms) || 0;
+    if (!n) return 'recently';
+    const diffSec = Math.max(0, Math.floor((Date.now() - n) / 1000));
+    if (diffSec < 60) return 'just now';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDay = Math.floor(diffHr / 24);
+    return `${diffDay}d ago`;
+  };
+
+  const formatPlatformLabel = (plat) => {
+    const p = String(plat || '').toUpperCase();
+    if (p === 'ANDROID') return 'Android';
+    if (p === 'IOS_PWA') return 'iPhone PWA';
+    return 'Web';
+  };
+
+  const presenceHost = el('div', { className: 'stack-sm', style: { maxHeight: '56vh', overflowY: 'auto' } });
+  const presenceSummaryRow = el(
+    'div',
+    { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+    el(
+      'div',
+      { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
+      el(
+        'span',
+        { className: onlineUsers.length > 0 ? 'badge badge-tertiary' : 'badge badge-neutral' },
+        `${onlineUsers.length} Online`
+      ),
+      el('span', { className: 'badge badge-neutral' }, `${offlineUsers.length} Offline`)
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-outline btn-sm',
+        disabled: anyLoading,
+        onClick: () => onRefresh?.()
+      },
+      icon('refresh', 15),
+      anyLoading ? 'Refreshing…' : 'Refresh'
+    )
+  );
+
+  presenceHost.appendChild(
+    el(
+      'p',
+      { className: 'muted', style: { margin: '0 0 4px 0', fontSize: '12.5px', lineHeight: '1.45' } },
+      'Updates only when users sign in, return, hide the tab, close, or sign out — no constant syncing.'
+    )
+  );
+
+  if (presenceError && !error) {
+    presenceHost.appendChild(
+      el(
+        'div',
+        { className: 'info-callout error', style: { flexDirection: 'column', alignItems: 'flex-start', gap: '8px' } },
+        el('span', {}, presenceError)
+      )
+    );
+  } else if (error && needsEmailVerification) {
+    presenceHost.appendChild(
+      el(
+        'div',
+        { className: 'info-callout error', style: { flexDirection: 'column', alignItems: 'flex-start', gap: '8px' } },
+        el('span', {}, error),
+        verificationEmailSent
+          ? el('span', { style: { fontSize: '12px', fontWeight: '600' } }, 'Verification email sent — check your inbox, then click I Verified.')
+          : null,
+        el(
+          'div',
+          { className: 'row-wrap', style: { gap: '8px' } },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary btn-sm',
+              onClick: () => onSendVerificationEmail?.()
+            },
+            'Send Verification Email'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm',
+              disabled: anyLoading,
+              onClick: () => onRefresh?.()
+            },
+            'I Verified — Refresh'
+          )
+        )
+      )
+    );
+  }
+
+  const buildPresenceCard = (u) => {
+    const isOn = Boolean(u.online);
+    const name = u.displayName || (u.email ? u.email.split('@')[0] : 'Student');
+    const ago = formatPresenceAgo(u.lastChangedAtMillis);
+    return el(
+      'div',
+      { className: `admin-presence-card ${isOn ? 'is-online' : 'is-offline'}` },
+      el('span', {
+        className: `admin-presence-dot ${isOn ? 'is-online' : 'is-offline'}`,
+        'aria-hidden': 'true'
+      }),
+      el(
+        'div',
+        { className: 'admin-presence-meta' },
+        el('div', { className: 'admin-presence-name' }, name),
+        u.email ? el('div', { className: 'admin-presence-email' }, u.email) : null,
+        el(
+          'div',
+          { className: 'admin-presence-sub' },
+          isOn ? `Online · active ${ago}` : `Offline · left ${ago}`
+        )
+      ),
+      el('span', { className: 'badge badge-neutral' }, formatPlatformLabel(u.platform))
+    );
+  };
+
+  if (presenceLoading && !presenceUsers.length) {
+    presenceHost.appendChild(
+      el(
+        'div',
+        { className: 'empty-state' },
+        el('strong', { className: 'heading-sm' }, 'Checking active users…')
+      )
+    );
+  } else if (!presenceUsers.length) {
+    presenceHost.appendChild(
+      el(
+        'div',
+        { className: 'empty-state' },
+        el('strong', { className: 'heading-sm' }, 'No user sessions recorded yet'),
+        el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'Users will appear here as soon as they open or leave the app.')
+      )
+    );
+  } else {
+    if (onlineUsers.length > 0) {
+      presenceHost.appendChild(
+        el('div', { className: 'admin-presence-section-label' }, `Online Now (${onlineUsers.length})`)
+      );
+      onlineUsers.forEach((u) => presenceHost.appendChild(buildPresenceCard(u)));
+    }
+    if (offlineUsers.length > 0) {
+      presenceHost.appendChild(
+        el('div', { className: 'admin-presence-section-label' }, `Recently Offline (${offlineUsers.length})`)
+      );
+      offlineUsers.forEach((u) => presenceHost.appendChild(buildPresenceCard(u)));
+    }
+  }
 
   const summaryRow = el(
     'div',
@@ -1846,11 +2012,11 @@ export function renderAdminAiModal({
       {
         type: 'button',
         className: 'btn btn-outline btn-sm',
-        disabled: loading,
+        disabled: anyLoading,
         onClick: () => onRefresh?.()
       },
       icon('refresh', 15),
-      loading ? 'Refreshing…' : 'Refresh'
+      anyLoading ? 'Refreshing…' : 'Refresh'
     )
   );
 
@@ -2149,10 +2315,56 @@ export function renderAdminAiModal({
     }
   }
 
+  const presenceSection = el('div', { className: 'stack-sm' }, presenceSummaryRow, presenceHost);
+  const requestsSection = el('div', { className: 'stack-sm' }, summaryRow, listHost);
+
+  const presenceTabBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: `admin-seg-btn ${currentTab === 'presence' ? 'active' : ''}`,
+      onClick: () => switchTab('presence')
+    },
+    el('span', {
+      className: `admin-presence-dot ${onlineUsers.length > 0 ? 'is-online' : 'is-offline'}`,
+      style: { width: '7px', height: '7px' },
+      'aria-hidden': 'true'
+    }),
+    `Active Users (${onlineUsers.length})`
+  );
+
+  const attentionTotal = pendingCount + autoNeedsCheckCount;
+  const requestsTabBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: `admin-seg-btn ${currentTab === 'requests' ? 'active' : ''}`,
+      onClick: () => switchTab('requests')
+    },
+    attentionTotal > 0 ? `AI Requests (${attentionTotal})` : `AI Requests (${requests.length})`
+  );
+
+  const syncTabVisibility = () => {
+    presenceSection.style.display = currentTab === 'presence' ? '' : 'none';
+    requestsSection.style.display = currentTab === 'requests' ? '' : 'none';
+    presenceTabBtn.classList.toggle('active', currentTab === 'presence');
+    requestsTabBtn.classList.toggle('active', currentTab === 'requests');
+  };
+
+  const switchTab = (tab) => {
+    currentTab = tab;
+    onTabChange?.(tab);
+    syncTabVisibility();
+  };
+
+  syncTabVisibility();
+
+  const segmentedBar = el('div', { className: 'admin-seg-tabs', role: 'tablist' }, presenceTabBtn, requestsTabBtn);
+
   return createModalShell(
-    'Admin AI Access (AlipayHK)',
+    'Admin Console',
     onClose,
-    [summaryRow, listHost],
+    [segmentedBar, presenceSection, requestsSection],
     [el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onClose }, 'Close')]
   );
 }

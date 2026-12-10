@@ -248,6 +248,20 @@ data class CloudAnnouncement(
     )
 }
 
+@Keep
+@IgnoreExtraProperties
+data class CloudUserPresence(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val online: Boolean = false,
+    val platform: String = "ANDROID",
+    val lastChangedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 internal val ALLOWED_ITEM_TYPES = setOf("ASSIGNMENT", "QUIZ", "DISCUSSION", "EVENT", "TODO")
 
 object CloudDocIds {
@@ -536,4 +550,49 @@ object CloudPayloadMappers {
         "syncedAtMillis" to entity.syncedAtMillis.coerceAtLeast(0L),
         "updatedAt" to FieldValue.serverTimestamp()
     )
+
+    fun userPresenceCreateMap(
+        userId: String,
+        email: String,
+        displayName: String,
+        online: Boolean,
+        platform: String,
+        changedAtMillis: Long
+    ): Map<String, Any> {
+        val safePlatform = when (platform.uppercase()) {
+            "ANDROID", "WEB", "IOS_PWA" -> platform.uppercase()
+            else -> "ANDROID"
+        }
+        return mapOf(
+            "userId" to userId.trim().take(128),
+            "email" to email.trim().take(200),
+            "displayName" to displayName.trim().take(120),
+            "online" to online,
+            "platform" to safePlatform,
+            "lastChangedAtMillis" to changedAtMillis.coerceAtLeast(0L),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    fun userPresenceUpdateMap(
+        email: String,
+        displayName: String,
+        online: Boolean,
+        platform: String,
+        changedAtMillis: Long
+    ): Map<String, Any> {
+        val safePlatform = when (platform.uppercase()) {
+            "ANDROID", "WEB", "IOS_PWA" -> platform.uppercase()
+            else -> "ANDROID"
+        }
+        return mapOf(
+            "email" to email.trim().take(200),
+            "displayName" to displayName.trim().take(120),
+            "online" to online,
+            "platform" to safePlatform,
+            "lastChangedAtMillis" to changedAtMillis.coerceAtLeast(0L),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
 }

@@ -2216,6 +2216,193 @@ export async function revokeAiAccessAdmin({
   }
 }
 
+/* ---------- EVENT-ONLY USER PRESENCE (ONLINE / OFFLINE TRANSITIONS ONLY) ---------- */
+
+let lastPublishedPresence = { uid: '', online: null };
+let presenceDocExistsUid = '';
+let cachedPresenceAuth = { uid: '', headers: null };
+
+function detectPresencePlatform() {
+  try {
+    const standalone =
+      window.navigator?.standalone === true ||
+      Boolean(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    const ua = navigator.userAgent || '';
+    const isIos =
+      /iPad|iPhone|iPod/.test(ua) ||
+      (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
+    if (standalone && isIos) return 'IOS_PWA';
+  } catch {
+    // ignore
+  }
+  return 'WEB';
+}
+
+export function clearPresenceSessionCache() {
+  lastPublishedPresence = { uid: '', online: null };
+  presenceDocExistsUid = '';
+  cachedPresenceAuth = { uid: '', headers: null };
+}
+
+/**
+ * Writes the signed-in user's online/offline status ONLY when state actually changes.
+ * Zero heartbeats, zero polling — fires strictly on sign-in, visibilitychange, pagehide, or sign-out.
+ */
+export async function setUserPresenceCloud(user, online, { keepalive = false } = {}) {
+  const uid = String(user?.uid || '').trim();
+  if (!uid || !loadedProjectId) return;
+  const targetOnline = Boolean(online);
+
+  // Deduplicate identical transitions so redundant lifecycle callbacks never write to Firestore.
+  if (lastPublishedPresence.uid === uid && lastPublishedPresence.online === targetOnline) {
+    return;
+  }
+  lastPublishedPresence = { uid, online: targetOnline };
+
+  const nowMs = Date.now();
+  const cleanEmail = String(user?.email || '').trim().slice(0, 200);
+  const cleanDisplayName = String(user?.displayName || cleanEmail.split('@')[0] || 'Student')
+    .trim()
+    .slice(0, 120);
+  const platformTag = detectPresencePlatform();
+  const relPath = `user_presence/${uid}`;
+
+  // Fast keepalive path for tab hide / browser close so the browser finishes the offline commit
+  // synchronously without waiting on async getIdToken() during teardown.
+  if (keepalive && !targetOnline) {
+    if (cachedPresenceAuth.uid === uid && cachedPresenceAuth.headers && presenceDocExistsUid === uid) {
+      const updateWrite = buildRestWrite({
+        relPath,
+        fields: {
+          email: cleanEmail,
+          displayName: cleanDisplayName,
+          online: false,
+          platform: platformTag,
+          lastChangedAtMillis: nowMs,
+          updatedAt: SERVER_TIMESTAMP_SENTINEL
+        },
+        exists: true,
+        updateOnlyFields: ['email', 'displayName', 'online', 'platform', 'lastChangedAtMillis']
+      });
+      const url = `https://firestore.googleapis.com/v1/${restDatabaseRoot()}:commit`;
+      try {
+        fetch(url, {
+          method: 'POST',
+          headers: cachedPresenceAuth.headers,
+          body: JSON.stringify({ writes: [updateWrite] }),
+          keepalive: true
+        }).catch(() => {});
+      } catch {
+        // ignore teardown errors
+      }
+    }
+    return;
+  }
+
+  try {
+    const headers = await getAuthHeaders();
+    cachedPresenceAuth = { uid, headers };
+
+    const updateWrite = buildRestWrite({
+      relPath,
+      fields: {
+        email: cleanEmail,
+        displayName: cleanDisplayName,
+        online: targetOnline,
+        platform: platformTag,
+        lastChangedAtMillis: nowMs,
+        updatedAt: SERVER_TIMESTAMP_SENTINEL
+      },
+      exists: true,
+      updateOnlyFields: ['email', 'displayName', 'online', 'platform', 'lastChangedAtMillis']
+    });
+
+    if (presenceDocExistsUid === uid) {
+      try {
+        await restCommitWrites([updateWrite], headers);
+        return;
+      } catch (err) {
+        if (err?.code !== 'not-found') throw err;
+        presenceDocExistsUid = '';
+      }
+    }
+
+    const existing = await restGetDoc(relPath, headers).catch(() => null);
+    if (existing) {
+      await restCommitWrites([updateWrite], headers);
+      presenceDocExistsUid = uid;
+      return;
+    }
+
+    const createWrite = buildRestWrite({
+      relPath,
+      fields: {
+        userId: uid,
+        email: cleanEmail,
+        displayName: cleanDisplayName,
+        online: targetOnline,
+        platform: platformTag,
+        lastChangedAtMillis: nowMs,
+        createdAt: SERVER_TIMESTAMP_SENTINEL,
+        updatedAt: SERVER_TIMESTAMP_SENTINEL
+      },
+      exists: false
+    });
+    await restCommitWrites([createWrite], headers);
+    presenceDocExistsUid = uid;
+  } catch (err) {
+    // Allow a future transition to retry if the write failed (e.g. briefly offline).
+    if (lastPublishedPresence.uid === uid && lastPublishedPresence.online === targetOnline) {
+      lastPublishedPresence = { uid, online: null };
+    }
+    throw err;
+  }
+}
+
+export async function fetchAllUserPresenceAdmin() {
+  await ensureVerifiedAdminSession();
+  let headers = await getAuthHeaders();
+  let docs;
+  try {
+    docs = await restListCollection('user_presence', headers);
+  } catch (err) {
+    const msg = String(err?.message || '');
+    if (msg.includes('PERMISSION_DENIED') || msg.includes('403')) {
+      try {
+        await authInstance?.currentUser?.reload();
+        await authInstance?.currentUser?.getIdToken(true);
+      } catch {
+        // ignore
+      }
+      if (!authInstance?.currentUser?.emailVerified) {
+        const verifyErr = new Error(
+          'Admin access requires a verified email. Sign in with Google, or click Send Verification Email below and open the link in your inbox.'
+        );
+        verifyErr.code = 'ADMIN_EMAIL_UNVERIFIED';
+        throw verifyErr;
+      }
+      headers = await getAuthHeaders();
+      docs = await restListCollection('user_presence', headers);
+    } else {
+      throw err;
+    }
+  }
+
+  return (docs || [])
+    .map((d) => ({
+      userId: String(d.userId || d.docId || d.id || ''),
+      email: String(d.email || ''),
+      displayName: String(d.displayName || ''),
+      online: Boolean(d.online),
+      platform: String(d.platform || 'WEB').toUpperCase(),
+      lastChangedAtMillis: Number(d.lastChangedAtMillis) || 0
+    }))
+    .sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      return (b.lastChangedAtMillis || 0) - (a.lastChangedAtMillis || 0);
+    });
+}
+
 const FB_CONFIG_CACHE_KEY = 'duetoday_fb_cfg_v1';
 const FB_IDB_PURGED_KEY = 'duetoday_idb_purged_v1';
 const FB_APPCHECK_IDB_PURGED_KEY = 'duetoday_ac_idb_purged_v75';

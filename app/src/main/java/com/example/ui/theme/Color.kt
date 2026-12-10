@@ -5,10 +5,10 @@ import androidx.compose.ui.graphics.Color
 // Light Palette — Warm Editorial Paper & Deep Academic Indigo
 val WarmAlabaster = Color(0xFFFAF8F4)
 val CrispIvory = Color(0xFFFFFFFF)
-val SoftParchment = Color(0xFFF1ECE3)
-val WarmDivider = Color(0xFFE3DCD0)
-val CharcoalInk = Color(0xFF181A1F)
-val SlateMuted = Color(0xFF5A606D)
+val SoftParchment = Color(0xFFF2EDE5)
+val WarmDivider = Color(0xFFE5DFD5)
+val CharcoalInk = Color(0xFF161920)
+val SlateMuted = Color(0xFF5A6170)
 
 val DeepIndigo = Color(0xFF1F3A5F)
 val DeepIndigoContainer = Color(0xFFD8E4F5)
@@ -26,13 +26,13 @@ val CrimsonInk = Color(0xFFB3261E)
 val CrimsonContainer = Color(0xFFFCE4E2)
 val OnCrimsonContainer = Color(0xFF4A0A07)
 
-// Dark Palette — Late-Night Study Desk
-val MidnightSlate = Color(0xFF11141A)
-val DeepDesk = Color(0xFF191E27)
-val ElevatedSlate = Color(0xFF242B37)
-val DarkOutline = Color(0xFF394252)
-val SoftPaperInk = Color(0xFFF2EFE9)
-val MutedSilverInk = Color(0xFFA7B0C0)
+// Dark Palette — Late-Night Editorial Study Desk
+val MidnightSlate = Color(0xFF0E1218)
+val DeepDesk = Color(0xFF161C26)
+val ElevatedSlate = Color(0xFF202836)
+val DarkOutline = Color(0xFF313B4D)
+val SoftPaperInk = Color(0xFFF3F0EA)
+val MutedSilverInk = Color(0xFFA6B0C2)
 
 val SoftPeriwinkle = Color(0xFF9EC2F7)
 val OnSoftPeriwinkle = Color(0xFF0C264A)

@@ -125,6 +125,7 @@ import com.example.data.cloud.AiModelChoice
 import com.example.data.cloud.AiPaymentOption
 import com.example.data.cloud.AiPlanTier
 import com.example.data.cloud.CloudAiPaymentRequest
+import com.example.data.cloud.CloudUserPresence
 import com.example.data.cloud.evaluateAiAccess
 import com.example.data.cloud.formatShortExpiryDate
 import com.example.ui.theme.DueTodayMotion
@@ -2448,6 +2449,7 @@ fun AccountAiSubscriptionCard(
     accessStatus: AiAccessStatus,
     paymentRequest: CloudAiPaymentRequest?,
     pendingAdminCount: Int,
+    onlineUsersCount: Int = 0,
     onOpenGeminiHelper: () -> Unit,
     onOpenTopUp: () -> Unit = {},
     onOpenAdminDialog: () -> Unit,
@@ -2567,9 +2569,13 @@ fun AccountAiSubscriptionCard(
                             .heightIn(min = 48.dp)
                             .testTag("account_open_admin_ai_button")
                     ) {
+                        val badgeParts = buildList {
+                            if (onlineUsersCount > 0) add("$onlineUsersCount online")
+                            if (pendingAdminCount > 0) add("$pendingAdminCount pending")
+                        }
                         Text(
-                            if (pendingAdminCount > 0) {
-                                "${stringResource(R.string.account_ai_open_admin)} ($pendingAdminCount)"
+                            if (badgeParts.isNotEmpty()) {
+                                "${stringResource(R.string.account_ai_open_admin)} (${badgeParts.joinToString(" · ")})"
                             } else {
                                 stringResource(R.string.account_ai_open_admin)
                             }
@@ -2617,9 +2623,12 @@ fun AccountAiSubscriptionCard(
 @Composable
 fun AdminAiAccessDialog(
     requests: List<AdminAiRequestItem>,
+    presenceUsers: List<CloudUserPresence> = emptyList(),
     isLoading: Boolean,
+    isPresenceLoading: Boolean = false,
     busyStudentUid: String?,
     errorMessage: String?,
+    presenceErrorMessage: String? = null,
     needsEmailVerification: Boolean = false,
     verificationEmailSent: Boolean = false,
     isSendingVerificationEmail: Boolean = false,
@@ -2634,6 +2643,15 @@ fun AdminAiAccessDialog(
 ) {
     var inspectedReceiptBase64 by remember { mutableStateOf<String?>(null) }
     var inspectedReceiptCaption by remember { mutableStateOf("") }
+    var selectedSection by remember { mutableStateOf(0) } // 0 = Active Users, 1 = AI Requests
+    val onlineUsers = remember(presenceUsers) { presenceUsers.filter { it.online } }
+    val offlineUsers = remember(presenceUsers) { presenceUsers.filter { !it.online } }
+    val anyLoading = isLoading || isPresenceLoading
+    val activeError = if (selectedSection == 0) {
+        presenceErrorMessage ?: errorMessage
+    } else {
+        errorMessage
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -2643,11 +2661,12 @@ fun AdminAiAccessDialog(
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 24.dp)
                 .widthIn(max = 580.dp)
-                .heightIn(max = 700.dp)
+                .heightIn(max = 720.dp)
                 .testTag("admin_ai_access_dialog")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -2672,10 +2691,10 @@ fun AdminAiAccessDialog(
                     }
                     IconButton(
                         onClick = onRefresh,
-                        enabled = !isLoading,
+                        enabled = !anyLoading,
                         modifier = Modifier.testTag("admin_ai_refresh_button")
                     ) {
-                        if (isLoading) {
+                        if (anyLoading) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp
@@ -2689,9 +2708,106 @@ fun AdminAiAccessDialog(
                     }
                 }
 
+                // Segmented section switcher: Active Users vs AI Requests
+                val attentionCount = requests.count { it.request.needsAdminAttention() }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val presenceSelected = selectedSection == 0
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = if (presenceSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                            shadowElevation = if (presenceSelected) 1.dp else 0.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 42.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .clickable { selectedSection = 0 }
+                                .testTag("admin_tab_presence")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (onlineUsers.isNotEmpty()) {
+                                                Color(0xFF10B981)
+                                            } else {
+                                                MaterialTheme.colorScheme.outline
+                                            }
+                                        )
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "${stringResource(R.string.ai_admin_tab_presence)} (${onlineUsers.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (presenceSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (presenceSelected) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        val requestsSelected = selectedSection == 1
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = if (requestsSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                            shadowElevation = if (requestsSelected) 1.dp else 0.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 42.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .clickable { selectedSection = 1 }
+                                .testTag("admin_tab_requests")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (attentionCount > 0) {
+                                        "${stringResource(R.string.ai_admin_tab_requests)} ($attentionCount)"
+                                    } else {
+                                        "${stringResource(R.string.ai_admin_tab_requests)} (${requests.size})"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (requestsSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (requestsSelected) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
                 val autoNeedsCheckCount = requests.count { it.request.isAutoApproved() && it.request.needsAdminReview }
                 val pendingOnlyCount = requests.count { it.request.isPending() }
-                if (requests.isNotEmpty()) {
+                if (selectedSection == 1 && requests.isNotEmpty()) {
                     FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2739,11 +2855,54 @@ fun AdminAiAccessDialog(
                             )
                         }
                     }
+                } else if (selectedSection == 0) {
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFF10B981).copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF10B981))
+                                )
+                                Text(
+                                    text = "${onlineUsers.size} Online",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF059669)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = "${offlineUsers.size} Offline",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
-                if (!errorMessage.isNullOrBlank()) {
+                if (!activeError.isNullOrBlank()) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
                         shape = MaterialTheme.shapes.medium,
@@ -2756,7 +2915,7 @@ fun AdminAiAccessDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = errorMessage,
+                                text = activeError,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
@@ -2806,7 +2965,91 @@ fun AdminAiAccessDialog(
                     }
                 }
 
-                if (isLoading && requests.isEmpty()) {
+                if (selectedSection == 0) {
+                    if (isPresenceLoading && presenceUsers.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(180.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    } else if (presenceUsers.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.ai_admin_presence_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = stringResource(R.string.ai_admin_presence_note),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .fillMaxWidth()
+                                .testTag("admin_presence_list"),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            item(key = "presence_note") {
+                                Text(
+                                    text = stringResource(R.string.ai_admin_presence_note),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
+                            }
+                            if (onlineUsers.isNotEmpty()) {
+                                item(key = "header_online") {
+                                    Text(
+                                        text = "${stringResource(R.string.ai_admin_presence_online_section)} (${onlineUsers.size})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF059669),
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
+                                }
+                                items(
+                                    items = onlineUsers,
+                                    key = { "on_${it.userId.ifBlank { it.id }}" }
+                                ) { user ->
+                                    AdminPresenceUserCard(user = user)
+                                }
+                            }
+                            if (offlineUsers.isNotEmpty()) {
+                                item(key = "header_offline") {
+                                    Text(
+                                        text = "${stringResource(R.string.ai_admin_presence_offline_section)} (${offlineUsers.size})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = if (onlineUsers.isNotEmpty()) 8.dp else 2.dp)
+                                    )
+                                }
+                                items(
+                                    items = offlineUsers,
+                                    key = { "off_${it.userId.ifBlank { it.id }}" }
+                                ) { user ->
+                                    AdminPresenceUserCard(user = user)
+                                }
+                            }
+                        }
+                    }
+                } else if (isLoading && requests.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3247,3 +3490,105 @@ fun AdminAiAccessDialog(
         }
     }
 }
+
+@Composable
+private fun AdminPresenceUserCard(
+    user: CloudUserPresence,
+    modifier: Modifier = Modifier
+) {
+    val platformLabel = when (user.platform.uppercase()) {
+        "ANDROID" -> "Android"
+        "IOS_PWA" -> "iPhone PWA"
+        "WEB" -> "Web"
+        else -> user.platform
+    }
+    val statusText = remember(user.online, user.lastChangedAtMillis) {
+        formatPresenceStatus(user.online, user.lastChangedAtMillis)
+    }
+    val dotColor = if (user.online) Color(0xFF10B981) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = if (user.online) {
+            Color(0xFF10B981).copy(alpha = 0.06f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (user.online) {
+                Color(0xFF10B981).copy(alpha = 0.32f)
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+            }
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = user.displayName.ifBlank { user.email.ifBlank { user.userId } },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (user.email.isNotBlank()) {
+                    Text(
+                        text = user.email,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (user.online) Color(0xFF059669) else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+            ) {
+                Text(
+                    text = platformLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun formatPresenceStatus(online: Boolean, lastChangedAtMillis: Long): String {
+    if (lastChangedAtMillis <= 0L) {
+        return if (online) "Online now" else "Offline"
+    }
+    val diffSec = ((System.currentTimeMillis() - lastChangedAtMillis) / 1000L).coerceAtLeast(0L)
+    val rel = when {
+        diffSec < 60L -> "just now"
+        diffSec < 3600L -> "${diffSec / 60L}m ago"
+        diffSec < 86400L -> "${diffSec / 3600L}h ago"
+        else -> "${diffSec / 86400L}d ago"
+    }
+    return if (online) "Online · active $rel" else "Offline · left $rel"
+}
+
