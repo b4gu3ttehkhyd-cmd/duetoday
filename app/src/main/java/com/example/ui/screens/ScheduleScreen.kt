@@ -34,6 +34,8 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -75,6 +77,8 @@ fun ScheduleScreen(
     onSelectCourse: (String?) -> Unit,
     onSelectStatus: (ScheduleStatusFilter) -> Unit,
     onSelectAttention: (DueAttentionFilter) -> Unit,
+    onOpenCourseVisibility: () -> Unit = {},
+    onToggleCourseVisibleInAll: (String) -> Unit = {},
     onItemClick: (AcademicItemEntity) -> Unit,
     onToggleComplete: (AcademicItemEntity) -> Unit,
     onOpenConnect: () -> Unit,
@@ -419,8 +423,14 @@ fun ScheduleScreen(
             }
         }
 
-        // Course Filter Chips
-        if (uiState.courses.isNotEmpty()) {
+        // Course Filter Chips & Show/Hide Classes button
+        if (uiState.courses.isNotEmpty() || uiState.courseVisibilityOptions.isNotEmpty()) {
+            val hiddenIds = uiState.hiddenDueCourseIds
+            val hiddenOptions = uiState.courseVisibilityOptions.filter { !it.isShownInAll }
+            val visibleChips = uiState.courses.filter {
+                !hiddenIds.contains(it.id) || uiState.selectedCourseId == it.id
+            }
+
             item(key = "schedule_course_chips", contentType = "course_chips") {
                 Row(
                     modifier = Modifier
@@ -429,13 +439,41 @@ fun ScheduleScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
+                        selected = hiddenOptions.isNotEmpty(),
+                        onClick = onOpenCourseVisibility,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (hiddenOptions.isNotEmpty()) {
+                                    Icons.Outlined.VisibilityOff
+                                } else {
+                                    Icons.Outlined.Tune
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (hiddenOptions.isNotEmpty()) {
+                                    stringResource(R.string.due_manage_classes_hidden_count, hiddenOptions.size)
+                                } else {
+                                    stringResource(R.string.due_manage_classes)
+                                },
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("due_manage_classes_chip")
+                    )
+
+                    FilterChip(
                         selected = uiState.selectedCourseId == null,
                         onClick = { onSelectCourse(null) },
                         label = { Text(stringResource(R.string.schedule_filter_all_courses)) },
                         modifier = Modifier.testTag("course_chip_all")
                     )
 
-                    uiState.courses.forEach { course ->
+                    visibleChips.forEach { course ->
                         val accent = courseAccentColor(course.colorIndex)
                         FilterChip(
                             selected = uiState.selectedCourseId == course.id,
@@ -453,6 +491,88 @@ fun ScheduleScreen(
                             label = { Text(course.courseCode.ifBlank { course.name }, maxLines = 1) },
                             modifier = Modifier.testTag("course_chip_${course.id}")
                         )
+                    }
+                }
+            }
+
+            if (uiState.selectedCourseId == null && hiddenOptions.isNotEmpty()) {
+                val hiddenNames = hiddenOptions.joinToString(", ") {
+                    it.courseCode.ifBlank { it.name }
+                }
+                item(key = "schedule_hidden_classes_banner", contentType = "hidden_classes_banner") {
+                    Surface(
+                        onClick = onOpenCourseVisibility,
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("due_hidden_classes_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.VisibilityOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.due_hidden_classes_banner, hiddenNames),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = stringResource(R.string.due_hidden_classes_edit),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            } else if (uiState.selectedCourseId != null && hiddenIds.contains(uiState.selectedCourseId)) {
+                val selectedId = uiState.selectedCourseId
+                item(key = "schedule_single_hidden_banner", contentType = "hidden_classes_banner") {
+                    Surface(
+                        onClick = { onToggleCourseVisibleInAll(selectedId) },
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("due_single_hidden_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.VisibilityOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.due_single_hidden_banner),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = stringResource(R.string.due_single_show_in_all),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }

@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=82';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=83';
 import { formatFileSize } from './formatters.js?v=29';
 import {
   AI_MODEL_OPTIONS,
@@ -15,7 +15,7 @@ import {
   recommendCircleToSearchModel,
   renderFormattedAiText,
   verifyAlipayReceiptScreenshot
-} from './ai.js?v=82';
+} from './ai.js?v=83';
 import { clearAppCheckThrottleStorage } from './firebase.js?v=85';
 
 function isAppCheckRecoveryErrorText(text) {

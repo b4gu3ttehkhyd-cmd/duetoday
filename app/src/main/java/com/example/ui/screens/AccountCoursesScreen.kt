@@ -121,6 +121,7 @@ fun AccountCoursesScreen(
     onOpenTopUp: () -> Unit = {},
     onOpenAdminAiDialog: () -> Unit = {},
     onOpenWidgetStudio: () -> Unit = {},
+    onOpenCourseVisibility: () -> Unit = {},
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
 ) {
@@ -1267,12 +1268,27 @@ fun AccountCoursesScreen(
 
         // Enrolled Courses Section
         item(key = "enrolled_courses_header") {
-            Text(
-                text = stringResource(R.string.account_synced_courses_count, uiState.courses.size),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(top = 4.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.account_synced_courses_count, uiState.courses.size),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                if (uiState.courseVisibilityOptions.isNotEmpty()) {
+                    TextButton(
+                        onClick = onOpenCourseVisibility,
+                        modifier = Modifier.testTag("courses_manage_visibility_button")
+                    ) {
+                        Text(stringResource(R.string.courses_manage_visibility_cta))
+                    }
+                }
+            }
         }
 
         if (uiState.courses.isEmpty()) {
@@ -1365,6 +1381,13 @@ fun AccountCoursesScreen(
                                         text = stringResource(R.string.courses_all_caught_up),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.tertiary
+                                    )
+                                }
+                                if (uiState.hiddenDueCourseIds.contains(course.id)) {
+                                    Text(
+                                        text = "• ${stringResource(R.string.course_visibility_hidden_badge)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }

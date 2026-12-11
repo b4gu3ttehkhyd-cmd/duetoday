@@ -194,6 +194,16 @@ data class DueGroup(
 )
 
 @Immutable
+data class CourseVisibilityOption(
+    val courseId: String,
+    val name: String,
+    val courseCode: String,
+    val colorIndex: Int,
+    val itemCount: Int,
+    val isShownInAll: Boolean
+)
+
+@Immutable
 sealed interface WorkspaceSyncStatus {
     data object Disabled : WorkspaceSyncStatus
     data object Syncing : WorkspaceSyncStatus
@@ -238,6 +248,7 @@ private data class UiControlState(
     val selectedItemIdForDetail: String? = null,
     val selectedAnnouncementIdForDetail: String? = null,
     val showAllAnnouncementsSheet: Boolean = false,
+    val showCourseVisibilitySheet: Boolean = false,
     val showAddEditClassSheet: Boolean = false,
     val editingClassSession: ClassSessionEntity? = null,
     val notesFilter: NotesFilter = NotesFilter.ACTIVE,
@@ -291,6 +302,9 @@ data class MainUiState(
     val selectedDetailItem: AcademicItemEntity? = null,
     val selectedDetailAnnouncement: AnnouncementEntity? = null,
     val showAllAnnouncementsSheet: Boolean = false,
+    val showCourseVisibilitySheet: Boolean = false,
+    val courseVisibilityOptions: List<CourseVisibilityOption> = emptyList(),
+    val hiddenDueCourseIds: Set<String> = emptySet(),
     val showAddEditClassSheet: Boolean = false,
     val editingClassSession: ClassSessionEntity? = null,
     val showAddEditNoteSheet: Boolean = false,
@@ -406,9 +420,45 @@ class MainViewModel(
         }
 
         // Schedule / Due Dates filtering
+        val hiddenCourseIds = account.hiddenDueCourseIds
+        val itemsByCourseId = items.groupBy { it.courseId }
+        val knownCourseIds = courses.map { it.id }.toSet()
+        val extraCourseOptions = items
+            .asSequence()
+            .filter { it.courseId.isNotBlank() && !knownCourseIds.contains(it.courseId) }
+            .distinctBy { it.courseId }
+            .map { item ->
+                val count = itemsByCourseId[item.courseId]?.size ?: 0
+                CourseVisibilityOption(
+                    courseId = item.courseId,
+                    name = item.courseName.ifBlank { "Other" },
+                    courseCode = "",
+                    colorIndex = item.courseColorIndex,
+                    itemCount = count,
+                    isShownInAll = !hiddenCourseIds.contains(item.courseId)
+                )
+            }
+            .toList()
+        val courseVisibilityOptions = (
+            courses.map { course ->
+                CourseVisibilityOption(
+                    courseId = course.id,
+                    name = course.name.ifBlank { course.courseCode.ifBlank { "Course" } },
+                    courseCode = course.courseCode,
+                    colorIndex = course.colorIndex,
+                    itemCount = itemsByCourseId[course.id]?.size ?: 0,
+                    isShownInAll = !hiddenCourseIds.contains(course.id)
+                )
+            } + extraCourseOptions
+            ).sortedBy { it.name.lowercase() }
+
         val query = ctrl.searchQuery.trim()
         val baseFilteredItems = items.filter { item ->
-            val matchesCourse = ctrl.selectedCourseId == null || item.courseId == ctrl.selectedCourseId
+            val matchesCourse = if (ctrl.selectedCourseId != null) {
+                item.courseId == ctrl.selectedCourseId
+            } else {
+                !hiddenCourseIds.contains(item.courseId)
+            }
             val matchesStatus = when (ctrl.statusFilter) {
                 ScheduleStatusFilter.PENDING -> !item.isDone
                 ScheduleStatusFilter.ALL -> true
@@ -524,6 +574,9 @@ class MainViewModel(
             selectedDetailItem = selectedDetail,
             selectedDetailAnnouncement = selectedAnnouncement,
             showAllAnnouncementsSheet = ctrl.showAllAnnouncementsSheet,
+            showCourseVisibilitySheet = ctrl.showCourseVisibilitySheet,
+            courseVisibilityOptions = courseVisibilityOptions,
+            hiddenDueCourseIds = hiddenCourseIds,
             showAddEditClassSheet = ctrl.showAddEditClassSheet,
             editingClassSession = ctrl.editingClassSession,
             showAddEditNoteSheet = ctrl.showAddEditNoteSheet,
@@ -1181,6 +1234,33 @@ class MainViewModel(
 
     fun selectDueAttentionFilter(filter: DueAttentionFilter) {
         controls.update { it.copy(dueAttentionFilter = filter) }
+    }
+
+    fun openCourseVisibilitySheet() {
+        controls.update { it.copy(showCourseVisibilitySheet = true) }
+    }
+
+    fun closeCourseVisibilitySheet() {
+        controls.update { it.copy(showCourseVisibilitySheet = false) }
+    }
+
+    fun toggleCourseVisibleInDueAll(courseId: String) {
+        val currentlyHidden = repository.accountMetadata.value.hiddenDueCourseIds.contains(courseId)
+        viewModelScope.launch {
+            repository.setCourseHiddenInDueAll(courseId, hidden = !currentlyHidden)
+        }
+    }
+
+    fun setCourseVisibleInDueAll(courseId: String, visible: Boolean) {
+        viewModelScope.launch {
+            repository.setCourseHiddenInDueAll(courseId, hidden = !visible)
+        }
+    }
+
+    fun showAllCoursesInDueAll() {
+        viewModelScope.launch {
+            repository.showAllCoursesInDueAll()
+        }
     }
 
     fun setShowCompletedInToday(show: Boolean) {

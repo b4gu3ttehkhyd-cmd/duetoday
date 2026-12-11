@@ -39,7 +39,8 @@ data class AccountMetadata(
     val workspaceSyncEnabled: Boolean = false,
     val workspaceLastSyncMillis: Long = 0L,
     val workspaceSyncedEventsCount: Int = 0,
-    val workspaceSyncedTasksCount: Int = 0
+    val workspaceSyncedTasksCount: Int = 0,
+    val hiddenDueCourseIds: Set<String> = emptySet()
 ) {
     val isConnected: Boolean
         get() = mode != ConnectionMode.NONE && schoolHost.isNotBlank()
@@ -111,6 +112,25 @@ class SecureCredentialsStore(context: Context) {
 
     fun setShowCompletedInToday(show: Boolean) {
         prefs.edit().putBoolean(KEY_SHOW_COMPLETED, show).apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun setHiddenDueCourseIds(courseIds: Set<String>) {
+        val clean = courseIds.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.toHashSet()
+        prefs.edit().putStringSet(KEY_HIDDEN_DUE_COURSE_IDS, clean).apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun setCourseHiddenInDueAll(courseId: String, hidden: Boolean) {
+        val cleanId = courseId.trim()
+        if (cleanId.isEmpty()) return
+        val current = HashSet(prefs.getStringSet(KEY_HIDDEN_DUE_COURSE_IDS, emptySet()) ?: emptySet())
+        if (hidden) {
+            current.add(cleanId)
+        } else {
+            current.remove(cleanId)
+        }
+        prefs.edit().putStringSet(KEY_HIDDEN_DUE_COURSE_IDS, current).apply()
         _metadata.value = readMetadata()
     }
 
@@ -249,6 +269,7 @@ class SecureCredentialsStore(context: Context) {
             .remove(KEY_STUDENT_NAME)
             .remove(KEY_SECRET_PAYLOAD)
             .remove(KEY_LAST_SYNC)
+            .remove(KEY_HIDDEN_DUE_COURSE_IDS)
             .putBoolean(KEY_ONBOARDING_SKIPPED, false)
             .commit()
         _metadata.value = readMetadata()
@@ -266,6 +287,7 @@ class SecureCredentialsStore(context: Context) {
             .remove(KEY_STUDENT_NAME)
             .remove(KEY_SECRET_PAYLOAD)
             .remove(KEY_LAST_SYNC)
+            .remove(KEY_HIDDEN_DUE_COURSE_IDS)
             .putBoolean(KEY_ONBOARDING_SKIPPED, false)
             .putBoolean(KEY_SHOW_COMPLETED, true)
             .putBoolean(KEY_CLASS_REMINDERS_ENABLED, false)
@@ -312,7 +334,10 @@ class SecureCredentialsStore(context: Context) {
             workspaceSyncEnabled = prefs.getBoolean(KEY_WORKSPACE_SYNC_ENABLED, false),
             workspaceLastSyncMillis = prefs.getLong(KEY_WORKSPACE_LAST_SYNC, 0L),
             workspaceSyncedEventsCount = prefs.getInt(KEY_WORKSPACE_EVENTS_COUNT, 0),
-            workspaceSyncedTasksCount = prefs.getInt(KEY_WORKSPACE_TASKS_COUNT, 0)
+            workspaceSyncedTasksCount = prefs.getInt(KEY_WORKSPACE_TASKS_COUNT, 0),
+            hiddenDueCourseIds = (prefs.getStringSet(KEY_HIDDEN_DUE_COURSE_IDS, emptySet()) ?: emptySet())
+                .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+                .toSet()
         )
     }
 
@@ -390,5 +415,6 @@ class SecureCredentialsStore(context: Context) {
         private const val KEY_WORKSPACE_TASKLIST_ID = "workspace_tasklist_id"
         private const val KEY_DISMISSED_UPDATE_DIALOG = "dismissed_update_dialog_key"
         private const val KEY_DISMISSED_UPDATE_BANNER = "dismissed_update_banner_key"
+        private const val KEY_HIDDEN_DUE_COURSE_IDS = "hidden_due_course_ids"
     }
 }

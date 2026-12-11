@@ -961,6 +961,14 @@ class CanvasRepository(
         pushProfileToCloud()
     }
 
+    suspend fun setCourseHiddenInDueAll(courseId: String, hidden: Boolean) = withContext(Dispatchers.IO) {
+        credentialsStore.setCourseHiddenInDueAll(courseId, hidden)
+    }
+
+    suspend fun showAllCoursesInDueAll() = withContext(Dispatchers.IO) {
+        credentialsStore.setHiddenDueCourseIds(emptySet())
+    }
+
     fun skipOnboardingForNow() {
         credentialsStore.setOnboardingSkipped(true)
     }

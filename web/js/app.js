@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=82';
+import { el, icon } from './dom.js?v=83';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -82,7 +82,7 @@ import {
   updateShowCompletedPref,
   withFirestoreTimeout
 } from './firebase.js?v=85';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=83';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=84';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -92,12 +92,13 @@ import {
   renderClassModal,
   renderCompleteEmailLinkModal,
   renderConfirmDialogModal,
+  renderCourseVisibilityModal,
   renderEmailAuthModal,
   renderIosInstallModal,
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=86';
+} from './modals.js?v=87';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -107,14 +108,14 @@ import {
   normalizeAiModelChoice,
   normalizeAiSourceMode,
   streamStudyReply
-} from './ai.js?v=82';
+} from './ai.js?v=83';
 import {
   renderAutoRoutingGuideModal,
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=82';
-import { createScreenAssistController } from './screen-assist.js?v=82';
+} from './gemini-tab.js?v=83';
+import { createScreenAssistController } from './screen-assist.js?v=83';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -125,7 +126,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=52';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=52';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=53';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -136,9 +137,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=52';
+} from './focus-tab.js?v=53';
 
-const WEB_APP_VERSION = 'v86';
+const WEB_APP_VERSION = 'v87';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -180,6 +181,7 @@ const state = {
   selectedClassDay: currentIsoDayOfWeek(),
   dueSearch: '',
   dueCourseId: null,
+  hiddenDueCourseIds: new Set(),
   dueFilter: 'todo', // 'todo' | 'all' | 'done'
   dueAttentionFilter: 'all', // 'all' | 'missing' | 'graded_missing' | 'late'
   noteFilter: 'todo', // 'todo' | 'reminders' | 'pinned' | 'done'
@@ -227,6 +229,8 @@ const state = {
 
 let unsubWorkspace = null;
 let dueAttentionHost = null;
+let dueCourseHost = null;
+let dueHiddenBannerHost = null;
 let dueResultsHost = null;
 let canvasAutoSyncTimer = null;
 let focusTickerInterval = null;
@@ -434,6 +438,101 @@ function saveAiSourceMode(mode) {
 function handleSelectAiSourceMode(mode) {
   state.selectedAiSourceMode = saveAiSourceMode(mode);
   render();
+}
+
+function hiddenDueCoursesStorageKey(uid) {
+  return uid ? `duetoday_hidden_due_courses_${uid}` : '';
+}
+
+function loadHiddenDueCourseIds(uid) {
+  const key = hiddenDueCoursesStorageKey(uid);
+  if (!key) return new Set();
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.map((id) => String(id).trim()).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveHiddenDueCourseIds(uid, nextSet) {
+  const clean = new Set(Array.from(nextSet || []).map((id) => String(id).trim()).filter(Boolean));
+  state.hiddenDueCourseIds = clean;
+  const key = hiddenDueCoursesStorageKey(uid);
+  if (key) {
+    try {
+      if (clean.size) {
+        localStorage.setItem(key, JSON.stringify(Array.from(clean)));
+      } else {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return clean;
+}
+
+function toggleCourseHiddenInDueAll(courseId) {
+  const cid = String(courseId ?? '').trim();
+  if (!cid) return;
+  const next = new Set(state.hiddenDueCourseIds);
+  if (next.has(cid)) {
+    next.delete(cid);
+  } else {
+    next.add(cid);
+  }
+  saveHiddenDueCourseIds(state.user?.uid, next);
+  if (state.activeTab === 'due') {
+    updateDueResultsOnly();
+  } else {
+    render();
+  }
+}
+
+function showAllCoursesInDueAll() {
+  saveHiddenDueCourseIds(state.user?.uid, new Set());
+  if (state.activeTab === 'due') {
+    updateDueResultsOnly();
+  } else {
+    render();
+  }
+}
+
+function getCourseVisibilityOptions() {
+  const counts = new Map();
+  for (const it of state.items) {
+    const cid = String(it.courseId ?? '').trim();
+    if (!cid) continue;
+    counts.set(cid, (counts.get(cid) || 0) + 1);
+  }
+  const byId = new Map();
+  for (const c of state.courses) {
+    const cid = String(c.courseId ?? c.docId ?? '').trim();
+    if (!cid || byId.has(cid)) continue;
+    byId.set(cid, {
+      courseId: cid,
+      name: c.name || c.courseCode || 'Course',
+      courseCode: c.courseCode || '',
+      colorIndex: c.colorIndex ?? 0,
+      itemCount: counts.get(cid) || 0
+    });
+  }
+  for (const it of state.items) {
+    const cid = String(it.courseId ?? '').trim();
+    if (!cid || byId.has(cid)) continue;
+    byId.set(cid, {
+      courseId: cid,
+      name: it.courseName || 'Other',
+      courseCode: '',
+      colorIndex: it.courseColorIndex ?? 0,
+      itemCount: counts.get(cid) || 0
+    });
+  }
+  return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function mergeIncomingAiSubscription(prevSub, incomingSub, meta) {
@@ -807,6 +906,7 @@ function resetWorkspaceStateForAccountSwitch() {
   state.cloudSyncing = false;
   state.dueSearch = '';
   state.dueCourseId = null;
+  state.hiddenDueCourseIds = new Set();
   state.dueAttentionFilter = 'all';
   state.geminiOpen = false;
   state.geminiMessages = [];
@@ -1395,6 +1495,8 @@ async function handleDisconnectCanvas() {
   const uid = state.user?.uid;
   stopCanvasAutoSyncLoop();
   clearCanvasConnection(uid);
+  saveHiddenDueCourseIds(uid, new Set());
+  state.dueCourseId = null;
   state.canvasConn = null;
   state.canvasSyncError = null;
   if (uid) {
@@ -2504,6 +2606,9 @@ function render() {
   const selStart = (restoreDueSearch || restoreGeminiInput) ? activeEl.selectionStart : null;
   const selEnd = (restoreDueSearch || restoreGeminiInput) ? activeEl.selectionEnd : null;
 
+  dueAttentionHost = null;
+  dueCourseHost = null;
+  dueHiddenBannerHost = null;
   dueResultsHost = null;
   appRoot.replaceChildren();
 
@@ -3701,40 +3806,8 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
     )
   );
 
-  const courseChips = state.courses.length
-    ? el(
-        'div',
-        { className: 'chip-scroll', 'aria-label': 'Filter by course' },
-        el(
-          'button',
-          {
-            type: 'button',
-            className: `chip${state.dueCourseId === null ? ' selected' : ''}`,
-            onClick: () => {
-              state.dueCourseId = null;
-              render();
-            }
-          },
-          'All Courses'
-        ),
-        ...state.courses.map((c) => {
-          const cid = c.courseId ?? c.docId;
-          return el(
-            'button',
-            {
-              type: 'button',
-              className: `chip${state.dueCourseId === cid ? ' selected' : ''}`,
-              onClick: () => {
-                state.dueCourseId = cid;
-                render();
-              }
-            },
-            el('span', { className: 'course-dot', style: { backgroundColor: courseColor(c.colorIndex) } }),
-            c.courseCode || c.name
-          );
-        })
-      )
-    : null;
+  dueCourseHost = el('div', { className: 'chip-scroll', 'aria-label': 'Filter by course' });
+  dueHiddenBannerHost = el('div', { style: { display: 'none' } });
 
   dueAttentionHost = el('div', {
     className: 'chip-scroll',
@@ -3792,11 +3865,119 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
     staggerNode(searchInput, sIdx++, shouldStagger),
     staggerNode(filterChips, sIdx++, shouldStagger),
     staggerNode(dueAttentionHost, sIdx++, shouldStagger),
-    courseChips ? staggerNode(courseChips, sIdx++, shouldStagger) : null,
+    staggerNode(dueCourseHost, sIdx++, shouldStagger),
+    staggerNode(dueHiddenBannerHost, sIdx++, shouldStagger),
     staggerNode(dueResultsHost, sIdx++, shouldStagger)
   );
 
   updateDueResultsOnly();
+}
+
+function renderDueCourseControls() {
+  const options = getCourseVisibilityOptions();
+  const hasAnyCourse = state.courses.length > 0 || options.length > 0;
+  if (dueCourseHost) {
+    if (!hasAnyCourse) {
+      dueCourseHost.style.display = 'none';
+      dueCourseHost.replaceChildren();
+    } else {
+      dueCourseHost.style.display = '';
+      const hiddenCount = options.filter((opt) => state.hiddenDueCourseIds.has(String(opt.courseId))).length;
+      const visibleCourses = state.courses.filter((c) => {
+        const cid = String(c.courseId ?? c.docId ?? '');
+        return !state.hiddenDueCourseIds.has(cid) || String(state.dueCourseId ?? '') === cid;
+      });
+      dueCourseHost.replaceChildren(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `chip${hiddenCount > 0 ? ' selected' : ''}`,
+            onClick: () => openModal({ type: 'courseVisibility' })
+          },
+          icon(hiddenCount > 0 ? 'visibilityOff' : 'filter', 14),
+          hiddenCount > 0 ? `Classes (${hiddenCount} off)` : 'Classes'
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `chip${state.dueCourseId === null ? ' selected' : ''}`,
+            onClick: () => {
+              state.dueCourseId = null;
+              updateDueResultsOnly();
+            }
+          },
+          'All Courses'
+        ),
+        ...visibleCourses.map((c) => {
+          const cid = c.courseId ?? c.docId;
+          const isSelected = String(state.dueCourseId ?? '') === String(cid);
+          return el(
+            'button',
+            {
+              type: 'button',
+              className: `chip${isSelected ? ' selected' : ''}`,
+              onClick: () => {
+                state.dueCourseId = isSelected ? null : cid;
+                updateDueResultsOnly();
+              }
+            },
+            el('span', { className: 'course-dot', style: { backgroundColor: courseColor(c.colorIndex) } }),
+            c.courseCode || c.name
+          );
+        })
+      );
+    }
+  }
+
+  if (dueHiddenBannerHost) {
+    const hiddenOptions = options.filter((opt) => state.hiddenDueCourseIds.has(String(opt.courseId)));
+    if (state.dueCourseId === null && hiddenOptions.length > 0) {
+      const names = hiddenOptions.map((opt) => opt.courseCode || opt.name).join(', ');
+      dueHiddenBannerHost.style.display = '';
+      dueHiddenBannerHost.replaceChildren(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'due-hidden-banner',
+            onClick: () => openModal({ type: 'courseVisibility' })
+          },
+          el(
+            'span',
+            { className: 'due-hidden-banner-main' },
+            icon('visibilityOff', 15),
+            el('span', { className: 'due-hidden-banner-text' }, `Hidden in All: ${names}`)
+          ),
+          el('span', { className: 'due-hidden-banner-action' }, 'Edit')
+        )
+      );
+    } else if (state.dueCourseId !== null && state.hiddenDueCourseIds.has(String(state.dueCourseId))) {
+      const targetId = String(state.dueCourseId);
+      dueHiddenBannerHost.style.display = '';
+      dueHiddenBannerHost.replaceChildren(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'due-hidden-banner',
+            onClick: () => toggleCourseHiddenInDueAll(targetId)
+          },
+          el(
+            'span',
+            { className: 'due-hidden-banner-main' },
+            icon('visibilityOff', 15),
+            el('span', { className: 'due-hidden-banner-text' }, 'Turned off in All Courses')
+          ),
+          el('span', { className: 'due-hidden-banner-action' }, 'Show in All')
+        )
+      );
+    } else {
+      dueHiddenBannerHost.style.display = 'none';
+      dueHiddenBannerHost.replaceChildren();
+    }
+  }
 }
 
 function renderDueAttentionChips(missingCount, gradedMissingCount, lateCount) {
@@ -3839,6 +4020,7 @@ function renderDueAttentionChips(missingCount, gradedMissingCount, lateCount) {
 
 function updateDueResultsOnly() {
   if (!dueResultsHost) return;
+  renderDueCourseControls();
   dueResultsHost.replaceChildren();
 
   const nowMs = Date.now();
@@ -3848,7 +4030,11 @@ function updateDueResultsOnly() {
     const done = isItemDone(it);
     if (state.dueFilter === 'todo' && done) return false;
     if (state.dueFilter === 'done' && !done) return false;
-    if (state.dueCourseId !== null && String(it.courseId ?? '') !== String(state.dueCourseId)) return false;
+    if (state.dueCourseId !== null) {
+      if (String(it.courseId ?? '') !== String(state.dueCourseId)) return false;
+    } else if (state.hiddenDueCourseIds.has(String(it.courseId ?? ''))) {
+      return false;
+    }
     if (q) {
       const courseName = (cMap.get(String(it.courseId ?? ''))?.name || it.courseName || '').toLowerCase();
       const title = (it.title || '').toLowerCase();
@@ -4366,16 +4552,28 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
         { className: 'card stack-md' },
         el(
           'div',
-          { className: 'row-between' },
+          { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
           el('h2', { className: 'heading-md' }, `Synced Courses (${state.courses.length})`),
-          el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Synced with Canvas')
+          getCourseVisibilityOptions().length
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-ghost btn-sm',
+                  onClick: () => openModal({ type: 'courseVisibility' })
+                },
+                'Show / Hide in All'
+              )
+            : el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Synced with Canvas')
         ),
         state.courses.length
           ? el(
               'div',
               { className: 'stack-sm' },
               ...state.courses.map((c) => {
+                const cid = String(c.courseId ?? c.docId ?? '');
                 const grade = formatCourseGrade(c);
+                const isHiddenInAll = state.hiddenDueCourseIds.has(cid);
                 return el(
                   'button',
                   {
@@ -4392,7 +4590,8 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
                     'div',
                     { className: 'item-body' },
                     el('strong', { className: 'item-title' }, c.name),
-                    c.courseCode ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, c.courseCode) : null
+                    c.courseCode ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, c.courseCode) : null,
+                    isHiddenInAll ? el('span', { className: 'muted', style: { fontSize: '11.5px' } }, 'Hidden in All') : null
                   ),
                   grade ? el('span', { className: 'badge badge-primary' }, grade) : null
                 );
@@ -4537,6 +4736,16 @@ function renderModal() {
         onClose: closeModal,
         onSelectAnnouncement: openAnnouncementDetail,
         onMarkAllRead: handleMarkAllAnnouncementsRead
+      })
+    );
+  } else if (state.modal.type === 'courseVisibility') {
+    modalRoot.appendChild(
+      renderCourseVisibilityModal({
+        options: getCourseVisibilityOptions(),
+        hiddenIds: state.hiddenDueCourseIds,
+        onToggleCourse: toggleCourseHiddenInDueAll,
+        onShowAll: showAllCoursesInDueAll,
+        onClose: closeModal
       })
     );
   } else if (state.modal.type === 'confirmDone') {
@@ -5117,6 +5326,7 @@ async function bootstrap() {
             setUserPresenceCloud(user, true).catch(() => {});
           }
           state.canvasConn = loadSavedCanvasConnection(user.uid);
+          state.hiddenDueCourseIds = loadHiddenDueCourseIds(user.uid);
           const cachedData = loadCachedCanvasData(user.uid);
           if (cachedData) {
             if (cachedData.courses.length) state.courses = cachedData.courses;

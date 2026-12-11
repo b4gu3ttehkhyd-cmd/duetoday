@@ -642,4 +642,21 @@
     <string name="account_widgets_subtitle">Customize 6 interactive One UI widgets with transparency, AMOLED black, Color Palette &amp; Smart Stacks.</string>
     <string name="account_widgets_open_cta">Open Widget Studio</string>
     <string name="today_widgets_button_cd">Open Widget Studio</string>
+
+    <!-- Due All Class Visibility Checklist -->
+    <string name="due_manage_classes">Classes</string>
+    <string name="due_manage_classes_hidden_count">Classes (%1$d off)</string>
+    <string name="due_hidden_classes_banner">Hidden in All: %1$s</string>
+    <string name="due_hidden_classes_edit">Edit</string>
+    <string name="due_single_hidden_banner">Turned off in All Courses</string>
+    <string name="due_single_show_in_all">Show in All</string>
+    <string name="course_visibility_title">Classes in All</string>
+    <string name="course_visibility_subtitle">Uncheck a class (like a duplicate 9B section) to hide its assignments when viewing All Courses.</string>
+    <string name="course_visibility_summary">%1$d of %2$d classes shown in All</string>
+    <string name="course_visibility_show_all">Show All</string>
+    <string name="course_visibility_done">Done</string>
+    <string name="course_visibility_empty">No synced courses yet. Link Canvas or sync your classes first.</string>
+    <string name="course_visibility_assignments_count">%1$d items</string>
+    <string name="course_visibility_hidden_badge">Hidden in All</string>
+    <string name="courses_manage_visibility_cta">Show / Hide in All</string>
 </resources>

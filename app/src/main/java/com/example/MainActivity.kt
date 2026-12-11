@@ -139,6 +139,7 @@ import com.example.ui.components.AdminAiAccessDialog
 import com.example.ui.components.AllAnnouncementsSheet
 import com.example.ui.components.AnnouncementDetailSheet
 import com.example.ui.components.AssignmentDetailSheet
+import com.example.ui.components.CourseVisibilitySheet
 import com.example.ui.components.ScheduleImportSheet
 import com.example.ui.screens.AccountCoursesScreen
 import com.example.ui.screens.AuthScreen
@@ -972,6 +973,16 @@ fun DueTodayApp(
         )
     }
 
+    // Show / Hide Classes in Due All Checklist Bottom Sheet
+    if (uiState.showCourseVisibilitySheet) {
+        CourseVisibilitySheet(
+            options = uiState.courseVisibilityOptions,
+            onToggleCourse = { viewModel.toggleCourseVisibleInDueAll(it) },
+            onShowAll = { viewModel.showAllCoursesInDueAll() },
+            onDismiss = { viewModel.closeCourseVisibilitySheet() }
+        )
+    }
+
     // Mark Done Confirmation Dialog (prevents accidental misclicks)
     pendingMarkDoneConfirm?.let { target ->
         AlertDialog(
@@ -1328,6 +1339,8 @@ private fun MainTabContent(
                 onSelectCourse = { viewModel.selectCourseFilter(it) },
                 onSelectStatus = { viewModel.selectStatusFilter(it) },
                 onSelectAttention = { viewModel.selectDueAttentionFilter(it) },
+                onOpenCourseVisibility = { viewModel.openCourseVisibilitySheet() },
+                onToggleCourseVisibleInAll = { viewModel.toggleCourseVisibleInDueAll(it) },
                 onItemClick = { viewModel.openItemDetail(it) },
                 onToggleComplete = onRequestToggleItem,
                 onOpenConnect = { viewModel.openConnectScreen() },
@@ -1389,6 +1402,7 @@ private fun MainTabContent(
                 onOpenTopUp = { viewModel.openGeminiHelper(openTopUp = true) },
                 onOpenAdminAiDialog = { viewModel.openAdminAiDialog() },
                 onOpenWidgetStudio = onOpenWidgetStudio,
+                onOpenCourseVisibility = { viewModel.openCourseVisibilitySheet() },
                 listState = accountListState
             )
         }

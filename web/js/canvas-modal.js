@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=82';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=83';
 import {
   normalizeCanvasHost,
   normalizeProxyUrl,

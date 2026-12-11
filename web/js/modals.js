@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=82';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=83';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -15,7 +15,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=29';
-import { resizeImageFileToAttachment } from './ai.js?v=82';
+import { resizeImageFileToAttachment } from './ai.js?v=83';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -2393,3 +2393,120 @@ export function renderAdminAiModal({
     [el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onClose }, 'Close')]
   );
 }
+
+export function renderCourseVisibilityModal({
+  options = [],
+  hiddenIds = new Set(),
+  onToggleCourse,
+  onShowAll,
+  onClose
+}) {
+  const localHidden = new Set(Array.from(hiddenIds || []).map((id) => String(id)));
+  const summaryHost = el('div', { className: 'row-between', style: { gap: '8px' } });
+  const listHost = el('div', { className: 'course-visibility-list' });
+
+  function renderContent() {
+    const shownCount = options.filter((opt) => !localHidden.has(String(opt.courseId))).length;
+    const hasHidden = shownCount < options.length;
+
+    summaryHost.replaceChildren(
+      el(
+        'span',
+        { className: 'muted', style: { fontSize: '13px', fontWeight: '600' } },
+        `${shownCount} of ${options.length} classes shown in All`
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-ghost btn-sm',
+          disabled: !hasHidden,
+          onClick: () => {
+            localHidden.clear();
+            onShowAll?.();
+            renderContent();
+          }
+        },
+        'Show All'
+      )
+    );
+
+    if (!options.length) {
+      listHost.replaceChildren(
+        el(
+          'div',
+          { className: 'empty-state' },
+          el('strong', { className: 'heading-sm' }, 'No classes synced yet'),
+          el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'Connect Canvas to choose which classes show up in All.')
+        )
+      );
+      return;
+    }
+
+    listHost.replaceChildren(
+      ...options.map((opt) => {
+        const cid = String(opt.courseId);
+        const shown = !localHidden.has(cid);
+        const subParts = [];
+        if (opt.courseCode && opt.courseCode !== opt.name) subParts.push(opt.courseCode);
+        if (opt.itemCount > 0) subParts.push(`${opt.itemCount} ${opt.itemCount === 1 ? 'item' : 'items'}`);
+
+        const checkbox = el('input', {
+          type: 'checkbox',
+          className: 'course-visibility-checkbox',
+          checked: shown,
+          'aria-label': `Show ${opt.name} in All Courses`,
+          onChange: () => {
+            if (localHidden.has(cid)) {
+              localHidden.delete(cid);
+            } else {
+              localHidden.add(cid);
+            }
+            onToggleCourse?.(cid);
+            renderContent();
+          }
+        });
+
+        return el(
+          'label',
+          { className: `course-visibility-row${shown ? '' : ' is-hidden'}` },
+          el(
+            'div',
+            { className: 'course-visibility-info' },
+            el('span', {
+              className: 'course-dot',
+              style: { backgroundColor: courseColor(opt.colorIndex), width: '12px', height: '12px' }
+            }),
+            el(
+              'div',
+              { className: 'course-visibility-text' },
+              el('span', { className: 'course-visibility-name' }, opt.name),
+              subParts.length
+                ? el('span', { className: 'course-visibility-sub' }, subParts.join(' • '))
+                : null
+            )
+          ),
+          checkbox
+        );
+      })
+    );
+  }
+
+  renderContent();
+
+  return createModalShell(
+    'Classes in All',
+    onClose,
+    [
+      el(
+        'p',
+        { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.45' } },
+        'Uncheck a class (like a duplicate 9B section) to hide its assignments when viewing All Courses.'
+      ),
+      options.length ? summaryHost : null,
+      listHost
+    ],
+    [el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onClose }, 'Done')]
+  );
+}
+
