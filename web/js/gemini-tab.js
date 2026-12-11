@@ -1,5 +1,5 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=50';
-import { formatFileSize } from './formatters.js?v=27';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=82';
+import { formatFileSize } from './formatters.js?v=29';
 import {
   AI_MODEL_OPTIONS,
   AI_SOURCE_OPTIONS,
@@ -15,8 +15,8 @@ import {
   recommendCircleToSearchModel,
   renderFormattedAiText,
   verifyAlipayReceiptScreenshot
-} from './ai.js?v=80';
-import { clearAppCheckThrottleStorage } from './firebase.js?v=80';
+} from './ai.js?v=82';
+import { clearAppCheckThrottleStorage } from './firebase.js?v=85';
 
 function isAppCheckRecoveryErrorText(text) {
   const lower = String(text || '').toLowerCase();

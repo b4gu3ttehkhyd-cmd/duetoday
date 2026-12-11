@@ -1,4 +1,4 @@
-import { canonicalAcademicKeys } from './formatters.js?v=27';
+import { canonicalAcademicKeys } from './formatters.js?v=29';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';

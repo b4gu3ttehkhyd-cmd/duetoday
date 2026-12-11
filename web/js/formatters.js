@@ -102,12 +102,15 @@ export function addDaysMillis(startMs, days) {
 }
 
 export function isItemDone(item) {
-  return Boolean(item?.localCompleted || item?.canvasSubmitted || item?.canvasGraded);
+  return Boolean(
+    item?.localCompleted ||
+    item?.canvasSubmitted ||
+    (item?.canvasGraded && !item?.canvasMissing)
+  );
 }
 
-export function isItemOverdue(item, nowMs = Date.now()) {
+export function isItemPastDue(item, nowMs = Date.now()) {
   if (!item || isItemDone(item)) return false;
-  if (item.canvasMissing) return true;
   if (item.itemType === 'EVENT') return false;
   if (item.dueAtMillis == null) return false;
   const isAllDay = Boolean(item.allDay ?? item.isAllDay);
@@ -115,6 +118,29 @@ export function isItemOverdue(item, nowMs = Date.now()) {
     return item.dueAtMillis < startOfDayMillis(nowMs);
   }
   return item.dueAtMillis < nowMs;
+}
+
+export function isItemMissingOnly(item) {
+  return Boolean(item && !isItemDone(item) && item.canvasMissing && !item.canvasGraded);
+}
+
+export function isItemGradedMissing(item) {
+  return Boolean(item && !isItemDone(item) && item.canvasMissing && item.canvasGraded);
+}
+
+export function isItemLate(item, nowMs = Date.now()) {
+  if (!item) return false;
+  if (isItemDone(item)) {
+    return Boolean(item.canvasLate && !item.canvasMissing);
+  }
+  if (item.canvasMissing) return false;
+  return Boolean(item.canvasLate || isItemPastDue(item, nowMs));
+}
+
+export function isItemOverdue(item, nowMs = Date.now()) {
+  if (!item || isItemDone(item)) return false;
+  if (item.canvasMissing) return true;
+  return isItemPastDue(item, nowMs);
 }
 
 export function canonicalAcademicKeys(item) {
@@ -198,7 +224,8 @@ export function dedupeAcademicItems(items = []) {
       const submitted = Boolean(existing.canvasSubmitted || raw.canvasSubmitted);
       const graded = Boolean(existing.canvasGraded || raw.canvasGraded);
       const localDone = Boolean(existing.localCompleted || raw.localCompleted);
-      const missing = !submitted && !graded && Boolean(existing.canvasMissing || raw.canvasMissing);
+      const missing = !submitted && Boolean(existing.canvasMissing || raw.canvasMissing);
+      const late = Boolean(existing.canvasLate || raw.canvasLate);
 
       const mergedDocIds = new Set(existing._duplicateDocIds || []);
       if (raw.docId) mergedDocIds.add(raw.docId);
@@ -221,6 +248,7 @@ export function dedupeAcademicItems(items = []) {
         canvasSubmitted: submitted,
         canvasGraded: graded,
         canvasMissing: missing,
+        canvasLate: late,
         localCompleted: localDone,
         syncedAtMillis: Math.max(Number(existing.syncedAtMillis) || 0, Number(raw.syncedAtMillis) || 0),
         _duplicateDocIds: Array.from(mergedDocIds)
@@ -316,6 +344,7 @@ export function formatCountdownBadge(dueAtMillis, isAllDay, done, nowMs = Date.n
     if (isAllDay) return 'All day';
     return new Date(dueAtMillis).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   }
+  if (isAllDay && isDueTodayCalendarDay(dueAtMillis, nowMs)) return 'Due today';
   const diff = dueAtMillis - nowMs;
   const absMins = Math.floor(Math.abs(diff) / 60000);
   const absHours = Math.floor(absMins / 60);
@@ -325,7 +354,6 @@ export function formatCountdownBadge(dueAtMillis, isAllDay, done, nowMs = Date.n
     if (absHours < 24) return `Late ${absHours}h`;
     return `Late ${absDays}d`;
   }
-  if (isAllDay && isDueTodayCalendarDay(dueAtMillis, nowMs)) return 'Due today';
   if (absMins < 60) return `In ${Math.max(1, absMins)}m`;
   if (absHours < 24) {
     const rem = absMins % 60;

@@ -149,8 +149,11 @@ private class DueTodayListFactory(
             dueAtMillis = item.dueAtMillis,
             isDone = item.isDone,
             canvasMissing = item.canvasMissing,
-            nowMillis = nowMillis
+            nowMillis = nowMillis,
+            isAllDay = item.isAllDay,
+            itemType = item.itemType
         ) == DueBucket.OVERDUE
+        val isPastDueLate = DueDateFormatter.isItemLate(item, nowMillis)
 
         val courseAccent = courseAccentColor(item.courseColorIndex).toArgb()
         val checkBmp = WidgetThemeResolver.renderCheckboxBitmap(
@@ -167,11 +170,17 @@ private class DueTodayListFactory(
 
         val subText = buildString {
             append(item.courseName.ifBlank { "Canvas" })
-            if (item.canvasMissing && item.canvasGraded && !item.isDone) {
-                append(" · Graded · Missing")
-            } else if (!compactSub) {
-                val pts = DueDateFormatter.formatPoints(item.pointsPossible)
-                if (pts != null) append(" · ").append(pts)
+            when {
+                item.canvasMissing && item.canvasGraded && !item.isDone ->
+                    append(" · Graded · Missing")
+                item.canvasMissing && !item.isDone ->
+                    append(" · Missing")
+                isPastDueLate ->
+                    append(" · Late")
+                !compactSub -> {
+                    val pts = DueDateFormatter.formatPoints(item.pointsPossible)
+                    if (pts != null) append(" · ").append(pts)
+                }
             }
         }
         rv.setViewVisibility(
@@ -181,7 +190,7 @@ private class DueTodayListFactory(
         rv.setTextViewText(R.id.widget_item_sub, subText)
         rv.setTextColor(
             R.id.widget_item_sub,
-            if (item.canvasMissing && item.canvasGraded && !item.isDone) palette.urgentColor else palette.secondaryTextColor
+            if ((item.canvasMissing && !item.isDone) || isPastDueLate) palette.urgentColor else palette.secondaryTextColor
         )
         rv.setTextViewTextSize(R.id.widget_item_sub, TypedValue.COMPLEX_UNIT_SP, scaledSp(10f))
 

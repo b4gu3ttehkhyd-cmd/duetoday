@@ -1,5 +1,6 @@
 package com.example.ui.util
 
+import com.example.data.local.AcademicItemEntity
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -195,25 +196,53 @@ object DueDateFormatter {
         }
     }
 
+    fun isItemPastDue(item: AcademicItemEntity, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (item.isDone) return false
+        if (item.itemType == "EVENT") return false
+        val dueAtMillis = item.dueAtMillis ?: return false
+        return if (item.isAllDay) {
+            dueAtMillis < getDayBounds(nowMillis).startOfToday
+        } else {
+            dueAtMillis < nowMillis
+        }
+    }
+
+    fun isItemMissingOnly(item: AcademicItemEntity): Boolean =
+        item.canvasMissing && !item.canvasGraded && !item.isDone
+
+    fun isItemGradedMissing(item: AcademicItemEntity): Boolean =
+        item.canvasMissing && item.canvasGraded && !item.isDone
+
+    fun isItemLate(item: AcademicItemEntity, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (item.isDone) {
+            return item.canvasLate && !item.canvasMissing
+        }
+        if (item.canvasMissing) return false
+        return item.canvasLate || isItemPastDue(item, nowMillis)
+    }
+
     fun classifyBucket(
         dueAtMillis: Long?,
         isDone: Boolean,
         canvasMissing: Boolean,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        isAllDay: Boolean = false,
+        itemType: String? = null
     ): DueBucket {
-        if (dueAtMillis == null) return DueBucket.UNDATED
+        if (dueAtMillis == null) {
+            return if (!isDone && canvasMissing) DueBucket.OVERDUE else DueBucket.UNDATED
+        }
 
         val bounds = getDayBounds(nowMillis)
-        if (!isDone && (canvasMissing || dueAtMillis < nowMillis)) {
-            return if (dueAtMillis < bounds.startOfToday || dueAtMillis < nowMillis) {
-                DueBucket.OVERDUE
-            } else {
-                DueBucket.TODAY
+        if (!isDone && canvasMissing) return DueBucket.OVERDUE
+        if (!isDone && itemType != "EVENT") {
+            if (if (isAllDay) dueAtMillis < bounds.startOfToday else dueAtMillis < nowMillis) {
+                return DueBucket.OVERDUE
             }
         }
 
         return when {
-            dueAtMillis < bounds.startOfToday -> DueBucket.OVERDUE
+            dueAtMillis < bounds.startOfToday -> if (itemType == "EVENT" && !canvasMissing) DueBucket.TODAY else DueBucket.OVERDUE
             dueAtMillis < bounds.startOfTomorrow -> DueBucket.TODAY
             dueAtMillis < bounds.startOfDayAfterTomorrow -> DueBucket.TOMORROW
             dueAtMillis < bounds.endOfThisWeek -> DueBucket.THIS_WEEK
@@ -253,6 +282,7 @@ object DueDateFormatter {
     ): String {
         if (dueAtMillis == null) return "No due date"
         if (isDone) return formatTime(dueAtMillis, isAllDay)
+        if (isAllDay && isDueTodayCalendarDay(dueAtMillis, nowMillis)) return "Due today"
 
         val diffMillis = dueAtMillis - nowMillis
         val absMinutes = abs(diffMillis) / 60_000L
@@ -265,7 +295,6 @@ object DueDateFormatter {
                 absHours < 24 -> "Late ${absHours}h"
                 else -> "Late ${absDays}d"
             }
-            isAllDay && isDueTodayCalendarDay(dueAtMillis, nowMillis) -> "Due today"
             absMinutes < 60 -> "In ${absMinutes.coerceAtLeast(1)}m"
             absHours < 24 -> {
                 val remMin = absMinutes % 60

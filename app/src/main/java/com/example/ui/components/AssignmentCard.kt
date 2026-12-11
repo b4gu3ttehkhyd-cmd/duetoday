@@ -19,10 +19,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,11 +60,17 @@ fun AssignmentCard(
     showFullDate: Boolean = false,
     nowMillis: Long = 0L
 ) {
-    val now = remember(item.id, item.dueAtMillis, item.isDone, item.canvasMissing, nowMillis) {
+    val now = remember(item.id, item.dueAtMillis, item.isDone, item.canvasMissing, item.canvasLate, nowMillis) {
         if (nowMillis > 0L) nowMillis else System.currentTimeMillis()
     }
     val accent = courseAccentColor(item.courseColorIndex)
-    val isOverdue = !item.isDone && (item.canvasMissing || (item.dueAtMillis != null && item.dueAtMillis < now))
+    val isMissingOnly = DueDateFormatter.isItemMissingOnly(item)
+    val isGradedMissing = DueDateFormatter.isItemGradedMissing(item)
+    val isMissing = isMissingOnly || isGradedMissing
+    val isLate = DueDateFormatter.isItemLate(item, now)
+    val isSubmittedLate = item.isDone && item.canvasLate && !item.canvasMissing
+    val isUnsubmittedLate = !item.isDone && !item.canvasMissing && isLate
+    val isOverdue = isMissing || isUnsubmittedLate
     val isDueToday = remember(item.isDone, isOverdue, item.dueAtMillis, now) {
         !item.isDone && !isOverdue && DueDateFormatter.isDueTodayCalendarDay(item.dueAtMillis, now)
     }
@@ -89,21 +97,25 @@ fun AssignmentCard(
     }
 
     val badgeContainer = when {
+        isMissing -> MaterialTheme.colorScheme.errorContainer
+        isSubmittedLate -> MaterialTheme.colorScheme.secondaryContainer
         item.isDone -> MaterialTheme.colorScheme.tertiaryContainer
-        isOverdue -> MaterialTheme.colorScheme.errorContainer
+        isUnsubmittedLate -> MaterialTheme.colorScheme.secondaryContainer
         isDueToday -> MaterialTheme.colorScheme.secondaryContainer
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val badgeContent = when {
+        isMissing -> MaterialTheme.colorScheme.onErrorContainer
+        isSubmittedLate -> MaterialTheme.colorScheme.onSecondaryContainer
         item.isDone -> MaterialTheme.colorScheme.onTertiaryContainer
-        isOverdue -> MaterialTheme.colorScheme.onErrorContainer
+        isUnsubmittedLate -> MaterialTheme.colorScheme.onSecondaryContainer
         isDueToday -> MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val borderColor = if (isOverdue) {
-        MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
-    } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+    val borderColor = when {
+        isMissing -> MaterialTheme.colorScheme.error.copy(alpha = 0.38f)
+        isUnsubmittedLate -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
     }
     val titleColor = if (item.isDone) {
         MaterialTheme.colorScheme.onSurfaceVariant
@@ -205,14 +217,18 @@ fun AssignmentCard(
                     ) {
                         Text(
                             text = when {
-                                item.canvasMissing && !item.isDone ->
-                                    stringResource(R.string.detail_status_missing)
+                                isMissing -> stringResource(R.string.detail_status_missing)
+                                isSubmittedLate -> stringResource(R.string.detail_status_submitted_late)
                                 item.canvasSubmitted || (item.canvasGraded && !item.canvasMissing) ->
                                     stringResource(R.string.detail_status_submitted)
+                                isUnsubmittedLate && !countdownText.startsWith("Late") ->
+                                    stringResource(R.string.detail_status_late)
                                 else -> countdownText
                             },
                             style = MonoBadgeStyle,
                             color = badgeContent,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
@@ -252,10 +268,10 @@ fun AssignmentCard(
                             style = MonoBadgeStyle,
                             maxLines = 1,
                             softWrap = false,
-                            color = if (isOverdue) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                            color = when {
+                                isMissing -> MaterialTheme.colorScheme.error
+                                isUnsubmittedLate -> MaterialTheme.colorScheme.secondary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         )
                     }
@@ -281,33 +297,54 @@ fun AssignmentCard(
                         }
                     }
 
-                    if (item.canvasGraded) {
-                        val gradedWhileMissing = item.canvasMissing && !item.isDone
-                        val chipTint = if (gradedWhileMissing) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.tertiary
+                    val horizontalStatus: Triple<androidx.compose.ui.graphics.vector.ImageVector, androidx.compose.ui.graphics.Color, String>? =
+                        when {
+                            isGradedMissing -> Triple(
+                                Icons.Outlined.ErrorOutline,
+                                MaterialTheme.colorScheme.error,
+                                stringResource(R.string.detail_status_graded_missing)
+                            )
+                            isMissingOnly -> Triple(
+                                Icons.Outlined.ErrorOutline,
+                                MaterialTheme.colorScheme.error,
+                                stringResource(R.string.detail_status_missing)
+                            )
+                            isLate -> Triple(
+                                Icons.Outlined.Schedule,
+                                MaterialTheme.colorScheme.secondary,
+                                if (item.isDone && item.canvasGraded) {
+                                    stringResource(R.string.detail_status_graded_late)
+                                } else {
+                                    stringResource(R.string.detail_status_late)
+                                }
+                            )
+                            item.canvasGraded && !item.canvasMissing -> Triple(
+                                Icons.Outlined.CheckCircle,
+                                MaterialTheme.colorScheme.tertiary,
+                                stringResource(R.string.detail_status_graded)
+                            )
+                            else -> null
                         }
+
+                    if (horizontalStatus != null) {
+                        val (statusIcon, statusTint, statusLabel) = horizontalStatus
                         Row(
                             modifier = Modifier.align(Alignment.CenterVertically),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.CheckCircle,
+                                imageVector = statusIcon,
                                 contentDescription = null,
-                                tint = chipTint,
+                                tint = statusTint,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = stringResource(
-                                    if (gradedWhileMissing) R.string.detail_status_graded_missing
-                                    else R.string.detail_status_graded
-                                ),
+                                text = statusLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 softWrap = false,
-                                color = chipTint
+                                color = statusTint
                             )
                         }
                     }

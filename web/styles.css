@@ -1945,6 +1945,34 @@ a:hover {
   color: var(--on-primary-container);
 }
 
+.chip.chip-error.has-count svg {
+  color: var(--error);
+}
+
+.chip.chip-error.selected {
+  background: var(--error-container);
+  border-color: var(--error);
+  color: var(--on-error-container);
+}
+
+.chip.chip-error.selected svg {
+  color: var(--on-error-container);
+}
+
+.chip.chip-late.has-count svg {
+  color: var(--secondary);
+}
+
+.chip.chip-late.selected {
+  background: var(--secondary-container);
+  border-color: var(--secondary);
+  color: var(--on-secondary-container);
+}
+
+.chip.chip-late.selected svg {
+  color: var(--on-secondary-container);
+}
+
 .segmented-control {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -2011,6 +2039,14 @@ a:hover {
 
 .item-card:active {
   transform: scale(0.985);
+}
+
+.item-card.is-missing {
+  border-color: color-mix(in srgb, var(--error) 36%, var(--outline));
+}
+
+.item-card.is-late {
+  border-color: color-mix(in srgb, var(--secondary) 42%, var(--outline));
 }
 
 .item-card.done {
@@ -2082,6 +2118,28 @@ a:hover {
   gap: 8px;
   font-size: 12.5px;
   color: var(--muted);
+}
+
+.item-meta-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.item-meta-status.is-error {
+  color: var(--error);
+}
+
+.item-meta-status.is-late {
+  color: var(--secondary);
+}
+
+.item-meta-status.is-graded {
+  color: var(--tertiary);
 }
 
 .course-dot {

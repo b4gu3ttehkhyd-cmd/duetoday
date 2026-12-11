@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=81';
+import { el, icon } from './dom.js?v=82';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -17,12 +17,15 @@ import {
   fullDayLabel,
   isDueTodayCalendarDay,
   isItemDone,
+  isItemGradedMissing,
+  isItemLate,
+  isItemMissingOnly,
   isItemOverdue,
   isWithinNextDays,
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=27';
+} from './formatters.js?v=29';
 import {
   approveAiAccessAdmin,
   approveAiTopUpAdmin,
@@ -78,8 +81,8 @@ import {
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
   withFirestoreTimeout
-} from './firebase.js?v=83';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=81';
+} from './firebase.js?v=85';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=83';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -94,7 +97,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=84';
+} from './modals.js?v=86';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -104,14 +107,14 @@ import {
   normalizeAiModelChoice,
   normalizeAiSourceMode,
   streamStudyReply
-} from './ai.js?v=80';
+} from './ai.js?v=82';
 import {
   renderAutoRoutingGuideModal,
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=80';
-import { createScreenAssistController } from './screen-assist.js?v=80';
+} from './gemini-tab.js?v=82';
+import { createScreenAssistController } from './screen-assist.js?v=82';
 import {
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
@@ -121,8 +124,8 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=50';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=50';
+} from './canvas.js?v=52';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=52';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -133,9 +136,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=50';
+} from './focus-tab.js?v=52';
 
-const WEB_APP_VERSION = 'v82';
+const WEB_APP_VERSION = 'v86';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -178,6 +181,7 @@ const state = {
   dueSearch: '',
   dueCourseId: null,
   dueFilter: 'todo', // 'todo' | 'all' | 'done'
+  dueAttentionFilter: 'all', // 'all' | 'missing' | 'graded_missing' | 'late'
   noteFilter: 'todo', // 'todo' | 'reminders' | 'pinned' | 'done'
 
   // Gemini Study Helper state
@@ -222,6 +226,7 @@ const state = {
 };
 
 let unsubWorkspace = null;
+let dueAttentionHost = null;
 let dueResultsHost = null;
 let canvasAutoSyncTimer = null;
 let focusTickerInterval = null;
@@ -802,6 +807,7 @@ function resetWorkspaceStateForAccountSwitch() {
   state.cloudSyncing = false;
   state.dueSearch = '';
   state.dueCourseId = null;
+  state.dueAttentionFilter = 'all';
   state.geminiOpen = false;
   state.geminiMessages = [];
   state.geminiDraft = '';
@@ -1081,7 +1087,23 @@ function attachWorkspaceSubscription(user) {
       if (meta?.fromCache && items.length === 0 && state.items.length > 0) {
         return;
       }
-      state.items = dedupeAcademicItems(items);
+      const lateKeys = new Set();
+      const cached = loadCachedCanvasData(user.uid);
+      for (const prev of [...(state.items || []), ...(cached?.items || [])]) {
+        if (!prev?.canvasLate) continue;
+        for (const k of canonicalAcademicKeys(prev)) lateKeys.add(k);
+        if (prev.itemId) lateKeys.add(`item:${prev.itemId}`);
+        if (prev.docId) lateKeys.add(`doc:${prev.docId}`);
+      }
+      const enriched = items.map((it) => {
+        if (it.canvasLate) return it;
+        const isLateKnown =
+          (it.itemId && lateKeys.has(`item:${it.itemId}`)) ||
+          (it.docId && lateKeys.has(`doc:${it.docId}`)) ||
+          canonicalAcademicKeys(it).some((k) => lateKeys.has(k));
+        return isLateKnown ? { ...it, canvasLate: true } : it;
+      });
+      state.items = dedupeAcademicItems(enriched);
       if (state.items.length || !meta?.fromCache) {
         saveCachedCanvasData(user.uid, { courses: state.courses, items: state.items, announcements: state.announcements });
       }
@@ -3714,6 +3736,12 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
       )
     : null;
 
+  dueAttentionHost = el('div', {
+    className: 'chip-scroll',
+    role: 'group',
+    'aria-label': 'Filter by Missing, Graded Missing, or Late'
+  });
+
   dueResultsHost = el('div', { className: 'stack-md' });
 
   const connected = isCanvasConnected();
@@ -3763,6 +3791,7 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
     ),
     staggerNode(searchInput, sIdx++, shouldStagger),
     staggerNode(filterChips, sIdx++, shouldStagger),
+    staggerNode(dueAttentionHost, sIdx++, shouldStagger),
     courseChips ? staggerNode(courseChips, sIdx++, shouldStagger) : null,
     staggerNode(dueResultsHost, sIdx++, shouldStagger)
   );
@@ -3770,13 +3799,52 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
   updateDueResultsOnly();
 }
 
+function renderDueAttentionChips(missingCount, gradedMissingCount, lateCount) {
+  if (!dueAttentionHost) return;
+  const current = state.dueAttentionFilter || 'all';
+  const defs = [
+    { id: 'all', label: 'All', kindClass: '', iconName: null, count: null },
+    { id: 'missing', label: `Missing (${missingCount})`, kindClass: 'chip-error', iconName: 'error', count: missingCount },
+    { id: 'graded_missing', label: `Graded · Missing (${gradedMissingCount})`, kindClass: 'chip-error', iconName: 'error', count: gradedMissingCount },
+    { id: 'late', label: `Late (${lateCount})`, kindClass: 'chip-late', iconName: 'due', count: lateCount }
+  ];
+
+  dueAttentionHost.replaceChildren(
+    ...defs.map((def) => {
+      const selected = current === def.id;
+      const hasCount = def.count != null && def.count > 0;
+      const cls = ['chip'];
+      if (def.kindClass) cls.push(def.kindClass);
+      if (hasCount) cls.push('has-count');
+      if (selected) cls.push('selected');
+      return el(
+        'button',
+        {
+          type: 'button',
+          className: cls.join(' '),
+          'aria-pressed': String(selected),
+          onClick: () => {
+            state.dueAttentionFilter = def.id === 'all'
+              ? 'all'
+              : (selected ? 'all' : def.id);
+            updateDueResultsOnly();
+          }
+        },
+        def.iconName ? icon(def.iconName, 14) : null,
+        def.label
+      );
+    })
+  );
+}
+
 function updateDueResultsOnly() {
   if (!dueResultsHost) return;
   dueResultsHost.replaceChildren();
 
+  const nowMs = Date.now();
   const cMap = courseMapById();
   const q = state.dueSearch.trim().toLowerCase();
-  const filtered = state.items.filter((it) => {
+  const baseFiltered = state.items.filter((it) => {
     const done = isItemDone(it);
     if (state.dueFilter === 'todo' && done) return false;
     if (state.dueFilter === 'done' && !done) return false;
@@ -3786,6 +3854,18 @@ function updateDueResultsOnly() {
       const title = (it.title || '').toLowerCase();
       if (!title.includes(q) && !courseName.includes(q)) return false;
     }
+    return true;
+  });
+
+  const missingCount = baseFiltered.filter((it) => isItemMissingOnly(it)).length;
+  const gradedMissingCount = baseFiltered.filter((it) => isItemGradedMissing(it)).length;
+  const lateCount = baseFiltered.filter((it) => isItemLate(it, nowMs)).length;
+  renderDueAttentionChips(missingCount, gradedMissingCount, lateCount);
+
+  const filtered = baseFiltered.filter((it) => {
+    if (state.dueAttentionFilter === 'missing') return isItemMissingOnly(it);
+    if (state.dueAttentionFilter === 'graded_missing') return isItemGradedMissing(it);
+    if (state.dueAttentionFilter === 'late') return isItemLate(it, nowMs);
     return true;
   });
 
@@ -3820,7 +3900,6 @@ function updateDueResultsOnly() {
     return;
   }
 
-  const nowMs = Date.now();
   const buckets = new Map();
   for (const it of filtered) {
     const bucket = classifyBucket(it.dueAtMillis, isItemDone(it), Boolean(it.canvasMissing), nowMs, it);
@@ -3848,19 +3927,31 @@ function updateDueResultsOnly() {
 }
 
 function renderAcademicItemCard(item, courseMap) {
+  const nowMs = Date.now();
   const done = isItemDone(item);
   const course = courseMap.get(String(item.courseId ?? ''));
   const color = courseColor(course?.colorIndex ?? item.courseColorIndex ?? 0);
-  const badgeText = formatCountdownBadge(item.dueAtMillis, Boolean(item.allDay ?? item.isAllDay), done);
-  const isLate = isItemOverdue(item);
+  const badgeText = formatCountdownBadge(item.dueAtMillis, Boolean(item.allDay ?? item.isAllDay), done, nowMs);
+  const missingOnly = isItemMissingOnly(item);
+  const gradedMissing = isItemGradedMissing(item);
+  const missing = missingOnly || gradedMissing;
+  const late = isItemLate(item, nowMs);
+  const submittedLate = done && Boolean(item.canvasLate) && !item.canvasMissing;
+  const unsubmittedLate = !done && !item.canvasMissing && late;
   const points = formatPoints(item.pointsPossible);
   const courseLabel = course?.courseCode || course?.name || item.courseName || 'Course';
 
-  const badgeClass = done
-    ? 'badge-tertiary'
-    : isLate
-      ? 'badge-error'
-      : 'badge-primary';
+  const badgeClass = missing
+    ? 'badge-error'
+    : submittedLate
+      ? 'badge-secondary'
+      : done
+        ? 'badge-tertiary'
+        : unsubmittedLate
+          ? 'badge-secondary'
+          : isItemOverdue(item, nowMs)
+            ? 'badge-error'
+            : 'badge-primary';
 
   const typeLabelMap = {
     ASSIGNMENT: 'Assignment',
@@ -3874,10 +3965,56 @@ function renderAcademicItemCard(item, courseMap) {
   if (item.itemType) metaParts.push(typeLabelMap[item.itemType] || String(item.itemType).replace(/_/g, ' '));
   if (points) metaParts.push(points);
 
+  const statusBadgeText = missing
+    ? 'Missing'
+    : submittedLate
+      ? 'Submitted · Late'
+      : (item.canvasSubmitted || (item.canvasGraded && !item.canvasMissing))
+        ? 'Submitted'
+        : (unsubmittedLate && !badgeText.startsWith('Late'))
+          ? 'Late'
+          : badgeText;
+
+  let horizontalStatusEl = null;
+  if (gradedMissing) {
+    horizontalStatusEl = el(
+      'span',
+      { className: 'item-meta-status is-error' },
+      icon('error', 13),
+      el('span', {}, 'Graded · Missing')
+    );
+  } else if (missingOnly) {
+    horizontalStatusEl = el(
+      'span',
+      { className: 'item-meta-status is-error' },
+      icon('error', 13),
+      el('span', {}, 'Missing')
+    );
+  } else if (late) {
+    horizontalStatusEl = el(
+      'span',
+      { className: 'item-meta-status is-late' },
+      icon('due', 13),
+      el('span', {}, done && item.canvasGraded ? 'Graded · Late' : 'Late')
+    );
+  } else if (item.canvasGraded && !item.canvasMissing) {
+    horizontalStatusEl = el(
+      'span',
+      { className: 'item-meta-status is-graded' },
+      icon('check', 13),
+      el('span', {}, 'Graded')
+    );
+  }
+
+  const cardClasses = ['item-card'];
+  if (done) cardClasses.push('done');
+  if (missing) cardClasses.push('is-missing');
+  else if (unsubmittedLate) cardClasses.push('is-late');
+
   return el(
     'div',
     {
-      className: `item-card${done ? ' done' : ''}`,
+      className: cardClasses.join(' '),
       onClick: () => openModal({ type: 'item', item, course })
     },
     el('div', { className: 'accent-bar', style: { backgroundColor: color } }),
@@ -3906,10 +4043,17 @@ function renderAcademicItemCard(item, courseMap) {
           el('span', { className: 'course-dot', style: { backgroundColor: color } }),
           el('span', { className: 'muted item-course-label' }, courseLabel)
         ),
-        el('span', { className: `badge ${badgeClass}` }, done && item.canvasSubmitted ? 'Submitted' : badgeText)
+        el('span', { className: `badge ${badgeClass}` }, statusBadgeText)
       ),
       el('h3', { className: 'item-title' }, item.title || 'Untitled item'),
-      metaParts.length ? el('div', { className: 'item-meta' }, metaParts.join(' • ')) : null
+      (metaParts.length || horizontalStatusEl)
+        ? el(
+            'div',
+            { className: 'item-meta' },
+            metaParts.length ? el('span', { className: 'item-meta-text' }, metaParts.join(' • ')) : null,
+            horizontalStatusEl
+          )
+        : null
     )
   );
 }

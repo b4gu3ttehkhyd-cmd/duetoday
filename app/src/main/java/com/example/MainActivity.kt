@@ -1327,6 +1327,7 @@ private fun MainTabContent(
                 onSearchChange = { viewModel.updateSearchQuery(it) },
                 onSelectCourse = { viewModel.selectCourseFilter(it) },
                 onSelectStatus = { viewModel.selectStatusFilter(it) },
+                onSelectAttention = { viewModel.selectDueAttentionFilter(it) },
                 onItemClick = { viewModel.openItemDetail(it) },
                 onToggleComplete = onRequestToggleItem,
                 onOpenConnect = { viewModel.openConnectScreen() },

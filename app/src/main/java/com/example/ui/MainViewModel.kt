@@ -173,6 +173,13 @@ enum class ScheduleStatusFilter {
     DONE
 }
 
+enum class DueAttentionFilter {
+    ALL,
+    MISSING,
+    GRADED_MISSING,
+    LATE
+}
+
 enum class NotesFilter {
     ACTIVE,
     REMINDERS,
@@ -227,6 +234,7 @@ private data class UiControlState(
     val searchQuery: String = "",
     val selectedCourseId: String? = null,
     val statusFilter: ScheduleStatusFilter = ScheduleStatusFilter.PENDING,
+    val dueAttentionFilter: DueAttentionFilter = DueAttentionFilter.ALL,
     val selectedItemIdForDetail: String? = null,
     val selectedAnnouncementIdForDetail: String? = null,
     val showAllAnnouncementsSheet: Boolean = false,
@@ -276,6 +284,10 @@ data class MainUiState(
     val searchQuery: String = "",
     val selectedCourseId: String? = null,
     val statusFilter: ScheduleStatusFilter = ScheduleStatusFilter.PENDING,
+    val dueAttentionFilter: DueAttentionFilter = DueAttentionFilter.ALL,
+    val dueMissingCount: Int = 0,
+    val dueGradedMissingCount: Int = 0,
+    val dueLateCount: Int = 0,
     val selectedDetailItem: AcademicItemEntity? = null,
     val selectedDetailAnnouncement: AnnouncementEntity? = null,
     val showAllAnnouncementsSheet: Boolean = false,
@@ -369,7 +381,7 @@ class MainViewModel(
         val overdue = items.filter { item ->
             !item.isDone && (
                 item.canvasMissing ||
-                    (item.dueAtMillis != null && item.dueAtMillis < now)
+                    DueDateFormatter.isItemPastDue(item, now)
                 )
         }.sortedBy { it.dueAtMillis ?: Long.MAX_VALUE }
 
@@ -395,7 +407,7 @@ class MainViewModel(
 
         // Schedule / Due Dates filtering
         val query = ctrl.searchQuery.trim()
-        val filteredItems = items.filter { item ->
+        val baseFilteredItems = items.filter { item ->
             val matchesCourse = ctrl.selectedCourseId == null || item.courseId == ctrl.selectedCourseId
             val matchesStatus = when (ctrl.statusFilter) {
                 ScheduleStatusFilter.PENDING -> !item.isDone
@@ -408,12 +420,25 @@ class MainViewModel(
             matchesCourse && matchesStatus && matchesQuery
         }
 
+        val dueMissingCount = baseFilteredItems.count { DueDateFormatter.isItemMissingOnly(it) }
+        val dueGradedMissingCount = baseFilteredItems.count { DueDateFormatter.isItemGradedMissing(it) }
+        val dueLateCount = baseFilteredItems.count { DueDateFormatter.isItemLate(it, now) }
+
+        val filteredItems = when (ctrl.dueAttentionFilter) {
+            DueAttentionFilter.ALL -> baseFilteredItems
+            DueAttentionFilter.MISSING -> baseFilteredItems.filter { DueDateFormatter.isItemMissingOnly(it) }
+            DueAttentionFilter.GRADED_MISSING -> baseFilteredItems.filter { DueDateFormatter.isItemGradedMissing(it) }
+            DueAttentionFilter.LATE -> baseFilteredItems.filter { DueDateFormatter.isItemLate(it, now) }
+        }
+
         val groupedMap = filteredItems.groupBy { item ->
             DueDateFormatter.classifyBucket(
                 dueAtMillis = item.dueAtMillis,
                 isDone = item.isDone,
                 canvasMissing = item.canvasMissing,
-                nowMillis = now
+                nowMillis = now,
+                isAllDay = item.isAllDay,
+                itemType = item.itemType
             )
         }
 
@@ -492,6 +517,10 @@ class MainViewModel(
             searchQuery = ctrl.searchQuery,
             selectedCourseId = ctrl.selectedCourseId,
             statusFilter = ctrl.statusFilter,
+            dueAttentionFilter = ctrl.dueAttentionFilter,
+            dueMissingCount = dueMissingCount,
+            dueGradedMissingCount = dueGradedMissingCount,
+            dueLateCount = dueLateCount,
             selectedDetailItem = selectedDetail,
             selectedDetailAnnouncement = selectedAnnouncement,
             showAllAnnouncementsSheet = ctrl.showAllAnnouncementsSheet,
@@ -1148,6 +1177,10 @@ class MainViewModel(
 
     fun selectStatusFilter(filter: ScheduleStatusFilter) {
         controls.update { it.copy(statusFilter = filter) }
+    }
+
+    fun selectDueAttentionFilter(filter: DueAttentionFilter) {
+        controls.update { it.copy(dueAttentionFilter = filter) }
     }
 
     fun setShowCompletedInToday(show: Boolean) {

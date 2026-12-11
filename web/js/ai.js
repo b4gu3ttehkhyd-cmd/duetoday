@@ -1,11 +1,11 @@
-import { el } from './dom.js?v=50';
+import { el } from './dom.js?v=82';
 import {
   clearAppCheckThrottleStorage,
   createGenerativeModel,
   diagnoseWebAppCheck,
   ensureFirebaseAiReady,
   resetWebAiAppCheckIfThrottled
-} from './firebase.js?v=80';
+} from './firebase.js?v=85';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -17,9 +17,12 @@ import {
   fullDayLabel,
   isDueTodayCalendarDay,
   isItemDone,
+  isItemGradedMissing,
+  isItemLate,
+  isItemMissingOnly,
   isItemOverdue,
   shortDayLabel
-} from './formatters.js?v=27';
+} from './formatters.js?v=29';
 
 const NEON_MODEL = 'gemini-4-neon';
 const HYDROGEN_MODEL = 'gemini-4-hydrogen';
@@ -762,17 +765,21 @@ export function buildSuggestedPrompts(state, nowMs = Date.now()) {
 export function buildAssignmentHelpPrompt(item, course, nowMs = Date.now()) {
   const isAllDay = Boolean(item.allDay ?? item.isAllDay);
   const dueText = formatFullDueDateTime(item.dueAtMillis, isAllDay);
-  const status = item.canvasGraded
-    ? 'Graded'
-    : item.canvasSubmitted
-      ? 'Submitted'
-      : item.localCompleted
-        ? 'Checked off'
-        : item.canvasMissing
-          ? 'Missing / Overdue'
-          : item.dueAtMillis != null && item.dueAtMillis < nowMs
-            ? 'Past due'
-            : 'To Do';
+  const status = isItemGradedMissing(item)
+    ? 'Graded · Missing'
+    : isItemMissingOnly(item)
+      ? 'Missing'
+      : isItemDone(item) && item.canvasLate
+        ? (item.canvasGraded ? 'Graded · Late' : 'Submitted · Late')
+        : item.canvasSubmitted
+          ? 'Submitted'
+          : item.canvasGraded
+            ? 'Graded'
+            : item.localCompleted
+              ? 'Checked off'
+              : isItemLate(item, nowMs)
+                ? 'Late'
+                : 'To Do';
   const pointsText = formatPoints(item.pointsPossible) || 'Not specified';
   const gradeText = course ? formatCourseGrade(course) : null;
   const courseName = course?.name || item.courseName || 'Course';
@@ -853,8 +860,14 @@ export function buildWorkspaceSnapshot(state, nowMs = Date.now()) {
     const cName = courseById.get(String(it.courseId ?? ''))?.name || it.courseName || 'Course';
     const dueLabel = formatFullDueDateTime(it.dueAtMillis, Boolean(it.allDay ?? it.isAllDay));
     const pts = formatPoints(it.pointsPossible);
-    const missing = it.canvasMissing ? ' [MISSING]' : '';
-    const out = [`- [${cName}] ${it.title || 'Untitled'} (${it.itemType || 'ITEM'})${missing} | Due: ${dueLabel}${pts ? ` | ${pts}` : ''}`];
+    const statusFlag = isItemGradedMissing(it)
+      ? ' [GRADED · MISSING]'
+      : isItemMissingOnly(it)
+        ? ' [MISSING]'
+        : isItemLate(it, nowMs)
+          ? (isItemDone(it) && it.canvasGraded ? ' [GRADED · LATE]' : ' [LATE]')
+          : '';
+    const out = [`- [${cName}] ${it.title || 'Untitled'} (${it.itemType || 'ITEM'})${statusFlag} | Due: ${dueLabel}${pts ? ` | ${pts}` : ''}`];
     if (it.descriptionPlain && it.descriptionPlain.trim()) {
       out.push(`  Details: ${it.descriptionPlain.replace(/\s+/g, ' ').trim().slice(0, 260)}`);
     }

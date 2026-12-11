@@ -172,6 +172,10 @@
     <string name="schedule_filter_pending">To Do</string>
     <string name="schedule_filter_all">All</string>
     <string name="schedule_filter_done">Done</string>
+    <string name="due_filter_all_statuses">All</string>
+    <string name="due_filter_missing_count">Missing (%1$d)</string>
+    <string name="due_filter_graded_missing_count">Graded · Missing (%1$d)</string>
+    <string name="due_filter_late_count">Late (%1$d)</string>
     <string name="schedule_empty_title">No matching deadlines</string>
     <string name="schedule_empty_body">Try clearing your search or switching filters, or sync your school Canvas account.</string>
     <string name="schedule_bucket_overdue">Overdue</string>
@@ -235,9 +239,12 @@
     <string name="confirm_mark_done_body">Mark \"%1$s\" as done? You can undo right after or mark it as due again anytime.</string>
     <string name="detail_open_in_canvas">Open in Canvas</string>
     <string name="detail_status_submitted">Submitted</string>
+    <string name="detail_status_submitted_late">Submitted · Late</string>
     <string name="detail_status_graded">Graded</string>
+    <string name="detail_status_graded_late">Graded · Late</string>
     <string name="detail_status_graded_missing">Graded · Missing</string>
     <string name="detail_status_missing">Missing</string>
+    <string name="detail_status_late">Late</string>
     <string name="detail_status_done_local">Checked off</string>
     <string name="detail_status_pending">To Do</string>
     <string name="detail_no_due_date">No due date listed</string>

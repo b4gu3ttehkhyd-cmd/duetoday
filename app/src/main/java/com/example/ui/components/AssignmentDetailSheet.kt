@@ -70,14 +70,21 @@ fun AssignmentDetailSheet(
     val accent = courseAccentColor(item.courseColorIndex)
     val hasSafeUrl = UrlSecurityValidator.isSafeExternalWebUrl(item.htmlUrl)
 
+    val isMissing = DueDateFormatter.isItemMissingOnly(item)
+    val isGradedMissing = DueDateFormatter.isItemGradedMissing(item)
+    val isLate = DueDateFormatter.isItemLate(item)
+
     val statusText = when {
-        item.canvasMissing && item.canvasGraded && !item.localCompleted ->
-            stringResource(R.string.detail_status_graded_missing)
-        item.canvasMissing && !item.localCompleted ->
-            stringResource(R.string.detail_status_missing)
+        isGradedMissing -> stringResource(R.string.detail_status_graded_missing)
+        isMissing -> stringResource(R.string.detail_status_missing)
+        item.isDone && item.canvasLate && item.canvasGraded ->
+            stringResource(R.string.detail_status_graded_late)
+        item.isDone && item.canvasLate ->
+            stringResource(R.string.detail_status_submitted_late)
         item.canvasSubmitted -> stringResource(R.string.detail_status_submitted)
         item.canvasGraded -> stringResource(R.string.detail_status_graded)
         item.localCompleted -> stringResource(R.string.detail_status_done_local)
+        isLate -> stringResource(R.string.detail_status_late)
         else -> stringResource(R.string.detail_status_pending)
     }
 
@@ -200,23 +207,21 @@ fun AssignmentDetailSheet(
                         }
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (item.isDone) {
-                                MaterialTheme.colorScheme.tertiaryContainer
-                            } else if (item.canvasMissing) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer
+                            color = when {
+                                isMissing || isGradedMissing -> MaterialTheme.colorScheme.errorContainer
+                                isLate -> MaterialTheme.colorScheme.secondaryContainer
+                                item.isDone -> MaterialTheme.colorScheme.tertiaryContainer
+                                else -> MaterialTheme.colorScheme.primaryContainer
                             }
                         ) {
                             Text(
                                 text = statusText,
                                 style = MonoBadgeStyle,
-                                color = if (item.isDone) {
-                                    MaterialTheme.colorScheme.onTertiaryContainer
-                                } else if (item.canvasMissing) {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                color = when {
+                                    isMissing || isGradedMissing -> MaterialTheme.colorScheme.onErrorContainer
+                                    isLate -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    item.isDone -> MaterialTheme.colorScheme.onTertiaryContainer
+                                    else -> MaterialTheme.colorScheme.onPrimaryContainer
                                 },
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )

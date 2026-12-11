@@ -336,8 +336,18 @@ class CanvasRepository(
             launch {
                 try {
                     syncRepo.observeAcademicItems(uid).collect { snapshot ->
-                        val incoming = snapshot.items.map { it.toEntity() }.sortedBy { it.id }
                         val current = canvasDao.getAllItemsOnce().sortedBy { it.id }
+                        val existingLateById = current.associate { it.id to it.canvasLate }
+                        val incoming = snapshot.items
+                            .map { dto ->
+                                val entity = dto.toEntity()
+                                if (existingLateById[entity.id] == true && !entity.canvasLate) {
+                                    entity.copy(canvasLate = true)
+                                } else {
+                                    entity
+                                }
+                            }
+                            .sortedBy { it.id }
                         if (snapshot.isFromCache && incoming.isEmpty() && current.isNotEmpty()) {
                             Log.d(TAG, "Ignoring empty offline cache items snapshot; keeping ${current.size} local items")
                             return@collect
@@ -1548,6 +1558,7 @@ class CanvasRepository(
                 val mergedSubmitted = submitted || (existing?.canvasSubmitted == true)
                 val mergedGraded = graded || (existing?.canvasGraded == true)
                 val mergedMissing = !mergedSubmitted && (missing || (existing?.canvasMissing == true))
+                val mergedLate = (sub?.late == true) || (existing?.canvasLate == true)
                 val desc = UrlSecurityValidator.stripHtmlToPlainText(plannable.description ?: plannable.details)
 
                 mergedItems[stableKey] = AcademicItemEntity(
@@ -1566,7 +1577,8 @@ class CanvasRepository(
                     canvasGraded = mergedGraded,
                     canvasMissing = mergedMissing,
                     localCompleted = preservedLocalDone.contains(stableKey),
-                    syncedAtMillis = now
+                    syncedAtMillis = now,
+                    canvasLate = mergedLate
                 )
             }
 
@@ -1591,6 +1603,7 @@ class CanvasRepository(
                     (existing?.canvasSubmitted == true)
                 val graded = sub?.workflowState == "graded" || sub?.gradedAt != null || (existing?.canvasGraded == true)
                 val isMissing = !submittedOrExcused && (sub?.missing != false)
+                val isLate = (sub?.late == true) || (existing?.canvasLate == true)
 
                 mergedItems[stableKey] = AcademicItemEntity(
                     id = stableKey,
@@ -1608,7 +1621,8 @@ class CanvasRepository(
                     canvasGraded = graded,
                     canvasMissing = isMissing,
                     localCompleted = preservedLocalDone.contains(stableKey),
-                    syncedAtMillis = now
+                    syncedAtMillis = now,
+                    canvasLate = isLate
                 )
             }
 
@@ -1658,6 +1672,7 @@ class CanvasRepository(
                             gradedZeroWhileUnsubmitted ||
                             (existing?.canvasMissing == true)
                         )
+                    val late = (sub?.late == true) || (existing?.canvasLate == true)
                     val desc = UrlSecurityValidator.stripHtmlToPlainText(asgn.description)
 
                     mergedItems[stableKey] = AcademicItemEntity(
@@ -1676,7 +1691,8 @@ class CanvasRepository(
                         canvasGraded = graded,
                         canvasMissing = missing,
                         localCompleted = preservedLocalDone.contains(stableKey),
-                        syncedAtMillis = now
+                        syncedAtMillis = now,
+                        canvasLate = late
                     )
                 }
             }

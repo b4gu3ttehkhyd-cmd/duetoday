@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=50';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=82';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -8,11 +8,14 @@ import {
   formatTimeRange,
   inputTimeToMinute,
   isItemDone,
+  isItemGradedMissing,
+  isItemLate,
+  isItemMissingOnly,
   isItemOverdue,
   minuteToInputTime,
   shortDayLabel
-} from './formatters.js?v=27';
-import { resizeImageFileToAttachment } from './ai.js?v=80';
+} from './formatters.js?v=29';
+import { resizeImageFileToAttachment } from './ai.js?v=82';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -147,18 +150,40 @@ export function renderAssignmentDetailModal({ item, course, onClose, onToggleCom
   const externalUrl = item.htmlUrl || item.canvasUrl || '';
   const hasValidUrl = isSafeExternalUrl(externalUrl);
 
+  const missingOnly = isItemMissingOnly(item);
+  const gradedMissing = isItemGradedMissing(item);
+  const late = isItemLate(item);
+
   const statusChips = [];
-  if (item.canvasGraded) {
+  if (gradedMissing) {
+    const label = item.score != null && item.pointsPossible != null
+      ? `Graded · Missing (${item.score}/${item.pointsPossible})`
+      : item.grade
+        ? `Graded · Missing (${item.grade})`
+        : 'Graded · Missing';
+    statusChips.push(el('span', { className: 'badge badge-error' }, label));
+  } else if (missingOnly) {
+    statusChips.push(el('span', { className: 'badge badge-error' }, 'Missing'));
+  } else if (done && item.canvasLate && item.canvasGraded) {
+    const scoreText = item.score != null && item.pointsPossible != null
+      ? `Graded · Late (${item.score}/${item.pointsPossible})`
+      : item.grade
+        ? `Graded · Late (${item.grade})`
+        : 'Graded · Late';
+    statusChips.push(el('span', { className: 'badge badge-secondary' }, scoreText));
+  } else if (done && item.canvasLate) {
+    statusChips.push(el('span', { className: 'badge badge-secondary' }, 'Submitted · Late'));
+  } else if (item.canvasSubmitted) {
+    statusChips.push(el('span', { className: 'badge badge-tertiary' }, 'Submitted in Canvas'));
+  } else if (item.canvasGraded) {
     const scoreText = item.score != null && item.pointsPossible != null
       ? `Graded • ${item.score}/${item.pointsPossible}`
       : item.grade ? `Graded • ${item.grade}` : 'Graded';
     statusChips.push(el('span', { className: 'badge badge-tertiary' }, scoreText));
-  } else if (item.canvasSubmitted) {
-    statusChips.push(el('span', { className: 'badge badge-tertiary' }, 'Submitted in Canvas'));
   } else if (item.localCompleted) {
     statusChips.push(el('span', { className: 'badge badge-tertiary' }, 'Marked Done'));
-  } else if (overdue || item.canvasMissing) {
-    statusChips.push(el('span', { className: 'badge badge-error' }, item.canvasMissing ? 'Missing' : 'Overdue'));
+  } else if (late || overdue) {
+    statusChips.push(el('span', { className: 'badge badge-secondary' }, 'Late'));
   } else {
     statusChips.push(el('span', { className: 'badge badge-primary' }, countdown));
   }

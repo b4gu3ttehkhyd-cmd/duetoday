@@ -28,14 +28,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.AcademicItemEntity
+import com.example.ui.DueAttentionFilter
 import com.example.ui.MainUiState
 import com.example.ui.ScheduleStatusFilter
 import com.example.ui.components.AssignmentCard
@@ -70,6 +74,7 @@ fun ScheduleScreen(
     onSearchChange: (String) -> Unit,
     onSelectCourse: (String?) -> Unit,
     onSelectStatus: (ScheduleStatusFilter) -> Unit,
+    onSelectAttention: (DueAttentionFilter) -> Unit,
     onItemClick: (AcademicItemEntity) -> Unit,
     onToggleComplete: (AcademicItemEntity) -> Unit,
     onOpenConnect: () -> Unit,
@@ -271,6 +276,146 @@ fun ScheduleScreen(
                         Text(label, maxLines = 1, softWrap = false)
                     }
                 }
+            }
+        }
+
+        // Missing, Graded · Missing, and Late status filter chips
+        item(key = "schedule_attention_chips", contentType = "attention_chips") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = uiState.dueAttentionFilter == DueAttentionFilter.ALL,
+                    onClick = { onSelectAttention(DueAttentionFilter.ALL) },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.due_filter_all_statuses),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("due_attention_chip_all")
+                )
+
+                FilterChip(
+                    selected = uiState.dueAttentionFilter == DueAttentionFilter.MISSING,
+                    onClick = {
+                        onSelectAttention(
+                            if (uiState.dueAttentionFilter == DueAttentionFilter.MISSING) {
+                                DueAttentionFilter.ALL
+                            } else {
+                                DueAttentionFilter.MISSING
+                            }
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.due_filter_missing_count, uiState.dueMissingCount),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onErrorContainer,
+                        iconColor = if (uiState.dueMissingCount > 0) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    ),
+                    modifier = Modifier.testTag("due_attention_chip_missing")
+                )
+
+                FilterChip(
+                    selected = uiState.dueAttentionFilter == DueAttentionFilter.GRADED_MISSING,
+                    onClick = {
+                        onSelectAttention(
+                            if (uiState.dueAttentionFilter == DueAttentionFilter.GRADED_MISSING) {
+                                DueAttentionFilter.ALL
+                            } else {
+                                DueAttentionFilter.GRADED_MISSING
+                            }
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(
+                                R.string.due_filter_graded_missing_count,
+                                uiState.dueGradedMissingCount
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onErrorContainer,
+                        iconColor = if (uiState.dueGradedMissingCount > 0) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    ),
+                    modifier = Modifier.testTag("due_attention_chip_graded_missing")
+                )
+
+                FilterChip(
+                    selected = uiState.dueAttentionFilter == DueAttentionFilter.LATE,
+                    onClick = {
+                        onSelectAttention(
+                            if (uiState.dueAttentionFilter == DueAttentionFilter.LATE) {
+                                DueAttentionFilter.ALL
+                            } else {
+                                DueAttentionFilter.LATE
+                            }
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.due_filter_late_count, uiState.dueLateCount),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        iconColor = if (uiState.dueLateCount > 0) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    ),
+                    modifier = Modifier.testTag("due_attention_chip_late")
+                )
             }
         }
 

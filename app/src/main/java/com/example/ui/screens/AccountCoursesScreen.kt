@@ -139,7 +139,7 @@ fun AccountCoursesScreen(
             val courseItems = byCourse[course.id].orEmpty()
             val pending = courseItems.count { !it.isDone }
             val overdue = courseItems.count {
-                !it.isDone && (it.canvasMissing || (it.dueAtMillis != null && it.dueAtMillis < now))
+                !it.isDone && (it.canvasMissing || DueDateFormatter.isItemPastDue(it, now))
             }
             course.id to Triple(pending, overdue, GradeFormatter.formatCourseGrade(course))
         }

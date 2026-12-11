@@ -480,7 +480,7 @@ private fun PreviewTodayOverview(
             } else {
                 urgent.forEach { item ->
                     val isLate = DueDateFormatter.classifyBucket(
-                        item.dueAtMillis, false, item.canvasMissing, snapshot.nowMillis
+                        item.dueAtMillis, false, item.canvasMissing, snapshot.nowMillis, item.isAllDay, item.itemType
                     ) == DueBucket.OVERDUE
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -707,7 +707,7 @@ private fun PreviewDeadlines(
         } else {
             items.take(config.maxItems.coerceAtMost(maxCap)).forEach { item ->
                 val isLate = DueDateFormatter.classifyBucket(
-                    item.dueAtMillis, false, item.canvasMissing, snapshot.nowMillis
+                    item.dueAtMillis, false, item.canvasMissing, snapshot.nowMillis, item.isAllDay, item.itemType
                 ) == DueBucket.OVERDUE
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -732,16 +732,22 @@ private fun PreviewDeadlines(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val isPastDueLate = DueDateFormatter.isItemLate(item, snapshot.nowMillis)
                         val subLabel = buildString {
                             append(item.courseName.ifBlank { "Canvas" })
-                            if (item.canvasMissing && item.canvasGraded && !item.isDone) {
-                                append(" · Graded · Missing")
+                            when {
+                                item.canvasMissing && item.canvasGraded && !item.isDone ->
+                                    append(" · Graded · Missing")
+                                item.canvasMissing && !item.isDone ->
+                                    append(" · Missing")
+                                isPastDueLate ->
+                                    append(" · Late")
                             }
                         }
                         Text(
                             text = subLabel,
                             color = Color(
-                                if (item.canvasMissing && item.canvasGraded && !item.isDone) {
+                                if ((item.canvasMissing && !item.isDone) || isPastDueLate) {
                                     palette.urgentColor
                                 } else {
                                     palette.secondaryTextColor

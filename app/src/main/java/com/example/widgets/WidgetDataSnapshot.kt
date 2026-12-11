@@ -50,7 +50,9 @@ data class WidgetDataSnapshot(
                 dueAtMillis = item.dueAtMillis,
                 isDone = false,
                 canvasMissing = item.canvasMissing,
-                nowMillis = nowMillis
+                nowMillis = nowMillis,
+                isAllDay = item.isAllDay,
+                itemType = item.itemType
             ) == DueBucket.OVERDUE
         }
 
@@ -60,7 +62,9 @@ data class WidgetDataSnapshot(
                 dueAtMillis = item.dueAtMillis,
                 isDone = false,
                 canvasMissing = item.canvasMissing,
-                nowMillis = nowMillis
+                nowMillis = nowMillis,
+                isAllDay = item.isAllDay,
+                itemType = item.itemType
             ) == DueBucket.TODAY
         }
 
@@ -92,7 +96,9 @@ data class WidgetDataSnapshot(
                     item.dueAtMillis,
                     isDone = false,
                     canvasMissing = item.canvasMissing,
-                    nowMillis = nowMillis
+                    nowMillis = nowMillis,
+                    isAllDay = item.isAllDay,
+                    itemType = item.itemType
                 ) == DueBucket.OVERDUE
             }
             DeadlinesWidgetFilter.OVERDUE_AND_TODAY -> base.filter { item ->
@@ -100,7 +106,9 @@ data class WidgetDataSnapshot(
                     item.dueAtMillis,
                     isDone = false,
                     canvasMissing = item.canvasMissing,
-                    nowMillis = nowMillis
+                    nowMillis = nowMillis,
+                    isAllDay = item.isAllDay,
+                    itemType = item.itemType
                 )
                 bucket == DueBucket.OVERDUE || bucket == DueBucket.TODAY
             }
@@ -109,7 +117,9 @@ data class WidgetDataSnapshot(
                     item.dueAtMillis,
                     isDone = false,
                     canvasMissing = item.canvasMissing,
-                    nowMillis = nowMillis
+                    nowMillis = nowMillis,
+                    isAllDay = item.isAllDay,
+                    itemType = item.itemType
                 )
                 bucket == DueBucket.OVERDUE ||
                     bucket == DueBucket.TODAY ||

@@ -33,7 +33,8 @@ data class AcademicItemEntity(
     val canvasGraded: Boolean,
     val canvasMissing: Boolean,
     val localCompleted: Boolean,
-    val syncedAtMillis: Long
+    val syncedAtMillis: Long,
+    val canvasLate: Boolean = false
 ) {
     val isDone: Boolean
         get() = localCompleted || canvasSubmitted || (canvasGraded && !canvasMissing)

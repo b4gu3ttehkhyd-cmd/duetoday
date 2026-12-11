@@ -3,7 +3,7 @@
  * Produces course & academic item payloads matching Android's CloudModels.kt & firestore.rules.
  */
 
-import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=27';
+import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=29';
 
 const LEGACY_STORAGE_KEY = 'duetoday_canvas_conn_v1';
 const STORAGE_KEY_PREFIX = 'duetoday_canvas_conn_v2_';
@@ -285,7 +285,7 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
   if (!token) throw new Error('Enter your Canvas Access Token.');
 
   const nowMs = Date.now();
-  const startIso = new Date(nowMs - 14 * 86400 * 1000).toISOString();
+  const startIso = new Date(nowMs - 35 * 86400 * 1000).toISOString();
   const endIso = new Date(nowMs + 45 * 86400 * 1000).toISOString();
 
   // Single parallel wave: courses + planner + missing (+ users/self only on first connect)
@@ -322,7 +322,7 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
       proxyUrl,
       schoolHost: host,
       accessToken: token,
-      pathAndQuery: '/api/v1/users/self/missing_submissions?per_page=50'
+      pathAndQuery: '/api/v1/users/self/missing_submissions?per_page=100'
     })
       .then((res) => {
         missingOk = Array.isArray(res);
@@ -463,7 +463,8 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
     if (!prev) {
       itemsById.set(entry.itemId, {
         ...entry,
-        canvasMissing: Boolean(entry.canvasMissing) && !Boolean(entry.canvasSubmitted || entry.canvasGraded)
+        canvasMissing: Boolean(entry.canvasMissing) && !Boolean(entry.canvasSubmitted),
+        canvasLate: Boolean(entry.canvasLate)
       });
     } else {
       const submitted = Boolean(prev.canvasSubmitted || entry.canvasSubmitted);
@@ -476,7 +477,8 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
         htmlUrl: entry.htmlUrl || prev.htmlUrl || null,
         canvasSubmitted: submitted,
         canvasGraded: graded,
-        canvasMissing: !submitted && !graded && Boolean(prev.canvasMissing || entry.canvasMissing)
+        canvasMissing: !submitted && Boolean(prev.canvasMissing || entry.canvasMissing),
+        canvasLate: Boolean(prev.canvasLate || entry.canvasLate)
       });
     }
   };
@@ -578,7 +580,9 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
     const overrideDone = Boolean(p?.planner_override?.marked_complete || p?.planner_override?.dismissed);
     const canvasSubmitted = Boolean(sub.submitted || sub.excused || overrideDone);
     const canvasGraded = Boolean(sub.graded);
-    const canvasMissing = !canvasSubmitted && !canvasGraded && Boolean(sub.missing);
+    // Keep missing=true even when graded (e.g., teacher entered a 0 for a missing assignment)
+    const canvasMissing = !canvasSubmitted && Boolean(sub.missing);
+    const canvasLate = Boolean(sub.late);
 
     // Skip past calendar events (e.g. finished lectures/meetings) from lookback window
     if (itemType === 'EVENT' && !canvasMissing && dueAtMillis != null && dueAtMillis < startTodayMs) {
@@ -613,6 +617,7 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
       canvasSubmitted,
       canvasGraded,
       canvasMissing,
+      canvasLate,
       syncedAtMillis: nowMs
     });
   }
@@ -625,14 +630,17 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
     if (a.course_id != null && courseById.size > 0 && !courseById.has(cid)) continue;
     const sub = a.submission || {};
     const stateStr = String(sub.workflow_state || '').toLowerCase();
+    // Do NOT treat workflow_state === 'graded' as submitted — teachers often grade missing work 0
     const isSubmittedOrExcused = Boolean(
       a.excused ||
       sub.excused ||
       sub.submitted_at ||
       stateStr === 'submitted' ||
-      stateStr === 'graded' ||
       stateStr === 'pending_review'
     );
+    const isGraded = stateStr === 'graded' || Boolean(sub.graded_at);
+    const isMissing = !isSubmittedOrExcused && sub.missing !== false;
+    const isLate = Boolean(sub.late);
     const course = courseById.get(cid);
     upsertItem({
       itemId: `asgn_${a.id}`,
@@ -647,8 +655,9 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
       descriptionPlain: stripHtmlToPlain(a.description || ''),
       htmlUrl: a.html_url ? String(a.html_url).slice(0, 1000) : null,
       canvasSubmitted: isSubmittedOrExcused,
-      canvasGraded: stateStr === 'graded' || Boolean(sub.graded_at),
-      canvasMissing: !isSubmittedOrExcused,
+      canvasGraded: isGraded,
+      canvasMissing: isMissing,
+      canvasLate: isLate,
       syncedAtMillis: nowMs
     });
   }
@@ -662,14 +671,22 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
       if (a.published === false) continue;
       const sub = a.submission || {};
       const stateStr = String(sub.workflow_state || '').toLowerCase();
+      const dueAtMillis = parseIsoMillis(a.due_at);
       const submitted = Boolean(
         stateStr === 'submitted' ||
-        stateStr === 'graded' ||
         stateStr === 'pending_review' ||
         sub.submitted_at ||
         sub.excused
       );
       const graded = Boolean(stateStr === 'graded' || sub.graded_at);
+      const gradedZeroWhileUnsubmitted = Boolean(
+        !submitted &&
+        graded &&
+        typeof sub.score === 'number' &&
+        sub.score <= 0 &&
+        dueAtMillis != null &&
+        dueAtMillis < nowMs
+      );
       upsertItem({
         itemId: `asgn_${a.id}`,
         courseId: course.courseId,
@@ -677,14 +694,15 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
         courseColorIndex: course.colorIndex,
         title: String(a.name).trim().slice(0, 400),
         itemType: a.is_quiz_assignment ? 'QUIZ' : 'ASSIGNMENT',
-        dueAtMillis: parseIsoMillis(a.due_at),
+        dueAtMillis,
         allDay: false,
         pointsPossible: typeof a.points_possible === 'number' && a.points_possible >= 0 ? a.points_possible : null,
         descriptionPlain: stripHtmlToPlain(a.description || ''),
         htmlUrl: a.html_url ? String(a.html_url).slice(0, 1000) : null,
         canvasSubmitted: submitted,
         canvasGraded: graded,
-        canvasMissing: !submitted && !graded && Boolean(sub.missing),
+        canvasMissing: !submitted && Boolean(sub.missing || gradedZeroWhileUnsubmitted),
+        canvasLate: Boolean(sub.late),
         syncedAtMillis: nowMs
       });
     }
@@ -819,6 +837,7 @@ export function parseCanvasIcsText(rawText, schoolHost = '') {
       canvasSubmitted: false,
       canvasGraded: false,
       canvasMissing: false,
+      canvasLate: false,
       syncedAtMillis: nowMs
     });
   }
