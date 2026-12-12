@@ -502,7 +502,7 @@
     <string name="ai_shop_compare_body">Get flagship Neon 4 here for HK$20 (save 87%) or unlock Neon + Hydrogen + Flash 3.8 together for HK$50 (save HK$108+).</string>
     <string name="ai_shop_normal_price">HK$158/mo</string>
     <string name="ai_shop_self_funded_eyebrow">SELF-FUNDED STUDENT PROJECT</string>
-    <string name="ai_shop_self_funded_title">Oh, this project is self-funded — why Gemini cannot be free</string>
+    <string name="ai_shop_self_funded_title">This project is self-funded — why Gemini cannot be free</string>
     <string name="ai_shop_self_funded_body">I built DueToday on my own as a student with zero sponsors, zero ads, and no big company funding it. Unlike your Canvas planner, schedule, and notes (which stay 100% free), every Gemini reply, photo scan, PDF read, and Circle to Search call runs on a paid Gemini API key that charges me per request out of my own pocket.\n\nI honestly wish I could make Gemini free and unlimited for everyone, because I know how expensive study tools get — but because the API key bills every single message, it has to be paid and literally cannot be free without shutting the server down. Even HK$8–HK$20 barely covers the API costs and keeps the lights on. Thank you so much for supporting a solo student project.</string>
     <string name="ai_plan_bundle_title">All-in-One Bundle</string>
     <string name="ai_plan_bundle_price">HK$50 / 30d</string>
@@ -554,7 +554,7 @@
     <string name="ai_shop_tab_shop">Choose &amp; Pay</string>
     <string name="ai_shop_tab_compare">Free vs Paid</string>
     <string name="ai_shop_tab_story">Why Paid?</string>
-    <string name="ai_shop_teaser_self_funded">Oh, this project is self-funded · Paid API key (cannot be free)</string>
+    <string name="ai_shop_teaser_self_funded">This project is self-funded · Paid API key (cannot be free)</string>
     <string name="ai_shop_teaser_read_why">Read why</string>
     <string name="ai_shop_teaser_compare">Normal HK$158/mo → from HK$8 (-87%)</string>
     <string name="ai_shop_selected_perks_title">Included in %1$s</string>

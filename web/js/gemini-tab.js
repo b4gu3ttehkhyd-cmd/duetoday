@@ -631,7 +631,7 @@ function renderAiPaywallView({
       icon('heart', 16),
       el('span', { className: 'ai-self-funded-eyebrow' }, 'SELF-FUNDED STUDENT PROJECT')
     ),
-    el('strong', { className: 'ai-self-funded-title' }, 'Oh, this project is self-funded — why Gemini cannot be free'),
+    el('strong', { className: 'ai-self-funded-title' }, 'This project is self-funded — why Gemini cannot be free'),
     el(
       'p',
       { className: 'ai-self-funded-body' },
@@ -1424,7 +1424,7 @@ function renderAiPaywallView({
         onClick: () => setActiveShopTab('story')
       },
       icon('heart', 14),
-      el('span', {}, 'Oh, this project is self-funded · Paid API key (cannot be free)'),
+      el('span', {}, 'This project is self-funded · Paid API key (cannot be free)'),
       el('span', { className: 'ai-shop-teaser-action' }, 'Read why →')
     ),
     el(

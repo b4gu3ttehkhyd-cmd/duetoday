@@ -117,7 +117,7 @@ import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=87';
+} from './gemini-tab.js?v=88';
 import { createScreenAssistController } from './screen-assist.js?v=86';
 import {
   applySubmissionDtoToItem,
@@ -144,7 +144,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=55';
 
-const WEB_APP_VERSION = 'v91';
+const WEB_APP_VERSION = 'v92';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
