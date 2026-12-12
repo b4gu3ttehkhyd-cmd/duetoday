@@ -8,6 +8,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.R
 import com.example.ai.AlipayReceiptVerifier
 import com.example.ai.ChatRole
@@ -598,6 +599,10 @@ class MainViewModel(
         reconcileFocusTimer()
         checkForAppUpdates(manual = false)
         viewModelScope.launch {
+            val buildFingerprint = "${BuildConfig.VERSION_CODE}:${BuildConfig.APP_COMMIT_SHA}"
+            if (credentialsStore.consumeAppUpdateDetected(buildFingerprint)) {
+                repository.refreshSessionAfterAppUpdate()
+            }
             val switched = repository.ensureLocalAccountIsolation()
             if (switched) {
                 _focusState.value = focusTimerStore.loadState()
@@ -610,6 +615,9 @@ class MainViewModel(
                 syncCanvas(silentOnSuccess = true)
             } else if (credentialsStore.metadata.value.workspaceSyncEnabled) {
                 scheduleWorkspaceAutoSync(delayMillis = 1_200L)
+            }
+            if (isAdminAiEmail(signedInEmail)) {
+                refreshAdminAiRequests(silent = true)
             }
         }
         viewModelScope.launch {
@@ -651,9 +659,6 @@ class MainViewModel(
                     current.copy(aiPaymentRequest = req)
                 }
             }
-        }
-        if (isAdminAiEmail(signedInEmail)) {
-            refreshAdminAiRequests(silent = true)
         }
     }
 
@@ -964,9 +969,11 @@ class MainViewModel(
     }
 
     override fun onCleared() {
+        presenceWriteJob?.cancel()
         workspaceAutoSyncJob?.cancel()
         focusTickerJob?.cancel()
-        repository.stopCloudSync()
+        geminiStreamJob?.cancel()
+        repository.dispose()
         super.onCleared()
     }
 
@@ -2333,10 +2340,82 @@ class MainViewModel(
                 },
                 onFailure = { err ->
                     _geminiState.update {
-                        it.copy(adminAiError = err.localizedMessage ?: "Failed to revoke access.")
+                        it.copy(
+                            adminNeedsEmailVerification = err is AdminEmailUnverifiedException,
+                            adminAiError = err.localizedMessage ?: "Failed to revoke access."
+                        )
                     }
                 }
             )
+        }
+    }
+
+    fun deleteStudentAiRequest(item: AdminAiRequestItem) {
+        if (!isAdminAiEmail(signedInEmail)) return
+        val studentUid = item.request.userId.ifBlank { item.request.id }
+        if (studentUid.isBlank()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = studentUid, adminAiError = null) }
+            val res = repository.deleteAiPaymentRequestAdmin(studentUid)
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            res.fold(
+                onSuccess = {
+                    _geminiState.update { state ->
+                        state.copy(
+                            adminAiRequests = state.adminAiRequests.filterNot {
+                                it.request.userId.ifBlank { it.request.id } == studentUid
+                            }
+                        )
+                    }
+                    showSnackbar("Deleted rejected AI request")
+                    refreshAdminAiRequests(silent = true)
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(
+                            adminNeedsEmailVerification = err is AdminEmailUnverifiedException,
+                            adminAiError = err.localizedMessage ?: "Failed to delete request."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun deleteAllRejectedAiRequests() {
+        if (!isAdminAiEmail(signedInEmail)) return
+        val rejected = _geminiState.value.adminAiRequests.filter {
+            it.request.status.equals("REJECTED", ignoreCase = true)
+        }
+        if (rejected.isEmpty()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = "__bulk_rejected__", adminAiError = null) }
+            var deletedCount = 0
+            var firstError: Throwable? = null
+            for (item in rejected) {
+                val uid = item.request.userId.ifBlank { item.request.id }
+                if (uid.isBlank()) continue
+                val res = repository.deleteAiPaymentRequestAdmin(uid)
+                if (res.isSuccess) {
+                    deletedCount++
+                } else if (firstError == null) {
+                    firstError = res.exceptionOrNull()
+                    if (firstError is AdminEmailUnverifiedException) break
+                }
+            }
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            if (deletedCount > 0) {
+                showSnackbar("Cleared $deletedCount rejected AI request(s)")
+                refreshAdminAiRequests(silent = true)
+            }
+            if (firstError != null) {
+                _geminiState.update {
+                    it.copy(
+                        adminNeedsEmailVerification = firstError is AdminEmailUnverifiedException,
+                        adminAiError = firstError.localizedMessage ?: "Failed to delete some requests."
+                    )
+                }
+            }
         }
     }
 

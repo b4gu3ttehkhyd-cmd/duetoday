@@ -18,8 +18,12 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import com.example.ai.resetAppCheckForAuthTransition
+import com.example.ai.warmUpAppCheckIfSignedIn
+import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.AuthResult
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
@@ -29,6 +33,7 @@ import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import com.google.firebase.auth.userProfileChangeRequest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,16 +44,28 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 private const val TAG = "Auth"
-private const val AUTO_SIGN_IN_TIMEOUT_MS = 3_500L
-private const val CREDENTIAL_PICKER_TIMEOUT_MS = 45_000L
-private const val AUTH_NETWORK_TIMEOUT_MS = 20_000L
-private const val SIGN_OUT_CLEAR_TIMEOUT_MS = 3_000L
+private const val AUTO_SIGN_IN_TIMEOUT_MS = 3_000L
+private const val CREDENTIAL_PICKER_TIMEOUT_MS = 35_000L
+private const val AUTH_FIRST_ATTEMPT_TIMEOUT_MS = 8_000L
+private const val AUTH_RETRY_ATTEMPT_TIMEOUT_MS = 10_000L
+private const val AUTH_NETWORK_TIMEOUT_MS = 15_000L
+private const val SIGN_OUT_CLEANUP_TIMEOUT_MS = 4_000L
+private const val SIGN_OUT_CLEAR_TIMEOUT_MS = 2_500L
+
+private val signOutInFlight = AtomicBoolean(false)
+
+@Volatile
+private var activeSignOutBarrier: CompletableDeferred<Unit>? = null
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -58,24 +75,102 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { removeAuthStateListener(listener) }
 }
 
+private suspend fun awaitSignOutSettled(maxWaitMs: Long = 2_500L) {
+    val barrier = activeSignOutBarrier ?: return
+    if (!barrier.isCompleted) {
+        withTimeoutOrNull(maxWaitMs) {
+            barrier.await()
+        }
+    }
+}
+
+/**
+ * Awaits a Firebase Auth sign-in [Task] while also observing [FirebaseAuth.AuthStateListener].
+ * If the Auth session becomes populated while the task callback lags, resumes immediately.
+ */
+private suspend fun awaitAuthTaskOrCurrentUser(
+    auth: FirebaseAuth,
+    startTask: () -> Task<AuthResult>
+): FirebaseUser? = suspendCancellableCoroutine { cont ->
+    val completed = AtomicBoolean(false)
+    val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        val user = firebaseAuth.currentUser
+        if (user != null && completed.compareAndSet(false, true)) {
+            cont.resume(user)
+        }
+    }
+    auth.addAuthStateListener(authListener)
+    cont.invokeOnCancellation {
+        completed.set(true)
+        auth.removeAuthStateListener(authListener)
+    }
+
+    try {
+        startTask().addOnCompleteListener { task ->
+            auth.removeAuthStateListener(authListener)
+            if (!completed.compareAndSet(false, true)) return@addOnCompleteListener
+            if (task.isSuccessful) {
+                cont.resume(task.result?.user ?: auth.currentUser)
+            } else {
+                val liveUser = auth.currentUser
+                if (liveUser != null) {
+                    cont.resume(liveUser)
+                } else {
+                    cont.resumeWithException(
+                        task.exception ?: IllegalStateException("Firebase sign-in failed.")
+                    )
+                }
+            }
+        }
+    } catch (e: Exception) {
+        auth.removeAuthStateListener(authListener)
+        if (completed.compareAndSet(false, true)) {
+            cont.resumeWithException(e)
+        }
+    }
+}
+
+/**
+ * Executes a Firebase Auth sign-in task (Google or Email/Password) with a snappy timeout and one
+ * automatic retry so a stale post-sign-out keep-alive connection never leaves the UI stuck on
+ * "Signing in…".
+ */
+private suspend fun executeFirebaseSignInWithRetry(
+    operationLabel: String,
+    startTask: () -> Task<AuthResult>
+): FirebaseUser? {
+    awaitSignOutSettled()
+    val auth = Firebase.auth
+    return try {
+        withTimeout(AUTH_FIRST_ATTEMPT_TIMEOUT_MS) {
+            awaitAuthTaskOrCurrentUser(auth, startTask)
+        }
+    } catch (_: TimeoutCancellationException) {
+        auth.currentUser?.let { return it }
+        Log.w(TAG, "First Firebase $operationLabel timed out after ${AUTH_FIRST_ATTEMPT_TIMEOUT_MS}ms; retrying once.")
+        delay(250L)
+        auth.currentUser?.let { return it }
+        try {
+            withTimeout(AUTH_RETRY_ATTEMPT_TIMEOUT_MS) {
+                awaitAuthTaskOrCurrentUser(auth, startTask)
+            }
+        } catch (retryTimeout: TimeoutCancellationException) {
+            auth.currentUser?.let { return it }
+            throw retryTimeout
+        }
+    }
+}
+
 /**
  * Signs into Firebase Auth with a Google ID token, automatically retrying once if the first
  * attempt hits a stale keep-alive TCP socket timeout inside a long-lived process.
  */
 private suspend fun signInFirebaseWithGoogleIdToken(idToken: String) {
     val credential = GoogleAuthProvider.getCredential(idToken, null)
-    try {
-        withTimeout(10_000L) {
-            Firebase.auth.signInWithCredential(credential).await()
-        }
-    } catch (firstTimeout: TimeoutCancellationException) {
-        if (Firebase.auth.currentUser != null) return
-        Log.w(TAG, "First Firebase signInWithCredential attempt timed out; retrying once with fresh connection.")
-        delay(250L)
-        withTimeout(15_000L) {
-            Firebase.auth.signInWithCredential(credential).await()
-        }
+    executeFirebaseSignInWithRetry("signInWithCredential") {
+        Firebase.auth.signInWithCredential(credential)
     }
+    warmUpAppCheckIfSignedIn()
 }
 
 /**
@@ -90,7 +185,7 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ): Job? {
-    if (FirebaseApp.getApps(context).isEmpty()) {
+    if (signOutInFlight.get() || FirebaseApp.getApps(context).isEmpty()) {
         onUnauthenticated()
         return null
     }
@@ -162,20 +257,20 @@ fun onGoogleSignInClicked(
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
-) {
+): Job? {
     if (FirebaseApp.getApps(context).isEmpty()) {
         onAuthError("Firebase configuration missing: add app/google-services.json before building.")
-        return
+        return null
     }
     val clientId = getDefaultWebClientId(context)
     if (clientId == null) {
         onAuthError("Google Sign-In configuration missing: add app/google-services.json before building")
-        return
+        return null
     }
     val activity = context.findActivity()
     if (activity == null) {
         onAuthError("Unable to open Google Sign-In right now. Please try again.")
-        return
+        return null
     }
 
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -183,10 +278,11 @@ fun onGoogleSignInClicked(
         .addCredentialOption(signInOption)
         .build()
 
-    scope.launch {
+    return scope.launch {
         val startMs = System.currentTimeMillis()
         var settled = false
         try {
+            awaitSignOutSettled()
             // Create an Activity-scoped CredentialManager instance so no stale post-sign-out
             // binder state from a previous session can stall the Google account picker.
             val activeCredentialManager = CredentialManager.create(activity)
@@ -203,8 +299,13 @@ fun onGoogleSignInClicked(
                 onAuthError("Unexpected credential type returned by Google Sign-In.")
             }
         } catch (_: TimeoutCancellationException) {
-            settled = true
-            onAuthError("Google sign-in timed out. Tap Continue with Google to retry, or use Gmail & Password.")
+            if (Firebase.auth.currentUser != null) {
+                settled = true
+                onAuthSuccess()
+            } else {
+                settled = true
+                onAuthError("Google sign-in timed out. Tap Continue with Google to retry, or use Gmail & Password.")
+            }
         } catch (e: NoCredentialException) {
             Log.w(TAG, "No Google credential available: ${e.message}", e)
             settled = true
@@ -280,32 +381,44 @@ private fun getApkSigningSha1(context: Context): String? = try {
 }
 
 /**
- * Safe sign-out flow: tears down active resources and clears Credential Manager state inside
- * NonCancellable BEFORE calling Firebase.auth.signOut().
+ * Safe sign-out flow: tears down active resources, clears App Check and Credential Manager state
+ * inside NonCancellable, marks sign-out state BEFORE calling Firebase.auth.signOut() so AuthScreen
+ * never races with silent auto sign-in, and signals completion via a barrier for subsequent sign-in.
  */
 fun signOutGoogle(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
+    onSignOutStarted: () -> Unit = {},
     onBeforeSignOut: suspend () -> Unit = {},
     onSignOutComplete: () -> Unit = {}
 ) {
+    if (!signOutInFlight.compareAndSet(false, true)) return
+    val barrier = CompletableDeferred<Unit>()
+    activeSignOutBarrier = barrier
+    onSignOutStarted()
+
     scope.launch {
         withContext(NonCancellable) {
             try {
-                withTimeoutOrNull(4_000L) {
-                    onBeforeSignOut()
+                try {
+                    withTimeoutOrNull(SIGN_OUT_CLEANUP_TIMEOUT_MS) {
+                        onBeforeSignOut()
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Pre-sign-out cleanup warning: ${e.message}")
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Pre-sign-out cleanup warning: ${e.message}")
-            }
-            try {
-                withTimeoutOrNull(SIGN_OUT_CLEAR_TIMEOUT_MS) {
-                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                resetAppCheckForAuthTransition()
+                try {
+                    withTimeoutOrNull(SIGN_OUT_CLEAR_TIMEOUT_MS) {
+                        credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to clear credential state: ${e.message}")
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
+                barrier.complete(Unit)
+                signOutInFlight.set(false)
                 onSignOutComplete()
             }
         }
@@ -323,32 +436,38 @@ fun signInWithEmailCredential(
     scope: CoroutineScope,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit
-) {
+): Job? {
     if (FirebaseApp.getApps(context).isEmpty()) {
         onAuthError("Firebase configuration missing: add app/google-services.json before building.")
-        return
+        return null
     }
     val cleanEmail = email.trim()
     if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
         onAuthError("Please enter a valid Gmail or email address.")
-        return
+        return null
     }
     if (password.length < 6) {
         onAuthError("Password must be at least 6 characters.")
-        return
+        return null
     }
 
-    scope.launch {
+    return scope.launch {
         var settled = false
         try {
-            withTimeout(AUTH_NETWORK_TIMEOUT_MS) {
-                Firebase.auth.signInWithEmailAndPassword(cleanEmail, password).await()
+            executeFirebaseSignInWithRetry("signInWithEmailAndPassword") {
+                Firebase.auth.signInWithEmailAndPassword(cleanEmail, password)
             }
+            warmUpAppCheckIfSignedIn()
             settled = true
             onAuthSuccess()
         } catch (_: TimeoutCancellationException) {
-            settled = true
-            onAuthError("Sign-in timed out. Check your internet connection and try again.")
+            if (Firebase.auth.currentUser != null) {
+                settled = true
+                onAuthSuccess()
+            } else {
+                settled = true
+                onAuthError("Sign-in timed out. Check your internet connection and tap Sign In again.")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -357,7 +476,7 @@ fun signInWithEmailCredential(
             onAuthError(friendlyEmailAuthError(e))
         } finally {
             if (!settled) {
-                onAuthError("Sign-in was interrupted. Please try again.")
+                onAuthError("Sign-in was cancelled. Tap Sign In to try again.")
             }
         }
     }
@@ -374,29 +493,28 @@ fun createAccountWithEmail(
     scope: CoroutineScope,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit
-) {
+): Job? {
     if (FirebaseApp.getApps(context).isEmpty()) {
         onAuthError("Firebase configuration missing: add app/google-services.json before building.")
-        return
+        return null
     }
     val cleanEmail = email.trim()
     val cleanName = displayName.trim().take(120)
     if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
         onAuthError("Please enter a valid Gmail or email address.")
-        return
+        return null
     }
     if (password.length < 6) {
         onAuthError("Password must be at least 6 characters.")
-        return
+        return null
     }
 
-    scope.launch {
+    return scope.launch {
         var settled = false
         try {
-            val result = withTimeout(AUTH_NETWORK_TIMEOUT_MS) {
-                Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password).await()
-            }
-            val user = result.user
+            val user = executeFirebaseSignInWithRetry("createUserWithEmailAndPassword") {
+                Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password)
+            } ?: Firebase.auth.currentUser
             if (cleanName.isNotEmpty() && user != null) {
                 runCatching {
                     withTimeout(6_000L) {
@@ -404,11 +522,17 @@ fun createAccountWithEmail(
                     }
                 }
             }
+            warmUpAppCheckIfSignedIn()
             settled = true
             onAuthSuccess()
         } catch (_: TimeoutCancellationException) {
-            settled = true
-            onAuthError("Account creation timed out. Check your internet connection and try again.")
+            if (Firebase.auth.currentUser != null) {
+                settled = true
+                onAuthSuccess()
+            } else {
+                settled = true
+                onAuthError("Account creation timed out. Check your internet connection and try again.")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -417,7 +541,7 @@ fun createAccountWithEmail(
             onAuthError(friendlyEmailAuthError(e))
         } finally {
             if (!settled) {
-                onAuthError("Account creation was interrupted. Please try again.")
+                onAuthError("Account creation was cancelled. Please try again.")
             }
         }
     }

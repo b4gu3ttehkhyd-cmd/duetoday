@@ -315,8 +315,8 @@ async function restCommitWrites(writes, headersOverride = null) {
   }
 }
 
-async function restDeleteDoc(relPath) {
-  const headers = await getAuthHeaders();
+async function restDeleteDoc(relPath, headersOverride = null) {
+  const headers = headersOverride || (await getAuthHeaders());
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
   try {
@@ -327,7 +327,10 @@ async function restDeleteDoc(relPath) {
     });
     if (res.status === 404 || res.ok) return;
     const json = await res.json().catch(() => ({}));
-    throw new Error(json?.error?.message || `Firestore delete HTTP ${res.status}`);
+    const msg = json?.error?.message || `Firestore delete HTTP ${res.status}`;
+    const err = new Error(msg);
+    if (res.status === 403) err.code = 'permission-denied';
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -2216,6 +2219,14 @@ export async function revokeAiAccessAdmin({
   if (writes.length) {
     await restCommitWrites(writes, headers);
   }
+}
+
+export async function deleteAiPaymentRequestAdmin(studentUid) {
+  const cleanUid = String(studentUid || '').trim();
+  if (!cleanUid) throw new Error('Missing student user ID.');
+  await ensureVerifiedAdminSession();
+  const headers = await getAuthHeaders();
+  await restDeleteDoc(`ai_payment_requests/${cleanUid}`, headers);
 }
 
 /* ---------- EVENT-ONLY USER PRESENCE (ONLINE / OFFLINE TRANSITIONS ONLY) ---------- */

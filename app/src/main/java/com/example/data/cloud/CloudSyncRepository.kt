@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.example.R
 import com.example.ai.SavedGeminiChat
+import com.example.ai.resetAppCheckForAuthTransition
+import com.example.ai.warmUpAppCheckIfSignedIn
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.AnnouncementEntity
 import com.example.data.local.ClassSessionEntity
@@ -100,6 +102,9 @@ class CloudSyncRepository(
         val fromServer: Boolean
     )
 
+    @Volatile
+    private var adminSessionRefreshedUid: String? = null
+
     /**
      * Nudges the Firestore client to reconnect if it previously backed off into an offline state.
      */
@@ -115,6 +120,35 @@ class CloudSyncRepository(
         } catch (e: Exception) {
             Log.d(TAG, "enableNetwork ignored error: ${e.message}")
         }
+    }
+
+    /**
+     * Reloads the Firebase Auth user, forces a fresh ID token, clears stale App Check cache,
+     * and cycles Firestore's network stream so post-APK-update or stale gRPC auth credentials
+     * recover automatically without requiring the user to sign out and sign back in.
+     */
+    suspend fun refreshAuthAndReconnectNetwork(forceRefreshToken: Boolean = true) {
+        val user = auth.currentUser
+        if (user != null) {
+            runCatching {
+                withTimeout(6_000L) { user.reload().await() }
+            }.onFailure { err ->
+                if (err is CancellationException && err !is TimeoutCancellationException) throw err
+                Log.w(TAG, "Auth reload during session recovery failed: ${err.message}")
+            }
+            runCatching {
+                withTimeout(6_000L) { user.getIdToken(forceRefreshToken).await() }
+            }.onFailure { err ->
+                if (err is CancellationException && err !is TimeoutCancellationException) throw err
+                Log.w(TAG, "ID token refresh during session recovery failed: ${err.message}")
+            }
+        }
+        resetAppCheckForAuthTransition()
+        warmUpAppCheckIfSignedIn()
+        runCatching {
+            withTimeout(2_000L) { db.disableNetwork().await() }
+        }
+        ensureNetworkEnabled()
     }
 
     fun isOfflineLikeError(error: Throwable): Boolean {
@@ -2209,11 +2243,10 @@ class CloudSyncRepository(
 
     suspend fun markAiPaymentReviewedAdmin(studentUid: String): Result<Unit> {
         val path = "ai_payment_requests/$studentUid"
-        return try {
-            ensureAdminVerified().getOrElse { return Result.failure(it) }
+        return executeAdminOperation(OperationType.UPDATE, path) { _ ->
             val reqRef = aiPaymentRequestDocRef(studentUid)
             val snap = withServerReadRetry { reqRef.get(Source.SERVER).await() }
-            if (!snap.exists()) return Result.success(Unit)
+            if (!snap.exists()) return@executeAdminOperation Unit
             val nowMs = System.currentTimeMillis()
             withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
                 reqRef.update(
@@ -2225,19 +2258,11 @@ class CloudSyncRepository(
                     )
                 ).await()
             }
-            Result.success(Unit)
-        } catch (e: TimeoutCancellationException) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(friendlyCloudError(e))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(friendlyCloudError(e))
+            Unit
         }
     }
 
-    private suspend fun ensureAdminVerified(): Result<String> {
+    private suspend fun ensureAdminVerified(forceTokenRefresh: Boolean = false): Result<String> {
         requireUserId()
         val user = auth.currentUser
             ?: return Result.failure(IOException("Sign in required."))
@@ -2245,9 +2270,11 @@ class CloudSyncRepository(
         if (!isAdminAiEmail(adminEmail)) {
             return Result.failure(IOException("Admin account required."))
         }
-        if (!user.isEmailVerified) {
-            runCatching { withTimeout(8_000L) { user.reload().await() } }
-            runCatching { withTimeout(8_000L) { user.getIdToken(true).await() } }
+        val needsFirstProcessRefresh = adminSessionRefreshedUid != user.uid
+        if (forceTokenRefresh || needsFirstProcessRefresh || !user.isEmailVerified) {
+            runCatching { withTimeout(6_000L) { user.reload().await() } }
+            runCatching { withTimeout(6_000L) { user.getIdToken(true).await() } }
+            adminSessionRefreshedUid = user.uid
         }
         val refreshed = auth.currentUser
         if (refreshed == null || !refreshed.isEmailVerified) {
@@ -2258,6 +2285,54 @@ class CloudSyncRepository(
             )
         }
         return Result.success(refreshed.email.orEmpty().trim().ifBlank { adminEmail })
+    }
+
+    private fun isRecoverableAdminAuthOrNetworkError(error: Throwable): Boolean {
+        if (error is TimeoutCancellationException) return true
+        val fsErr = unwrapFirestoreException(error)
+        return when (fsErr?.code) {
+            FirebaseFirestoreException.Code.PERMISSION_DENIED,
+            FirebaseFirestoreException.Code.UNAUTHENTICATED,
+            FirebaseFirestoreException.Code.UNAVAILABLE,
+            FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> true
+            else -> isOfflineLikeError(error)
+        }
+    }
+
+    /**
+     * Runs an admin Firestore operation with automatic stale-token + Firestore network recovery.
+     * Prevents post-APK-update stale sessions from forcing the admin to sign out and back in.
+     */
+    private suspend fun <T> executeAdminOperation(
+        operationType: OperationType,
+        path: String,
+        block: suspend (adminEmail: String) -> T
+    ): Result<T> {
+        return try {
+            val adminEmail = ensureAdminVerified().getOrElse { return Result.failure(it) }
+            ensureNetworkEnabled()
+            val value = try {
+                block(adminEmail)
+            } catch (firstErr: Exception) {
+                if (firstErr is CancellationException && firstErr !is TimeoutCancellationException) throw firstErr
+                if (!isRecoverableAdminAuthOrNetworkError(firstErr)) throw firstErr
+
+                Log.w(TAG, "Admin $operationType on $path hit ${firstErr.message}; refreshing auth token and reconnecting Firestore.")
+                refreshAuthAndReconnectNetwork(forceRefreshToken = true)
+                val refreshedEmail = ensureAdminVerified(forceTokenRefresh = false)
+                    .getOrElse { return Result.failure(it) }
+                block(refreshedEmail)
+            }
+            Result.success(value)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, operationType, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, operationType, path)
+            Result.failure(friendlyCloudError(e))
+        }
     }
 
     suspend fun sendAdminVerificationEmail(): Result<Unit> {
@@ -2276,12 +2351,9 @@ class CloudSyncRepository(
 
     suspend fun fetchAllAiPaymentRequestsAdmin(): Result<List<AdminAiRequestItem>> {
         val path = "ai_payment_requests"
-        return try {
+        return executeAdminOperation(OperationType.LIST, path) { _ ->
             withTimeout(20_000L) {
-                ensureAdminVerified().getOrElse { return@withTimeout Result.failure(it) }
-                ensureNetworkEnabled()
-
-                suspend fun loadFromServer(): List<AdminAiRequestItem> = withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
+                withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
                     val snap = aiPaymentRequestsCollection().get(Source.SERVER).await()
                     val requests = snap.toObjects(
                         CloudAiPaymentRequest::class.java,
@@ -2317,36 +2389,7 @@ class CloudSyncRepository(
                         }.thenByDescending { it.request.updatedAtMillis.coerceAtLeast(it.request.createdAtMillis) }
                     )
                 }
-
-                val items = try {
-                    loadFromServer()
-                } catch (e: Exception) {
-                    val fsErr = (e as? FirebaseFirestoreException) ?: (e.cause as? FirebaseFirestoreException)
-                    if (fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                        runCatching { withTimeout(6_000L) { auth.currentUser?.reload()?.await() } }
-                        runCatching { withTimeout(6_000L) { auth.currentUser?.getIdToken(true)?.await() } }
-                        if (auth.currentUser?.isEmailVerified != true) {
-                            return@withTimeout Result.failure(
-                                AdminEmailUnverifiedException(
-                                    "Admin access requires a verified email. Sign in with Google, or tap Send Verification Email below and click the link in your inbox."
-                                )
-                            )
-                        }
-                        loadFromServer()
-                    } else {
-                        throw e
-                    }
-                }
-                Result.success(items)
             }
-        } catch (e: TimeoutCancellationException) {
-            handleFirestoreError(e, OperationType.LIST, path)
-            Result.failure(friendlyCloudError(e))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.LIST, path)
-            Result.failure(friendlyCloudError(e))
         }
     }
 
@@ -2417,8 +2460,7 @@ class CloudSyncRepository(
         adminNote: String = ""
     ): Result<Unit> {
         val path = "users/$studentUid/ai_access/subscription"
-        return try {
-            val adminEmail = ensureAdminVerified().getOrElse { return Result.failure(it) }
+        return executeAdminOperation(OperationType.WRITE, path) { adminEmail ->
             val safePlan = if (plan == AiPlanTier.NONE) AiPlanTier.HYDROGEN else plan
             val nowMs = System.currentTimeMillis()
             val cycle = currentAiCycleKey(nowMs)
@@ -2523,15 +2565,7 @@ class CloudSyncRepository(
                     ).await()
                 }
             }
-            Result.success(Unit)
-        } catch (e: TimeoutCancellationException) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(friendlyCloudError(e))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(friendlyCloudError(e))
+            Unit
         }
     }
 
@@ -2544,8 +2578,7 @@ class CloudSyncRepository(
         adminNote: String = "Approved +100 requests (HK$5 · resets in 30 days)"
     ): Result<Unit> {
         val path = "users/$studentUid/ai_access/subscription"
-        return try {
-            val adminEmail = ensureAdminVerified().getOrElse { return Result.failure(it) }
+        return executeAdminOperation(OperationType.WRITE, path) { adminEmail ->
             val nowMs = System.currentTimeMillis()
             val cycle = currentAiCycleKey(nowMs)
             val subRef = aiSubscriptionDocRef(studentUid)
@@ -2560,7 +2593,7 @@ class CloudSyncRepository(
 
             // HK$5 +100 top-up only applies to Flash 3.8 or Hydrogen (never Neon)
             if (existingSub == null || (hydrogen.limit <= 0L && flash.limit <= 0L)) {
-                return Result.failure(IOException("Student needs an active Flash 3.8 or Hydrogen 4 pack for the HK$5 +100 top-up."))
+                throw IOException("Student needs an active Flash 3.8 or Hydrogen 4 pack for the HK$5 +100 top-up.")
             }
             if (hydrogen.limit > 0L) {
                 hydrogen = addPackToBucket(hydrogen, bonusRequests, windowExp)
@@ -2619,25 +2652,16 @@ class CloudSyncRepository(
                     ).await()
                 }
             }
-            Result.success(Unit)
-        } catch (e: TimeoutCancellationException) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(friendlyCloudError(e))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(friendlyCloudError(e))
+            Unit
         }
     }
 
     suspend fun resetStudentUsageAdmin(studentUid: String): Result<Unit> {
         val path = "users/$studentUid/ai_access/subscription"
-        return try {
-            ensureAdminVerified().getOrElse { return Result.failure(it) }
+        return executeAdminOperation(OperationType.UPDATE, path) { _ ->
             val subRef = aiSubscriptionDocRef(studentUid)
             if (!docExistsResilient(subRef)) {
-                return Result.failure(IOException("Student has no active AI plan yet."))
+                throw IOException("Student has no active AI plan yet.")
             }
             withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
                 subRef.update(
@@ -2652,15 +2676,7 @@ class CloudSyncRepository(
                     )
                 ).await()
             }
-            Result.success(Unit)
-        } catch (e: TimeoutCancellationException) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(friendlyCloudError(e))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(friendlyCloudError(e))
+            Unit
         }
     }
 
@@ -2671,8 +2687,7 @@ class CloudSyncRepository(
         adminNote: String = ""
     ): Result<Unit> {
         val path = "users/$studentUid/ai_access/subscription"
-        return try {
-            val adminEmail = ensureAdminVerified().getOrElse { return Result.failure(it) }
+        return executeAdminOperation(OperationType.WRITE, path) { adminEmail ->
             val nowMs = System.currentTimeMillis()
             val subRef = aiSubscriptionDocRef(studentUid)
             val subExists = withServerReadRetry { subRef.get(Source.SERVER).await().exists() }
@@ -2714,15 +2729,21 @@ class CloudSyncRepository(
                     ).await()
                 }
             }
-            Result.success(Unit)
-        } catch (e: TimeoutCancellationException) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(friendlyCloudError(e))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(friendlyCloudError(e))
+            Unit
+        }
+    }
+
+    suspend fun deleteAiPaymentRequestAdmin(studentUid: String): Result<Unit> {
+        val cleanUid = studentUid.trim()
+        if (cleanUid.isBlank()) {
+            return Result.failure(IOException("Missing student ID."))
+        }
+        val path = "ai_payment_requests/$cleanUid"
+        return executeAdminOperation(OperationType.DELETE, path) { _ ->
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                aiPaymentRequestDocRef(cleanUid).delete().await()
+            }
+            Unit
         }
     }
 
@@ -2800,52 +2821,19 @@ class CloudSyncRepository(
      */
     suspend fun fetchAllUserPresenceAdmin(): Result<List<CloudUserPresence>> {
         val path = "user_presence"
-        return try {
+        return executeAdminOperation(OperationType.LIST, path) { _ ->
             withTimeout(20_000L) {
-                ensureAdminVerified().getOrElse { return@withTimeout Result.failure(it) }
-                ensureNetworkEnabled()
-
-                suspend fun loadFromServer(): List<CloudUserPresence> =
-                    withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
-                        val snap = userPresenceCollection().get(Source.SERVER).await()
-                        snap.toObjects(
-                            CloudUserPresence::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        ).sortedWith(
-                            compareByDescending<CloudUserPresence> { it.online }
-                                .thenByDescending { it.lastChangedAtMillis }
-                        )
-                    }
-
-                val users = try {
-                    loadFromServer()
-                } catch (e: Exception) {
-                    val fsErr = unwrapFirestoreException(e)
-                    if (fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                        runCatching { withTimeout(6_000L) { auth.currentUser?.reload()?.await() } }
-                        runCatching { withTimeout(6_000L) { auth.currentUser?.getIdToken(true)?.await() } }
-                        if (auth.currentUser?.isEmailVerified != true) {
-                            return@withTimeout Result.failure(
-                                AdminEmailUnverifiedException(
-                                    "Admin access requires a verified email. Sign in with Google, or tap Send Verification Email below and click the link in your inbox."
-                                )
-                            )
-                        }
-                        loadFromServer()
-                    } else {
-                        throw e
-                    }
+                withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
+                    val snap = userPresenceCollection().get(Source.SERVER).await()
+                    snap.toObjects(
+                        CloudUserPresence::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareByDescending<CloudUserPresence> { it.online }
+                            .thenByDescending { it.lastChangedAtMillis }
+                    )
                 }
-                Result.success(users)
             }
-        } catch (e: TimeoutCancellationException) {
-            handleFirestoreError(e, OperationType.LIST, path)
-            Result.failure(friendlyCloudError(e))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.LIST, path)
-            Result.failure(friendlyCloudError(e))
         }
     }
 

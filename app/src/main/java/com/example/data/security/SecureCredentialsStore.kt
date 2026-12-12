@@ -261,6 +261,19 @@ class SecureCredentialsStore(context: Context) {
         return decryptSecret(payload)
     }
 
+    /**
+     * Returns true once whenever the installed APK build fingerprint changes (an app update),
+     * persisting the new fingerprint so post-update session token recovery runs automatically.
+     */
+    fun consumeAppUpdateDetected(currentFingerprint: String): Boolean {
+        val clean = currentFingerprint.trim()
+        if (clean.isBlank()) return false
+        val previous = prefs.getString(KEY_LAST_APP_BUILD_FINGERPRINT, null)?.trim()
+        if (previous == clean) return false
+        prefs.edit().putString(KEY_LAST_APP_BUILD_FINGERPRINT, clean).apply()
+        return !previous.isNullOrBlank()
+    }
+
     fun clearConnection() {
         prefs.edit()
             .remove(KEY_MODE)
@@ -416,5 +429,6 @@ class SecureCredentialsStore(context: Context) {
         private const val KEY_DISMISSED_UPDATE_DIALOG = "dismissed_update_dialog_key"
         private const val KEY_DISMISSED_UPDATE_BANNER = "dismissed_update_banner_key"
         private const val KEY_HIDDEN_DUE_COURSE_IDS = "hidden_due_course_ids"
+        private const val KEY_LAST_APP_BUILD_FINGERPRINT = "last_app_build_fingerprint"
     }
 }

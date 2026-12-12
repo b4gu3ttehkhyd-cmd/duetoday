@@ -53,6 +53,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -549,6 +550,10 @@ class CanvasRepository(
         }
     }
 
+    suspend fun refreshSessionAfterAppUpdate() {
+        cloudSync?.refreshAuthAndReconnectNetwork(forceRefreshToken = true)
+    }
+
     fun stopCloudSync() {
         unregisterNetworkRecoveryCallback()
         cloudSyncJob?.cancel()
@@ -556,6 +561,11 @@ class CanvasRepository(
         cloudMirrorJob?.cancel()
         cloudMirrorJob = null
         cloudSyncScopeRef = null
+    }
+
+    fun dispose() {
+        stopCloudSync()
+        cloudMirrorScope.cancel()
     }
 
     private fun registerNetworkRecoveryCallback(scope: CoroutineScope) {
@@ -2357,6 +2367,12 @@ class CanvasRepository(
             studentEmail = studentEmail,
             studentDisplayName = studentDisplayName
         )
+    }
+
+    suspend fun deleteAiPaymentRequestAdmin(studentUid: String): Result<Unit> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.deleteAiPaymentRequestAdmin(studentUid)
     }
 
     suspend fun sendAdminVerificationEmail(): Result<Unit> {

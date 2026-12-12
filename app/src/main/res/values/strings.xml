@@ -37,6 +37,8 @@
     <string name="auth_email_submit_sign_in">Sign In with Email</string>
     <string name="auth_email_submit_sign_up">Create Account</string>
     <string name="auth_email_working">Signing in…</string>
+    <string name="auth_cancel_sign_in">Taking too long? Cancel and retry</string>
+    <string name="auth_signing_out">Signing out…</string>
     <string name="auth_email_reset_cta">Forgot Password? Send Reset Email</string>
     <string name="auth_email_reset_sent">If a password is already set on %1$s, a reset email was sent (check inbox &amp; spam). If you only ever used Google Sign-In and never set a password yet, sign in with Google once and use Account → Set School Login Password.</string>
     <string name="auth_privacy_note">Your schedule, notes, and grades are private to your account. Canvas access tokens remain encrypted locally on your device.</string>
@@ -596,6 +598,8 @@
     <string name="ai_admin_approve_topup">Approve +100 Req (HK$5)</string>
     <string name="ai_admin_reset_usage">Reset Usage</string>
     <string name="ai_admin_revoke">Reject / Revoke</string>
+    <string name="ai_admin_delete_request">Delete Request</string>
+    <string name="ai_admin_clear_rejected">Clear Rejected (%1$d)</string>
     <string name="ai_admin_close">Close</string>
     <string name="ai_admin_verify_email_cta">Send Verification Email</string>
     <string name="ai_admin_verify_email_sent">Verification email sent — check your inbox, then tap I Verified.</string>

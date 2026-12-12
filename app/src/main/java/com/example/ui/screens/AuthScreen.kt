@@ -58,12 +58,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,6 +96,10 @@ import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.staggeredEntrance
 import com.example.ui.theme.tickerContentTransform
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 
 @Composable
 fun AuthScreen(
@@ -100,13 +108,16 @@ fun AuthScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isSigningIn by remember { mutableStateOf(false) }
     var isEmailBusy by remember { mutableStateOf(false) }
     var isCheckingAutoSignIn by remember { mutableStateOf(!skipAutoSignIn) }
-    var autoSignInJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var showCancelSignIn by remember { mutableStateOf(false) }
+    var autoSignInJob by remember { mutableStateOf<Job?>(null) }
+    var activeSignInJob by remember { mutableStateOf<Job?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
 
@@ -117,10 +128,59 @@ fun AuthScreen(
     var displayNameText by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
 
+    // Cancel any in-flight sign-in / auto-sign-in jobs if AuthScreen leaves composition.
+    DisposableEffect(Unit) {
+        onDispose {
+            autoSignInJob?.cancel()
+            activeSignInJob?.cancel()
+        }
+    }
+
+    // If Firebase.auth.currentUser becomes available on foreground resume, enter immediately.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && Firebase.auth.currentUser != null) {
+                isSigningIn = false
+                isEmailBusy = false
+                isCheckingAutoSignIn = false
+                showCancelSignIn = false
+                onAuthSuccess()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Live watchdog while signing in: immediately enter if Firebase.auth.currentUser is set,
+    // and reveal a Cancel & Retry button after 4 seconds so the user is never trapped.
+    LaunchedEffect(isSigningIn, isEmailBusy) {
+        if (!isSigningIn && !isEmailBusy) {
+            showCancelSignIn = false
+            return@LaunchedEffect
+        }
+        showCancelSignIn = false
+        val startedAt = System.currentTimeMillis()
+        while (isSigningIn || isEmailBusy) {
+            if (Firebase.auth.currentUser != null) {
+                isSigningIn = false
+                isEmailBusy = false
+                showCancelSignIn = false
+                onAuthSuccess()
+                return@LaunchedEffect
+            }
+            if (!showCancelSignIn && System.currentTimeMillis() - startedAt >= 4_000L) {
+                showCancelSignIn = true
+            }
+            delay(350L)
+        }
+    }
+
     // Silent auto sign-in for returning users (skipped immediately after explicit sign-out so
     // Credential Manager does not overlap with clearCredentialState or a fresh Google Sign-In tap).
     LaunchedEffect(skipAutoSignIn) {
         if (skipAutoSignIn) {
+            autoSignInJob?.cancel()
+            autoSignInJob = null
             isCheckingAutoSignIn = false
             return@LaunchedEffect
         }
@@ -327,23 +387,28 @@ fun AuthScreen(
                     onClick = {
                         autoSignInJob?.cancel()
                         autoSignInJob = null
+                        activeSignInJob?.cancel()
+                        activeSignInJob = null
                         isCheckingAutoSignIn = false
                         errorMessage = null
                         infoMessage = null
                         isSigningIn = true
-                        onGoogleSignInClicked(
+                        activeSignInJob = onGoogleSignInClicked(
                             context = context,
                             credentialManager = credentialManager,
                             onAuthSuccess = {
+                                activeSignInJob = null
                                 isSigningIn = false
                                 onAuthSuccess()
                             },
                             onAuthError = { msg ->
+                                activeSignInJob = null
                                 isSigningIn = false
                                 errorMessage = msg
                             },
                             scope = scope,
                             onAuthCancelled = {
+                                activeSignInJob = null
                                 isSigningIn = false
                             }
                         )
@@ -408,6 +473,33 @@ fun AuthScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Escape hatch if Google or Gmail sign-in takes longer than 4 seconds
+                AnimatedVisibility(
+                    visible = showCancelSignIn && (isSigningIn || isEmailBusy),
+                    enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
+                    exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
+                ) {
+                    TextButton(
+                        onClick = {
+                            activeSignInJob?.cancel()
+                            activeSignInJob = null
+                            autoSignInJob?.cancel()
+                            autoSignInJob = null
+                            isSigningIn = false
+                            isEmailBusy = false
+                            showCancelSignIn = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_cancel_sign_in_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.auth_cancel_sign_in),
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                 }
 
@@ -575,36 +667,45 @@ fun AuthScreen(
 
                             FilledTonalButton(
                                 onClick = {
+                                    autoSignInJob?.cancel()
+                                    autoSignInJob = null
+                                    activeSignInJob?.cancel()
+                                    activeSignInJob = null
+                                    isCheckingAutoSignIn = false
                                     errorMessage = null
                                     infoMessage = null
                                     isEmailBusy = true
                                     if (isCreateMode) {
-                                        createAccountWithEmail(
+                                        activeSignInJob = createAccountWithEmail(
                                             context = context,
                                             email = emailText,
                                             password = passwordText,
                                             displayName = displayNameText,
                                             scope = scope,
                                             onAuthSuccess = {
+                                                activeSignInJob = null
                                                 isEmailBusy = false
                                                 onAuthSuccess()
                                             },
                                             onAuthError = { msg ->
+                                                activeSignInJob = null
                                                 isEmailBusy = false
                                                 errorMessage = msg
                                             }
                                         )
                                     } else {
-                                        signInWithEmailCredential(
+                                        activeSignInJob = signInWithEmailCredential(
                                             context = context,
                                             email = emailText,
                                             password = passwordText,
                                             scope = scope,
                                             onAuthSuccess = {
+                                                activeSignInJob = null
                                                 isEmailBusy = false
                                                 onAuthSuccess()
                                             },
                                             onAuthError = { msg ->
+                                                activeSignInJob = null
                                                 isEmailBusy = false
                                                 errorMessage = msg
                                             }

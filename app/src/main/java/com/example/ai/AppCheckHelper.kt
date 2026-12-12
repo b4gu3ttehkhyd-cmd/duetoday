@@ -54,6 +54,9 @@ private var lastAppCheckErrorDetail: String? = null
 @Volatile
 private var appCheckWarmupStarted: Boolean = false
 
+@Volatile
+private var activeWorkerProvider: WorkerAppCheckProvider? = null
+
 private class WorkerAppCheckToken(
     private val tokenValue: String,
     private val expirationTimeMillis: Long
@@ -77,9 +80,33 @@ private class WorkerAppCheckProvider(
     @Volatile
     private var cachedToken: WorkerAppCheckToken? = null
 
+    @Volatile
+    private var cachedUid: String? = null
+
+    fun clearCache() {
+        cachedToken = null
+        cachedUid = null
+    }
+
     override fun getToken(): Task<AppCheckToken> {
+        val currentUser = FirebaseAuth.getInstance(firebaseApp).currentUser
+        val currentUid = currentUser?.uid
+        if (currentUser == null || currentUid.isNullOrBlank()) {
+            clearCache()
+            val tcs = TaskCompletionSource<AppCheckToken>()
+            tcs.setException(
+                IllegalStateException(
+                    "Sign in with Google first so DueToday can verify your session for Gemini AI."
+                )
+            )
+            return tcs.task
+        }
+
         val existing = cachedToken
-        if (existing != null && System.currentTimeMillis() + 60_000L < existing.expireTimeMillis) {
+        if (existing != null &&
+            cachedUid == currentUid &&
+            System.currentTimeMillis() + 60_000L < existing.expireTimeMillis
+        ) {
             val tcs = TaskCompletionSource<AppCheckToken>()
             tcs.setResult(existing)
             return tcs.task
@@ -121,7 +148,10 @@ private class WorkerAppCheckProvider(
                     ?: (System.currentTimeMillis() + 55L * 60L * 1000L)
 
                 val minted = WorkerAppCheckToken(tokenValue, expMs)
-                cachedToken = minted
+                if (FirebaseAuth.getInstance(firebaseApp).currentUser?.uid == user.uid) {
+                    cachedUid = user.uid
+                    cachedToken = minted
+                }
                 firstAppCheckFailureDetail = null
                 lastAppCheckErrorDetail = null
                 tcs.setResult(minted)
@@ -151,7 +181,9 @@ private class WorkerAppCheckProvider(
         appId: String,
         forceRefreshIdToken: Boolean
     ): WorkerTokenResponse {
-        val idToken = user.getIdToken(forceRefreshIdToken).await().token.orEmpty()
+        val idToken = withTimeout(8_000L) {
+            user.getIdToken(forceRefreshIdToken).await().token.orEmpty()
+        }
         if (idToken.isBlank()) {
             throw IllegalStateException("Could not obtain Firebase Auth ID token.")
         }
@@ -191,7 +223,35 @@ private class WorkerAppCheckProviderFactory(
     private val endpointUrl: String
 ) : AppCheckProviderFactory {
     override fun create(firebaseApp: FirebaseApp): AppCheckProvider {
-        return WorkerAppCheckProvider(firebaseApp, endpointUrl)
+        return WorkerAppCheckProvider(firebaseApp, endpointUrl).also {
+            activeWorkerProvider = it
+        }
+    }
+}
+
+/**
+ * Clears cached in-memory App Check state across sign-out, account switch, or post-update refresh
+ * so stale tokens from a previous session are never reused.
+ */
+fun resetAppCheckForAuthTransition() {
+    activeWorkerProvider?.clearCache()
+    appCheckWarmupStarted = false
+    firstAppCheckFailureDetail = null
+    lastAppCheckErrorDetail = null
+}
+
+/**
+ * Warms up App Check in the background once a user is signed in.
+ */
+fun warmUpAppCheckIfSignedIn() {
+    if (!providerInstalled.get()) return
+    val hasUser = try {
+        FirebaseAuth.getInstance().currentUser != null
+    } catch (_: Exception) {
+        false
+    }
+    if (hasUser) {
+        warmUpAppCheckOnce()
     }
 }
 

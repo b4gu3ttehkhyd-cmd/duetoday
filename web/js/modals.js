@@ -1921,6 +1921,8 @@ export function renderAdminAiModal({
   onApproveTopUp,
   onResetUsage,
   onRevoke,
+  onDeleteRequest,
+  onClearRejected,
   onClose
 }) {
   let busyUid = null;
@@ -1996,6 +1998,7 @@ export function renderAdminAiModal({
   const autoNeedsCheckCount = requests.filter(
     (r) => String(r.status || '').toUpperCase() === 'AUTO_APPROVED' && Boolean(r.needsAdminReview)
   ).length;
+  const rejectedRequests = requests.filter((r) => String(r.status || '').toUpperCase() === 'REJECTED');
   const activeCount = requests.filter((r) => hasAnyActiveBucket(r.subscription)).length;
   const onlineUsers = (presenceUsers || []).filter((u) => Boolean(u.online));
   const offlineUsers = (presenceUsers || []).filter((u) => !u.online);
@@ -2172,15 +2175,40 @@ export function renderAdminAiModal({
       el('span', { className: 'badge badge-neutral' }, `${requests.length} Total`)
     ),
     el(
-      'button',
-      {
-        type: 'button',
-        className: 'btn btn-outline btn-sm',
-        disabled: anyLoading,
-        onClick: () => onRefresh?.()
-      },
-      icon('refresh', 15),
-      anyLoading ? 'Refreshing…' : 'Refresh'
+      'div',
+      { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
+      rejectedRequests.length > 0 && onClearRejected
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-danger-outline btn-sm',
+              disabled: anyLoading || Boolean(busyUid),
+              onClick: async () => {
+                if (busyUid) return;
+                busyUid = '__bulk_rejected__';
+                try {
+                  await onClearRejected(rejectedRequests);
+                } finally {
+                  busyUid = null;
+                }
+              }
+            },
+            icon('trash', 14),
+            `Clear Rejected (${rejectedRequests.length})`
+          )
+        : null,
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-outline btn-sm',
+          disabled: anyLoading,
+          onClick: () => onRefresh?.()
+        },
+        icon('refresh', 15),
+        anyLoading ? 'Refreshing…' : 'Refresh'
+      )
     )
   );
 
@@ -2463,16 +2491,31 @@ export function renderAdminAiModal({
                   'Reset Usage'
                 )
               : null,
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-danger-outline btn-sm',
-                disabled: loading,
-                onClick: () => runAction(() => onRevoke?.(req))
-              },
-              subActive ? 'Revoke' : 'Reject'
-            )
+            subActive || reqStatusUpper !== 'REJECTED'
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-danger-outline btn-sm',
+                    disabled: loading,
+                    onClick: () => runAction(() => onRevoke?.(req))
+                  },
+                  subActive ? 'Revoke' : 'Reject'
+                )
+              : null,
+            reqStatusUpper === 'REJECTED' && onDeleteRequest
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-danger-outline btn-sm',
+                    disabled: loading,
+                    onClick: () => runAction(() => onDeleteRequest(req))
+                  },
+                  icon('trash', 14),
+                  'Delete Request'
+                )
+              : null
           )
         )
       );

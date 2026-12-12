@@ -1236,6 +1236,25 @@ test("AiPaymentRequests: student submits PENDING request; only admin lists and a
       updatedAt: new Date(Date.now() - 1),
     })
   );
+
+  // Admin rejects Alice's payment request, then deletes the rejected request document
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const fakeAdminDb = testEnv.authenticatedContext("fake_admin", { email: "jeffreythepie@gmail.com", email_verified: false }).firestore();
+  await assertSucceeds(
+    adminDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      status: "REJECTED",
+      adminNote: "Receipt could not be matched",
+      needsAdminReview: false,
+      updatedAtMillis: Date.now() - 1,
+      updatedAt: new Date(Date.now() - 1),
+    })
+  );
+  // Bob, unauthenticated user, and unverified admin cannot delete Alice's rejected request
+  await assertFails(unauthDb.collection("ai_payment_requests").doc(ALICE_UID).delete());
+  await assertFails(bobDb.collection("ai_payment_requests").doc(ALICE_UID).delete());
+  await assertFails(fakeAdminDb.collection("ai_payment_requests").doc(ALICE_UID).delete());
+  // Verified admin can delete the rejected request document
+  await assertSucceeds(adminDb.collection("ai_payment_requests").doc(ALICE_UID).delete());
 });
 
 // --- EVENT-DRIVEN USER PRESENCE (ADMIN ONLINE MONITOR) ---

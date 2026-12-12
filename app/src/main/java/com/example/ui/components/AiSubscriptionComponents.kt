@@ -62,6 +62,7 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Functions
@@ -3278,6 +3279,8 @@ fun AdminAiAccessDialog(
     onApproveTopUp: (AdminAiRequestItem) -> Unit = {},
     onResetUsage: (AdminAiRequestItem) -> Unit,
     onRevokeAccess: (AdminAiRequestItem) -> Unit,
+    onDeleteRequest: (AdminAiRequestItem) -> Unit = {},
+    onClearRejectedRequests: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var inspectedReceiptBase64 by remember { mutableStateOf<String?>(null) }
@@ -3446,6 +3449,7 @@ fun AdminAiAccessDialog(
 
                 val autoNeedsCheckCount = requests.count { it.request.isAutoApproved() && it.request.needsAdminReview }
                 val pendingOnlyCount = requests.count { it.request.isPending() }
+                val rejectedCount = requests.count { it.request.status.equals("REJECTED", ignoreCase = true) }
                 if (selectedSection == 1 && requests.isNotEmpty()) {
                     FlowRow(
                         modifier = Modifier
@@ -3492,6 +3496,30 @@ fun AdminAiAccessDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
+                        }
+                        if (rejectedCount > 0) {
+                            OutlinedButton(
+                                onClick = onClearRejectedRequests,
+                                enabled = busyStudentUid.isNullOrBlank() && !anyLoading,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("admin_clear_rejected_requests_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.ai_admin_clear_rejected, rejectedCount),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 } else if (selectedSection == 0) {
@@ -4037,18 +4065,46 @@ fun AdminAiAccessDialog(
                                                 )
                                             }
                                         }
-                                        OutlinedButton(
-                                            onClick = { onRevokeAccess(item) },
-                                            enabled = !isBusy,
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                contentColor = MaterialTheme.colorScheme.error
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(
-                                                stringResource(R.string.ai_admin_revoke),
-                                                style = MaterialTheme.typography.labelMedium
-                                            )
+                                        val isRejected = statusUpper == "REJECTED"
+                                        val isBulkBusy = busyStudentUid == "__bulk_rejected__"
+                                        val cardBusy = isBusy || isBulkBusy
+                                        if (hasPlan || subEval.activeModelBuckets.isNotEmpty() || !isRejected) {
+                                            OutlinedButton(
+                                                onClick = { onRevokeAccess(item) },
+                                                enabled = !cardBusy,
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    contentColor = MaterialTheme.colorScheme.error
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    stringResource(R.string.ai_admin_revoke),
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
+                                        }
+                                        if (isRejected) {
+                                            OutlinedButton(
+                                                onClick = { onDeleteRequest(item) },
+                                                enabled = !cardBusy,
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    contentColor = MaterialTheme.colorScheme.error
+                                                ),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier.testTag("admin_delete_request_button_$studentUid")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.DeleteOutline,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    stringResource(R.string.ai_admin_delete_request),
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
                                         }
                                     }
                                 }

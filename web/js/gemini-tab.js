@@ -16,7 +16,7 @@ import {
   renderFormattedAiText,
   verifyAlipayReceiptScreenshot
 } from './ai.js?v=86';
-import { clearAppCheckThrottleStorage } from './firebase.js?v=86';
+import { clearAppCheckThrottleStorage } from './firebase.js?v=87';
 
 function isAppCheckRecoveryErrorText(text) {
   const lower = String(text || '').toLowerCase();

@@ -38,6 +38,7 @@ import {
   consumeFreeLiteQuotaCloud,
   createEmailAccount,
   currentUserHasPasswordProvider,
+  deleteAiPaymentRequestAdmin,
   deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
   deleteGeminiChatCloud,
@@ -84,7 +85,7 @@ import {
   updateShowCompletedPref,
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
-} from './firebase.js?v=86';
+} from './firebase.js?v=87';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=86';
 import {
   formatRelativePostedTime,
@@ -101,7 +102,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=90';
+} from './modals.js?v=91';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -144,7 +145,7 @@ import {
   updateFocusClockDom
 } from './focus-tab.js?v=55';
 
-const WEB_APP_VERSION = 'v92';
+const WEB_APP_VERSION = 'v93';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -5090,6 +5091,41 @@ function renderModal() {
             await refreshAdminAiRequests({ silent: true });
           } catch (err) {
             showToast(err?.message || 'Could not update access.');
+          }
+        },
+        onDeleteRequest: async (req) => {
+          const uid = req.studentUid || req.userId || req.docId;
+          try {
+            await deleteAiPaymentRequestAdmin(uid);
+            state.adminAiRequests = (state.adminAiRequests || []).filter(
+              (r) => (r.studentUid || r.userId || r.docId) !== uid
+            );
+            showToast(`Deleted rejected request from ${req.email || uid}.`);
+            await refreshAdminAiRequests({ silent: true });
+          } catch (err) {
+            showToast(err?.message || 'Could not delete rejected request.');
+          }
+        },
+        onClearRejected: async (rejectedReqs) => {
+          const targets = Array.isArray(rejectedReqs) ? rejectedReqs : [];
+          if (!targets.length) return;
+          let deleted = 0;
+          let firstErr = null;
+          for (const req of targets) {
+            const uid = req.studentUid || req.userId || req.docId;
+            if (!uid) continue;
+            try {
+              await deleteAiPaymentRequestAdmin(uid);
+              deleted++;
+            } catch (err) {
+              if (!firstErr) firstErr = err;
+            }
+          }
+          if (deleted > 0) {
+            showToast(`Cleared ${deleted} rejected request(s).`);
+            await refreshAdminAiRequests({ silent: true });
+          } else if (firstErr) {
+            showToast(firstErr?.message || 'Could not clear rejected requests.');
           }
         },
         onClose: closeModal

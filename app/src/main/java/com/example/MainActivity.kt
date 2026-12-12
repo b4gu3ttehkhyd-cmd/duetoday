@@ -118,7 +118,6 @@ import com.example.ai.ScreenAssistStateHolder
 import com.example.ai.StudyContextBuilder
 import com.example.ai.configureAppCheck
 import com.example.auth.GoogleWorkspaceAuthHelper
-import com.example.auth.authStateFlow
 import com.example.auth.signOutGoogle
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.local.AcademicItemEntity
@@ -159,12 +158,11 @@ import com.example.ui.widgets.WidgetStudioScreen
 import com.example.widgets.WidgetRenderer
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.runBlocking
 
 class MainActivity : ComponentActivity() {
     private var pendingSharedImages by mutableStateOf<List<Uri>>(emptyList())
@@ -321,7 +319,8 @@ fun DueTodayAuthGate(
     widgetQuickAction: String? = null,
     onConsumeWidgetDirective: () -> Unit = {}
 ) {
-    val appContext = LocalContext.current.applicationContext
+    val activityContext = LocalContext.current
+    val appContext = activityContext.applicationContext
     val isFirebaseInitialized = remember(firebaseReady) {
         firebaseReady && FirebaseApp.getApps(appContext).isNotEmpty()
     }
@@ -330,32 +329,97 @@ fun DueTodayAuthGate(
         return
     }
 
-    val authFlow = remember { Firebase.auth.authStateFlow() }
-    val streamUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
-    var fallbackUser by remember { mutableStateOf<com.google.firebase.auth.FirebaseUser?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val authScope = rememberCoroutineScope()
+    val credentialManager = remember(appContext) { CredentialManager.create(appContext) }
+
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var justSignedOut by remember { mutableStateOf(false) }
+    var isSigningOut by remember { mutableStateOf(false) }
     var authSessionGeneration by remember { mutableStateOf(0) }
-    LaunchedEffect(streamUser?.uid) {
-        if (streamUser != null) {
-            fallbackUser = null
-            justSignedOut = false
+    var hadAuthenticatedSession by remember { mutableStateOf(Firebase.auth.currentUser != null) }
+
+    // Keep AuthStateListener attached for the entire composition (even across ON_STOP when
+    // Credential Manager opens the Google account picker) so sign-in events are never missed.
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            val liveUser = firebaseAuth.currentUser
+            currentUser = liveUser
+            if (liveUser != null && !isSigningOut) {
+                justSignedOut = false
+            }
         }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    val user = streamUser ?: fallbackUser
+    // Re-sync with Firebase.auth.currentUser whenever the Activity returns to the foreground.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val liveUser = Firebase.auth.currentUser
+                if (liveUser?.uid != currentUser?.uid) {
+                    currentUser = liveUser
+                }
+                if (liveUser != null && !isSigningOut) {
+                    justSignedOut = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    if (isSigningOut) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    androidx.compose.material3.CircularProgressIndicator()
+                    Text(
+                        text = stringResource(R.string.auth_signing_out),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val user = currentUser
     if (user == null) {
+        // Dispose any previous session's MainViewModel once DueTodayApp has left composition,
+        // matching a clean cold-start state without requiring a force stop.
+        LaunchedEffect(hadAuthenticatedSession) {
+            if (hadAuthenticatedSession) {
+                hadAuthenticatedSession = false
+                (activityContext as? ComponentActivity)?.viewModelStore?.clear()
+            }
+        }
         AuthScreen(
             skipAutoSignIn = justSignedOut,
             onAuthSuccess = {
                 justSignedOut = false
-                fallbackUser = Firebase.auth.currentUser
+                isSigningOut = false
+                currentUser = Firebase.auth.currentUser
             }
         )
         return
     }
 
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(appContext) { CredentialManager.create(appContext) }
+    LaunchedEffect(user.uid) {
+        hadAuthenticatedSession = true
+    }
+
     val sessionKey = "${user.uid}_$authSessionGeneration"
 
     key(sessionKey) {
@@ -376,9 +440,6 @@ fun DueTodayAuthGate(
                         signedInDisplayName = user.displayName.orEmpty(),
                         signedInEmail = user.email.orEmpty()
                     )
-                    runBlocking(Dispatchers.IO) {
-                        repo.ensureLocalAccountIsolation()
-                    }
                     val workspaceSyncManager = GoogleWorkspaceSyncManager(
                         database = database,
                         credentialsStore = credentialsStore
@@ -399,7 +460,6 @@ fun DueTodayAuthGate(
         val mainViewModel: MainViewModel = viewModel(key = sessionKey, factory = factory)
 
         // Auto-sync Canvas and track event-only online/offline presence on foreground/background transitions
-        val lifecycleOwner = LocalLifecycleOwner.current
         DisposableEffect(lifecycleOwner, mainViewModel) {
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
@@ -422,12 +482,16 @@ fun DueTodayAuthGate(
             onSignOut = {
                 signOutGoogle(
                     credentialManager = credentialManager,
-                    scope = scope,
-                    onBeforeSignOut = { mainViewModel.prepareForSignOut() },
-                    onSignOutComplete = {
+                    scope = authScope,
+                    onSignOutStarted = {
+                        isSigningOut = true
                         justSignedOut = true
                         authSessionGeneration += 1
-                        fallbackUser = null
+                    },
+                    onBeforeSignOut = { mainViewModel.prepareForSignOut() },
+                    onSignOutComplete = {
+                        currentUser = Firebase.auth.currentUser
+                        isSigningOut = false
                     }
                 )
             },
@@ -1226,6 +1290,8 @@ fun DueTodayApp(
             onApproveTopUp = { item -> viewModel.approveStudentAiTopUp(item) },
             onResetUsage = { item -> viewModel.resetStudentAiUsage(item) },
             onRevokeAccess = { item -> viewModel.revokeStudentAiAccess(item) },
+            onDeleteRequest = { item -> viewModel.deleteStudentAiRequest(item) },
+            onClearRejectedRequests = { viewModel.deleteAllRejectedAiRequests() },
             onDismiss = { viewModel.closeAdminAiDialog() }
         )
     }
