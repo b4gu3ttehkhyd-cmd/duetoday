@@ -236,6 +236,17 @@ export function dedupeAcademicItems(items = []) {
         (raw.itemType === 'QUIZ' || raw.itemType === 'DISCUSSION') && existing.itemType === 'ASSIGNMENT'
           ? raw.itemType
           : existing.itemType;
+      const pickScore = typeof existing.score === 'number' && !Number.isNaN(existing.score)
+        ? existing.score
+        : (typeof raw.score === 'number' && !Number.isNaN(raw.score) ? raw.score : null);
+      const pickGrade = typeof existing.grade === 'string' && existing.grade.trim()
+        ? existing.grade.trim()
+        : (typeof raw.grade === 'string' && raw.grade.trim() ? raw.grade.trim() : null);
+      const pickGradedAt = typeof existing.gradedAtMillis === 'number' && existing.gradedAtMillis >= 0
+        ? existing.gradedAtMillis
+        : (typeof raw.gradedAtMillis === 'number' && raw.gradedAtMillis >= 0 ? raw.gradedAtMillis : null);
+      const existingComments = String(existing.teacherCommentsJson || '');
+      const rawComments = String(raw.teacherCommentsJson || '');
 
       result[matchedIdx] = {
         ...existing,
@@ -249,6 +260,10 @@ export function dedupeAcademicItems(items = []) {
         canvasGraded: graded,
         canvasMissing: missing,
         canvasLate: late,
+        score: pickScore,
+        grade: pickGrade,
+        gradedAtMillis: pickGradedAt,
+        teacherCommentsJson: rawComments.length > existingComments.length ? rawComments : existingComments,
         localCompleted: localDone,
         syncedAtMillis: Math.max(Number(existing.syncedAtMillis) || 0, Number(raw.syncedAtMillis) || 0),
         _duplicateDocIds: Array.from(mergedDocIds)
@@ -377,6 +392,94 @@ export function formatCourseGrade(course) {
   const scoreStr = hasScore ? `${course.currentScore % 1 === 0 ? course.currentScore.toFixed(0) : course.currentScore.toFixed(1)}%` : '';
   if (grade && scoreStr) return `${grade} • ${scoreStr}`;
   return grade || scoreStr;
+}
+
+function formatCleanScoreNumber(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '';
+  return Math.abs(num - Math.round(num)) < 0.005
+    ? String(Math.round(num))
+    : num.toFixed(1).replace(/\.0$/, '');
+}
+
+export function formatAssignmentGrade(item) {
+  if (!item) return null;
+  const score = typeof item.score === 'number' && Number.isFinite(item.score) ? item.score : null;
+  const pointsPossible = typeof item.pointsPossible === 'number' && Number.isFinite(item.pointsPossible) && item.pointsPossible > 0
+    ? item.pointsPossible
+    : null;
+  const cleanGrade = typeof item.grade === 'string' && item.grade.trim() ? item.grade.trim() : null;
+  if (score === null && !cleanGrade) return null;
+
+  const scoreText = score !== null ? formatCleanScoreNumber(score) : null;
+  const pointsText = pointsPossible !== null ? formatCleanScoreNumber(pointsPossible) : null;
+  const fractionText = scoreText !== null && pointsText !== null ? `${scoreText}/${pointsText}` : null;
+  const percent = score !== null && pointsPossible !== null
+    ? Math.round((score / pointsPossible) * 1000) / 10
+    : null;
+  const percentText = percent !== null
+    ? (Math.abs(percent - Math.round(percent)) < 0.05 ? `${Math.round(percent)}%` : `${percent.toFixed(1)}%`)
+    : null;
+
+  const gradeIsNumeric = Boolean(
+    cleanGrade && (cleanGrade === scoreText || Number.isFinite(Number(cleanGrade.replace(/%$/, ''))))
+  );
+  const gradeAlreadyPercent = Boolean(cleanGrade && cleanGrade.includes('%'));
+
+  if (fractionText) {
+    const parts = [];
+    if (cleanGrade && !gradeIsNumeric) parts.push(cleanGrade);
+    if (percentText) parts.push(percentText);
+    const secondary = parts.length ? parts.join(' • ') : null;
+    const compactBadge = cleanGrade && !gradeIsNumeric
+      ? `${fractionText} (${cleanGrade})`
+      : fractionText;
+    return { primaryText: fractionText, secondaryText: secondary, compactBadge };
+  }
+
+  if (cleanGrade) {
+    const secondary = scoreText && !gradeIsNumeric && !gradeAlreadyPercent ? `${scoreText} pts` : null;
+    return { primaryText: cleanGrade, secondaryText: secondary, compactBadge: cleanGrade };
+  }
+
+  return { primaryText: `${scoreText} pts`, secondaryText: null, compactBadge: `${scoreText} pts` };
+}
+
+export function formatShortDateTime(epochMillis) {
+  if (epochMillis == null || !Number.isFinite(Number(epochMillis)) || Number(epochMillis) <= 0) return '';
+  const d = new Date(Number(epochMillis));
+  if (Number.isNaN(d.getTime())) return '';
+  const datePart = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const timePart = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return `${datePart} • ${timePart}`;
+}
+
+export function parseTeacherComments(rawJson) {
+  if (typeof rawJson !== 'string' || !rawJson.trim()) return [];
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((entry, idx) => {
+        if (!entry || typeof entry !== 'object') return null;
+        const comment = String(entry.comment || '').trim();
+        if (!comment) return null;
+        const authorName = String(entry.authorName || entry.author_name || 'Instructor').trim() || 'Instructor';
+        const createdAtMillis = typeof entry.createdAtMillis === 'number' && Number.isFinite(entry.createdAtMillis) && entry.createdAtMillis > 0
+          ? Math.round(entry.createdAtMillis)
+          : null;
+        const id = String(entry.id || `c_${idx}`).trim();
+        return { id, authorName, comment, createdAtMillis };
+      })
+      .filter(Boolean)
+      .sort((a, b) => (a.createdAtMillis ?? Number.MAX_SAFE_INTEGER) - (b.createdAtMillis ?? Number.MAX_SAFE_INTEGER));
+  } catch {
+    return [];
+  }
+}
+
+export function countTeacherComments(rawJson) {
+  return parseTeacherComments(rawJson).length;
 }
 
 export function formatFileSize(bytes) {

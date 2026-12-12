@@ -326,6 +326,103 @@ object DueDateFormatter {
         }
     }
 
+    data class AssignmentGradeDisplay(
+        val primaryText: String,
+        val secondaryText: String?,
+        val compactBadge: String
+    )
+
+    private fun formatNumberCompact(value: Double): String {
+        val rounded = kotlin.math.round(value * 100.0) / 100.0
+        return if (rounded % 1.0 == 0.0) {
+            rounded.toLong().toString()
+        } else if ((rounded * 10.0) % 1.0 == 0.0) {
+            String.format(Locale.US, "%.1f", rounded)
+        } else {
+            String.format(Locale.US, "%.2f", rounded)
+        }
+    }
+
+    private fun normalizeGradeLabel(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        return when (trimmed.lowercase(Locale.US)) {
+            "complete" -> "Complete"
+            "incomplete" -> "Incomplete"
+            "ex" -> "Excused"
+            else -> trimmed
+        }
+    }
+
+    fun formatAssignmentGrade(
+        score: Double?,
+        pointsPossible: Double?,
+        grade: String?
+    ): AssignmentGradeDisplay? {
+        val validScore = score?.takeIf { !it.isNaN() && !it.isInfinite() && it >= 0.0 }
+        val validPossible = pointsPossible?.takeIf { !it.isNaN() && !it.isInfinite() && it > 0.0 }
+        val cleanGrade = normalizeGradeLabel(grade)
+
+        if (validScore != null && validPossible != null) {
+            val scoreStr = formatNumberCompact(validScore)
+            val possibleStr = formatNumberCompact(validPossible)
+            val fraction = "$scoreStr / $possibleStr"
+            val compactFraction = "$scoreStr/$possibleStr"
+            val pctVal = (validScore / validPossible) * 100.0
+            val pctStr = "${formatNumberCompact(kotlin.math.round(pctVal * 10.0) / 10.0)}%"
+            val gradeDuplicatesScore = cleanGrade != null &&
+                (cleanGrade == scoreStr || cleanGrade.toDoubleOrNull()?.let { abs(it - validScore) < 0.005 } == true)
+            val gradeDuplicatesPct = cleanGrade != null &&
+                cleanGrade.removeSuffix("%").trim().toDoubleOrNull()?.let { abs(it - pctVal) < 0.2 } == true
+
+            val secondary = when {
+                cleanGrade != null && !gradeDuplicatesScore && !gradeDuplicatesPct -> "$cleanGrade • $pctStr"
+                cleanGrade != null && gradeDuplicatesPct -> cleanGrade
+                else -> pctStr
+            }
+            val compact = when {
+                cleanGrade != null && !gradeDuplicatesScore && !gradeDuplicatesPct -> "$compactFraction ($cleanGrade)"
+                validScore > 0.0 -> "$compactFraction ($pctStr)"
+                else -> compactFraction
+            }
+            return AssignmentGradeDisplay(
+                primaryText = fraction,
+                secondaryText = secondary,
+                compactBadge = compact
+            )
+        }
+
+        if (validScore != null) {
+            val scoreStr = formatNumberCompact(validScore)
+            val gradeDuplicatesScore = cleanGrade != null &&
+                (cleanGrade == scoreStr || cleanGrade.toDoubleOrNull()?.let { abs(it - validScore) < 0.005 } == true)
+            val primary = if (cleanGrade != null && !gradeDuplicatesScore) cleanGrade else "$scoreStr pts"
+            val secondary = if (cleanGrade != null && !gradeDuplicatesScore) "$scoreStr pts" else null
+            return AssignmentGradeDisplay(
+                primaryText = primary,
+                secondaryText = secondary,
+                compactBadge = primary
+            )
+        }
+
+        if (cleanGrade != null) {
+            return AssignmentGradeDisplay(
+                primaryText = cleanGrade,
+                secondaryText = null,
+                compactBadge = cleanGrade
+            )
+        }
+
+        return null
+    }
+
+    fun formatShortDateTime(epochMillis: Long): String {
+        val date = Date(epochMillis)
+        val datePart = shortMonthDayFormat.get()!!.format(date)
+        val timePart = timeFormat.get()!!.format(date)
+        return "$datePart • $timePart"
+    }
+
     fun startOfDayMillis(epochMillis: Long): Long {
         val cal = localCalendar.get()!!
         cal.timeInMillis = epochMillis

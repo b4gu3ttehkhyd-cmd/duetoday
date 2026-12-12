@@ -1,4 +1,4 @@
-import { canonicalAcademicKeys } from './formatters.js?v=29';
+import { canonicalAcademicKeys } from './formatters.js?v=30';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
@@ -4190,6 +4190,78 @@ export async function updateAcademicItemStatus(uid, docIdsOrId, { localCompleted
   );
 }
 
+export async function upsertAcademicItemSubmissionCloud(uid, item) {
+  if (!uid || !item || !item.itemId) return;
+  const rawItemId = String(item.itemId || '').trim().slice(0, 256);
+  const docId = item.docId || `item_${await sha256Hex32(rawItemId)}`;
+  if (!docId || String(docId).startsWith('local_')) return;
+
+  const validScore = typeof item.score === 'number' && Number.isFinite(item.score) && item.score >= 0 && item.score <= 100000
+    ? item.score
+    : null;
+  const validGrade = typeof item.grade === 'string' && item.grade.trim()
+    ? item.grade.trim().slice(0, 40)
+    : null;
+  const validGradedAt = typeof item.gradedAtMillis === 'number' && Number.isFinite(item.gradedAtMillis) && item.gradedAtMillis >= 0
+    ? Math.round(item.gradedAtMillis)
+    : null;
+  const validComments = typeof item.teacherCommentsJson === 'string'
+    ? item.teacherCommentsJson.slice(0, 12000)
+    : '';
+  const syncedAt = Math.max(0, Math.round(Number(item.syncedAtMillis) || Date.now()));
+
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      const ref = fsMod.doc(dbInstance, 'users', uid, 'academic_items', docId);
+      await commitWriteWithTimeout(
+        fsMod.updateDoc(ref, {
+          canvasSubmitted: Boolean(item.canvasSubmitted),
+          canvasGraded: Boolean(item.canvasGraded),
+          canvasMissing: Boolean(item.canvasMissing),
+          canvasLate: Boolean(item.canvasLate),
+          score: validScore !== null ? validScore : fsMod.deleteField(),
+          grade: validGrade !== null ? validGrade : fsMod.deleteField(),
+          gradedAtMillis: validGradedAt !== null ? validGradedAt : fsMod.deleteField(),
+          teacherCommentsJson: validComments,
+          syncedAtMillis: syncedAt,
+          updatedAt: fsMod.serverTimestamp()
+        }),
+        8000,
+        'Assignment grade update'
+      );
+    },
+    async () => {
+      const headers = await getAuthHeaders();
+      await restCommitWrites(
+        [
+          buildRestWrite({
+            relPath: `users/${uid}/academic_items/${docId}`,
+            fields: {
+              canvasSubmitted: Boolean(item.canvasSubmitted),
+              canvasGraded: Boolean(item.canvasGraded),
+              canvasMissing: Boolean(item.canvasMissing),
+              canvasLate: Boolean(item.canvasLate),
+              score: validScore !== null ? validScore : DELETE_FIELD_SENTINEL,
+              grade: validGrade !== null ? validGrade : DELETE_FIELD_SENTINEL,
+              gradedAtMillis: validGradedAt !== null ? validGradedAt : DELETE_FIELD_SENTINEL,
+              teacherCommentsJson: validComments,
+              syncedAtMillis: syncedAt,
+              updatedAt: SERVER_TIMESTAMP_SENTINEL
+            },
+            exists: true,
+            updateOnlyFields: [
+              'canvasSubmitted', 'canvasGraded', 'canvasMissing', 'canvasLate',
+              'score', 'grade', 'gradedAtMillis', 'teacherCommentsJson', 'syncedAtMillis'
+            ]
+          })
+        ],
+        headers
+      );
+    }
+  );
+}
+
 export async function updateAnnouncementReadCloud(uid, docId, nextRead) {
   if (!uid || !docId || String(docId).startsWith('local_')) return;
   await runSdkOrRest(
@@ -5007,6 +5079,47 @@ async function syncCanvasWorkspaceViaRest(uid, { schoolHost, courses = [], items
       canonicalAcademicKeys(it).some((k) => preservedDoneKeys.has(k))
     );
 
+    const incomingScore = typeof it.score === 'number' && Number.isFinite(it.score) && it.score >= 0 && it.score <= 100000
+      ? it.score
+      : null;
+    const prevScore = typeof prev?.score === 'number' && Number.isFinite(prev.score) && prev.score >= 0 && prev.score <= 100000
+      ? prev.score
+      : null;
+    const mergedScore = incomingScore !== null
+      ? incomingScore
+      : (meta.submissionsSynced ? null : prevScore);
+
+    const incomingGrade = typeof it.grade === 'string' && it.grade.trim()
+      ? it.grade.trim().slice(0, 40)
+      : null;
+    const prevGrade = typeof prev?.grade === 'string' && prev.grade.trim()
+      ? prev.grade.trim().slice(0, 40)
+      : null;
+    const mergedGrade = incomingGrade !== null
+      ? incomingGrade
+      : (meta.submissionsSynced ? null : prevGrade);
+
+    const incomingGradedAt = typeof it.gradedAtMillis === 'number' && Number.isFinite(it.gradedAtMillis) && it.gradedAtMillis >= 0
+      ? Math.round(it.gradedAtMillis)
+      : null;
+    const prevGradedAt = typeof prev?.gradedAtMillis === 'number' && Number.isFinite(prev.gradedAtMillis) && prev.gradedAtMillis >= 0
+      ? Math.round(prev.gradedAtMillis)
+      : null;
+    const mergedGradedAt = incomingGradedAt !== null
+      ? incomingGradedAt
+      : (meta.submissionsSynced ? null : prevGradedAt);
+
+    const incomingComments = typeof it.teacherCommentsJson === 'string'
+      ? it.teacherCommentsJson.slice(0, 12000)
+      : '';
+    const prevComments = typeof prev?.teacherCommentsJson === 'string'
+      ? prev.teacherCommentsJson.slice(0, 12000)
+      : '';
+    // Preserve Android-synced comments if this Web sync hit an older Cloudflare Worker without /students/submissions
+    const mergedComments = incomingComments
+      ? incomingComments
+      : (meta.proxySupportsSubmissionComments === true ? '' : prevComments);
+
     if (prev) {
       writes.push(
         buildRestWrite({
@@ -5025,6 +5138,11 @@ async function syncCanvasWorkspaceViaRest(uid, { schoolHost, courses = [], items
             canvasSubmitted: Boolean(it.canvasSubmitted),
             canvasGraded: Boolean(it.canvasGraded),
             canvasMissing: Boolean(it.canvasMissing),
+            canvasLate: Boolean(it.canvasLate),
+            score: mergedScore !== null ? mergedScore : DELETE_FIELD_SENTINEL,
+            grade: mergedGrade !== null ? mergedGrade : DELETE_FIELD_SENTINEL,
+            gradedAtMillis: mergedGradedAt !== null ? mergedGradedAt : DELETE_FIELD_SENTINEL,
+            teacherCommentsJson: mergedComments,
             localCompleted: isLocalDone,
             syncedAtMillis: syncedAt,
             updatedAt: SERVER_TIMESTAMP_SENTINEL
@@ -5033,7 +5151,9 @@ async function syncCanvasWorkspaceViaRest(uid, { schoolHost, courses = [], items
           updateOnlyFields: [
             'courseId', 'courseName', 'courseColorIndex', 'title', 'itemType',
             'dueAtMillis', 'allDay', 'pointsPossible', 'descriptionPlain', 'htmlUrl',
-            'canvasSubmitted', 'canvasGraded', 'canvasMissing', 'localCompleted', 'syncedAtMillis'
+            'canvasSubmitted', 'canvasGraded', 'canvasMissing', 'canvasLate',
+            'score', 'grade', 'gradedAtMillis', 'teacherCommentsJson',
+            'localCompleted', 'syncedAtMillis'
           ]
         })
       );
@@ -5051,6 +5171,8 @@ async function syncCanvasWorkspaceViaRest(uid, { schoolHost, courses = [], items
         canvasSubmitted: Boolean(it.canvasSubmitted),
         canvasGraded: Boolean(it.canvasGraded),
         canvasMissing: Boolean(it.canvasMissing),
+        canvasLate: Boolean(it.canvasLate),
+        teacherCommentsJson: mergedComments,
         localCompleted: isLocalDone,
         syncedAtMillis: syncedAt,
         createdAt: SERVER_TIMESTAMP_SENTINEL,
@@ -5059,6 +5181,9 @@ async function syncCanvasWorkspaceViaRest(uid, { schoolHost, courses = [], items
       if (dueAt !== null) payload.dueAtMillis = dueAt;
       if (pts !== null) payload.pointsPossible = pts;
       if (htmlUrl !== null) payload.htmlUrl = htmlUrl;
+      if (mergedScore !== null) payload.score = mergedScore;
+      if (mergedGrade !== null) payload.grade = mergedGrade;
+      if (mergedGradedAt !== null) payload.gradedAtMillis = mergedGradedAt;
       writes.push(buildRestWrite({ relPath: `users/${uid}/academic_items/${docId}`, fields: payload }));
       existingItemsById.set(docId, payload);
     }

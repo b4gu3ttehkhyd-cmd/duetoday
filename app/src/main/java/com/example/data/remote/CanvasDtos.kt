@@ -53,15 +53,36 @@ data class CanvasCourseDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class CanvasSubmissionCommentAuthorDto(
+    val id: Long? = null,
+    @Json(name = "display_name") val displayName: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CanvasSubmissionCommentDto(
+    val id: Long? = null,
+    @Json(name = "author_id") val authorId: Long? = null,
+    @Json(name = "author_name") val authorName: String? = null,
+    val comment: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "edited_at") val editedAt: String? = null,
+    val author: CanvasSubmissionCommentAuthorDto? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class CanvasAssignmentSubmissionDto(
+    @Json(name = "assignment_id") val assignmentId: Long? = null,
     @Json(name = "workflow_state") val workflowState: String? = null,
     val missing: Boolean? = null,
     val excused: Boolean? = null,
     val late: Boolean? = null,
     val score: Double? = null,
     val grade: String? = null,
+    @Json(name = "entered_score") val enteredScore: Double? = null,
+    @Json(name = "entered_grade") val enteredGrade: String? = null,
     @Json(name = "submitted_at") val submittedAt: String? = null,
-    @Json(name = "graded_at") val gradedAt: String? = null
+    @Json(name = "graded_at") val gradedAt: String? = null,
+    @Json(name = "submission_comments") val submissionComments: List<CanvasSubmissionCommentDto>? = null
 )
 
 @JsonClass(generateAdapter = true)

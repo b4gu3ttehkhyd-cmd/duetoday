@@ -3,7 +3,7 @@ import {
   normalizeCanvasHost,
   normalizeProxyUrl,
   parseCanvasIcsText
-} from './canvas.js?v=52';
+} from './canvas.js?v=53';
 
 const DEFAULT_CANVAS_HOST = 'hkaa.instructure.com';
 

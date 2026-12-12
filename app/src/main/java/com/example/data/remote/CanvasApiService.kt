@@ -52,6 +52,21 @@ interface CanvasApiService {
         @Query("per_page") perPage: Int = 40
     ): List<CanvasAssignmentDto>
 
+    @GET("api/v1/courses/{courseId}/students/submissions")
+    suspend fun getCourseSubmissions(
+        @Path("courseId") courseId: Long,
+        @Query("student_ids[]") studentId: String = "self",
+        @Query("include[]") includeFields: List<String> = listOf("submission_comments"),
+        @Query("per_page") perPage: Int = 100
+    ): List<CanvasAssignmentSubmissionDto>
+
+    @GET("api/v1/courses/{courseId}/assignments/{assignmentId}/submissions/self")
+    suspend fun getAssignmentSubmission(
+        @Path("courseId") courseId: Long,
+        @Path("assignmentId") assignmentId: Long,
+        @Query("include[]") includeFields: List<String> = listOf("submission_comments")
+    ): CanvasAssignmentSubmissionDto
+
     @GET("api/v1/announcements")
     suspend fun getAnnouncements(
         @Query("context_codes[]") contextCodes: List<String>,

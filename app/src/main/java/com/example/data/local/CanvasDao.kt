@@ -42,6 +42,9 @@ interface CanvasDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertItems(items: List<AcademicItemEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertItem(item: AcademicItemEntity)
+
     @Query("DELETE FROM courses")
     suspend fun deleteAllCourses()
 

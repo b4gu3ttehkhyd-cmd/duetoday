@@ -293,6 +293,26 @@
           "type": "boolean",
           "description": "Whether flagged missing in Canvas."
         },
+        "canvasLate": {
+          "type": "boolean",
+          "description": "Optional flag indicating late submission in Canvas."
+        },
+        "score": {
+          "type": "number",
+          "description": "Optional numeric score earned on the assignment."
+        },
+        "grade": {
+          "type": "string",
+          "description": "Optional Canvas display grade string (e.g. A-, 92%, complete)."
+        },
+        "gradedAtMillis": {
+          "type": "integer",
+          "description": "Optional epoch millis when the submission was graded."
+        },
+        "teacherCommentsJson": {
+          "type": "string",
+          "description": "Optional JSON array of Canvas submission comments."
+        },
         "localCompleted": {
           "type": "boolean",
           "description": "Whether the student manually checked this item off."

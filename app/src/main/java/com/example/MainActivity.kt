@@ -943,12 +943,18 @@ fun DueTodayApp(
 
     // Assignment Detail Bottom Sheet
     uiState.selectedDetailItem?.let { item ->
+        val canRefreshSub = uiState.account.mode == com.example.data.security.ConnectionMode.CANVAS_API &&
+            (item.id.startsWith("asgn_", ignoreCase = true) || item.id.startsWith("assign_", ignoreCase = true)) &&
+            item.courseId.toLongOrNull() != null
         AssignmentDetailSheet(
             item = item,
             onDismiss = { viewModel.closeItemDetail() },
             onToggleComplete = { onRequestToggleItem(item) },
             onAskGemini = { viewModel.openGeminiForAssignment(item) },
-            onStartFocus = { viewModel.startFocusForItem(item) }
+            onStartFocus = { viewModel.startFocusForItem(item) },
+            isRefreshingSubmission = uiState.isLoadingSubmissionDetail,
+            canRefreshSubmission = canRefreshSub,
+            onRefreshSubmission = { viewModel.refreshSelectedItemSubmission() }
         )
     }
 

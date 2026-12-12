@@ -383,13 +383,40 @@ test("AcademicItems: owner sync & check-off succeeds; enum, shadow keys, and cro
     })
   );
 
-  // Action 2: Full Canvas metadata refresh
+  // Action 2: Full Canvas metadata refresh including grade and teacher comments
   await assertSucceeds(
     itemRef.update({
       title: "Lab Report #4 (Updated)",
       canvasSubmitted: true,
+      canvasGraded: true,
+      canvasLate: false,
+      score: 47.5,
+      grade: "A-",
+      gradedAtMillis: Date.now() - 1000,
+      teacherCommentsJson: JSON.stringify([
+        {
+          id: 101,
+          authorName: "Ms. Chen",
+          comment: "Great lab observations and clear error analysis!",
+          createdAtMillis: Date.now() - 900,
+        },
+      ]),
       syncedAtMillis: Date.now() - 400,
       updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Reject negative score or oversized teacher comments
+  await assertFails(
+    itemRef.update({
+      score: -5,
+      updatedAt: new Date(Date.now() - 350),
+    })
+  );
+  await assertFails(
+    itemRef.update({
+      teacherCommentsJson: "x".repeat(12001),
+      updatedAt: new Date(Date.now() - 350),
     })
   );
 

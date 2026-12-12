@@ -2,9 +2,11 @@ import { el, icon, isSafeExternalUrl } from './dom.js?v=83';
 import {
   COURSE_PALETTE,
   courseColor,
+  formatAssignmentGrade,
   formatCountdownBadge,
   formatFullDueDateTime,
   formatPoints,
+  formatShortDateTime,
   formatTimeRange,
   inputTimeToMinute,
   isItemDone,
@@ -13,9 +15,10 @@ import {
   isItemMissingOnly,
   isItemOverdue,
   minuteToInputTime,
+  parseTeacherComments,
   shortDayLabel
-} from './formatters.js?v=29';
-import { resizeImageFileToAttachment } from './ai.js?v=83';
+} from './formatters.js?v=30';
+import { resizeImageFileToAttachment } from './ai.js?v=84';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -140,7 +143,18 @@ function iosStepCard(stepNumber, heading, description, iconEl) {
   );
 }
 
-export function renderAssignmentDetailModal({ item, course, onClose, onToggleComplete, onAskGemini, onStartFocus }) {
+export function renderAssignmentDetailModal({
+  item,
+  course,
+  isRefreshingSubmission = false,
+  canRefreshSubmission = false,
+  proxyNeedsCommentsUpdate = false,
+  onRefreshSubmission,
+  onClose,
+  onToggleComplete,
+  onAskGemini,
+  onStartFocus
+}) {
   const done = isItemDone(item);
   const color = courseColor(course?.colorIndex ?? item.courseColorIndex ?? 0);
   const points = formatPoints(item.pointsPossible);
@@ -153,33 +167,31 @@ export function renderAssignmentDetailModal({ item, course, onClose, onToggleCom
   const missingOnly = isItemMissingOnly(item);
   const gradedMissing = isItemGradedMissing(item);
   const late = isItemLate(item);
+  const gradeDisplay = formatAssignmentGrade(item);
+  const teacherComments = parseTeacherComments(item.teacherCommentsJson);
 
   const statusChips = [];
   if (gradedMissing) {
-    const label = item.score != null && item.pointsPossible != null
-      ? `Graded · Missing (${item.score}/${item.pointsPossible})`
-      : item.grade
-        ? `Graded · Missing (${item.grade})`
-        : 'Graded · Missing';
+    const label = gradeDisplay
+      ? `Graded · Missing (${gradeDisplay.compactBadge})`
+      : 'Graded · Missing';
     statusChips.push(el('span', { className: 'badge badge-error' }, label));
   } else if (missingOnly) {
     statusChips.push(el('span', { className: 'badge badge-error' }, 'Missing'));
   } else if (done && item.canvasLate && item.canvasGraded) {
-    const scoreText = item.score != null && item.pointsPossible != null
-      ? `Graded · Late (${item.score}/${item.pointsPossible})`
-      : item.grade
-        ? `Graded · Late (${item.grade})`
-        : 'Graded · Late';
+    const scoreText = gradeDisplay
+      ? `Graded · Late (${gradeDisplay.compactBadge})`
+      : 'Graded · Late';
     statusChips.push(el('span', { className: 'badge badge-secondary' }, scoreText));
   } else if (done && item.canvasLate) {
     statusChips.push(el('span', { className: 'badge badge-secondary' }, 'Submitted · Late'));
+  } else if (item.canvasGraded) {
+    const scoreText = gradeDisplay
+      ? `Graded • ${gradeDisplay.compactBadge}`
+      : 'Graded';
+    statusChips.push(el('span', { className: 'badge badge-tertiary' }, scoreText));
   } else if (item.canvasSubmitted) {
     statusChips.push(el('span', { className: 'badge badge-tertiary' }, 'Submitted in Canvas'));
-  } else if (item.canvasGraded) {
-    const scoreText = item.score != null && item.pointsPossible != null
-      ? `Graded • ${item.score}/${item.pointsPossible}`
-      : item.grade ? `Graded • ${item.grade}` : 'Graded';
-    statusChips.push(el('span', { className: 'badge badge-tertiary' }, scoreText));
   } else if (item.localCompleted) {
     statusChips.push(el('span', { className: 'badge badge-tertiary' }, 'Marked Done'));
   } else if (late || overdue) {
@@ -203,14 +215,141 @@ export function renderAssignmentDetailModal({ item, course, onClose, onToggleCom
       el('span', { className: 'muted', style: { fontWeight: '600', fontSize: '13.5px' } }, course?.name || item.courseName || 'Course')
     ),
     el('h3', { className: 'heading-md', style: { fontSize: '20px' } }, item.title || 'Untitled item'),
-    el('div', { className: 'row-wrap' }, ...statusChips),
+    el('div', { className: 'row-wrap' }, ...statusChips)
+  ];
+
+  // Prominent Your Grade card when graded or score/grade is posted
+  if (gradeDisplay || item.canvasGraded) {
+    const gradeTone = gradedMissing
+      ? 'is-error'
+      : late
+        ? 'is-late'
+        : 'is-graded';
+    const gradedOnStr = formatShortDateTime(item.gradedAtMillis);
+    body.push(
+      el(
+        'div',
+        { className: `detail-grade-card ${gradeTone}` },
+        el('span', { className: 'detail-grade-label' }, 'Your Grade'),
+        gradeDisplay
+          ? el(
+              'div',
+              { className: 'detail-grade-main' },
+              el('span', { className: 'detail-grade-score' }, gradeDisplay.primaryText),
+              gradeDisplay.secondaryText
+                ? el('span', { className: 'detail-grade-secondary' }, gradeDisplay.secondaryText)
+                : null
+            )
+          : el('strong', { style: { fontSize: '15px' } }, 'Graded — score not posted yet'),
+        gradedOnStr
+          ? el('span', { className: 'detail-grade-sub' }, `Graded ${gradedOnStr}`)
+          : null
+      )
+    );
+  }
+
+  body.push(
     el(
       'div',
       { className: 'card-subtle stack-sm', style: { gap: '4px' } },
       el('span', { className: 'field-label' }, 'Due Date'),
       el('strong', { style: { fontSize: '14.5px' } }, formatFullDueDateTime(item.dueAtMillis, isAllDay))
     )
-  ];
+  );
+
+  // Teacher Comments section
+  const showCommentsSection = Boolean(
+    teacherComments.length > 0 ||
+    item.canvasGraded ||
+    item.canvasSubmitted ||
+    isRefreshingSubmission ||
+    canRefreshSubmission
+  );
+  if (showCommentsSection) {
+    const commentNodes = [];
+    if (teacherComments.length > 0) {
+      commentNodes.push(
+        el(
+          'div',
+          { className: 'detail-comments-list' },
+          ...teacherComments.map((c) => {
+            const initial = (c.authorName || 'I').trim().charAt(0).toUpperCase() || 'I';
+            const timeLabel = formatShortDateTime(c.createdAtMillis);
+            return el(
+              'article',
+              { className: 'detail-comment-card' },
+              el(
+                'div',
+                { className: 'detail-comment-head' },
+                el('span', { className: 'detail-comment-avatar', 'aria-hidden': 'true' }, initial),
+                el(
+                  'div',
+                  { className: 'detail-comment-meta' },
+                  el('span', { className: 'detail-comment-author' }, c.authorName),
+                  timeLabel ? el('span', { className: 'detail-comment-time' }, timeLabel) : null
+                )
+              ),
+              el('p', { className: 'detail-comment-body' }, c.comment)
+            );
+          })
+        )
+      );
+    } else if (isRefreshingSubmission) {
+      commentNodes.push(
+        el('div', { className: 'detail-comments-empty' }, 'Checking Canvas for grade and teacher comments…')
+      );
+    } else {
+      commentNodes.push(
+        el(
+          'div',
+          { className: 'detail-comments-empty' },
+          el('span', {}, 'No teacher comments on this assignment yet.'),
+          proxyNeedsCommentsUpdate
+            ? el(
+                'span',
+                { className: 'detail-comments-hint' },
+                'Tip: Update your Cloudflare Worker with the latest worker.js (or sync on Android) to load teacher comments directly on Web.'
+              )
+            : null
+        )
+      );
+    }
+
+    body.push(
+      el(
+        'section',
+        { className: 'detail-comments-section' },
+        el(
+          'div',
+          { className: 'detail-comments-header' },
+          el(
+            'div',
+            { className: 'detail-comments-title-wrap' },
+            icon('chat', 16),
+            el('span', { className: 'field-label', style: { margin: '0' } }, 'Teacher Comments'),
+            teacherComments.length > 0
+              ? el('span', { className: 'detail-comments-count' }, String(teacherComments.length))
+              : null
+          ),
+          canRefreshSubmission && onRefreshSubmission
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: `icon-btn${isRefreshingSubmission ? ' is-spinning' : ''}`,
+                  'aria-label': 'Refresh grade and teacher comments',
+                  title: 'Refresh grade & comments',
+                  disabled: isRefreshingSubmission,
+                  onClick: () => onRefreshSubmission(item)
+                },
+                icon('refresh', 18)
+              )
+            : null
+        ),
+        ...commentNodes
+      )
+    );
+  }
 
   if (item.descriptionPlain && item.descriptionPlain.trim()) {
     body.push(

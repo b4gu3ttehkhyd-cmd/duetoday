@@ -4,10 +4,12 @@ import {
   BUCKET_ORDER,
   canonicalAcademicKeys,
   classifyBucket,
+  countTeacherComments,
   courseColor,
   currentIsoDayOfWeek,
   dedupeAcademicItems,
   evaluateClassStatusToday,
+  formatAssignmentGrade,
   formatCountdownBadge,
   formatCourseGrade,
   formatFullDueDateTime,
@@ -25,7 +27,7 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=29';
+} from './formatters.js?v=30';
 import {
   approveAiAccessAdmin,
   approveAiTopUpAdmin,
@@ -80,9 +82,10 @@ import {
   updateAcademicItemStatus,
   updateAnnouncementReadCloud,
   updateShowCompletedPref,
+  upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
-} from './firebase.js?v=85';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=84';
+} from './firebase.js?v=86';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=85';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -98,7 +101,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=87';
+} from './modals.js?v=88';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -108,25 +111,27 @@ import {
   normalizeAiModelChoice,
   normalizeAiSourceMode,
   streamStudyReply
-} from './ai.js?v=83';
+} from './ai.js?v=84';
 import {
   renderAutoRoutingGuideModal,
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=83';
-import { createScreenAssistController } from './screen-assist.js?v=83';
+} from './gemini-tab.js?v=84';
+import { createScreenAssistController } from './screen-assist.js?v=84';
 import {
+  applySubmissionDtoToItem,
   clearCanvasConnection,
   fetchCanvasIcsViaProxy,
   fetchCanvasSnapshot,
+  fetchSingleAssignmentSubmission,
   loadCachedCanvasData,
   loadSavedCanvasConnection,
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=52';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=53';
+} from './canvas.js?v=53';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=54';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -137,9 +142,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=53';
+} from './focus-tab.js?v=54';
 
-const WEB_APP_VERSION = 'v87';
+const WEB_APP_VERSION = 'v88';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -749,6 +754,99 @@ function openModal(modalDescriptor) {
   }
   state.modal = modalDescriptor;
   renderModal();
+}
+
+function canRefreshCanvasSubmission(item) {
+  if (!item) return false;
+  const conn = state.canvasConn;
+  const proxyUrl = conn?.proxyUrl || getCanvasProxyUrl();
+  if (!conn?.accessToken || !conn?.schoolHost || !proxyUrl) return false;
+  const itemId = String(item.itemId || '');
+  const courseId = String(item.courseId || '');
+  return /^asgn_\d+$/.test(itemId) && /^\d+$/.test(courseId);
+}
+
+function openAssignmentDetailModal(item, course) {
+  const canRefresh = canRefreshCanvasSubmission(item);
+  openModal({
+    type: 'item',
+    item,
+    course,
+    canRefreshSubmission: canRefresh,
+    isRefreshingSubmission: canRefresh,
+    proxyNeedsCommentsUpdate: false
+  });
+  if (canRefresh) {
+    refreshAssignmentSubmissionWeb(item, { silent: true });
+  }
+}
+
+async function refreshAssignmentSubmissionWeb(item, { silent = false } = {}) {
+  if (!item || !canRefreshCanvasSubmission(item)) return;
+  const itemId = String(item.itemId || '');
+  const assignmentId = itemId.slice('asgn_'.length);
+  const courseId = String(item.courseId || '');
+  const conn = state.canvasConn;
+  const proxyUrl = conn?.proxyUrl || getCanvasProxyUrl();
+
+  if (state.modal?.type === 'item' && state.modal.item?.itemId === itemId) {
+    state.modal = { ...state.modal, isRefreshingSubmission: true };
+    renderModal();
+  }
+
+  try {
+    const { submission, proxyNeedsCommentsUpdate } = await fetchSingleAssignmentSubmission({
+      schoolHost: conn.schoolHost,
+      accessToken: conn.accessToken,
+      proxyUrl,
+      courseId,
+      assignmentId
+    });
+
+    let updatedItem = item;
+    if (submission) {
+      updatedItem = applySubmissionDtoToItem(item, submission, Date.now());
+      state.items = dedupeAcademicItems(
+        state.items.map((existing) =>
+          existing.itemId === itemId || (item.docId && existing.docId === item.docId)
+            ? { ...existing, ...updatedItem }
+            : existing
+        )
+      );
+      if (state.user?.uid) {
+        saveCachedCanvasData(state.user.uid, {
+          courses: state.courses,
+          items: state.items,
+          announcements: state.announcements,
+          syncedAtMillis: Date.now()
+        });
+        upsertAcademicItemSubmissionCloud(state.user.uid, updatedItem).catch(() => {});
+      }
+      render();
+    }
+
+    if (state.modal?.type === 'item' && state.modal.item?.itemId === itemId) {
+      const latestItem = state.items.find((it) => it.itemId === itemId) || updatedItem;
+      state.modal = {
+        ...state.modal,
+        item: latestItem,
+        isRefreshingSubmission: false,
+        proxyNeedsCommentsUpdate: Boolean(proxyNeedsCommentsUpdate)
+      };
+      renderModal();
+    }
+    if (!silent) {
+      showToast(submission ? 'Grade & comments updated' : 'No new submission updates yet');
+    }
+  } catch (err) {
+    if (state.modal?.type === 'item' && state.modal.item?.itemId === itemId) {
+      state.modal = { ...state.modal, isRefreshingSubmission: false };
+      renderModal();
+    }
+    if (!silent) {
+      showToast(err?.message || 'Could not refresh grade from Canvas');
+    }
+  }
 }
 
 function closeModal() {
@@ -4161,6 +4259,35 @@ function renderAcademicItemCard(item, courseMap) {
           ? 'Late'
           : badgeText;
 
+  const gradeDisplay = formatAssignmentGrade(item);
+  const commentCount = countTeacherComments(item.teacherCommentsJson);
+
+  let gradePillEl = null;
+  if (gradeDisplay) {
+    const gradeTone = gradedMissing ? 'is-error' : late ? 'is-late' : 'is-graded';
+    gradePillEl = el(
+      'span',
+      {
+        className: `item-grade-pill ${gradeTone}`,
+        title: `Grade: ${gradeDisplay.primaryText}${gradeDisplay.secondaryText ? ` (${gradeDisplay.secondaryText})` : ''}`
+      },
+      gradeDisplay.compactBadge
+    );
+  }
+
+  let commentsPillEl = null;
+  if (commentCount > 0) {
+    commentsPillEl = el(
+      'span',
+      {
+        className: 'item-comments-pill',
+        title: `${commentCount} teacher ${commentCount === 1 ? 'comment' : 'comments'}`
+      },
+      icon('chat', 13),
+      el('span', {}, String(commentCount))
+    );
+  }
+
   let horizontalStatusEl = null;
   if (gradedMissing) {
     horizontalStatusEl = el(
@@ -4201,7 +4328,7 @@ function renderAcademicItemCard(item, courseMap) {
     'div',
     {
       className: cardClasses.join(' '),
-      onClick: () => openModal({ type: 'item', item, course })
+      onClick: () => openAssignmentDetailModal(item, course)
     },
     el('div', { className: 'accent-bar', style: { backgroundColor: color } }),
     el(
@@ -4232,12 +4359,14 @@ function renderAcademicItemCard(item, courseMap) {
         el('span', { className: `badge ${badgeClass}` }, statusBadgeText)
       ),
       el('h3', { className: 'item-title' }, item.title || 'Untitled item'),
-      (metaParts.length || horizontalStatusEl)
+      (metaParts.length || horizontalStatusEl || gradePillEl || commentsPillEl)
         ? el(
             'div',
             { className: 'item-meta' },
             metaParts.length ? el('span', { className: 'item-meta-text' }, metaParts.join(' • ')) : null,
-            horizontalStatusEl
+            horizontalStatusEl,
+            gradePillEl,
+            commentsPillEl
           )
         : null
     )
@@ -4714,6 +4843,10 @@ function renderModal() {
       renderAssignmentDetailModal({
         item: state.modal.item,
         course: state.modal.course,
+        isRefreshingSubmission: Boolean(state.modal.isRefreshingSubmission),
+        canRefreshSubmission: Boolean(state.modal.canRefreshSubmission),
+        proxyNeedsCommentsUpdate: Boolean(state.modal.proxyNeedsCommentsUpdate),
+        onRefreshSubmission: (targetItem) => refreshAssignmentSubmissionWeb(targetItem, { silent: false }),
         onClose: closeModal,
         onToggleComplete: requestToggleItem,
         onAskGemini: handleAskGeminiAboutItem,

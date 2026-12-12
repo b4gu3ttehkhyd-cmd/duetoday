@@ -3,7 +3,7 @@
  * Produces course & academic item payloads matching Android's CloudModels.kt & firestore.rules.
  */
 
-import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=29';
+import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=30';
 
 const LEGACY_STORAGE_KEY = 'duetoday_canvas_conn_v1';
 const STORAGE_KEY_PREFIX = 'duetoday_canvas_conn_v2_';
@@ -208,6 +208,127 @@ function mapCanvasItemType(rawType) {
   return 'ASSIGNMENT';
 }
 
+const MAX_COMMENTS_COUNT = 30;
+const MAX_COMMENTS_JSON_LENGTH = 11500;
+
+export function encodeSubmissionComments(rawComments) {
+  if (!Array.isArray(rawComments) || rawComments.length === 0) return '';
+  const cleaned = [];
+  for (let i = 0; i < rawComments.length; i += 1) {
+    const c = rawComments[i];
+    if (!c || typeof c !== 'object') continue;
+    const body = stripHtmlToPlain(String(c.comment || '')).trim().slice(0, 1000);
+    if (!body) continue;
+    const authorName = String(c.author_name || c.author?.display_name || 'Instructor').trim().slice(0, 120) || 'Instructor';
+    const createdAtMillis = parseIsoMillis(c.created_at);
+    const id = c.id != null ? String(c.id) : `c_${i}_${createdAtMillis ?? 0}`;
+    cleaned.push({ id, authorName, comment: body, createdAtMillis });
+  }
+  if (!cleaned.length) return '';
+
+  cleaned.sort((a, b) => (a.createdAtMillis ?? Number.MAX_SAFE_INTEGER) - (b.createdAtMillis ?? Number.MAX_SAFE_INTEGER));
+  const bounded = cleaned.slice(-MAX_COMMENTS_COUNT);
+
+  const chosen = [];
+  for (let i = bounded.length - 1; i >= 0; i -= 1) {
+    const candidate = [bounded[i], ...chosen];
+    if (JSON.stringify(candidate).length <= MAX_COMMENTS_JSON_LENGTH) {
+      chosen.unshift(bounded[i]);
+    } else {
+      break;
+    }
+  }
+  return chosen.length ? JSON.stringify(chosen) : '';
+}
+
+function extractSubmissionDetails(sub, dueAtMillis, nowMs = Date.now()) {
+  if (!sub || typeof sub !== 'object') {
+    return {
+      hasSubmissionObj: false,
+      submitted: false,
+      graded: false,
+      missing: false,
+      late: false,
+      score: null,
+      grade: null,
+      gradedAtMillis: null,
+      teacherCommentsJson: ''
+    };
+  }
+  const stateStr = String(sub.workflow_state || '').toLowerCase();
+  const rawScore = typeof sub.score === 'number' && Number.isFinite(sub.score)
+    ? sub.score
+    : (typeof sub.entered_score === 'number' && Number.isFinite(sub.entered_score) ? sub.entered_score : null);
+  const score = rawScore !== null && rawScore >= 0 && rawScore <= 100000 ? rawScore : null;
+  const rawGrade = typeof sub.grade === 'string' && sub.grade.trim()
+    ? sub.grade.trim()
+    : (typeof sub.entered_grade === 'string' && sub.entered_grade.trim() ? sub.entered_grade.trim() : null);
+  const grade = rawGrade ? rawGrade.slice(0, 40) : null;
+  const gradedAtMillis = parseIsoMillis(sub.graded_at);
+  const teacherCommentsJson = encodeSubmissionComments(sub.submission_comments);
+
+  const submitted = Boolean(
+    stateStr === 'submitted' ||
+    stateStr === 'pending_review' ||
+    sub.submitted_at ||
+    sub.excused
+  );
+  const graded = Boolean(
+    stateStr === 'graded' ||
+    gradedAtMillis !== null ||
+    score !== null ||
+    grade !== null
+  );
+  const gradedZeroWhileUnsubmitted = Boolean(
+    !submitted &&
+    graded &&
+    score !== null &&
+    score <= 0 &&
+    dueAtMillis != null &&
+    dueAtMillis < nowMs
+  );
+  const missing = !submitted && Boolean(sub.missing || gradedZeroWhileUnsubmitted);
+  const late = Boolean(sub.late);
+
+  return {
+    hasSubmissionObj: true,
+    submitted,
+    graded,
+    missing,
+    late,
+    score,
+    grade,
+    gradedAtMillis,
+    teacherCommentsJson
+  };
+}
+
+export function applySubmissionDtoToItem(item, sub, nowMs = Date.now()) {
+  if (!item || !sub || typeof sub !== 'object') return item;
+  const details = extractSubmissionDetails(sub, item.dueAtMillis, nowMs);
+  const submitted = details.submitted || Boolean(item.canvasSubmitted);
+  const graded = details.graded || Boolean(item.canvasGraded);
+  const missing = !submitted && (details.missing || Boolean(item.canvasMissing));
+  const late = details.late || Boolean(item.canvasLate);
+  return {
+    ...item,
+    canvasSubmitted: submitted,
+    canvasGraded: graded,
+    canvasMissing: missing,
+    canvasLate: late,
+    score: details.score !== null ? details.score : (item.score ?? null),
+    grade: details.grade !== null ? details.grade : (item.grade ?? null),
+    gradedAtMillis: details.gradedAtMillis !== null ? details.gradedAtMillis : (item.gradedAtMillis ?? null),
+    teacherCommentsJson: details.teacherCommentsJson || item.teacherCommentsJson || '',
+    syncedAtMillis: nowMs
+  };
+}
+
+function isProxyAllowlistError(err) {
+  const msg = String(err?.message || '');
+  return /not allowlisted|allowlist/i.test(msg);
+}
+
 async function fetchWithTimeout(url, options = {}, timeoutMs = CANVAS_FETCH_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -399,10 +520,14 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
     courseById.set(cid, courseObj);
   });
 
-  // Fetch Canvas course announcements (last 60 days, up to 25 active courses).
-  // Gracefully returns null if an older Cloudflare Worker hasn't allowlisted /api/v1/announcements yet.
+  // Fetch Canvas course announcements AND per-course submissions (grades + teacher comments) in parallel.
+  // Gracefully handles older Cloudflare Workers that haven't allowlisted /announcements or /students/submissions yet.
   let announcementsApiOk = false;
   let rawAnnouncements = [];
+  let submissionsAllowlistBlocked = false;
+  let submissionsFetchedCount = 0;
+  const submissionsByAssignmentId = new Map();
+
   if (courses.length > 0) {
     const annStartIso = new Date(nowMs - 60 * 86400 * 1000).toISOString();
     const annEndIso = new Date(nowMs + 2 * 86400 * 1000).toISOString();
@@ -410,15 +535,71 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
       .slice(0, 25)
       .map((c) => `context_codes[]=${encodeURIComponent(`course_${c.courseId}`)}`)
       .join('&');
-    const annRes = await canvasGetJson({
+
+    const annPromise = canvasGetJson({
       proxyUrl,
       schoolHost: host,
       accessToken: token,
       pathAndQuery: `/api/v1/announcements?${contextParams}&start_date=${encodeURIComponent(annStartIso)}&end_date=${encodeURIComponent(annEndIso)}&active_only=true&per_page=50`
     }).catch(() => null);
+
+    const subCourses = courses.slice(0, 16);
+    const subsPromise = Promise.all(
+      subCourses.map((course) =>
+        canvasGetJson({
+          proxyUrl,
+          schoolHost: host,
+          accessToken: token,
+          pathAndQuery: `/api/v1/courses/${encodeURIComponent(course.courseId)}/students/submissions?student_ids[]=self&include[]=submission_comments&per_page=100`
+        })
+          .then((res) => ({ ok: true, course, list: Array.isArray(res) ? res : [] }))
+          .catch((err) => ({ ok: false, course, allowlistBlocked: isProxyAllowlistError(err), list: [] }))
+      )
+    );
+
+    const [annRes, subResults] = await Promise.all([annPromise, subsPromise]);
     if (Array.isArray(annRes)) {
       announcementsApiOk = true;
       rawAnnouncements = annRes;
+    }
+
+    const fallbackCourses = [];
+    for (const r of subResults) {
+      if (r.ok) {
+        submissionsFetchedCount += 1;
+        for (const sub of r.list) {
+          if (sub && sub.assignment_id != null) {
+            submissionsByAssignmentId.set(String(sub.assignment_id), sub);
+          }
+        }
+      } else if (r.allowlistBlocked) {
+        submissionsAllowlistBlocked = true;
+        fallbackCourses.push(r.course);
+      }
+    }
+
+    // If the Cloudflare Worker hasn't been redeployed with /students/submissions yet,
+    // automatically pull grades/scores from the already-allowlisted /assignments?include[]=submission route.
+    if (fallbackCourses.length > 0) {
+      const fallbackLists = await Promise.all(
+        fallbackCourses.slice(0, 12).map((course) =>
+          canvasGetJson({
+            proxyUrl,
+            schoolHost: host,
+            accessToken: token,
+            pathAndQuery: `/api/v1/courses/${encodeURIComponent(course.courseId)}/assignments?include[]=submission&per_page=100`
+          }).catch(() => [])
+        )
+      );
+      for (const assignList of fallbackLists) {
+        if (!Array.isArray(assignList)) continue;
+        submissionsFetchedCount += 1;
+        for (const a of assignList) {
+          if (a && a.id != null && a.submission && typeof a.submission === 'object') {
+            submissionsByAssignmentId.set(String(a.id), { ...a.submission, assignment_id: a.id });
+          }
+        }
+      }
     }
   }
 
@@ -464,11 +645,17 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
       itemsById.set(entry.itemId, {
         ...entry,
         canvasMissing: Boolean(entry.canvasMissing) && !Boolean(entry.canvasSubmitted),
-        canvasLate: Boolean(entry.canvasLate)
+        canvasLate: Boolean(entry.canvasLate),
+        score: typeof entry.score === 'number' ? entry.score : null,
+        grade: typeof entry.grade === 'string' && entry.grade.trim() ? entry.grade.trim() : null,
+        gradedAtMillis: typeof entry.gradedAtMillis === 'number' ? entry.gradedAtMillis : null,
+        teacherCommentsJson: typeof entry.teacherCommentsJson === 'string' ? entry.teacherCommentsJson : ''
       });
     } else {
       const submitted = Boolean(prev.canvasSubmitted || entry.canvasSubmitted);
       const graded = Boolean(prev.canvasGraded || entry.canvasGraded);
+      const prevComments = String(prev.teacherCommentsJson || '');
+      const nextComments = String(entry.teacherCommentsJson || '');
       itemsById.set(entry.itemId, {
         ...prev,
         ...entry,
@@ -478,7 +665,11 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
         canvasSubmitted: submitted,
         canvasGraded: graded,
         canvasMissing: !submitted && Boolean(prev.canvasMissing || entry.canvasMissing),
-        canvasLate: Boolean(prev.canvasLate || entry.canvasLate)
+        canvasLate: Boolean(prev.canvasLate || entry.canvasLate),
+        score: typeof entry.score === 'number' ? entry.score : (typeof prev.score === 'number' ? prev.score : null),
+        grade: (typeof entry.grade === 'string' && entry.grade.trim()) ? entry.grade.trim() : (prev.grade || null),
+        gradedAtMillis: typeof entry.gradedAtMillis === 'number' ? entry.gradedAtMillis : (typeof prev.gradedAtMillis === 'number' ? prev.gradedAtMillis : null),
+        teacherCommentsJson: nextComments.length > prevComments.length ? nextComments : prevComments
       });
     }
   };
@@ -629,18 +820,12 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
     const cid = String(a.course_id ?? 'canvas_general');
     if (a.course_id != null && courseById.size > 0 && !courseById.has(cid)) continue;
     const sub = a.submission || {};
-    const stateStr = String(sub.workflow_state || '').toLowerCase();
-    // Do NOT treat workflow_state === 'graded' as submitted — teachers often grade missing work 0
-    const isSubmittedOrExcused = Boolean(
-      a.excused ||
-      sub.excused ||
-      sub.submitted_at ||
-      stateStr === 'submitted' ||
-      stateStr === 'pending_review'
-    );
-    const isGraded = stateStr === 'graded' || Boolean(sub.graded_at);
+    const dueAtMillis = parseIsoMillis(a.due_at);
+    const subDetails = extractSubmissionDetails(sub, dueAtMillis, nowMs);
+    const isSubmittedOrExcused = Boolean(a.excused || subDetails.submitted);
+    const isGraded = subDetails.graded;
     const isMissing = !isSubmittedOrExcused && sub.missing !== false;
-    const isLate = Boolean(sub.late);
+    const isLate = subDetails.late;
     const course = courseById.get(cid);
     upsertItem({
       itemId: `asgn_${a.id}`,
@@ -649,7 +834,7 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
       courseColorIndex: course?.colorIndex ?? stableColorIndex(cid),
       title: String(a.name).trim().slice(0, 400),
       itemType: a.is_quiz_assignment ? 'QUIZ' : 'ASSIGNMENT',
-      dueAtMillis: parseIsoMillis(a.due_at),
+      dueAtMillis,
       allDay: false,
       pointsPossible: typeof a.points_possible === 'number' && a.points_possible >= 0 ? a.points_possible : null,
       descriptionPlain: stripHtmlToPlain(a.description || ''),
@@ -658,6 +843,10 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
       canvasGraded: isGraded,
       canvasMissing: isMissing,
       canvasLate: isLate,
+      score: subDetails.score,
+      grade: subDetails.grade,
+      gradedAtMillis: subDetails.gradedAtMillis,
+      teacherCommentsJson: subDetails.teacherCommentsJson,
       syncedAtMillis: nowMs
     });
   }
@@ -669,24 +858,8 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
     for (const a of assignList) {
       if (!a || a.id == null || !a.name) continue;
       if (a.published === false) continue;
-      const sub = a.submission || {};
-      const stateStr = String(sub.workflow_state || '').toLowerCase();
       const dueAtMillis = parseIsoMillis(a.due_at);
-      const submitted = Boolean(
-        stateStr === 'submitted' ||
-        stateStr === 'pending_review' ||
-        sub.submitted_at ||
-        sub.excused
-      );
-      const graded = Boolean(stateStr === 'graded' || sub.graded_at);
-      const gradedZeroWhileUnsubmitted = Boolean(
-        !submitted &&
-        graded &&
-        typeof sub.score === 'number' &&
-        sub.score <= 0 &&
-        dueAtMillis != null &&
-        dueAtMillis < nowMs
-      );
+      const subDetails = extractSubmissionDetails(a.submission, dueAtMillis, nowMs);
       upsertItem({
         itemId: `asgn_${a.id}`,
         courseId: course.courseId,
@@ -699,14 +872,29 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
         pointsPossible: typeof a.points_possible === 'number' && a.points_possible >= 0 ? a.points_possible : null,
         descriptionPlain: stripHtmlToPlain(a.description || ''),
         htmlUrl: a.html_url ? String(a.html_url).slice(0, 1000) : null,
-        canvasSubmitted: submitted,
-        canvasGraded: graded,
-        canvasMissing: !submitted && Boolean(sub.missing || gradedZeroWhileUnsubmitted),
-        canvasLate: Boolean(sub.late),
+        canvasSubmitted: subDetails.submitted,
+        canvasGraded: subDetails.graded,
+        canvasMissing: subDetails.missing,
+        canvasLate: subDetails.late,
+        score: subDetails.score,
+        grade: subDetails.grade,
+        gradedAtMillis: subDetails.gradedAtMillis,
+        teacherCommentsJson: subDetails.teacherCommentsJson,
         syncedAtMillis: nowMs
       });
     }
   });
+
+  // Enrich all `asgn_<id>` items with exact scores, grades, graded timestamps, and teacher comments
+  if (submissionsByAssignmentId.size > 0) {
+    for (const [key, item] of itemsById.entries()) {
+      if (!key.startsWith('asgn_')) continue;
+      const asgnId = key.slice('asgn_'.length);
+      const sub = submissionsByAssignmentId.get(asgnId);
+      if (!sub) continue;
+      itemsById.set(key, applySubmissionDtoToItem(item, sub, nowMs));
+    }
+  }
 
   const dedupedItems = dedupeAcademicItems(Array.from(itemsById.values())).map(({ _duplicateDocIds, ...clean }) => clean);
   const announcements = Array.from(announcementsById.values())
@@ -723,9 +911,54 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
     meta: {
       canPruneCourses: Array.isArray(rawCourses) && courses.length > 0,
       canPruneItems: anyItemEndpointSucceeded,
-      canPruneAnnouncements: announcementsApiOk && announcements.length > 0
+      canPruneAnnouncements: announcementsApiOk && announcements.length > 0,
+      submissionsSynced: submissionsFetchedCount > 0,
+      proxySupportsSubmissionComments: !submissionsAllowlistBlocked
     }
   };
+}
+
+/**
+ * Fetches a single assignment's submission (score, grade, and teacher comments) on demand.
+ * Falls back cleanly to /assignments?include[]=submission if an older Cloudflare Worker hasn't
+ * allowlisted /submissions/self yet.
+ */
+export async function fetchSingleAssignmentSubmission({ schoolHost, accessToken, proxyUrl, courseId, assignmentId }) {
+  const host = normalizeCanvasHost(schoolHost);
+  const token = String(accessToken || '').replace(/^bearer\s+/i, '').replace(/\s+/g, '').trim();
+  const cid = String(courseId || '').trim();
+  const aid = String(assignmentId || '').trim();
+  if (!host || !token || !cid || !aid || !/^\d+$/.test(cid) || !/^\d+$/.test(aid)) {
+    return { submission: null, proxyNeedsCommentsUpdate: false };
+  }
+
+  try {
+    const sub = await canvasGetJson({
+      proxyUrl,
+      schoolHost: host,
+      accessToken: token,
+      pathAndQuery: `/api/v1/courses/${encodeURIComponent(cid)}/assignments/${encodeURIComponent(aid)}/submissions/self?include[]=submission_comments`
+    });
+    return { submission: sub && typeof sub === 'object' ? sub : null, proxyNeedsCommentsUpdate: false };
+  } catch (err) {
+    if (!isProxyAllowlistError(err)) {
+      throw err;
+    }
+    // Older Worker deployed without /submissions/self — fall back to allowlisted assignments route for grades
+    const list = await canvasGetJson({
+      proxyUrl,
+      schoolHost: host,
+      accessToken: token,
+      pathAndQuery: `/api/v1/courses/${encodeURIComponent(cid)}/assignments?include[]=submission&per_page=100`
+    }).catch(() => []);
+    const matched = Array.isArray(list) ? list.find((a) => String(a?.id) === aid) : null;
+    return {
+      submission: matched?.submission && typeof matched.submission === 'object'
+        ? { ...matched.submission, assignment_id: matched.id }
+        : null,
+      proxyNeedsCommentsUpdate: true
+    };
+  }
 }
 
 /**

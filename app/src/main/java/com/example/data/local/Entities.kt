@@ -34,10 +34,17 @@ data class AcademicItemEntity(
     val canvasMissing: Boolean,
     val localCompleted: Boolean,
     val syncedAtMillis: Long,
-    val canvasLate: Boolean = false
+    val canvasLate: Boolean = false,
+    val score: Double? = null,
+    val grade: String? = null,
+    val gradedAtMillis: Long? = null,
+    val teacherCommentsJson: String = ""
 ) {
     val isDone: Boolean
         get() = localCompleted || canvasSubmitted || (canvasGraded && !canvasMissing)
+
+    val hasPostedGrade: Boolean
+        get() = score != null || !grade.isNullOrBlank()
 }
 
 /**

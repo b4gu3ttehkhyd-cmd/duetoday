@@ -111,6 +111,11 @@ service cloud.firestore {
         data.canvasSubmitted is bool &&
         data.canvasGraded is bool &&
         data.canvasMissing is bool &&
+        (!('canvasLate' in data) || data.canvasLate is bool) &&
+        (!('score' in data) || data.score == null || (data.score is number && data.score >= 0 && data.score <= 100000)) &&
+        (!('grade' in data) || data.grade == null || (data.grade is string && data.grade.size() <= 40)) &&
+        (!('gradedAtMillis' in data) || data.gradedAtMillis == null || (data.gradedAtMillis is int && data.gradedAtMillis >= 0)) &&
+        (!('teacherCommentsJson' in data) || data.teacherCommentsJson == null || (data.teacherCommentsJson is string && data.teacherCommentsJson.size() <= 12000)) &&
         data.localCompleted is bool &&
         data.syncedAtMillis is int && data.syncedAtMillis >= 0 &&
         isValidTimestamp(data.createdAt) &&
@@ -571,7 +576,9 @@ service cloud.firestore {
             'userId', 'itemId', 'courseId', 'courseName', 'courseColorIndex',
             'title', 'itemType', 'dueAtMillis', 'allDay', 'pointsPossible',
             'descriptionPlain', 'htmlUrl', 'canvasSubmitted', 'canvasGraded',
-            'canvasMissing', 'localCompleted', 'syncedAtMillis', 'createdAt', 'updatedAt'
+            'canvasMissing', 'canvasLate', 'score', 'grade', 'gradedAtMillis',
+            'teacherCommentsJson', 'localCompleted', 'syncedAtMillis',
+            'createdAt', 'updatedAt'
           ]) &&
           isValidAcademicItem(incoming(), userId);
 
@@ -584,12 +591,13 @@ service cloud.firestore {
           (
             // Action: Toggle completion locally
             incoming().diff(existing()).affectedKeys().hasOnly(['localCompleted', 'updatedAt']) ||
-            // Action: Refresh assignment metadata from Canvas sync
+            // Action: Refresh assignment metadata, grade, and teacher comments from Canvas sync
             incoming().diff(existing()).affectedKeys().hasOnly([
               'courseId', 'courseName', 'courseColorIndex', 'title', 'itemType',
               'dueAtMillis', 'allDay', 'pointsPossible', 'descriptionPlain', 'htmlUrl',
-              'canvasSubmitted', 'canvasGraded', 'canvasMissing', 'localCompleted',
-              'syncedAtMillis', 'updatedAt'
+              'canvasSubmitted', 'canvasGraded', 'canvasMissing', 'canvasLate',
+              'score', 'grade', 'gradedAtMillis', 'teacherCommentsJson',
+              'localCompleted', 'syncedAtMillis', 'updatedAt'
             ])
           );
 

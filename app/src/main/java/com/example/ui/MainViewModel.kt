@@ -246,6 +246,7 @@ private data class UiControlState(
     val statusFilter: ScheduleStatusFilter = ScheduleStatusFilter.PENDING,
     val dueAttentionFilter: DueAttentionFilter = DueAttentionFilter.ALL,
     val selectedItemIdForDetail: String? = null,
+    val isLoadingSubmissionDetail: Boolean = false,
     val selectedAnnouncementIdForDetail: String? = null,
     val showAllAnnouncementsSheet: Boolean = false,
     val showCourseVisibilitySheet: Boolean = false,
@@ -300,6 +301,7 @@ data class MainUiState(
     val dueGradedMissingCount: Int = 0,
     val dueLateCount: Int = 0,
     val selectedDetailItem: AcademicItemEntity? = null,
+    val isLoadingSubmissionDetail: Boolean = false,
     val selectedDetailAnnouncement: AnnouncementEntity? = null,
     val showAllAnnouncementsSheet: Boolean = false,
     val showCourseVisibilitySheet: Boolean = false,
@@ -572,6 +574,7 @@ class MainViewModel(
             dueGradedMissingCount = dueGradedMissingCount,
             dueLateCount = dueLateCount,
             selectedDetailItem = selectedDetail,
+            isLoadingSubmissionDetail = ctrl.isLoadingSubmissionDetail,
             selectedDetailAnnouncement = selectedAnnouncement,
             showAllAnnouncementsSheet = ctrl.showAllAnnouncementsSheet,
             showCourseVisibilitySheet = ctrl.showCourseVisibilitySheet,
@@ -1168,12 +1171,44 @@ class MainViewModel(
         }
     }
 
+    private var submissionDetailRefreshJob: Job? = null
+
     fun openItemDetail(item: AcademicItemEntity) {
         controls.update { it.copy(selectedItemIdForDetail = item.id) }
+        refreshItemSubmissionInternal(item)
+    }
+
+    fun refreshSelectedItemSubmission() {
+        val current = uiState.value.selectedDetailItem ?: return
+        refreshItemSubmissionInternal(current)
+    }
+
+    private fun refreshItemSubmissionInternal(item: AcademicItemEntity) {
+        if (repository.accountMetadata.value.mode != com.example.data.security.ConnectionMode.CANVAS_API) return
+        val isCanvasAssignment = item.id.startsWith("asgn_", ignoreCase = true) ||
+            item.id.startsWith("assign_", ignoreCase = true)
+        if (!isCanvasAssignment || item.courseId.toLongOrNull() == null) return
+
+        submissionDetailRefreshJob?.cancel()
+        submissionDetailRefreshJob = viewModelScope.launch {
+            controls.update { it.copy(isLoadingSubmissionDetail = true) }
+            try {
+                repository.refreshAssignmentSubmissionDetails(item)
+            } finally {
+                controls.update {
+                    if (it.selectedItemIdForDetail == item.id || it.selectedItemIdForDetail == null) {
+                        it.copy(isLoadingSubmissionDetail = false)
+                    } else {
+                        it
+                    }
+                }
+            }
+        }
     }
 
     fun closeItemDetail() {
-        controls.update { it.copy(selectedItemIdForDetail = null) }
+        submissionDetailRefreshJob?.cancel()
+        controls.update { it.copy(selectedItemIdForDetail = null, isLoadingSubmissionDetail = false) }
     }
 
     fun openAnnouncementDetail(announcement: AnnouncementEntity) {

@@ -5,7 +5,7 @@ import {
   diagnoseWebAppCheck,
   ensureFirebaseAiReady,
   resetWebAiAppCheckIfThrottled
-} from './firebase.js?v=85';
+} from './firebase.js?v=86';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -22,7 +22,7 @@ import {
   isItemMissingOnly,
   isItemOverdue,
   shortDayLabel
-} from './formatters.js?v=29';
+} from './formatters.js?v=30';
 
 const NEON_MODEL = 'gemini-4-neon';
 const HYDROGEN_MODEL = 'gemini-4-hydrogen';

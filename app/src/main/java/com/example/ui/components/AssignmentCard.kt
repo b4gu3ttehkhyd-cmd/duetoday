@@ -18,10 +18,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assignment
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Grade
 import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Schedule
@@ -46,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.AcademicItemEntity
+import com.example.data.local.SubmissionCommentCodec
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.util.DueDateFormatter
@@ -94,6 +97,12 @@ fun AssignmentCard(
 
     val pointsText = remember(item.pointsPossible) {
         DueDateFormatter.formatPoints(item.pointsPossible)
+    }
+    val gradeDisplay = remember(item.score, item.pointsPossible, item.grade) {
+        DueDateFormatter.formatAssignmentGrade(item.score, item.pointsPossible, item.grade)
+    }
+    val teacherCommentCount = remember(item.teacherCommentsJson) {
+        SubmissionCommentCodec.count(item.teacherCommentsJson)
     }
 
     val badgeContainer = when {
@@ -276,7 +285,7 @@ fun AssignmentCard(
                         )
                     }
 
-                    if (pointsText != null) {
+                    if (pointsText != null && gradeDisplay == null) {
                         Row(
                             modifier = Modifier.align(Alignment.CenterVertically),
                             verticalAlignment = Alignment.CenterVertically,
@@ -294,6 +303,46 @@ fun AssignmentCard(
                                 softWrap = false,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+
+                    if (gradeDisplay != null) {
+                        val gradeTint = when {
+                            isGradedMissing -> MaterialTheme.colorScheme.error
+                            isLate -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.tertiary
+                        }
+                        val gradeBg = when {
+                            isGradedMissing -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                            isLate -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                            else -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.CenterVertically)
+                                .testTag("assignment_grade_pill_${item.id}"),
+                            shape = RoundedCornerShape(6.dp),
+                            color = gradeBg
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Grade,
+                                    contentDescription = null,
+                                    tint = gradeTint,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = gradeDisplay.compactBadge,
+                                    style = MonoBadgeStyle,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    color = gradeTint
+                                )
+                            }
                         }
                     }
 
@@ -318,7 +367,7 @@ fun AssignmentCard(
                                     stringResource(R.string.detail_status_late)
                                 }
                             )
-                            item.canvasGraded && !item.canvasMissing -> Triple(
+                            item.canvasGraded && !item.canvasMissing && gradeDisplay == null -> Triple(
                                 Icons.Outlined.CheckCircle,
                                 MaterialTheme.colorScheme.tertiary,
                                 stringResource(R.string.detail_status_graded)
@@ -345,6 +394,33 @@ fun AssignmentCard(
                                 maxLines = 1,
                                 softWrap = false,
                                 color = statusTint
+                            )
+                        }
+                    }
+
+                    if (teacherCommentCount > 0) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.CenterVertically)
+                                .testTag("assignment_comments_indicator_${item.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChatBubbleOutline,
+                                contentDescription = stringResource(
+                                    R.string.detail_comments_count_cd,
+                                    teacherCommentCount
+                                ),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = teacherCommentCount.toString(),
+                                style = MonoBadgeStyle,
+                                maxLines = 1,
+                                softWrap = false,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }

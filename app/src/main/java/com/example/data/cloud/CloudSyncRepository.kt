@@ -1244,6 +1244,35 @@ class CloudSyncRepository(
         }
     }
 
+    suspend fun upsertAcademicItem(
+        userId: String,
+        entity: AcademicItemEntity
+    ): Result<Unit> {
+        val docId = CloudDocIds.academicItemDocId(entity.id)
+        val path = "users/$userId/academic_items/$docId"
+        return try {
+            val uid = requireUserId(userId)
+            val ref = academicItemsCollection(uid).document(docId)
+            val exists = docExistsResilient(ref)
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                if (exists) {
+                    ref.update(CloudPayloadMappers.academicItemUpdateMap(entity)).await()
+                } else {
+                    ref.set(CloudPayloadMappers.academicItemCreateMap(uid, entity)).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
     suspend fun clearAcademicItems(userId: String): Result<Unit> {
         val path = "users/$userId/academic_items"
         return try {

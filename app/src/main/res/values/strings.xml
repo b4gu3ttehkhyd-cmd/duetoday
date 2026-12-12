@@ -249,6 +249,14 @@
     <string name="detail_status_pending">To Do</string>
     <string name="detail_no_due_date">No due date listed</string>
     <string name="detail_close_cd">Close details</string>
+    <string name="detail_grade_label">Your Grade</string>
+    <string name="detail_grade_graded_on">Graded %1$s</string>
+    <string name="detail_grade_not_posted">Graded in Canvas — score not posted yet</string>
+    <string name="detail_comments_title">Teacher Comments</string>
+    <string name="detail_comments_empty">No teacher comments on this assignment.</string>
+    <string name="detail_comments_loading">Checking Canvas for grade &amp; comments…</string>
+    <string name="detail_comments_refresh_cd">Refresh grade and comments</string>
+    <string name="detail_comments_count_cd">%1$d teacher comments</string>
 
     <!-- Notifications -->
     <string name="notif_channel_name">Classes, Deadlines &amp; Notes</string>

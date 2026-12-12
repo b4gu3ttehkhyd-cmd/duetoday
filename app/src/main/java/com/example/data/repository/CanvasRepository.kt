@@ -22,8 +22,10 @@ import com.example.data.local.ClassSessionEntity
 import com.example.data.local.CourseEntity
 import com.example.data.local.DueTodayDatabase
 import com.example.data.local.PersonalNoteEntity
+import com.example.data.local.SubmissionCommentCodec
 import com.example.data.remote.CanvasApiService
 import com.example.data.remote.CanvasAssignmentDto
+import com.example.data.remote.CanvasAssignmentSubmissionDto
 import com.example.data.remote.CanvasCourseDto
 import com.example.data.remote.CanvasDateParser
 import com.example.data.remote.CanvasEnrollmentGradesDto
@@ -337,12 +339,19 @@ class CanvasRepository(
                 try {
                     syncRepo.observeAcademicItems(uid).collect { snapshot ->
                         val current = canvasDao.getAllItemsOnce().sortedBy { it.id }
-                        val existingLateById = current.associate { it.id to it.canvasLate }
+                        val existingById = current.associateBy { it.id }
                         val incoming = snapshot.items
                             .map { dto ->
                                 val entity = dto.toEntity()
-                                if (existingLateById[entity.id] == true && !entity.canvasLate) {
-                                    entity.copy(canvasLate = true)
+                                val prev = existingById[entity.id]
+                                if (prev != null) {
+                                    entity.copy(
+                                        canvasLate = entity.canvasLate || prev.canvasLate,
+                                        score = entity.score ?: prev.score,
+                                        grade = entity.grade ?: prev.grade,
+                                        gradedAtMillis = entity.gradedAtMillis ?: prev.gradedAtMillis,
+                                        teacherCommentsJson = entity.teacherCommentsJson.ifBlank { prev.teacherCommentsJson }
+                                    )
                                 } else {
                                     entity
                                 }
@@ -915,6 +924,117 @@ class CanvasRepository(
         }
     }
 
+    /**
+     * Fetches the latest grade, score, and teacher comments for a single Canvas assignment on demand,
+     * caches them in Room, and mirrors them to Firestore so Web and Android stay in sync.
+     */
+    suspend fun refreshAssignmentSubmissionDetails(
+        item: AcademicItemEntity
+    ): Result<AcademicItemEntity> = withContext(Dispatchers.IO) {
+        val meta = accountMetadata.value
+        if (meta.mode != ConnectionMode.CANVAS_API || meta.baseUrl.isBlank()) {
+            return@withContext Result.success(item)
+        }
+        val secret = credentialsStore.readSecret()
+        if (secret.isNullOrBlank()) {
+            return@withContext Result.success(item)
+        }
+        val courseIdLong = item.courseId.toLongOrNull() ?: return@withContext Result.success(item)
+        val assignmentIdLong = extractCanvasAssignmentId(item.id) ?: return@withContext Result.success(item)
+
+        try {
+            val api = createCanvasApiService(meta.baseUrl, secret)
+            val sub = withTimeout(8_000L) {
+                api.getAssignmentSubmission(
+                    courseId = courseIdLong,
+                    assignmentId = assignmentIdLong
+                )
+            }
+            val now = System.currentTimeMillis()
+            val latestLocal = canvasDao.getItemById(item.id) ?: item
+            val updated = applySubmissionDetails(latestLocal, sub, now)
+            if (updated != latestLocal) {
+                canvasDao.upsertItem(updated)
+                val syncRepo = cloudSync
+                val uid = signedInUserId?.takeIf { it.isNotBlank() }
+                if (syncRepo != null && uid != null) {
+                    runCatchingNonCancellation {
+                        syncRepo.upsertAcademicItem(uid, updated)
+                    }
+                }
+            }
+            Result.success(updated)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "On-demand submission refresh failed for ${item.id}: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    private fun extractCanvasAssignmentId(itemId: String): Long? {
+        val clean = itemId.trim()
+        return when {
+            clean.startsWith("asgn_", ignoreCase = true) -> clean.substring(5).toLongOrNull()
+            clean.startsWith("assign_", ignoreCase = true) -> clean.substring(7).toLongOrNull()
+            else -> null
+        }
+    }
+
+    private fun applySubmissionDetails(
+        item: AcademicItemEntity,
+        sub: CanvasAssignmentSubmissionDto?,
+        now: Long
+    ): AcademicItemEntity {
+        if (sub == null) return item
+        val rawScore = (sub.score ?: sub.enteredScore)
+            ?.takeIf { !it.isNaN() && !it.isInfinite() && it in 0.0..100_000.0 }
+        val rawGrade = (sub.grade ?: sub.enteredGrade)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.take(40)
+        val gradedAt = CanvasDateParser.parseIsoToEpochMillis(sub.gradedAt)
+        val hasCommentsField = sub.submissionComments != null
+        val commentsJson = if (hasCommentsField) {
+            SubmissionCommentCodec.encodeFromCanvasDtos(sub.submissionComments)
+        } else {
+            item.teacherCommentsJson
+        }
+        val stateStr = sub.workflowState.orEmpty().lowercase()
+        val submitted = item.canvasSubmitted ||
+            sub.excused == true ||
+            sub.submittedAt != null ||
+            stateStr in setOf("submitted", "pending_review")
+        val graded = item.canvasGraded ||
+            stateStr == "graded" ||
+            gradedAt != null ||
+            rawScore != null ||
+            rawGrade != null
+        val gradedZeroWhileUnsubmitted = !submitted &&
+            graded &&
+            rawScore != null &&
+            rawScore <= 0.0 &&
+            item.dueAtMillis != null &&
+            item.dueAtMillis < now
+        val missing = !submitted && (
+            sub.missing == true ||
+                gradedZeroWhileUnsubmitted ||
+                (item.canvasMissing && sub.missing != false)
+            )
+        val late = item.canvasLate || (sub.late == true)
+
+        return item.copy(
+            canvasSubmitted = submitted,
+            canvasGraded = graded,
+            canvasMissing = missing,
+            canvasLate = late,
+            score = rawScore ?: item.score,
+            grade = rawGrade ?: item.grade,
+            gradedAtMillis = gradedAt ?: item.gradedAtMillis,
+            teacherCommentsJson = commentsJson
+        )
+    }
+
     suspend fun toggleLocalCompleted(itemId: String, completed: Boolean) = withContext(Dispatchers.IO) {
         canvasDao.setLocalCompleted(itemId, completed)
         rescheduleRemindersInternal()
@@ -1277,11 +1397,15 @@ class CanvasRepository(
             val api = createCanvasApiService(baseUrl, accessToken)
             val now = System.currentTimeMillis()
             val startOfTodayMillis = startOfDayMillis(now)
-            val preservedLocalDone = if (persistCredentials) {
-                emptySet()
+            val existingItemsById = if (persistCredentials) {
+                emptyMap()
             } else {
-                canvasDao.getLocallyCompletedIds().toSet()
+                canvasDao.getAllItemsOnce().associateBy { it.id }
             }
+            val preservedLocalDone = existingItemsById.values
+                .filter { it.localCompleted }
+                .map { it.id }
+                .toSet()
             val preservedReadAnnouncements = if (persistCredentials) {
                 emptySet()
             } else {
@@ -1430,22 +1554,56 @@ class CanvasRepository(
             val contextCodesForAnnouncements = activeCourses
                 .mapNotNull { c -> c.id.toLongOrNull()?.let { "course_$it" } }
                 .take(25)
-            val announcementsApiResult = if (contextCodesForAnnouncements.isNotEmpty()) {
-                val annStartIso = CanvasDateParser.formatIsoDateOnlyOffsetDays(-60, now)
-                val annEndIso = CanvasDateParser.formatIsoDateOnlyOffsetDays(2, now)
-                runCatchingNonCancellation {
-                    withTimeout(9_000L) {
-                        api.getAnnouncements(
-                            contextCodes = contextCodesForAnnouncements,
-                            startDateIso = annStartIso,
-                            endDateIso = annEndIso,
-                            activeOnly = true,
-                            perPage = 50
-                        )
+            val courseIdsForSubmissions = activeCourses
+                .mapNotNull { it.id.toLongOrNull() }
+                .take(16)
+
+            // Wave 2 (parallel): announcements + per-course student submissions (grades & teacher comments)
+            val (announcementsApiResult, courseSubmissionsMap) = coroutineScope {
+                val annDef = async {
+                    if (contextCodesForAnnouncements.isNotEmpty()) {
+                        val annStartIso = CanvasDateParser.formatIsoDateOnlyOffsetDays(-60, now)
+                        val annEndIso = CanvasDateParser.formatIsoDateOnlyOffsetDays(2, now)
+                        runCatchingNonCancellation {
+                            withTimeout(9_000L) {
+                                api.getAnnouncements(
+                                    contextCodes = contextCodesForAnnouncements,
+                                    startDateIso = annStartIso,
+                                    endDateIso = annEndIso,
+                                    activeOnly = true,
+                                    perPage = 50
+                                )
+                            }
+                        }
+                    } else {
+                        Result.success(emptyList())
                     }
                 }
-            } else {
-                Result.success(emptyList())
+                val subsDef = async {
+                    if (courseIdsForSubmissions.isEmpty()) {
+                        emptyMap<Long, CanvasAssignmentSubmissionDto>()
+                    } else {
+                        try {
+                            withTimeout(10_000L) {
+                                coroutineScope {
+                                    courseIdsForSubmissions.map { cid ->
+                                        async {
+                                            runCatchingNonCancellation {
+                                                api.getCourseSubmissions(courseId = cid)
+                                            }.getOrDefault(emptyList())
+                                        }
+                                    }.awaitAll()
+                                }.flatten().mapNotNull { dto ->
+                                    val asgnId = dto.assignmentId ?: return@mapNotNull null
+                                    asgnId to dto
+                                }.toMap()
+                            }
+                        } catch (e: TimeoutCancellationException) {
+                            emptyMap()
+                        }
+                    }
+                }
+                annDef.await() to subsDef.await()
             }
             val rawAnnouncementsApi = announcementsApiResult.getOrDefault(emptyList())
             for (dto in rawAnnouncementsApi) {
@@ -1613,7 +1771,7 @@ class CanvasRepository(
                 val isMissing = !submittedOrExcused && (sub?.missing != false)
                 val isLate = (sub?.late == true) || (existing?.canvasLate == true)
 
-                mergedItems[stableKey] = AcademicItemEntity(
+                val baseEntity = AcademicItemEntity(
                     id = stableKey,
                     courseId = course.id,
                     courseName = course.courseCode.ifBlank { course.name },
@@ -1630,8 +1788,13 @@ class CanvasRepository(
                     canvasMissing = isMissing,
                     localCompleted = preservedLocalDone.contains(stableKey),
                     syncedAtMillis = now,
-                    canvasLate = isLate
+                    canvasLate = isLate,
+                    score = existing?.score,
+                    grade = existing?.grade,
+                    gradedAtMillis = existing?.gradedAtMillis,
+                    teacherCommentsJson = existing?.teacherCommentsJson.orEmpty()
                 )
+                mergedItems[stableKey] = applySubmissionDetails(baseEntity, sub, now)
             }
 
             // Conditional fallback #2: only hit per-course /assignments if /planner/items failed or returned empty
@@ -1683,7 +1846,7 @@ class CanvasRepository(
                     val late = (sub?.late == true) || (existing?.canvasLate == true)
                     val desc = UrlSecurityValidator.stripHtmlToPlainText(asgn.description)
 
-                    mergedItems[stableKey] = AcademicItemEntity(
+                    val baseEntity = AcademicItemEntity(
                         id = stableKey,
                         courseId = course.id,
                         courseName = course.courseCode.ifBlank { course.name },
@@ -1700,9 +1863,36 @@ class CanvasRepository(
                         canvasMissing = missing,
                         localCompleted = preservedLocalDone.contains(stableKey),
                         syncedAtMillis = now,
-                        canvasLate = late
+                        canvasLate = late,
+                        score = existing?.score,
+                        grade = existing?.grade,
+                        gradedAtMillis = existing?.gradedAtMillis,
+                        teacherCommentsJson = existing?.teacherCommentsJson.orEmpty()
                     )
+                    mergedItems[stableKey] = applySubmissionDetails(baseEntity, sub, now)
                 }
+            }
+
+            // Enrich all synced Canvas assignments with grades, scores, and teacher comments
+            for ((itemKey, itemEntity) in mergedItems.entries.toList()) {
+                val asgnId = extractCanvasAssignmentId(itemKey)
+                val freshSub = asgnId?.let { courseSubmissionsMap[it] }
+                val enriched = if (freshSub != null) {
+                    applySubmissionDetails(itemEntity, freshSub, now)
+                } else {
+                    val prevCached = existingItemsById[itemKey]
+                    if (prevCached != null) {
+                        itemEntity.copy(
+                            score = itemEntity.score ?: prevCached.score,
+                            grade = itemEntity.grade ?: prevCached.grade,
+                            gradedAtMillis = itemEntity.gradedAtMillis ?: prevCached.gradedAtMillis,
+                            teacherCommentsJson = itemEntity.teacherCommentsJson.ifBlank { prevCached.teacherCommentsJson }
+                        )
+                    } else {
+                        itemEntity
+                    }
+                }
+                mergedItems[itemKey] = enriched
             }
 
             val anyItemEndpointSucceeded = wave1.planner.isSuccess ||

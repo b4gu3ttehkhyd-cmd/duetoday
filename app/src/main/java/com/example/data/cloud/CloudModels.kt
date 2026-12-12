@@ -117,6 +117,11 @@ data class CloudAcademicItem(
     val canvasSubmitted: Boolean = false,
     val canvasGraded: Boolean = false,
     val canvasMissing: Boolean = false,
+    val canvasLate: Boolean = false,
+    val score: Double? = null,
+    val grade: String? = null,
+    val gradedAtMillis: Long? = null,
+    val teacherCommentsJson: String? = null,
     val localCompleted: Boolean = false,
     val syncedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -138,7 +143,12 @@ data class CloudAcademicItem(
         canvasGraded = canvasGraded,
         canvasMissing = canvasMissing,
         localCompleted = localCompleted,
-        syncedAtMillis = syncedAtMillis.coerceAtLeast(0L)
+        syncedAtMillis = syncedAtMillis.coerceAtLeast(0L),
+        canvasLate = canvasLate,
+        score = score?.takeIf { it >= 0.0 && it <= 100_000.0 && !it.isNaN() && !it.isInfinite() },
+        grade = grade?.trim()?.takeIf { it.isNotEmpty() }?.take(40),
+        gradedAtMillis = gradedAtMillis?.takeIf { it >= 0L },
+        teacherCommentsJson = teacherCommentsJson?.trim()?.take(12_000).orEmpty()
     )
 }
 
@@ -356,6 +366,10 @@ object CloudPayloadMappers {
 
     fun academicItemCreateMap(userId: String, entity: AcademicItemEntity): Map<String, Any> {
         val safeType = ALLOWED_ITEM_TYPES.firstOrNull { it == entity.itemType } ?: "ASSIGNMENT"
+        val validScore = entity.score?.takeIf { it >= 0.0 && it <= 100_000.0 && !it.isNaN() && !it.isInfinite() }
+        val validGrade = entity.grade?.trim()?.takeIf { it.isNotEmpty() }?.take(40)
+        val validGradedAt = entity.gradedAtMillis?.takeIf { it >= 0L }
+        val validCommentsJson = entity.teacherCommentsJson.trim().takeIf { it.isNotEmpty() }?.take(12_000)
         val raw = mutableMapOf<String, Any?>(
             "userId" to userId,
             "itemId" to entity.id.trim().ifBlank { "item" }.take(256),
@@ -372,6 +386,11 @@ object CloudPayloadMappers {
             "canvasSubmitted" to entity.canvasSubmitted,
             "canvasGraded" to entity.canvasGraded,
             "canvasMissing" to entity.canvasMissing,
+            "canvasLate" to entity.canvasLate,
+            "score" to validScore,
+            "grade" to validGrade,
+            "gradedAtMillis" to validGradedAt,
+            "teacherCommentsJson" to validCommentsJson,
             "localCompleted" to entity.localCompleted,
             "syncedAtMillis" to entity.syncedAtMillis.coerceAtLeast(0L),
             "createdAt" to FieldValue.serverTimestamp(),
@@ -383,6 +402,10 @@ object CloudPayloadMappers {
 
     fun academicItemUpdateMap(entity: AcademicItemEntity): Map<String, Any> {
         val safeType = ALLOWED_ITEM_TYPES.firstOrNull { it == entity.itemType } ?: "ASSIGNMENT"
+        val validScore = entity.score?.takeIf { it >= 0.0 && it <= 100_000.0 && !it.isNaN() && !it.isInfinite() }
+        val validGrade = entity.grade?.trim()?.takeIf { it.isNotEmpty() }?.take(40)
+        val validGradedAt = entity.gradedAtMillis?.takeIf { it >= 0L }
+        val validCommentsJson = entity.teacherCommentsJson.trim().takeIf { it.isNotEmpty() }?.take(12_000)
         return mapOf(
             "courseId" to entity.courseId.trim().ifBlank { "course" }.take(128),
             "courseName" to entity.courseName.trim().take(200),
@@ -398,6 +421,11 @@ object CloudPayloadMappers {
             "canvasSubmitted" to entity.canvasSubmitted,
             "canvasGraded" to entity.canvasGraded,
             "canvasMissing" to entity.canvasMissing,
+            "canvasLate" to entity.canvasLate,
+            "score" to (validScore ?: FieldValue.delete()),
+            "grade" to (validGrade ?: FieldValue.delete()),
+            "gradedAtMillis" to (validGradedAt ?: FieldValue.delete()),
+            "teacherCommentsJson" to (validCommentsJson ?: FieldValue.delete()),
             "localCompleted" to entity.localCompleted,
             "syncedAtMillis" to entity.syncedAtMillis.coerceAtLeast(0L),
             "updatedAt" to FieldValue.serverTimestamp()
