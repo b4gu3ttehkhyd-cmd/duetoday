@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=83';
+import { el, icon } from './dom.js?v=84';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -85,7 +85,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=86';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=85';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=86';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -101,7 +101,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=88';
+} from './modals.js?v=90';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -111,14 +111,14 @@ import {
   normalizeAiModelChoice,
   normalizeAiSourceMode,
   streamStudyReply
-} from './ai.js?v=84';
+} from './ai.js?v=86';
 import {
   renderAutoRoutingGuideModal,
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=84';
-import { createScreenAssistController } from './screen-assist.js?v=84';
+} from './gemini-tab.js?v=86';
+import { createScreenAssistController } from './screen-assist.js?v=86';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -131,7 +131,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=53';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=54';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=55';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -142,9 +142,9 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=54';
+} from './focus-tab.js?v=55';
 
-const WEB_APP_VERSION = 'v88';
+const WEB_APP_VERSION = 'v90';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },

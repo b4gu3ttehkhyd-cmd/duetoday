@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=83';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=84';
 import { formatFileSize } from './formatters.js?v=30';
 import {
   AI_MODEL_OPTIONS,
@@ -15,7 +15,7 @@ import {
   recommendCircleToSearchModel,
   renderFormattedAiText,
   verifyAlipayReceiptScreenshot
-} from './ai.js?v=84';
+} from './ai.js?v=86';
 import { clearAppCheckThrottleStorage } from './firebase.js?v=86';
 
 function isAppCheckRecoveryErrorText(text) {
@@ -605,6 +605,28 @@ function renderAiPaywallView({
     )
   );
 
+  const selfFundedBanner = el(
+    'div',
+    { className: 'ai-self-funded-card' },
+    el(
+      'div',
+      { className: 'ai-self-funded-head' },
+      icon('heart', 16),
+      el('span', { className: 'ai-self-funded-eyebrow' }, 'SELF-FUNDED STUDENT PROJECT')
+    ),
+    el('strong', { className: 'ai-self-funded-title' }, 'Oh, this project is self-funded — why Gemini cannot be free'),
+    el(
+      'p',
+      { className: 'ai-self-funded-body' },
+      'I built DueToday on my own as a student with zero sponsors, zero ads, and no big company funding it. Unlike your Canvas planner, schedule, and notes (which stay 100% free), every Gemini reply, photo scan, PDF read, and Circle to Search call runs on a paid Gemini API key that charges me per request out of my own pocket.'
+    ),
+    el(
+      'p',
+      { className: 'ai-self-funded-body' },
+      'I honestly wish I could make Gemini free and unlimited for everyone, because I know how expensive study tools get — but because the API key bills every single message, it has to be paid and literally cannot be free without shutting the server down. Even HK$8–HK$20 barely covers the API costs and keeps the lights on. Thank you so much for supporting a solo student project.'
+    )
+  );
+
   const vsFreeBanner = el(
     'div',
     { className: 'ai-vs-free-card' },
@@ -793,7 +815,7 @@ function renderAiPaywallView({
   const nameHintEl = el(
     'span',
     { className: 'muted', style: { fontSize: '12px' } },
-    'Required so Jeffrey Ho can match your AlipayHK transfer.'
+    'Required so the admin can match your AlipayHK transfer.'
   );
 
   const phoneInput = el('input', {
@@ -941,7 +963,7 @@ function renderAiPaywallView({
             el(
               'span',
               { className: 'muted', style: { fontSize: '12px' } },
-              'Gemini will verify Jeffrey Ho & the HKD amount to unlock your plan immediately, and save a copy for Jeffrey to review.'
+              'Gemini will verify your full AlipayHK receipt & HKD amount to unlock your plan immediately.'
             ),
             el(
               'div',
@@ -993,7 +1015,7 @@ function renderAiPaywallView({
               el(
                 'span',
                 { className: 'muted', style: { fontSize: '12px' } },
-                'Upload your “已成功過數” or “給Jeffrey Ho的過數” screenshot (any payment method). Gemini verifies & unlocks instantly!'
+                'Upload the full AlipayHK receipt screenshot showing the completed payment and exact HK$ amount. Gemini verifies & unlocks instantly!'
               )
             ),
             el(
@@ -1054,7 +1076,7 @@ function renderAiPaywallView({
 
     nameHintEl.textContent = showNameError
       ? 'Please enter your AlipayHK name before unlocking.'
-      : 'Required so Jeffrey Ho can match your AlipayHK transfer.';
+      : 'Required so the admin can match your AlipayHK transfer.';
     nameHintEl.style.color = showNameError ? 'var(--danger, #e5534b)' : '';
     noteInput.setAttribute('aria-invalid', String(showNameError));
 
@@ -1192,7 +1214,7 @@ function renderAiPaywallView({
             lastFailedVerification = verification;
             receiptScanError =
               verification?.reason ||
-              'Could not verify this screenshot as a completed AlipayHK payment to Jeffrey Ho for the selected amount.';
+              'Could not verify this screenshot as a full AlipayHK receipt for the selected amount.';
             renderReceiptErrorBox();
             syncSelectionUi();
             return;
@@ -1281,6 +1303,7 @@ function renderAiPaywallView({
       activePacksBanner,
       statusBanner,
       priceCompareBanner,
+      selfFundedBanner,
       vsFreeBanner,
       planGrid,
       el(
@@ -1323,8 +1346,8 @@ function renderAiPaywallView({
           el(
             'ol',
             { className: 'ai-qr-steps' },
-            el('li', {}, 'Open AlipayHK and scan this QR code to pay Jeffrey Ho the exact amount shown above.'),
-            el('li', {}, 'Take a screenshot of your completed transfer (“已成功過數” or “給Jeffrey Ho的過數” — any payment method works).'),
+            el('li', {}, 'Open AlipayHK and scan this QR code to pay the exact amount shown above.'),
+            el('li', {}, 'Take a screenshot of your full receipt showing the completed payment and exact amount (any payment method works).'),
             el('li', {}, 'Enter your AlipayHK Name + Phone Number, upload your receipt screenshot, and tap Verify Receipt & Unlock Instantly.')
           ),
           form

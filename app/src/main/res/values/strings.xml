@@ -501,6 +501,9 @@
     <string name="ai_shop_compare_title">Normal Gemini 4 Neon is HK$158/mo</string>
     <string name="ai_shop_compare_body">Get flagship Neon 4 here for HK$20 (save 87%) or unlock Neon + Hydrogen + Flash 3.8 together for HK$50 (save HK$108+).</string>
     <string name="ai_shop_normal_price">HK$158/mo</string>
+    <string name="ai_shop_self_funded_eyebrow">SELF-FUNDED STUDENT PROJECT</string>
+    <string name="ai_shop_self_funded_title">Oh, this project is self-funded — why Gemini cannot be free</string>
+    <string name="ai_shop_self_funded_body">I built DueToday on my own as a student with zero sponsors, zero ads, and no big company funding it. Unlike your Canvas planner, schedule, and notes (which stay 100% free), every Gemini reply, photo scan, PDF read, and Circle to Search call runs on a paid Gemini API key that charges me per request out of my own pocket.\n\nI honestly wish I could make Gemini free and unlimited for everyone, because I know how expensive study tools get — but because the API key bills every single message, it has to be paid and literally cannot be free without shutting the server down. Even HK$8–HK$20 barely covers the API costs and keeps the lights on. Thank you so much for supporting a solo student project.</string>
     <string name="ai_plan_bundle_title">All-in-One Bundle</string>
     <string name="ai_plan_bundle_price">HK$50 / 30d</string>
     <string name="ai_plan_bundle_desc">Every Gemini model unlocked with 3 separate counters — all for a fraction of a HK$158/mo subscription.</string>
@@ -528,7 +531,7 @@
     <string name="ai_plan_recommended">Best Value</string>
     <string name="ai_qr_title">Scan with AlipayHK to Pay</string>
     <string name="ai_qr_cd">AlipayHK payment QR code</string>
-    <string name="ai_qr_steps">1. Pay the exact amount shown above for your chosen pack via AlipayHK.\n2. Enter your AlipayHK name, the phone number you paid from, and upload your AlipayHK receipt screenshot (已成功過數 or 給Jeffrey Ho的過數).\n3. Gemini verifies your receipt in seconds and unlocks immediately!</string>
+    <string name="ai_qr_steps">1. Pay the exact amount shown above for your chosen pack via AlipayHK.\n2. Enter your AlipayHK name, the phone number you paid from, and upload the full AlipayHK receipt screenshot showing the completed payment and amount.\n3. Gemini verifies your receipt in seconds and unlocks immediately!</string>
     <string name="ai_alipay_note_label">Your AlipayHK Name (Required)</string>
     <string name="ai_alipay_note_placeholder">e.g. Chan Tai Man</string>
     <string name="ai_alipay_name_helper">Required so the admin can match your AlipayHK transfer.</string>
@@ -538,7 +541,7 @@
     <string name="ai_alipay_phone_helper">Phone number linked to the AlipayHK account you paid from.</string>
     <string name="ai_alipay_phone_required_error">Please enter the phone number you paid from on AlipayHK.</string>
     <string name="ai_receipt_upload_title">AlipayHK Receipt Screenshot (Instant Unlock)</string>
-    <string name="ai_receipt_upload_hint">Upload your completed AlipayHK transfer or transaction detail screenshot. Gemini verifies Jeffrey Ho (852-66****08) and the HK$ amount automatically.</string>
+    <string name="ai_receipt_upload_hint">Upload the full AlipayHK receipt screenshot showing the completed payment and exact HK$ amount. Gemini verifies it and unlocks automatically.</string>
     <string name="ai_receipt_pick_cta">Upload Receipt Screenshot</string>
     <string name="ai_receipt_change_cta">Change Screenshot</string>
     <string name="ai_receipt_remove_cta">Remove</string>

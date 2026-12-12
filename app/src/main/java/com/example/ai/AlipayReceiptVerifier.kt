@@ -78,7 +78,7 @@ class AlipayReceiptVerifier(private val appContext: Context) {
             "extractedTimestamp" to Schema.string("Date/time shown on receipt if visible (e.g. '09/12/26 23:46:03'), or empty string."),
             "extractedOrderId" to Schema.string("Transaction/order number if visible (e.g. 交易訂單號), or empty string."),
             "suspiciousTampering" to Schema.boolean("True if the screenshot appears obviously edited, fabricated, pasted over, or not a real AlipayHK receipt screen."),
-            "reason" to Schema.string("Short, clear 1-sentence explanation for the student and admin (mention exact amount, recipient, or why it failed).")
+            "reason" to Schema.string("Short, clear 1-sentence explanation for the student (mention exact HKD amount or why it failed, without repeating personal recipient names or phone numbers).")
         )
     )
 
@@ -254,14 +254,14 @@ class AlipayReceiptVerifier(private val appContext: Context) {
                 verified -> modelReason.ifBlank {
                     String.format(
                         Locale.US,
-                        "Verified AlipayHK transfer of HK$%.2f to Jeffrey Ho.",
+                        "Verified AlipayHK transfer of HK$%.2f.",
                         extractedAmount
                     )
                 }
                 suspiciousTampering -> "This image looks edited or doesn't match a real AlipayHK receipt. Please upload an unedited screenshot or submit for manual review."
-                !isAlipayHk -> "This doesn't look like an AlipayHK transfer receipt screenshot. Please upload your AlipayHK confirmation or transaction detail screen."
-                !isCompleted -> "Payment doesn't appear completed yet (look for 已成功過數 / 成功 / Successful). Please wait for completion and upload the receipt."
-                !recipientTextOk -> "Recipient didn't match Jeffrey Ho (852-66****08). Please verify you paid the QR code above and upload that receipt."
+                !isAlipayHk -> "This doesn't look like an AlipayHK transfer receipt screenshot. Please upload the full AlipayHK receipt showing the payment and amount."
+                !isCompleted -> "Payment doesn't appear completed yet (look for 已成功過數 / 成功 / Successful). Please wait for completion and upload the full receipt."
+                !recipientTextOk -> "Could not verify that this receipt matches the QR code above. Please upload the full AlipayHK receipt screenshot showing the payment and amount."
                 !currencyIsHkd -> "Currency must be HKD (HK$). Please upload the HKD payment receipt."
                 !amountOk -> String.format(
                     Locale.US,
@@ -352,6 +352,7 @@ class AlipayReceiptVerifier(private val appContext: Context) {
         - Status MUST clearly indicate a completed/successful payment (NOT pending, processing, failed, unpaid QR scan screen, or transfer-entry screen before paying).
         - Extract the exact HKD amount as a positive number (treat "-HKD 20.00" as 20.0).
         - Set suspiciousTampering = true if text alignment, fonts, pasted boxes, or artifacts look clearly forged or if the image is not a real AlipayHK receipt.
+        - In "reason", state the payment status and HKD amount cleanly without repeating any personal recipient name or phone number.
         - Return strict JSON matching the schema.
     """.trimIndent()
 

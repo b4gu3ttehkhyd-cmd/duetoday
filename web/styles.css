@@ -4376,6 +4376,10 @@ a:hover {
   animation: staggerFadeUp 0.34s var(--ease-expo) 65ms both;
 }
 
+.ai-paywall-shell.is-entering .ai-self-funded-card {
+  animation: staggerFadeUp 0.34s var(--ease-expo) 85ms both;
+}
+
 .ai-paywall-shell.is-entering .ai-vs-free-card {
   animation: staggerFadeUp 0.34s var(--ease-expo) 105ms both;
 }
@@ -4905,6 +4909,46 @@ a:hover {
   padding: 5px 12px;
   min-height: 32px;
   font-size: 12px;
+}
+
+.ai-self-funded-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 15px 17px;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--secondary) 36%, transparent);
+  background: color-mix(in srgb, var(--secondary-container) 52%, var(--surface));
+  color: var(--on-secondary-container);
+  text-align: left;
+}
+
+.ai-self-funded-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--secondary);
+}
+
+.ai-self-funded-eyebrow {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--secondary);
+}
+
+.ai-self-funded-title {
+  font-size: 15px;
+  line-height: 1.3;
+  color: var(--on-secondary-container);
+}
+
+.ai-self-funded-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.52;
+  color: color-mix(in srgb, var(--on-secondary-container) 88%, var(--surface));
 }
 
 .ai-vs-free-card {

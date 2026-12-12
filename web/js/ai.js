@@ -1,4 +1,4 @@
-import { el } from './dom.js?v=83';
+import { el } from './dom.js?v=84';
 import {
   clearAppCheckThrottleStorage,
   createGenerativeModel,
@@ -2287,7 +2287,10 @@ const RECEIPT_VERIFICATION_SCHEMA = Object.freeze({
       type: 'boolean',
       description: 'True if obviously edited, pasted over, or not a real AlipayHK receipt.'
     },
-    reason: { type: 'string' }
+    reason: {
+      type: 'string',
+      description: 'Short 1-sentence explanation of status and HKD amount without repeating personal recipient names or phone numbers.'
+    }
   },
   required: [
     'isAlipayHk',
@@ -2464,6 +2467,7 @@ export async function verifyAlipayReceiptScreenshot(preparedReceipt, requestedPl
     `- Status MUST clearly indicate completed/successful (NOT pending, processing, failed, or unpaid QR/entry screen).`,
     `- Extract the exact HKD amount as a positive number (treat "-HKD 20.00" as 20).`,
     `- Set suspiciousTampering = true if text alignment, fonts, pasted boxes, or artifacts look clearly forged or not a real AlipayHK receipt.`,
+    `- In "reason", state the status and HKD amount cleanly without repeating any personal recipient name or phone number.`,
     `- Return strict JSON matching the schema.`
   ].join('\n');
 
@@ -2568,15 +2572,15 @@ export async function verifyAlipayReceiptScreenshot(preparedReceipt, requestedPl
 
   let reason = modelReason;
   if (verified) {
-    reason = reason || `Verified AlipayHK transfer of HK$${extractedAmountHkd.toFixed(2)} to Jeffrey Ho.`;
+    reason = reason || `Verified AlipayHK transfer of HK$${extractedAmountHkd.toFixed(2)}.`;
   } else if (suspiciousTampering) {
     reason = 'This image looks edited or does not match a real AlipayHK receipt. Please upload an unedited screenshot or submit for manual review.';
   } else if (!isAlipayHk) {
-    reason = 'This does not look like an AlipayHK transfer receipt screenshot. Please upload your AlipayHK confirmation or transaction detail screen.';
+    reason = 'This does not look like an AlipayHK transfer receipt screenshot. Please upload the full AlipayHK receipt showing the payment and amount.';
   } else if (!isCompleted) {
-    reason = 'Payment does not appear completed yet (look for 已成功過數 / 成功 / Successful). Please upload the completed receipt.';
+    reason = 'Payment does not appear completed yet (look for 已成功過數 / 成功 / Successful). Please upload the full completed receipt.';
   } else if (!recipientTextOk) {
-    reason = 'Recipient did not match Jeffrey Ho (852-66****08). Please verify you paid the QR code above and upload that receipt.';
+    reason = 'Could not verify that this receipt matches the QR code above. Please upload the full AlipayHK receipt screenshot showing the payment and amount.';
   } else if (!currencyIsHkd) {
     reason = 'Currency must be HKD (HK$). Please upload the HKD payment receipt.';
   } else if (!amountOk) {
