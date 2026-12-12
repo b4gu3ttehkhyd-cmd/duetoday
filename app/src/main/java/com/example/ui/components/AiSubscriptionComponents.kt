@@ -13,12 +13,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -50,6 +54,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -72,6 +77,7 @@ import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -1103,6 +1109,32 @@ private fun rememberUriPreviewBitmap(uri: Uri?): ImageBitmap? {
     return state
 }
 
+private enum class AiShopTab {
+    SHOP,
+    COMPARE,
+    STORY
+}
+
+private data class AiShopPlanSpec(
+    val option: AiPaymentOption,
+    val title: String,
+    val shortTitle: String,
+    val quotaTag: String,
+    val price: String,
+    val originalPrice: String?,
+    val savingsTag: String?,
+    val badge: String?,
+    val description: String,
+    val highlights: List<String>,
+    val icon: ImageVector,
+    val accentContainer: Color,
+    val accentContent: Color,
+    val featured: Boolean,
+    val activeStatusLabel: String?,
+    val activeStatusDepleted: Boolean,
+    val testTag: String
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiPaywallContent(
@@ -1129,6 +1161,10 @@ fun AiPaywallContent(
         accessStatus.allowed && !accessStatus.hydrogenQuota.isOwned -> AiPaymentOption.HYDROGEN
         else -> AiPaymentOption.BUNDLE_ALL
     }
+    var activeShopTabName by rememberSaveable { mutableStateOf(AiShopTab.SHOP.name) }
+    val activeShopTab = runCatching { AiShopTab.valueOf(activeShopTabName) }.getOrDefault(AiShopTab.SHOP)
+    var showQrZoomDialog by rememberSaveable { mutableStateOf(false) }
+
     var selectedOptionName by rememberSaveable(paymentRequest?.requestedPlan, initialOption, canTopUp) {
         mutableStateOf(defaultOption.cloudValue)
     }
@@ -1163,27 +1199,239 @@ fun AiPaywallContent(
         if (opt == AiPaymentOption.TOPUP_100 && !canTopUp) AiPaymentOption.BUNDLE_ALL else opt
     }
 
+    val ownsAllThree = !accessStatus.isAdmin &&
+        accessStatus.neonQuota.isOwned &&
+        accessStatus.hydrogenQuota.isOwned &&
+        accessStatus.flashQuota.isOwned
+    val bundleActiveStatus = if (ownsAllThree) {
+        val exp = formatShortExpiryDate(accessStatus.expiresAtMillis)
+        "Active · ${accessStatus.requestsRemaining}/${accessStatus.monthlyLimit} left" +
+            if (exp.isNotBlank()) " · Exp $exp" else ""
+    } else null
+    val neonActiveStatus = if (!accessStatus.isAdmin && accessStatus.neonQuota.isOwned) {
+        val q = accessStatus.neonQuota
+        val exp = formatShortExpiryDate(q.expiresAtMillis)
+        "Active · ${q.remaining}/${q.limit} left" +
+            if (exp.isNotBlank()) " · Exp $exp" else ""
+    } else null
+    val hydrogenActiveStatus = if (!accessStatus.isAdmin && accessStatus.hydrogenQuota.isOwned) {
+        val q = accessStatus.hydrogenQuota
+        val exp = formatShortExpiryDate(q.expiresAtMillis)
+        "Active · ${q.remaining}/${q.limit} left" +
+            if (exp.isNotBlank()) " · Exp $exp" else ""
+    } else null
+    val flashActiveStatus = if (!accessStatus.isAdmin && accessStatus.flashQuota.isOwned) {
+        val q = accessStatus.flashQuota
+        val exp = formatShortExpiryDate(q.expiresAtMillis)
+        "Active · ${q.remaining}/${q.limit} left" +
+            if (exp.isNotBlank()) " · Exp $exp" else ""
+    } else null
+
+    val bundleSpec = AiShopPlanSpec(
+        option = AiPaymentOption.BUNDLE_ALL,
+        title = stringResource(R.string.ai_plan_bundle_title),
+        shortTitle = "Bundle (All 3)",
+        quotaTag = "280 req · 3 models",
+        price = "HK$50",
+        originalPrice = stringResource(R.string.ai_shop_normal_price),
+        savingsTag = stringResource(R.string.ai_plan_bundle_savings),
+        badge = if (bundleActiveStatus != null) "Owned" else stringResource(R.string.ai_plan_recommended),
+        description = "Unlock all 3 next-gen models, Circle to Search & PDF uploads for a fraction of HK$158/mo.",
+        highlights = listOf(
+            "80 Neon 4 + 100 Hydrogen 4 + 100 Flash 3.8 (280 total)",
+            "3 separate request counters + full 3-tier Auto Smart Routing",
+            "Unlocks Circle to Search + PDF, doc, code & audio uploads"
+        ),
+        icon = Icons.Outlined.AutoAwesome,
+        accentContainer = MaterialTheme.colorScheme.primaryContainer,
+        accentContent = MaterialTheme.colorScheme.onPrimaryContainer,
+        featured = true,
+        activeStatusLabel = bundleActiveStatus,
+        activeStatusDepleted = ownsAllThree && accessStatus.requestsRemaining <= 0,
+        testTag = "ai_plan_card_bundle"
+    )
+    val neonSpec = AiShopPlanSpec(
+        option = AiPaymentOption.NEON,
+        title = stringResource(R.string.ai_plan_neon_title),
+        shortTitle = "Neon 4",
+        quotaTag = "50 req · Flagship",
+        price = "HK$20",
+        originalPrice = stringResource(R.string.ai_shop_normal_price),
+        savingsTag = stringResource(R.string.ai_plan_neon_savings),
+        badge = if (neonActiveStatus != null) "Owned" else stringResource(R.string.ai_plan_neon_badge),
+        description = "Normally HK$158/mo — flagship Neon 4 solves tough proofs, calculus & coding cleanly.",
+        highlights = listOf(
+            "50 Gemini 4 Neon requests (Medium thinking · HK$0.40/req)",
+            "Built for AP/IB/DSE exams, tough proofs, calculus & debugging",
+            "Includes Circle to Search + PDF/file uploads (not in 3.5 Lite)"
+        ),
+        icon = Icons.Outlined.Psychology,
+        accentContainer = MaterialTheme.colorScheme.tertiaryContainer,
+        accentContent = MaterialTheme.colorScheme.onTertiaryContainer,
+        featured = false,
+        activeStatusLabel = neonActiveStatus,
+        activeStatusDepleted = accessStatus.neonQuota.isOwned && accessStatus.neonQuota.remaining <= 0,
+        testTag = "ai_plan_card_neon"
+    )
+    val hydrogenSpec = AiShopPlanSpec(
+        option = AiPaymentOption.HYDROGEN,
+        title = stringResource(R.string.ai_plan_hydrogen_title),
+        shortTitle = "Hydrogen 4",
+        quotaTag = "100 req · STEM",
+        price = "HK$15",
+        originalPrice = null,
+        savingsTag = stringResource(R.string.ai_plan_hydrogen_savings),
+        badge = if (hydrogenActiveStatus != null) "Owned" else stringResource(R.string.ai_plan_hydrogen_badge),
+        description = "Razor-sharp upgrade over 3.5 Lite for math homework, science diagrams, essays & Circle to Search.",
+        highlights = listOf(
+            "100 Gemini 4 Hydrogen requests for 30 days",
+            "Far more accurate than 3.5 Lite on algebra, geometry, STEM & essays",
+            "Unlocks Circle to Search, PDF/file uploads + HK$5 top-up eligible"
+        ),
+        icon = Icons.Outlined.Functions,
+        accentContainer = MaterialTheme.colorScheme.secondaryContainer,
+        accentContent = MaterialTheme.colorScheme.onSecondaryContainer,
+        featured = false,
+        activeStatusLabel = hydrogenActiveStatus,
+        activeStatusDepleted = accessStatus.hydrogenQuota.isOwned && accessStatus.hydrogenQuota.remaining <= 0,
+        testTag = "ai_plan_card_hydrogen"
+    )
+    val flashSpec = AiShopPlanSpec(
+        option = AiPaymentOption.FLASH_38,
+        title = stringResource(R.string.ai_plan_flash_title),
+        shortTitle = "Flash 3.8",
+        quotaTag = "100 req · Everyday",
+        price = "HK$8",
+        originalPrice = null,
+        savingsTag = stringResource(R.string.ai_plan_flash_savings),
+        badge = if (flashActiveStatus != null) "Owned" else stringResource(R.string.ai_plan_flash_badge),
+        description = "Budget-friendly everyday upgrade over 3.5 Lite with Circle to Search and full PDF/file uploads.",
+        highlights = listOf(
+            "100 Gemini 3.8 Flash requests for 30 days",
+            "Noticeably smarter than 3.5 Lite on homework steps & summaries",
+            "Unlocks Circle to Search, PDF/file uploads + HK$5 top-ups"
+        ),
+        icon = Icons.Outlined.Bolt,
+        accentContainer = MaterialTheme.colorScheme.surfaceVariant,
+        accentContent = MaterialTheme.colorScheme.onSurfaceVariant,
+        featured = false,
+        activeStatusLabel = flashActiveStatus,
+        activeStatusDepleted = accessStatus.flashQuota.isOwned && accessStatus.flashQuota.remaining <= 0,
+        testTag = "ai_plan_card_flash"
+    )
+    val topUpSpec = AiShopPlanSpec(
+        option = AiPaymentOption.TOPUP_100,
+        title = stringResource(R.string.ai_plan_topup_title),
+        shortTitle = "+100 Top-Up",
+        quotaTag = "+100 req · Flash/Hydrogen",
+        price = "HK$5",
+        originalPrice = null,
+        savingsTag = stringResource(R.string.ai_plan_topup_savings),
+        badge = stringResource(R.string.ai_plan_topup_badge),
+        description = stringResource(R.string.ai_plan_topup_desc),
+        highlights = listOf(
+            "Adds +100 extra requests to active Flash 3.8 or Hydrogen 4",
+            "Just HK$0.05 per request (does not add to Neon 4)",
+            "Resets in 30 days right after AlipayHK confirmation"
+        ),
+        icon = Icons.Outlined.Add,
+        accentContainer = MaterialTheme.colorScheme.secondaryContainer,
+        accentContent = MaterialTheme.colorScheme.onSecondaryContainer,
+        featured = false,
+        activeStatusLabel = null,
+        activeStatusDepleted = false,
+        testTag = "ai_plan_card_topup"
+    )
+    val selectedPlanSpec = listOfNotNull(
+        bundleSpec,
+        neonSpec,
+        hydrogenSpec,
+        flashSpec,
+        if (canTopUp) topUpSpec else null
+    ).firstOrNull { it.option == selectedOption } ?: bundleSpec
+
+    val qrPainter = rememberAlipayHkQrPainter()
     val scrollState = rememberScrollState()
-    Box(
+
+    if (showQrZoomDialog && qrPainter != null) {
+        Dialog(
+            onDismissRequest = { showQrZoomDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = true)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.ai_qr_zoom_title, selectedOption.priceHkd),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.White,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.size(250.dp)
+                    ) {
+                        Image(
+                            painter = qrPainter,
+                            contentDescription = stringResource(R.string.ai_qr_cd),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(10.dp)
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.ai_receipt_upload_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Button(
+                        onClick = { showQrZoomDialog = false },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.ai_qr_zoom_close))
+                    }
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        val isWideShop = maxWidth >= 680.dp
+        val isTwoColumnInputs = maxWidth >= 340.dp
+
         Column(
             modifier = Modifier
-                .widthIn(max = 600.dp)
+                .widthIn(max = if (isWideShop) 980.dp else 600.dp)
                 .fillMaxWidth()
                 .verticalScroll(scrollState)
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (onBackToChat != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Start
-                ) {
+            // Compact Top Header Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onBackToChat != null) {
                     TextButton(
                         onClick = onBackToChat,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier.testTag("ai_paywall_back_to_chat_button")
                     ) {
                         Icon(
@@ -1191,74 +1439,87 @@ fun AiPaywallContent(
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(stringResource(R.string.ai_paywall_back_to_chat))
                     }
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.staggeredEntrance(index = 0, offsetYPx = 12f)
+                ) {
+                    Text(
+                        text = stringResource(R.string.ai_paywall_eyebrow),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
                 }
             }
 
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.staggeredEntrance(index = 0, offsetYPx = 16f)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.ai_paywall_eyebrow),
-                    style = MaterialTheme.typography.labelSmall,
+                    text = when {
+                        accessStatus.allowed -> stringResource(R.string.ai_paywall_title_topup)
+                        accessStatus.reason == AiAccessReason.EXPIRED -> stringResource(R.string.ai_paywall_title_expired)
+                        accessStatus.reason == AiAccessReason.QUOTA_REACHED -> stringResource(R.string.ai_paywall_title_quota)
+                        accessStatus.freeLiteRemaining <= 0 -> stringResource(R.string.ai_paywall_title_free_used)
+                        else -> stringResource(R.string.ai_paywall_title)
+                    },
+                    style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.staggeredEntrance(index = 1, offsetYPx = 14f)
+                )
+                Text(
+                    text = when {
+                        accessStatus.allowed -> stringResource(R.string.ai_paywall_subtitle_topup)
+                        accessStatus.reason == AiAccessReason.EXPIRED -> stringResource(R.string.ai_paywall_subtitle_expired)
+                        accessStatus.reason == AiAccessReason.QUOTA_REACHED -> stringResource(
+                            R.string.ai_paywall_subtitle_quota,
+                            accessStatus.requestsUsed,
+                            accessStatus.monthlyLimit
+                        )
+                        accessStatus.freeLiteRemaining <= 0 -> stringResource(
+                            R.string.ai_paywall_subtitle_free_used,
+                            accessStatus.freeLiteLimit
+                        )
+                        else -> stringResource(R.string.ai_paywall_subtitle)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .widthIn(max = 560.dp)
+                        .staggeredEntrance(index = 2, offsetYPx = 14f)
                 )
             }
-
-            Text(
-                text = when {
-                    accessStatus.allowed -> stringResource(R.string.ai_paywall_title_topup)
-                    accessStatus.reason == AiAccessReason.EXPIRED -> stringResource(R.string.ai_paywall_title_expired)
-                    accessStatus.reason == AiAccessReason.QUOTA_REACHED -> stringResource(R.string.ai_paywall_title_quota)
-                    accessStatus.freeLiteRemaining <= 0 -> stringResource(R.string.ai_paywall_title_free_used)
-                    else -> stringResource(R.string.ai_paywall_title)
-                },
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.staggeredEntrance(index = 1, offsetYPx = 18f)
-            )
-
-            Text(
-                text = when {
-                    accessStatus.allowed -> stringResource(R.string.ai_paywall_subtitle_topup)
-                    accessStatus.reason == AiAccessReason.EXPIRED -> stringResource(R.string.ai_paywall_subtitle_expired)
-                    accessStatus.reason == AiAccessReason.QUOTA_REACHED -> stringResource(
-                        R.string.ai_paywall_subtitle_quota,
-                        accessStatus.requestsUsed,
-                        accessStatus.monthlyLimit
-                    )
-                    accessStatus.freeLiteRemaining <= 0 -> stringResource(
-                        R.string.ai_paywall_subtitle_free_used,
-                        accessStatus.freeLiteLimit
-                    )
-                    else -> stringResource(R.string.ai_paywall_subtitle)
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.staggeredEntrance(index = 2, offsetYPx = 18f)
-            )
 
             if (!accessStatus.isAdmin && (accessStatus.activeModelBuckets.isNotEmpty() || accessStatus.allowed)) {
                 val activePlanExp = formatShortExpiryDate(accessStatus.expiresAtMillis)
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_shop_active_plan_summary")
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1355,17 +1616,17 @@ fun AiPaywallContent(
                         .testTag("ai_payment_pending_banner")
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.Top
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.HourglassTop,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = stringResource(R.string.ai_status_pending_title),
                                 style = MaterialTheme.typography.titleSmall,
@@ -1380,16 +1641,13 @@ fun AiPaywallContent(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
-                            if (paymentRequest.alipayNote.isNotBlank()) {
+                            val payerMeta = listOfNotNull(
+                                paymentRequest.alipayNote.takeIf { it.isNotBlank() }?.let { "AlipayHK Name: $it" },
+                                paymentRequest.alipayPhone.takeIf { it.isNotBlank() }?.let { "Phone: $it" }
+                            ).joinToString(" · ")
+                            if (payerMeta.isNotBlank()) {
                                 Text(
-                                    text = "AlipayHK Name: ${paymentRequest.alipayNote}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
-                                )
-                            }
-                            if (paymentRequest.alipayPhone.isNotBlank()) {
-                                Text(
-                                    text = "AlipayHK Phone: ${paymentRequest.alipayPhone}",
+                                    text = payerMeta,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                                 )
@@ -1405,17 +1663,17 @@ fun AiPaywallContent(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.Top
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.ErrorOutline,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = stringResource(R.string.ai_status_rejected_title),
                                 style = MaterialTheme.typography.titleSmall,
@@ -1433,758 +1691,591 @@ fun AiPaywallContent(
                 }
             }
 
-            // Price Comparison Hero Banner (Normal HK$158/month vs DueToday Student Shop)
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = Color.Transparent,
-                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("ai_shop_price_compare_banner")
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
-                                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.78f)
-                                )
-                            )
-                        )
-                        .padding(16.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.LocalOffer,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.ai_shop_compare_eyebrow),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Text(
-                            text = stringResource(R.string.ai_shop_compare_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = stringResource(R.string.ai_shop_compare_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f)
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = "Normal Neon",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.ai_shop_normal_price),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        textDecoration = TextDecoration.LineThrough,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = "Here · Neon 4",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "HK$20 · -87%",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = "All 3 Models",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "HK$50 · -68%",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.tertiary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Self-Funded API Key Explanation Banner
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.34f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("ai_shop_self_funded_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.FavoriteBorder,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.ai_shop_self_funded_eyebrow),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.ai_shop_self_funded_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                    Text(
-                        text = stringResource(R.string.ai_shop_self_funded_body),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.9f)
-                    )
-                }
-            }
-
-            // Free 3.5 Lite vs Paid Gemini Comparison Card
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("ai_shop_vs_free_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "FREE 3.5 LITE VS PAID GEMINI",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Why students upgrade past free Gemini 3.5 Lite",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.36f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text(
-                                text = "Free · Gemini 3.5 Lite (Limited)",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                            listOf(
-                                "Basic lightweight model — struggles with hard algebra, calculus, proofs & multi-step STEM",
-                                "Cannot use Circle to Search or Live Screen solving",
-                                "No PDF, slide, doc, MHTML, code, or audio uploads (photos only)",
-                                "Minimal thinking depth & hard-capped at 100 total requests"
-                            ).forEach { con ->
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier
-                                            .padding(top = 2.dp)
-                                            .size(14.dp)
-                                    )
-                                    Text(
-                                        text = con,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text(
-                                text = "Paid · 3.8 Flash · 4 Hydrogen · 4 Neon",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            listOf(
-                                "Next-gen deep reasoning — 4 Neon & 4 Hydrogen crush AP/IB/DSE exams, calculus, proofs & coding",
-                                "Full Circle to Search & Live Screen — circle any question on screen for instant steps",
-                                "Upload full PDFs, worksheets, notes, code, MHTML & audio — not just photos",
-                                "Smart Auto Routing picks the strongest model per question automatically"
-                            ).forEach { pro ->
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Check,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier
-                                            .padding(top = 2.dp)
-                                            .size(14.dp)
-                                    )
-                                    Text(
-                                        text = pro,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Plan, Model Add-On & Top-Up Picker Cards
-            val ownsAllThree = !accessStatus.isAdmin &&
-                accessStatus.neonQuota.isOwned &&
-                accessStatus.hydrogenQuota.isOwned &&
-                accessStatus.flashQuota.isOwned
-            val bundleActiveStatus = if (ownsAllThree) {
-                val exp = formatShortExpiryDate(accessStatus.expiresAtMillis)
-                "Your Active Plan · ${accessStatus.requestsRemaining}/${accessStatus.monthlyLimit} requests left" +
-                    if (exp.isNotBlank()) " · Exp $exp" else ""
-            } else null
-            val neonActiveStatus = if (!accessStatus.isAdmin && accessStatus.neonQuota.isOwned) {
-                val q = accessStatus.neonQuota
-                val exp = formatShortExpiryDate(q.expiresAtMillis)
-                "Active Plan · ${q.remaining}/${q.limit} requests left" +
-                    if (exp.isNotBlank()) " · Exp $exp" else ""
-            } else null
-            val hydrogenActiveStatus = if (!accessStatus.isAdmin && accessStatus.hydrogenQuota.isOwned) {
-                val q = accessStatus.hydrogenQuota
-                val exp = formatShortExpiryDate(q.expiresAtMillis)
-                "Active Plan · ${q.remaining}/${q.limit} requests left" +
-                    if (exp.isNotBlank()) " · Exp $exp" else ""
-            } else null
-            val flashActiveStatus = if (!accessStatus.isAdmin && accessStatus.flashQuota.isOwned) {
-                val q = accessStatus.flashQuota
-                val exp = formatShortExpiryDate(q.expiresAtMillis)
-                "Active Plan · ${q.remaining}/${q.limit} requests left" +
-                    if (exp.isNotBlank()) " · Exp $exp" else ""
-            } else null
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                AiPlanChoiceCard(
-                    title = stringResource(R.string.ai_plan_bundle_title),
-                    price = stringResource(R.string.ai_plan_bundle_price),
-                    originalPrice = stringResource(R.string.ai_shop_normal_price),
-                    savingsTag = stringResource(R.string.ai_plan_bundle_savings),
-                    description = "Leave limited 3.5 Lite behind — unlock all 3 next-gen models, Circle to Search & PDF uploads for a fraction of HK$158/mo.",
-                    badge = if (bundleActiveStatus != null) "Owned · Active" else stringResource(R.string.ai_plan_recommended),
-                    activeStatusLabel = bundleActiveStatus,
-                    activeStatusDepleted = ownsAllThree && accessStatus.requestsRemaining <= 0,
-                    icon = Icons.Outlined.AutoAwesome,
-                    highlights = listOf(
-                        "80 Neon 4 + 100 Hydrogen 4 + 100 Flash 3.8 (280 total)",
-                        "3 separate request counters + full 3-tier Auto Smart Routing",
-                        "Unlocks Circle to Search + PDF, doc, code & audio uploads"
-                    ),
-                    accentContainer = MaterialTheme.colorScheme.primaryContainer,
-                    accentContent = MaterialTheme.colorScheme.onPrimaryContainer,
-                    featured = true,
-                    selected = selectedOption == AiPaymentOption.BUNDLE_ALL,
-                    onClick = { selectedOptionName = AiPaymentOption.BUNDLE_ALL.cloudValue },
-                    modifier = Modifier.testTag("ai_plan_card_bundle")
-                )
-                AiPlanChoiceCard(
-                    title = stringResource(R.string.ai_plan_neon_title),
-                    price = stringResource(R.string.ai_plan_neon_price),
-                    originalPrice = stringResource(R.string.ai_shop_normal_price),
-                    savingsTag = stringResource(R.string.ai_plan_neon_savings),
-                    description = "Normally HK$158/mo — where 3.5 Lite gives up on hard proofs, calculus & coding, flagship Neon 4 solves them cleanly.",
-                    badge = if (neonActiveStatus != null) "Owned · Active" else stringResource(R.string.ai_plan_neon_badge),
-                    activeStatusLabel = neonActiveStatus,
-                    activeStatusDepleted = accessStatus.neonQuota.isOwned && accessStatus.neonQuota.remaining <= 0,
-                    icon = Icons.Outlined.Psychology,
-                    highlights = listOf(
-                        "50 Gemini 4 Neon requests (Medium thinking · HK$0.40/req)",
-                        "Built for AP/IB/DSE exams, tough proofs, calculus & debugging",
-                        "Includes Circle to Search + PDF/file uploads (not in 3.5 Lite)"
-                    ),
-                    accentContainer = MaterialTheme.colorScheme.tertiaryContainer,
-                    accentContent = MaterialTheme.colorScheme.onTertiaryContainer,
-                    featured = false,
-                    selected = selectedOption == AiPaymentOption.NEON,
-                    onClick = { selectedOptionName = AiPaymentOption.NEON.cloudValue },
-                    modifier = Modifier.testTag("ai_plan_card_neon")
-                )
-                AiPlanChoiceCard(
-                    title = stringResource(R.string.ai_plan_hydrogen_title),
-                    price = stringResource(R.string.ai_plan_hydrogen_price),
-                    originalPrice = null,
-                    savingsTag = stringResource(R.string.ai_plan_hydrogen_savings),
-                    description = "Massive step up from 3.5 Lite — razor-sharp on math homework, science diagrams, essays & Circle to Search.",
-                    badge = if (hydrogenActiveStatus != null) "Owned · Active" else stringResource(R.string.ai_plan_hydrogen_badge),
-                    activeStatusLabel = hydrogenActiveStatus,
-                    activeStatusDepleted = accessStatus.hydrogenQuota.isOwned && accessStatus.hydrogenQuota.remaining <= 0,
-                    icon = Icons.Outlined.Functions,
-                    highlights = listOf(
-                        "100 Gemini 4 Hydrogen requests for 30 days",
-                        "Far more accurate than 3.5 Lite on algebra, geometry, STEM & essays",
-                        "Unlocks Circle to Search, PDF/file uploads + HK$5 top-up eligible"
-                    ),
-                    accentContainer = MaterialTheme.colorScheme.secondaryContainer,
-                    accentContent = MaterialTheme.colorScheme.onSecondaryContainer,
-                    featured = false,
-                    selected = selectedOption == AiPaymentOption.HYDROGEN,
-                    onClick = { selectedOptionName = AiPaymentOption.HYDROGEN.cloudValue },
-                    modifier = Modifier.testTag("ai_plan_card_hydrogen")
-                )
-                AiPlanChoiceCard(
-                    title = stringResource(R.string.ai_plan_flash_title),
-                    price = stringResource(R.string.ai_plan_flash_price),
-                    originalPrice = null,
-                    savingsTag = stringResource(R.string.ai_plan_flash_savings),
-                    description = "Smarter, sharper everyday upgrade over 3.5 Lite — unlocks Circle to Search and full PDF/file uploads for HK$8.",
-                    badge = if (flashActiveStatus != null) "Owned · Active" else stringResource(R.string.ai_plan_flash_badge),
-                    activeStatusLabel = flashActiveStatus,
-                    activeStatusDepleted = accessStatus.flashQuota.isOwned && accessStatus.flashQuota.remaining <= 0,
-                    icon = Icons.Outlined.Bolt,
-                    highlights = listOf(
-                        "100 Gemini 3.8 Flash requests for 30 days",
-                        "Noticeably smarter than 3.5 Lite on homework steps & summaries",
-                        "Unlocks Circle to Search, PDF/file uploads + HK$5 top-ups"
-                    ),
-                    accentContainer = MaterialTheme.colorScheme.surfaceVariant,
-                    accentContent = MaterialTheme.colorScheme.onSurfaceVariant,
-                    featured = false,
-                    selected = selectedOption == AiPaymentOption.FLASH_38,
-                    onClick = { selectedOptionName = AiPaymentOption.FLASH_38.cloudValue },
-                    modifier = Modifier.testTag("ai_plan_card_flash")
-                )
-                if (canTopUp) {
-                    AiPlanChoiceCard(
-                        title = stringResource(R.string.ai_plan_topup_title),
-                        price = stringResource(R.string.ai_plan_topup_price),
-                        originalPrice = null,
-                        savingsTag = stringResource(R.string.ai_plan_topup_savings),
-                        description = stringResource(R.string.ai_plan_topup_desc),
-                        badge = stringResource(R.string.ai_plan_topup_badge),
-                        icon = Icons.Outlined.Add,
-                        highlights = listOf(
-                            "Adds +100 extra requests to active Flash 3.8 or Hydrogen 4",
-                            "Just HK$0.05 per request (does not add to Neon 4)",
-                            "Resets in 30 days right after AlipayHK confirmation"
-                        ),
-                        accentContainer = MaterialTheme.colorScheme.secondaryContainer,
-                        accentContent = MaterialTheme.colorScheme.onSecondaryContainer,
-                        featured = false,
-                        selected = selectedOption == AiPaymentOption.TOPUP_100,
-                        onClick = { selectedOptionName = AiPaymentOption.TOPUP_100.cloudValue },
-                        modifier = Modifier.testTag("ai_plan_card_topup")
-                    )
-                }
-            }
-
-            // AlipayHK QR Code & Verification Checkout Card
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+            // Segmented Shop Tabs so users don't have to scroll down past everything
+            AiShopSegmentedTabs(
+                activeTab = activeShopTab,
+                onSelectTab = { activeShopTabName = it.name },
                 modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.ai_qr_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "SELECTED PACK",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
-                                )
-                                Text(
-                                    text = selectedOption.displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primary
+            )
+
+            Crossfade(
+                targetState = activeShopTab,
+                label = "ai_shop_tab_transition",
+                modifier = Modifier.fillMaxWidth()
+            ) { tab ->
+                when (tab) {
+                    AiShopTab.SHOP -> {
+                        val planSelectionPane: @Composable (Modifier) -> Unit = { paneModifier ->
+                            Column(
+                                modifier = paneModifier,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "Pay HK$${selectedOption.priceHkd}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color.White,
-                        shadowElevation = 2.dp,
-                        modifier = Modifier.widthIn(max = 260.dp)
-                    ) {
-                        val qrPainter = rememberAlipayHkQrPainter()
-                        if (qrPainter != null) {
-                            Image(
-                                painter = qrPainter,
-                                contentDescription = stringResource(R.string.ai_qr_cd),
-                                contentScale = ContentScale.FillWidth,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
-                            )
-                        }
-                    }
-                    Text(
-                        text = stringResource(R.string.ai_qr_steps),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = alipayNote,
-                        onValueChange = {
-                            if (it.length <= 160) {
-                                alipayNote = it
-                                hasEditedAlipayName = true
-                            }
-                        },
-                        label = { Text(stringResource(R.string.ai_alipay_note_label)) },
-                        placeholder = { Text(stringResource(R.string.ai_alipay_note_placeholder)) },
-                        isError = showAlipayNameError,
-                        supportingText = {
-                            Text(
-                                text = stringResource(
-                                    if (showAlipayNameError) {
-                                        R.string.ai_alipay_name_required_error
-                                    } else {
-                                        R.string.ai_alipay_name_helper
-                                    }
-                                )
-                            )
-                        },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ai_alipay_note_input")
-                    )
-
-                    OutlinedTextField(
-                        value = alipayPhone,
-                        onValueChange = {
-                            if (it.length <= 40) {
-                                alipayPhone = it
-                                hasEditedAlipayPhone = true
-                            }
-                        },
-                        label = { Text(stringResource(R.string.ai_alipay_phone_label)) },
-                        placeholder = { Text(stringResource(R.string.ai_alipay_phone_placeholder)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Phone,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        isError = showAlipayPhoneError,
-                        supportingText = {
-                            Text(
-                                text = stringResource(
-                                    if (showAlipayPhoneError) {
-                                        R.string.ai_alipay_phone_required_error
-                                    } else {
-                                        R.string.ai_alipay_phone_helper
-                                    }
-                                )
-                            )
-                        },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ai_alipay_phone_input")
-                    )
-
-                    // AlipayHK Receipt Screenshot Upload Card (Zero-Permission Android Photo Picker)
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (selectedReceiptUri != null) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                            } else {
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                            }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ai_receipt_upload_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (selectedReceiptUri != null) Icons.Outlined.Verified else Icons.Outlined.ReceiptLong,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.ai_receipt_upload_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Text(
-                                text = stringResource(R.string.ai_receipt_upload_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            if (receiptPreviewBitmap != null) {
+                                // 2x2 Compact Plan Grid (all 4 packs visible without scrolling!)
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Image(
-                                        bitmap = receiptPreviewBitmap,
-                                        contentDescription = stringResource(R.string.ai_receipt_preview_cd),
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(width = 68.dp, height = 96.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                    )
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Screenshot attached — ready for instant Gemini check",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(
-                                                onClick = {
-                                                    receiptPhotoPicker.launch(
-                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                    )
-                                                },
-                                                enabled = !isSubmitting && !isScanningReceipt,
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                modifier = Modifier.testTag("ai_receipt_change_button")
-                                            ) {
-                                                Text(
-                                                    stringResource(R.string.ai_receipt_change_cta),
-                                                    style = MaterialTheme.typography.labelSmall
-                                                )
-                                            }
-                                            TextButton(
-                                                onClick = {
-                                                    selectedReceiptUriString = ""
-                                                    onClearReceiptScanError()
-                                                },
-                                                enabled = !isSubmitting && !isScanningReceipt,
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                            ) {
-                                                Text(
-                                                    stringResource(R.string.ai_receipt_remove_cta),
-                                                    style = MaterialTheme.typography.labelSmall
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                FilledTonalButton(
-                                    onClick = {
-                                        receiptPhotoPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                    enabled = !isSubmitting && !isScanningReceipt,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("ai_receipt_pick_button")
+                                        .height(IntrinsicSize.Max),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.UploadFile,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
+                                    AiCompactPlanTile(
+                                        spec = bundleSpec,
+                                        selected = selectedOption == AiPaymentOption.BUNDLE_ALL,
+                                        onClick = { selectedOptionName = AiPaymentOption.BUNDLE_ALL.cloudValue },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .testTag(bundleSpec.testTag)
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(stringResource(R.string.ai_receipt_pick_cta))
+                                    AiCompactPlanTile(
+                                        spec = neonSpec,
+                                        selected = selectedOption == AiPaymentOption.NEON,
+                                        onClick = { selectedOptionName = AiPaymentOption.NEON.cloudValue },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .testTag(neonSpec.testTag)
+                                    )
                                 }
-                            }
-
-                            if (!receiptScanError.isNullOrBlank()) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
-                                    modifier = Modifier.fillMaxWidth()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Max),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    AiCompactPlanTile(
+                                        spec = hydrogenSpec,
+                                        selected = selectedOption == AiPaymentOption.HYDROGEN,
+                                        onClick = { selectedOptionName = AiPaymentOption.HYDROGEN.cloudValue },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .testTag(hydrogenSpec.testTag)
+                                    )
+                                    AiCompactPlanTile(
+                                        spec = flashSpec,
+                                        selected = selectedOption == AiPaymentOption.FLASH_38,
+                                        onClick = { selectedOptionName = AiPaymentOption.FLASH_38.cloudValue },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .testTag(flashSpec.testTag)
+                                    )
+                                }
+                                if (canTopUp) {
+                                    AiCompactTopUpStrip(
+                                        spec = topUpSpec,
+                                        selected = selectedOption == AiPaymentOption.TOPUP_100,
+                                        onClick = { selectedOptionName = AiPaymentOption.TOPUP_100.cloudValue },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag(topUpSpec.testTag)
+                                    )
+                                }
+
+                                // Single Selected Pack Perks Card (no 5x duplicated bullets!)
+                                AiSelectedPackDetailCard(
+                                    spec = selectedPlanSpec,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+
+                        val checkoutPane: @Composable (Modifier) -> Unit = { paneModifier ->
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+                                modifier = paneModifier
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(13.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.Top
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.ErrorOutline,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(18.dp)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "SELECTED PACK",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                                )
+                                                Text(
+                                                    text = selectedOption.displayName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.primary
+                                            ) {
+                                                Text(
+                                                    text = "Pay HK$${selectedOption.priceHkd}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Compact QR + Steps side-by-side (saves ~180dp of vertical scroll!)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = Color.White,
+                                                shadowElevation = 2.dp,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                                                modifier = Modifier
+                                                    .size(96.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clickable(enabled = qrPainter != null) { showQrZoomDialog = true }
+                                                    .testTag("ai_qr_zoom_trigger")
+                                            ) {
+                                                if (qrPainter != null) {
+                                                    Image(
+                                                        painter = qrPainter,
+                                                        contentDescription = stringResource(R.string.ai_qr_cd),
+                                                        contentScale = ContentScale.Fit,
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .padding(5.dp)
+                                                    )
+                                                }
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                modifier = Modifier.clickable(enabled = qrPainter != null) {
+                                                    showQrZoomDialog = true
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.ZoomIn,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.ai_qr_tap_zoom),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.ai_qr_title),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = receiptScanError,
+                                                text = stringResource(R.string.ai_qr_steps),
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        OutlinedButton(
+                                    }
+
+                                    // Side-by-side Name & Phone inputs on standard phones
+                                    if (isTwoColumnInputs) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            OutlinedTextField(
+                                                value = alipayNote,
+                                                onValueChange = {
+                                                    if (it.length <= 160) {
+                                                        alipayNote = it
+                                                        hasEditedAlipayName = true
+                                                    }
+                                                },
+                                                label = { Text(stringResource(R.string.ai_alipay_note_label)) },
+                                                placeholder = { Text(stringResource(R.string.ai_alipay_note_placeholder)) },
+                                                isError = showAlipayNameError,
+                                                supportingText = if (showAlipayNameError) {
+                                                    { Text(stringResource(R.string.ai_alipay_name_required_error)) }
+                                                } else null,
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("ai_alipay_note_input")
+                                            )
+                                            OutlinedTextField(
+                                                value = alipayPhone,
+                                                onValueChange = {
+                                                    if (it.length <= 40) {
+                                                        alipayPhone = it
+                                                        hasEditedAlipayPhone = true
+                                                    }
+                                                },
+                                                label = { Text(stringResource(R.string.ai_alipay_phone_label)) },
+                                                placeholder = { Text(stringResource(R.string.ai_alipay_phone_placeholder)) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Phone,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                                isError = showAlipayPhoneError,
+                                                supportingText = if (showAlipayPhoneError) {
+                                                    { Text(stringResource(R.string.ai_alipay_phone_required_error)) }
+                                                } else null,
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("ai_alipay_phone_input")
+                                            )
+                                        }
+                                    } else {
+                                        OutlinedTextField(
+                                            value = alipayNote,
+                                            onValueChange = {
+                                                if (it.length <= 160) {
+                                                    alipayNote = it
+                                                    hasEditedAlipayName = true
+                                                }
+                                            },
+                                            label = { Text(stringResource(R.string.ai_alipay_note_label)) },
+                                            placeholder = { Text(stringResource(R.string.ai_alipay_note_placeholder)) },
+                                            isError = showAlipayNameError,
+                                            supportingText = {
+                                                Text(
+                                                    text = stringResource(
+                                                        if (showAlipayNameError) R.string.ai_alipay_name_required_error
+                                                        else R.string.ai_alipay_name_helper
+                                                    )
+                                                )
+                                            },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("ai_alipay_note_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = alipayPhone,
+                                            onValueChange = {
+                                                if (it.length <= 40) {
+                                                    alipayPhone = it
+                                                    hasEditedAlipayPhone = true
+                                                }
+                                            },
+                                            label = { Text(stringResource(R.string.ai_alipay_phone_label)) },
+                                            placeholder = { Text(stringResource(R.string.ai_alipay_phone_placeholder)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Phone,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                            isError = showAlipayPhoneError,
+                                            supportingText = {
+                                                Text(
+                                                    text = stringResource(
+                                                        if (showAlipayPhoneError) R.string.ai_alipay_phone_required_error
+                                                        else R.string.ai_alipay_phone_helper
+                                                    )
+                                                )
+                                            },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("ai_alipay_phone_input")
+                                        )
+                                    }
+
+                                    // AlipayHK Receipt Screenshot Upload Card
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selectedReceiptUri != null) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                                            } else {
+                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("ai_receipt_upload_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (selectedReceiptUri != null) Icons.Outlined.Verified else Icons.Outlined.ReceiptLong,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.ai_receipt_upload_title),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                            Text(
+                                                text = stringResource(R.string.ai_receipt_upload_hint),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+
+                                            if (receiptPreviewBitmap != null) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Image(
+                                                        bitmap = receiptPreviewBitmap,
+                                                        contentDescription = stringResource(R.string.ai_receipt_preview_cd),
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier
+                                                            .size(width = 60.dp, height = 84.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                    )
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "Screenshot attached — ready for instant Gemini check",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    receiptPhotoPicker.launch(
+                                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                                    )
+                                                                },
+                                                                enabled = !isSubmitting && !isScanningReceipt,
+                                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                                modifier = Modifier.testTag("ai_receipt_change_button")
+                                                            ) {
+                                                                Text(
+                                                                    stringResource(R.string.ai_receipt_change_cta),
+                                                                    style = MaterialTheme.typography.labelSmall
+                                                                )
+                                                            }
+                                                            TextButton(
+                                                                onClick = {
+                                                                    selectedReceiptUriString = ""
+                                                                    onClearReceiptScanError()
+                                                                },
+                                                                enabled = !isSubmitting && !isScanningReceipt,
+                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                                            ) {
+                                                                Text(
+                                                                    stringResource(R.string.ai_receipt_remove_cta),
+                                                                    style = MaterialTheme.typography.labelSmall
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        receiptPhotoPicker.launch(
+                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                        )
+                                                    },
+                                                    enabled = !isSubmitting && !isScanningReceipt,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("ai_receipt_pick_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.UploadFile,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Text(stringResource(R.string.ai_receipt_pick_cta))
+                                                }
+                                            }
+
+                                            if (!receiptScanError.isNullOrBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(10.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Row(
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                            verticalAlignment = Alignment.Top
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Outlined.ErrorOutline,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.error,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                            Text(
+                                                                text = receiptScanError,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                                            )
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                if (isAlipayNameValid && isAlipayPhoneValid) {
+                                                                    onSubmitPaymentRequest(
+                                                                        selectedOption,
+                                                                        trimmedAlipayName,
+                                                                        trimmedAlipayPhone,
+                                                                        selectedReceiptUri
+                                                                    )
+                                                                } else {
+                                                                    hasEditedAlipayName = true
+                                                                    hasEditedAlipayPhone = true
+                                                                }
+                                                            },
+                                                            enabled = !isSubmitting && !isScanningReceipt,
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .testTag("ai_manual_fallback_button")
+                                                        ) {
+                                                            Text(
+                                                                text = stringResource(R.string.ai_receipt_manual_fallback_cta),
+                                                                style = MaterialTheme.typography.labelMedium
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            if (!isAlipayNameValid || !isAlipayPhoneValid) {
+                                                hasEditedAlipayName = true
+                                                hasEditedAlipayPhone = true
+                                                return@Button
+                                            }
+                                            if (selectedReceiptUri != null) {
+                                                onVerifyReceiptAndUnlock(
+                                                    selectedOption,
+                                                    trimmedAlipayName,
+                                                    trimmedAlipayPhone,
+                                                    selectedReceiptUri
+                                                )
+                                            } else {
+                                                receiptPhotoPicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            }
+                                        },
+                                        enabled = !isSubmitting && !isScanningReceipt && (selectedReceiptUri == null || (isAlipayNameValid && isAlipayPhoneValid)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 50.dp)
+                                            .testTag("ai_submit_payment_button")
+                                    ) {
+                                        if (isScanningReceipt || isSubmitting) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                stringResource(
+                                                    if (isScanningReceipt) R.string.ai_receipt_scanning
+                                                    else if (selectedReceiptUri != null) R.string.ai_receipt_unlocking
+                                                    else R.string.ai_submit_payment_working
+                                                )
+                                            )
+                                        } else if (selectedReceiptUri != null) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.AutoAwesome,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = stringResource(R.string.ai_receipt_verify_cta, selectedOption.priceHkd),
+                                                textAlign = TextAlign.Center
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Outlined.UploadFile,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = stringResource(R.string.ai_receipt_pick_cta),
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+
+                                    if (selectedReceiptUri == null && !isSubmitting && !isScanningReceipt) {
+                                        TextButton(
                                             onClick = {
                                                 if (isAlipayNameValid && isAlipayPhoneValid) {
-                                                    onSubmitPaymentRequest(
-                                                        selectedOption,
-                                                        trimmedAlipayName,
-                                                        trimmedAlipayPhone,
-                                                        selectedReceiptUri
-                                                    )
+                                                    onSubmitPaymentRequest(selectedOption, trimmedAlipayName, trimmedAlipayPhone, null)
                                                 } else {
                                                     hasEditedAlipayName = true
                                                     hasEditedAlipayPhone = true
                                                 }
                                             },
-                                            enabled = !isSubmitting && !isScanningReceipt,
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("ai_manual_fallback_button")
+                                                .align(Alignment.CenterHorizontally)
+                                                .testTag("ai_manual_request_text_button")
                                         ) {
                                             Text(
-                                                text = stringResource(R.string.ai_receipt_manual_fallback_cta),
+                                                text = stringResource(R.string.ai_receipt_manual_link),
                                                 style = MaterialTheme.typography.labelMedium
                                             )
                                         }
@@ -2192,281 +2283,784 @@ fun AiPaywallContent(
                                 }
                             }
                         }
-                    }
 
-                    Button(
-                        onClick = {
-                            if (!isAlipayNameValid || !isAlipayPhoneValid) {
-                                hasEditedAlipayName = true
-                                hasEditedAlipayPhone = true
-                                return@Button
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            // Compact Self-Funded & Savings Strip (keeps the heartfelt notice visible without blocking the shop!)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { activeShopTabName = AiShopTab.STORY.name }
+                                    .testTag("ai_shop_self_funded_teaser")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.FavoriteBorder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.ai_shop_teaser_self_funded),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.ai_shop_teaser_read_why),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
                             }
-                            if (selectedReceiptUri != null) {
-                                onVerifyReceiptAndUnlock(
-                                    selectedOption,
-                                    trimmedAlipayName,
-                                    trimmedAlipayPhone,
-                                    selectedReceiptUri
-                                )
+
+                            if (isWideShop) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    planSelectionPane(Modifier.weight(1.04f))
+                                    checkoutPane(Modifier.weight(0.96f))
+                                }
                             } else {
-                                receiptPhotoPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                planSelectionPane(Modifier.fillMaxWidth())
+                                checkoutPane(Modifier.fillMaxWidth())
                             }
-                        },
-                        enabled = !isSubmitting && !isScanningReceipt && (selectedReceiptUri == null || (isAlipayNameValid && isAlipayPhoneValid)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                            .testTag("ai_submit_payment_button")
-                    ) {
-                        if (isScanningReceipt || isSubmitting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                stringResource(
-                                    if (isScanningReceipt) R.string.ai_receipt_scanning
-                                    else if (selectedReceiptUri != null) R.string.ai_receipt_unlocking
-                                    else R.string.ai_submit_payment_working
-                                )
-                            )
-                        } else if (selectedReceiptUri != null) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.ai_receipt_verify_cta, selectedOption.priceHkd),
-                                textAlign = TextAlign.Center
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.UploadFile,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.ai_receipt_pick_cta),
-                                textAlign = TextAlign.Center
-                            )
                         }
                     }
 
-                    if (selectedReceiptUri == null && !isSubmitting && !isScanningReceipt) {
-                        TextButton(
-                            onClick = {
-                                if (isAlipayNameValid && isAlipayPhoneValid) {
-                                    onSubmitPaymentRequest(selectedOption, trimmedAlipayName, trimmedAlipayPhone, null)
-                                } else {
-                                    hasEditedAlipayName = true
-                                    hasEditedAlipayPhone = true
-                                }
-                            },
-                            modifier = Modifier.testTag("ai_manual_request_text_button")
+                    AiShopTab.COMPARE -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                text = stringResource(R.string.ai_receipt_manual_link),
-                                style = MaterialTheme.typography.labelMedium
-                            )
+                            // Price Comparison Hero Banner (Normal HK$158/month vs DueToday Student Shop)
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = Color.Transparent,
+                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ai_shop_price_compare_banner")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
+                                                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.78f)
+                                                )
+                                            )
+                                        )
+                                        .padding(16.dp)
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.LocalOffer,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.ai_shop_compare_eyebrow),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Text(
+                                            text = stringResource(R.string.ai_shop_compare_title),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.ai_shop_compare_body),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f)
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                ) {
+                                                    Text(
+                                                        text = "Normal Neon",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Text(
+                                                        text = stringResource(R.string.ai_shop_normal_price),
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        textDecoration = TextDecoration.LineThrough,
+                                                        color = MaterialTheme.colorScheme.error
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                ) {
+                                                    Text(
+                                                        text = "Here · Neon 4",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Text(
+                                                        text = "HK$20 · -87%",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                ) {
+                                                    Text(
+                                                        text = "All 3 Models",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Text(
+                                                        text = "HK$50 · -68%",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.tertiary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Free 3.5 Lite vs Paid Gemini Comparison Card
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ai_shop_vs_free_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "FREE 3.5 LITE VS PAID GEMINI",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = "Why students upgrade past free Gemini 3.5 Lite",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.36f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Text(
+                                                text = "Free · Gemini 3.5 Lite (Limited)",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                            listOf(
+                                                "Basic lightweight model — struggles with hard algebra, calculus, proofs & multi-step STEM",
+                                                "Cannot use Circle to Search or Live Screen solving",
+                                                "No PDF, slide, doc, MHTML, code, or audio uploads (photos only)",
+                                                "Minimal thinking depth & hard-capped at 100 total requests"
+                                            ).forEach { con ->
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                    verticalAlignment = Alignment.Top
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Close,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier
+                                                            .padding(top = 2.dp)
+                                                            .size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = con,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Text(
+                                                text = "Paid · 3.8 Flash · 4 Hydrogen · 4 Neon",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            listOf(
+                                                "Next-gen deep reasoning — 4 Neon & 4 Hydrogen crush AP/IB/DSE exams, calculus, proofs & coding",
+                                                "Full Circle to Search & Live Screen — circle any question on screen for instant steps",
+                                                "Upload full PDFs, worksheets, notes, code, MHTML & audio — not just photos",
+                                                "Smart Auto Routing picks the strongest model per question automatically"
+                                            ).forEach { pro ->
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                    verticalAlignment = Alignment.Top
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Check,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier
+                                                            .padding(top = 2.dp)
+                                                            .size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = pro,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Button(
+                                onClick = { activeShopTabName = AiShopTab.SHOP.name },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text(stringResource(R.string.ai_shop_pick_pack_cta))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    AiShopTab.STORY -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            // Full Self-Funded API Key Explanation Card
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.34f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ai_shop_self_funded_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.FavoriteBorder,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.ai_shop_self_funded_eyebrow),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                    Text(
+                                        text = stringResource(R.string.ai_shop_self_funded_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.ai_shop_self_funded_body),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.92f)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "TRANSPARENT PER-REQUEST API PRICING",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        listOf(
+                                            "Planner & Canvas" to "HK$0 Forever Free",
+                                            "Flash 3.8" to "HK$0.08 / req",
+                                            "Hydrogen 4" to "HK$0.15 / req",
+                                            "Neon 4" to "HK$0.40 / req",
+                                            "Top-Up" to "HK$0.05 / req"
+                                        ).forEach { (label, rate) ->
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                                ) {
+                                                    Text(
+                                                        text = label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Text(
+                                                        text = rate,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Button(
+                                onClick = { activeShopTabName = AiShopTab.SHOP.name },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text(stringResource(R.string.ai_shop_support_pick_cta))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
 
 @Composable
-private fun AiPlanChoiceCard(
-    title: String,
-    price: String,
-    originalPrice: String?,
-    savingsTag: String?,
-    description: String,
-    badge: String?,
-    icon: ImageVector,
-    highlights: List<String>,
-    accentContainer: Color,
-    accentContent: Color,
-    featured: Boolean,
+private fun AiShopSegmentedTabs(
+    activeTab: AiShopTab,
+    onSelectTab: (AiShopTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tabs = listOf(
+        AiShopTab.SHOP to stringResource(R.string.ai_shop_tab_shop) to "ai_shop_tab_shop",
+        AiShopTab.COMPARE to stringResource(R.string.ai_shop_tab_compare) to "ai_shop_tab_compare",
+        AiShopTab.STORY to stringResource(R.string.ai_shop_tab_story) to "ai_shop_tab_story"
+    )
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            tabs.forEach { (tabAndLabel, tag) ->
+                val (tab, label) = tabAndLabel
+                val selected = activeTab == tab
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelectTab(tab) }
+                        .testTag(tag)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiCompactPlanTile(
+    spec: AiShopPlanSpec,
     selected: Boolean,
     onClick: () -> Unit,
-    activeStatusLabel: String? = null,
-    activeStatusDepleted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = when {
-            selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
-            featured -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+            spec.featured -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
             else -> MaterialTheme.colorScheme.surface
         },
         border = BorderStroke(
-            width = if (selected) 2.dp else if (activeStatusLabel != null || featured) 1.35.dp else 1.dp,
+            width = if (selected) 2.dp else if (spec.activeStatusLabel != null || spec.featured) 1.3.dp else 1.dp,
             color = when {
                 selected -> MaterialTheme.colorScheme.primary
-                activeStatusLabel != null -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f)
-                featured -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                spec.activeStatusLabel != null -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f)
+                spec.featured -> MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
                 else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
             }
         ),
         modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primary else spec.accentContainer,
+                    modifier = Modifier.size(30.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primary else accentContainer,
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (selected) Icons.Outlined.CheckCircle else icon,
-                                contentDescription = null,
-                                tint = if (selected) MaterialTheme.colorScheme.onPrimary else accentContent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            if (!badge.isNullOrBlank()) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = when {
-                                        activeStatusLabel != null && activeStatusDepleted -> MaterialTheme.colorScheme.errorContainer
-                                        activeStatusLabel != null -> MaterialTheme.colorScheme.tertiaryContainer
-                                        featured -> MaterialTheme.colorScheme.primary
-                                        else -> accentContainer
-                                    }
-                                ) {
-                                    Text(
-                                        text = badge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = when {
-                                            activeStatusLabel != null && activeStatusDepleted -> MaterialTheme.colorScheme.onErrorContainer
-                                            activeStatusLabel != null -> MaterialTheme.colorScheme.onTertiaryContainer
-                                            featured -> MaterialTheme.colorScheme.onPrimary
-                                            else -> accentContent
-                                        },
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-                        if (!savingsTag.isNullOrBlank()) {
-                            Text(
-                                text = savingsTag,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    if (!originalPrice.isNullOrBlank()) {
-                        Text(
-                            text = originalPrice,
-                            style = MaterialTheme.typography.labelSmall,
-                            textDecoration = TextDecoration.LineThrough,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (selected) Icons.Outlined.CheckCircle else spec.icon,
+                            contentDescription = null,
+                            tint = if (selected) MaterialTheme.colorScheme.onPrimary else spec.accentContent,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
+                }
+                if (!spec.badge.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = when {
+                            spec.activeStatusLabel != null && spec.activeStatusDepleted -> MaterialTheme.colorScheme.errorContainer
+                            spec.activeStatusLabel != null -> MaterialTheme.colorScheme.tertiaryContainer
+                            spec.featured -> MaterialTheme.colorScheme.primary
+                            else -> spec.accentContainer
+                        }
+                    ) {
+                        Text(
+                            text = spec.badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = when {
+                                spec.activeStatusLabel != null && spec.activeStatusDepleted -> MaterialTheme.colorScheme.onErrorContainer
+                                spec.activeStatusLabel != null -> MaterialTheme.colorScheme.onTertiaryContainer
+                                spec.featured -> MaterialTheme.colorScheme.onPrimary
+                                else -> spec.accentContent
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = spec.shortTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = spec.quotaTag,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.weight(1f, fill = false))
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
                     Text(
-                        text = price,
+                        text = spec.price,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.primary
+                    )
+                    if (!spec.originalPrice.isNullOrBlank()) {
+                        Text(
+                            text = spec.originalPrice,
+                            style = MaterialTheme.typography.labelSmall,
+                            textDecoration = TextDecoration.LineThrough,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                        )
+                    }
+                }
+                if (!spec.savingsTag.isNullOrBlank()) {
+                    Text(
+                        text = spec.savingsTag,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!spec.activeStatusLabel.isNullOrBlank()) {
+                    Text(
+                        text = spec.activeStatusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (spec.activeStatusDepleted) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+        }
+    }
+}
 
-            if (!activeStatusLabel.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(11.dp),
-                    color = if (activeStatusDepleted) {
-                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f)
-                    } else {
-                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.78f)
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (activeStatusDepleted) Icons.Outlined.ErrorOutline else Icons.Outlined.Verified,
-                            contentDescription = null,
-                            tint = if (activeStatusDepleted) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            },
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = activeStatusLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (activeStatusDepleted) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            }
-                        )
-                    }
+@Composable
+private fun AiCompactTopUpStrip(
+    spec: AiShopPlanSpec,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+        ),
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (selected) MaterialTheme.colorScheme.primary else spec.accentContainer,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (selected) Icons.Outlined.CheckCircle else spec.icon,
+                        contentDescription = null,
+                        tint = if (selected) MaterialTheme.colorScheme.onPrimary else spec.accentContent,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
-
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = spec.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "${spec.quotaTag} · ${spec.savingsTag.orEmpty()}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Text(
-                text = description,
+                text = spec.price,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@Composable
+private fun AiSelectedPackDetailCard(
+    spec: AiShopPlanSpec,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.ai_shop_selected_perks_title, spec.title),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (!spec.activeStatusLabel.isNullOrBlank()) {
+                    Text(
+                        text = spec.activeStatusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (spec.activeStatusDepleted) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        }
+                    )
+                }
+            }
+            Text(
+                text = spec.description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                highlights.forEach { item ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                spec.highlights.forEach { item ->
                     Row(
                         verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Check,
@@ -2474,7 +3068,7 @@ private fun AiPlanChoiceCard(
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .padding(top = 2.dp)
-                                .size(14.dp)
+                                .size(13.dp)
                         )
                         Text(
                             text = item,

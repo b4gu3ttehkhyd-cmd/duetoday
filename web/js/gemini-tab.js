@@ -571,6 +571,23 @@ function renderAiPaywallView({
           )
         : null;
 
+  let activeShopTab = 'shop';
+  let qrZoomModal = null;
+
+  const shopTabButtons = new Map();
+  const shopTabPanels = new Map();
+  const setActiveShopTab = (tabId) => {
+    activeShopTab = tabId;
+    for (const [id, btn] of shopTabButtons.entries()) {
+      const isSelected = id === tabId;
+      btn.classList.toggle('is-active', isSelected);
+      btn.setAttribute('aria-selected', String(isSelected));
+    }
+    for (const [id, panel] of shopTabPanels.entries()) {
+      panel.hidden = id !== tabId;
+    }
+  };
+
   const priceCompareBanner = el(
     'div',
     { className: 'ai-shop-compare-hero' },
@@ -672,6 +689,8 @@ function renderAiPaywallView({
     {
       id: 'BUNDLE_ALL',
       name: 'All-in-One Bundle',
+      shortName: 'Bundle (All 3)',
+      quotaTag: '280 req · 3 models',
       price: 'HK$50',
       originalPrice: 'HK$158/mo',
       period: '/ 30 days',
@@ -688,6 +707,8 @@ function renderAiPaywallView({
     {
       id: 'NEON',
       name: 'Neon 4',
+      shortName: 'Neon 4',
+      quotaTag: '50 req · Flagship',
       price: 'HK$20',
       originalPrice: 'HK$158/mo',
       period: '/ 30 days',
@@ -704,6 +725,8 @@ function renderAiPaywallView({
     {
       id: 'HYDROGEN',
       name: 'Hydrogen 4',
+      shortName: 'Hydrogen 4',
+      quotaTag: '100 req · STEM',
       price: 'HK$15',
       originalPrice: '',
       period: '/ 30 days',
@@ -720,6 +743,8 @@ function renderAiPaywallView({
     {
       id: 'FLASH_38',
       name: 'Flash 3.8',
+      shortName: 'Flash 3.8',
+      quotaTag: '100 req · Everyday',
       price: 'HK$8',
       originalPrice: '',
       period: '/ 30 days',
@@ -734,24 +759,27 @@ function renderAiPaywallView({
       ]
     }
   ];
-  if (canTopUp) {
-    plans.push({
-      id: 'TOPUP_100',
-      name: '+100 Requests Top-Up',
-      price: 'HK$5',
-      originalPrice: '',
-      period: '· 30 days',
-      badge: 'Flash / Hydrogen',
-      savingsTag: 'HK$0.05 / req',
-      tagline: 'Running low? Instantly add +100 extra requests to your active Flash 3.8 or Hydrogen 4 pack.',
-      featured: false,
-      features: [
-        'Adds +100 extra requests to active Flash 3.8 or Hydrogen 4',
-        'Just HK$0.05 per request (does not add to Neon 4)',
-        'Resets in 30 days right after AlipayHK approval'
-      ]
-    });
-  }
+  const topUpPlan = canTopUp
+    ? {
+        id: 'TOPUP_100',
+        name: '+100 Requests Top-Up',
+        shortName: '+100 Top-Up',
+        quotaTag: '+100 req · Flash / Hydrogen',
+        price: 'HK$5',
+        originalPrice: '',
+        period: '· 30 days',
+        badge: 'Flash / Hydrogen',
+        savingsTag: 'HK$0.05 / req',
+        tagline: 'Running low? Instantly add +100 extra requests to your active Flash 3.8 or Hydrogen 4 pack.',
+        featured: false,
+        features: [
+          'Adds +100 extra requests to active Flash 3.8 or Hydrogen 4',
+          'Just HK$0.05 per request (does not add to Neon 4)',
+          'Resets in 30 days right after AlipayHK approval'
+        ]
+      }
+    : null;
+  const allPlans = topUpPlan ? [...plans, topUpPlan] : plans;
 
   const isBundleOwned =
     !aiAccess?.isAdmin &&
@@ -763,7 +791,7 @@ function renderAiPaywallView({
       const totalRem = Number(aiAccess?.remaining || 0);
       const totalLim = Number(aiAccess?.monthlyLimit || 0);
       return {
-        label: `Your Active Plan · ${totalRem}/${totalLim} requests left${exp ? ` · Exp ${exp}` : ''}`,
+        label: `Active · ${totalRem}/${totalLim} left${exp ? ` · Exp ${exp}` : ''}`,
         depleted: totalRem <= 0
       };
     }
@@ -771,7 +799,7 @@ function renderAiPaywallView({
       const q = aiAccess.neonQuota;
       const exp = formatShortExpiryDate(q.expiresAtMillis);
       return {
-        label: `Active Plan · ${q.remaining}/${q.limit} requests left${exp ? ` · Exp ${exp}` : ''}`,
+        label: `Active · ${q.remaining}/${q.limit} left${exp ? ` · Exp ${exp}` : ''}`,
         depleted: q.remaining <= 0
       };
     }
@@ -779,7 +807,7 @@ function renderAiPaywallView({
       const q = aiAccess.hydrogenQuota;
       const exp = formatShortExpiryDate(q.expiresAtMillis);
       return {
-        label: `Active Plan · ${q.remaining}/${q.limit} requests left${exp ? ` · Exp ${exp}` : ''}`,
+        label: `Active · ${q.remaining}/${q.limit} left${exp ? ` · Exp ${exp}` : ''}`,
         depleted: q.remaining <= 0
       };
     }
@@ -787,7 +815,7 @@ function renderAiPaywallView({
       const q = aiAccess.flashQuota;
       const exp = formatShortExpiryDate(q.expiresAtMillis);
       return {
-        label: `Active Plan · ${q.remaining}/${q.limit} requests left${exp ? ` · Exp ${exp}` : ''}`,
+        label: `Active · ${q.remaining}/${q.limit} left${exp ? ` · Exp ${exp}` : ''}`,
         depleted: q.remaining <= 0
       };
     }
@@ -795,6 +823,7 @@ function renderAiPaywallView({
   };
 
   const planCards = new Map();
+  const selectedPackDetailHost = el('div', { className: 'ai-selected-pack-detail' });
   let hasEditedName = false;
   let hasEditedPhone = false;
 
@@ -814,8 +843,8 @@ function renderAiPaywallView({
 
   const nameHintEl = el(
     'span',
-    { className: 'muted', style: { fontSize: '12px' } },
-    'Required so the admin can match your AlipayHK transfer.'
+    { className: 'muted', style: { fontSize: '11.5px' } },
+    'Matches your AlipayHK transfer.'
   );
 
   const phoneInput = el('input', {
@@ -835,8 +864,8 @@ function renderAiPaywallView({
 
   const phoneHintEl = el(
     'span',
-    { className: 'muted', style: { fontSize: '12px' } },
-    'Phone number linked to the AlipayHK account you paid from.'
+    { className: 'muted', style: { fontSize: '11.5px' } },
+    'Phone linked to your AlipayHK.'
   );
 
   const receiptFileInput = el('input', {
@@ -1011,11 +1040,11 @@ function renderAiPaywallView({
             el(
               'div',
               { className: 'stack-sm', style: { gap: '2px' } },
-              el('strong', { style: { fontSize: '13.5px' } }, 'AlipayHK Payment Screenshot (Instant Unlock)'),
+              el('strong', { style: { fontSize: '13px' } }, 'AlipayHK Receipt (Instant Unlock)'),
               el(
                 'span',
-                { className: 'muted', style: { fontSize: '12px' } },
-                'Upload the full AlipayHK receipt screenshot showing the completed payment and exact HK$ amount. Gemini verifies & unlocks instantly!'
+                { className: 'muted', style: { fontSize: '11.5px' } },
+                'Upload the full AlipayHK receipt showing the completed payment & exact amount.'
               )
             ),
             el(
@@ -1064,25 +1093,51 @@ function renderAiPaywallView({
 
   const countDigits = (s) => String(s || '').replace(/\D/g, '').length;
 
+  const renderSelectedPackDetail = () => {
+    const planObj = allPlans.find((item) => item.id === selectedPlan) || allPlans[0];
+    const ownedInfo = ownedStatusForPlan(planObj.id);
+    selectedPackDetailHost.replaceChildren(
+      el(
+        'div',
+        { className: 'ai-selected-pack-head' },
+        el('strong', { className: 'ai-selected-pack-title' }, `Included in ${planObj.name}`),
+        ownedInfo
+          ? el(
+              'span',
+              { className: `badge ${ownedInfo.depleted ? 'badge-error' : 'badge-tertiary'}` },
+              ownedInfo.label
+            )
+          : null
+      ),
+      planObj.tagline ? el('p', { className: 'ai-plan-tagline' }, planObj.tagline) : null,
+      el(
+        'ul',
+        { className: 'ai-plan-features' },
+        ...planObj.features.map((feat) => el('li', {}, feat))
+      )
+    );
+  };
+
   const syncSelectionUi = () => {
     for (const [planId, cardEl] of planCards.entries()) {
       cardEl.classList.toggle('is-selected', planId === selectedPlan);
       cardEl.setAttribute('aria-pressed', String(planId === selectedPlan));
     }
+    renderSelectedPackDetail();
     const hasName = noteInput.value.trim().length > 0;
     const hasPhone = countDigits(phoneInput.value) >= 6;
     const showNameError = hasEditedName && !hasName;
     const showPhoneError = hasEditedPhone && !hasPhone;
 
     nameHintEl.textContent = showNameError
-      ? 'Please enter your AlipayHK name before unlocking.'
-      : 'Required so the admin can match your AlipayHK transfer.';
+      ? 'Enter your AlipayHK name.'
+      : 'Matches your AlipayHK transfer.';
     nameHintEl.style.color = showNameError ? 'var(--danger, #e5534b)' : '';
     noteInput.setAttribute('aria-invalid', String(showNameError));
 
     phoneHintEl.textContent = showPhoneError
-      ? 'Please enter the phone number you paid from on AlipayHK (at least 6 digits).'
-      : 'Phone number linked to the AlipayHK account you paid from.';
+      ? 'Enter at least 6 digits.'
+      : 'Phone linked to your AlipayHK.';
     phoneHintEl.style.color = showPhoneError ? 'var(--danger, #e5534b)' : '';
     phoneInput.setAttribute('aria-invalid', String(showPhoneError));
 
@@ -1105,74 +1160,71 @@ function renderAiPaywallView({
     manualLinkBtn.style.display = preparedReceipt || isWorking ? 'none' : 'inline-flex';
   };
 
+  const buildPlanTile = (p, isStrip = false) => {
+    const ownedInfo = ownedStatusForPlan(p.id);
+    const card = el(
+      'button',
+      {
+        type: 'button',
+        className: `ai-plan-card${isStrip ? ' is-topup-strip' : ''}${p.featured ? ' is-featured' : ''}${ownedInfo ? ' is-owned' : ''}${p.id === selectedPlan ? ' is-selected' : ''}`,
+        'aria-pressed': String(p.id === selectedPlan),
+        onClick: () => {
+          selectedPlan = p.id;
+          receiptScanError = '';
+          lastFailedVerification = null;
+          renderReceiptErrorBox();
+          syncSelectionUi();
+        }
+      },
+      el(
+        'div',
+        { className: 'row-between', style: { width: '100%', gap: '6px', alignItems: 'flex-start' } },
+        el(
+          'div',
+          { className: 'stack-sm', style: { gap: '2px', minWidth: '0' } },
+          el('strong', { className: 'ai-plan-tile-name' }, isStrip ? p.name : p.shortName),
+          el('span', { className: 'ai-plan-quota-tag' }, p.quotaTag)
+        ),
+        el(
+          'span',
+          {
+            className: ownedInfo
+              ? ownedInfo.depleted
+                ? 'badge badge-error'
+                : 'badge badge-tertiary'
+              : p.id === 'BUNDLE_ALL' || p.id === 'NEON'
+                ? 'badge badge-primary'
+                : 'badge badge-neutral'
+          },
+          ownedInfo ? (ownedInfo.depleted ? '0 Left' : 'Owned') : p.badge
+        )
+      ),
+      el(
+        'div',
+        { className: 'ai-plan-price-row' },
+        el('span', { className: 'ai-plan-price' }, p.price),
+        p.originalPrice ? el('span', { className: 'ai-plan-strike' }, p.originalPrice) : null,
+        p.savingsTag ? el('span', { className: 'ai-plan-savings-tag' }, p.savingsTag) : null
+      ),
+      ownedInfo
+        ? el(
+            'div',
+            { className: `ai-plan-owned-strip${ownedInfo.depleted ? ' is-depleted' : ''}` },
+            icon('check', 12),
+            el('span', {}, ownedInfo.label)
+          )
+        : null
+    );
+    planCards.set(p.id, card);
+    return card;
+  };
+
   const planGrid = el(
     'div',
     { className: 'ai-plan-grid' },
-    ...plans.map((p) => {
-      const ownedInfo = ownedStatusForPlan(p.id);
-      const card = el(
-        'button',
-        {
-          type: 'button',
-          className: `ai-plan-card${p.featured ? ' is-featured' : ''}${ownedInfo ? ' is-owned' : ''}${p.id === selectedPlan ? ' is-selected' : ''}`,
-          'aria-pressed': String(p.id === selectedPlan),
-          onClick: () => {
-            selectedPlan = p.id;
-            receiptScanError = '';
-            lastFailedVerification = null;
-            renderReceiptErrorBox();
-            syncSelectionUi();
-          }
-        },
-        el(
-          'div',
-          { className: 'row-between', style: { width: '100%', gap: '8px', alignItems: 'flex-start' } },
-          el(
-            'div',
-            { className: 'stack-sm', style: { gap: '2px' } },
-            el('strong', { className: 'heading-sm' }, p.name),
-            p.savingsTag ? el('span', { className: 'ai-plan-savings-tag' }, p.savingsTag) : null
-          ),
-          el(
-            'span',
-            {
-              className: ownedInfo
-                ? ownedInfo.depleted
-                  ? 'badge badge-error'
-                  : 'badge badge-tertiary'
-                : p.id === 'BUNDLE_ALL' || p.id === 'NEON'
-                  ? 'badge badge-primary'
-                  : 'badge badge-neutral'
-            },
-            ownedInfo ? (ownedInfo.depleted ? 'Active · 0 Left' : 'Owned · Active') : p.badge
-          )
-        ),
-        ownedInfo
-          ? el(
-              'div',
-              { className: `ai-plan-owned-strip${ownedInfo.depleted ? ' is-depleted' : ''}` },
-              icon('check', 13),
-              el('span', {}, ownedInfo.label)
-            )
-          : null,
-        el(
-          'div',
-          { className: 'ai-plan-price-row' },
-          p.originalPrice ? el('span', { className: 'ai-plan-strike' }, p.originalPrice) : null,
-          el('span', { className: 'ai-plan-price' }, p.price),
-          el('span', { className: 'muted', style: { fontSize: '12.5px' } }, p.period)
-        ),
-        p.tagline ? el('p', { className: 'ai-plan-tagline' }, p.tagline) : null,
-        el(
-          'ul',
-          { className: 'ai-plan-features' },
-          ...p.features.map((feat) => el('li', {}, feat))
-        )
-      );
-      planCards.set(p.id, card);
-      return card;
-    })
+    ...plans.map((p) => buildPlanTile(p, false))
   );
+  const topUpStripEl = topUpPlan ? buildPlanTile(topUpPlan, true) : null;
 
   const form = el(
     'form',
@@ -1249,14 +1301,14 @@ function renderAiPaywallView({
       el(
         'label',
         { className: 'field' },
-        el('span', { className: 'field-label' }, 'Your AlipayHK Name (Required)'),
+        el('span', { className: 'field-label' }, 'AlipayHK Name *'),
         noteInput,
         nameHintEl
       ),
       el(
         'label',
         { className: 'field' },
-        el('span', { className: 'field-label' }, 'AlipayHK Phone Number (Required)'),
+        el('span', { className: 'field-label' }, 'AlipayHK Phone *'),
         phoneInput,
         phoneHintEl
       )
@@ -1267,70 +1319,146 @@ function renderAiPaywallView({
     manualLinkBtn
   );
 
+  const openQrZoomModal = (srcUrl) => {
+    if (qrZoomModal) qrZoomModal.remove();
+    const priceLabel = (planMeta[selectedPlan] || planMeta.BUNDLE_ALL).priceLabel;
+    qrZoomModal = el(
+      'div',
+      {
+        className: 'ai-receipt-lightbox',
+        onClick: (ev) => {
+          if (ev.target === qrZoomModal) {
+            qrZoomModal.remove();
+            qrZoomModal = null;
+          }
+        }
+      },
+      el(
+        'div',
+        { className: 'ai-receipt-lightbox-inner', style: { maxWidth: '380px', alignItems: 'center' } },
+        el(
+          'div',
+          { className: 'row-between', style: { width: '100%' } },
+          el('strong', {}, `Scan with AlipayHK (${priceLabel})`),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm',
+              onClick: () => {
+                qrZoomModal?.remove();
+                qrZoomModal = null;
+              }
+            },
+            'Close'
+          )
+        ),
+        el('img', {
+          src: srcUrl,
+          alt: 'AlipayHK payment QR code',
+          className: 'ai-receipt-lightbox-img',
+          style: { background: '#ffffff', padding: '10px', maxHeight: '320px', objectFit: 'contain' }
+        }),
+        el(
+          'span',
+          { className: 'muted', style: { fontSize: '12px', textAlign: 'center' } },
+          'Save the full AlipayHK receipt showing the completed payment & exact amount.'
+        )
+      )
+    );
+    document.body.appendChild(qrZoomModal);
+  };
+
   renderReceiptUploadBox();
   renderReceiptErrorBox();
   syncSelectionUi();
 
-  return el(
+  const qrImgEl = el('img', {
+    src: './icons/alipayhk-qr.png',
+    alt: 'AlipayHK payment QR code',
+    className: 'ai-qr-image',
+    onerror: (e) => {
+      const imgEl = e.currentTarget;
+      if (!imgEl || imgEl.dataset.fallbackApplied) return;
+      imgEl.dataset.fallbackApplied = '1';
+      import('./alipayhk-qr-data.js?v=51')
+        .then((mod) => {
+          if (mod?.ALIPAY_QR_DATA_URL) imgEl.src = mod.ALIPAY_QR_DATA_URL;
+        })
+        .catch(() => {});
+    }
+  });
+
+  const shopTabsBar = el(
     'div',
-    { className: `ai-paywall-shell${isEntering ? ' is-entering' : ''}` },
+    { className: 'ai-shop-tabs', role: 'tablist', 'aria-label': 'Gemini Study Shop views' },
+    ...[
+      { id: 'shop', label: 'Choose & Pay' },
+      { id: 'compare', label: 'Free vs Paid' },
+      { id: 'story', label: 'Why Paid?' }
+    ].map((tabItem) => {
+      const btn = el(
+        'button',
+        {
+          type: 'button',
+          role: 'tab',
+          className: `ai-shop-tab-btn${tabItem.id === 'shop' ? ' is-active' : ''}`,
+          'aria-selected': String(tabItem.id === 'shop'),
+          onClick: () => setActiveShopTab(tabItem.id)
+        },
+        tabItem.label
+      );
+      shopTabButtons.set(tabItem.id, btn);
+      return btn;
+    })
+  );
+
+  const teaserStrip = el(
+    'div',
+    { className: 'ai-shop-teaser-row' },
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'ai-shop-teaser-pill is-story',
+        onClick: () => setActiveShopTab('story')
+      },
+      icon('heart', 14),
+      el('span', {}, 'Oh, this project is self-funded · Paid API key (cannot be free)'),
+      el('span', { className: 'ai-shop-teaser-action' }, 'Read why →')
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'ai-shop-teaser-pill is-compare',
+        onClick: () => setActiveShopTab('compare')
+      },
+      el('span', {}, 'Normal HK$158/mo → from HK$8 (-87%)'),
+      el('span', { className: 'ai-shop-teaser-action' }, 'Compare →')
+    )
+  );
+
+  const shopPanel = el(
+    'div',
+    { className: 'ai-shop-tabpanel' },
+    teaserStrip,
     el(
       'div',
-      { className: 'ai-paywall-card' },
-      onBackToChat
-        ? el(
-            'div',
-            { style: { width: '100%', display: 'flex', justifyContent: 'flex-start' } },
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-ghost btn-sm',
-                onClick: onBackToChat
-              },
-              icon('back', 16),
-              'Back to Chat'
-            )
-          )
-        : null,
-      el('span', { className: 'badge badge-primary' }, 'STUDENT ALIPAYHK SHOP · SAVE UP TO 87%'),
-      el('h2', { className: 'heading-md', style: { margin: '0', textAlign: 'center' } }, headerTitle),
-      el(
-        'p',
-        { className: 'muted', style: { margin: '0', fontSize: '13.5px', textAlign: 'center', maxWidth: '560px' } },
-        headerDesc
-      ),
-      activePacksBanner,
-      statusBanner,
-      priceCompareBanner,
-      selfFundedBanner,
-      vsFreeBanner,
-      planGrid,
+      { className: 'ai-shop-workspace' },
       el(
         'div',
-        { className: 'ai-qr-panel' },
+        { className: 'ai-shop-left-pane' },
+        planGrid,
+        topUpStripEl,
+        selectedPackDetailHost
+      ),
+      el(
+        'div',
+        { className: 'ai-shop-right-pane' },
         el(
           'div',
-          { className: 'ai-qr-frame' },
-          el('img', {
-            src: './icons/alipayhk-qr.png',
-            alt: 'AlipayHK payment QR code',
-            className: 'ai-qr-image',
-            onerror: (e) => {
-              const imgEl = e.currentTarget;
-              if (!imgEl || imgEl.dataset.fallbackApplied) return;
-              imgEl.dataset.fallbackApplied = '1';
-              import('./alipayhk-qr-data.js?v=51')
-                .then((mod) => {
-                  if (mod?.ALIPAY_QR_DATA_URL) imgEl.src = mod.ALIPAY_QR_DATA_URL;
-                })
-                .catch(() => {});
-            }
-          })
-        ),
-        el(
-          'div',
-          { className: 'ai-qr-instructions' },
+          { className: 'ai-qr-panel' },
           el(
             'div',
             { className: 'ai-checkout-summary' },
@@ -1342,17 +1470,132 @@ function renderAiPaywallView({
             ),
             checkoutPricePillEl
           ),
-          el('strong', { style: { fontSize: '14.5px' } }, 'How to unlock instantly in 30 seconds'),
           el(
-            'ol',
-            { className: 'ai-qr-steps' },
-            el('li', {}, 'Open AlipayHK and scan this QR code to pay the exact amount shown above.'),
-            el('li', {}, 'Take a screenshot of your full receipt showing the completed payment and exact amount (any payment method works).'),
-            el('li', {}, 'Enter your AlipayHK Name + Phone Number, upload your receipt screenshot, and tap Verify Receipt & Unlock Instantly.')
+            'div',
+            { className: 'ai-qr-compact-top' },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'ai-qr-frame-btn',
+                title: 'Click to enlarge AlipayHK QR code',
+                onClick: () => openQrZoomModal(qrImgEl.src)
+              },
+              el('div', { className: 'ai-qr-frame' }, qrImgEl),
+              el('span', { className: 'ai-qr-zoom-hint' }, 'Tap QR to zoom')
+            ),
+            el(
+              'div',
+              { className: 'ai-qr-instructions' },
+              el('strong', { style: { fontSize: '13.5px' } }, 'Unlock in 30 seconds'),
+              el(
+                'ol',
+                { className: 'ai-qr-steps' },
+                el('li', {}, 'Scan QR in AlipayHK & pay the exact amount.'),
+                el('li', {}, 'Screenshot the full receipt showing payment + amount.'),
+                el('li', {}, 'Enter Name + Phone, upload receipt & unlock!')
+              )
+            )
           ),
           form
         )
       )
+    )
+  );
+
+  const comparePanel = el(
+    'div',
+    { className: 'ai-shop-tabpanel', hidden: true },
+    priceCompareBanner,
+    vsFreeBanner,
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-primary ai-paywall-submit',
+        onClick: () => setActiveShopTab('shop')
+      },
+      'Choose a Pack & Unlock →'
+    )
+  );
+
+  const storyPanel = el(
+    'div',
+    { className: 'ai-shop-tabpanel', hidden: true },
+    selfFundedBanner,
+    el(
+      'div',
+      { className: 'ai-api-rate-card' },
+      el('span', { className: 'ai-vs-free-eyebrow' }, 'TRANSPARENT PER-REQUEST API PRICING'),
+      el(
+        'div',
+        { className: 'ai-api-rate-grid' },
+        ...[
+          ['Planner & Canvas', 'HK$0 Forever Free'],
+          ['Flash 3.8', 'HK$0.08 / req'],
+          ['Hydrogen 4', 'HK$0.15 / req'],
+          ['Neon 4', 'HK$0.40 / req'],
+          ['Top-Up', 'HK$0.05 / req']
+        ].map(([label, rate]) =>
+          el(
+            'div',
+            { className: 'ai-api-rate-pill' },
+            el('span', { className: 'muted', style: { fontSize: '11px' } }, label),
+            el('strong', { style: { fontSize: '13px', color: 'var(--primary)' } }, rate)
+          )
+        )
+      )
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-primary ai-paywall-submit',
+        onClick: () => setActiveShopTab('shop')
+      },
+      'Support & Choose a Pack →'
+    )
+  );
+
+  shopTabPanels.set('shop', shopPanel);
+  shopTabPanels.set('compare', comparePanel);
+  shopTabPanels.set('story', storyPanel);
+
+  return el(
+    'div',
+    { className: `ai-paywall-shell${isEntering ? ' is-entering' : ''}` },
+    el(
+      'div',
+      { className: 'ai-paywall-card' },
+      el(
+        'div',
+        { className: 'ai-paywall-topbar' },
+        onBackToChat
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-ghost btn-sm',
+                onClick: onBackToChat
+              },
+              icon('back', 16),
+              'Back to Chat'
+            )
+          : el('span'),
+        el('span', { className: 'badge badge-primary' }, 'STUDENT ALIPAYHK SHOP · SAVE UP TO 87%')
+      ),
+      el('h2', { className: 'heading-md', style: { margin: '0', textAlign: 'center' } }, headerTitle),
+      el(
+        'p',
+        { className: 'muted', style: { margin: '0', fontSize: '13px', textAlign: 'center', maxWidth: '580px' } },
+        headerDesc
+      ),
+      activePacksBanner,
+      statusBanner,
+      shopTabsBar,
+      shopPanel,
+      comparePanel,
+      storyPanel
     )
   );
 }
