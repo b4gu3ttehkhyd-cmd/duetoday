@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,6 +117,10 @@ fun <T> LiquidGlassBottomNav(
     val selectedIndex = remember(items, selectedId) {
         items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
     }
+
+    val latestItems by rememberUpdatedState(items)
+    val latestSelectedIndex by rememberUpdatedState(selectedIndex)
+    val latestOnSelect by rememberUpdatedState(onSelect)
 
     // Spring-animated floating bubble position in fractional tab units [0 .. items.lastIndex]
     val bubbleIndexAnim = remember { Animatable(selectedIndex.toFloat()) }
@@ -199,40 +204,46 @@ fun <T> LiquidGlassBottomNav(
                     spotColor = Color.Black.copy(alpha = if (isLightMode) 0.22f else 0.65f)
                 )
                 .clip(CircleShape)
-                .pointerInput(items) {
+                .pointerInput(Unit) {
                     detectTapGestures { offset ->
+                        val currentItems = latestItems
+                        if (currentItems.isEmpty()) return@detectTapGestures
                         val trackWidth = (size.width - innerPadPx * 2f).coerceAtLeast(1f)
-                        val tabWidth = trackWidth / items.size
+                        val tabWidth = trackWidth / currentItems.size
                         val idx = ((offset.x - innerPadPx) / tabWidth)
                             .toInt()
-                            .coerceIn(0, items.lastIndex)
-                        if (idx != selectedIndex) {
+                            .coerceIn(0, currentItems.lastIndex)
+                        if (idx != latestSelectedIndex) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(items[idx].id)
+                            latestOnSelect(currentItems[idx].id)
                         }
                     }
                 }
-                .pointerInput(items) {
+                .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragStart = { startOffset ->
+                            val currentItems = latestItems
+                            if (currentItems.isEmpty()) return@detectHorizontalDragGestures
                             isDragging = true
                             dragVelocityPx = 0f
                             val trackWidth = (size.width - innerPadPx * 2f).coerceAtLeast(1f)
-                            val tabWidth = trackWidth / items.size
+                            val tabWidth = trackWidth / currentItems.size
                             val targetIdx = ((startOffset.x - innerPadPx) / tabWidth - 0.5f)
-                                .coerceIn(0f, items.lastIndex.toFloat())
+                                .coerceIn(0f, currentItems.lastIndex.toFloat())
                             scope.launch {
                                 bubbleIndexAnim.snapTo(targetIdx)
                             }
                         },
                         onHorizontalDrag = { change, dragAmount ->
+                            val currentItems = latestItems
+                            if (currentItems.isEmpty()) return@detectHorizontalDragGestures
                             change.consume()
                             val trackWidth = (size.width - innerPadPx * 2f).coerceAtLeast(1f)
-                            val tabWidth = trackWidth / items.size
+                            val tabWidth = trackWidth / currentItems.size
                             dragVelocityPx = dragAmount * 48f
                             val nextVal = (bubbleIndexAnim.value + dragAmount / tabWidth)
-                                .coerceIn(0f, items.lastIndex.toFloat())
-                            val nearest = nextVal.roundToInt().coerceIn(0, items.lastIndex)
+                                .coerceIn(0f, currentItems.lastIndex.toFloat())
+                            val nearest = nextVal.roundToInt().coerceIn(0, currentItems.lastIndex)
                             if (nearest != lastHapticIndex) {
                                 lastHapticIndex = nearest
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -242,12 +253,14 @@ fun <T> LiquidGlassBottomNav(
                             }
                         },
                         onDragEnd = {
+                            val currentItems = latestItems
                             isDragging = false
                             dragVelocityPx = 0f
+                            if (currentItems.isEmpty()) return@detectHorizontalDragGestures
                             val snapped = bubbleIndexAnim.value
                                 .roundToInt()
-                                .coerceIn(0, items.lastIndex)
-                            onSelect(items[snapped].id)
+                                .coerceIn(0, currentItems.lastIndex)
+                            latestOnSelect(currentItems[snapped].id)
                             scope.launch {
                                 bubbleIndexAnim.animateTo(
                                     targetValue = snapped.toFloat(),
@@ -260,7 +273,7 @@ fun <T> LiquidGlassBottomNav(
                             dragVelocityPx = 0f
                             scope.launch {
                                 bubbleIndexAnim.animateTo(
-                                    targetValue = selectedIndex.toFloat(),
+                                    targetValue = latestSelectedIndex.toFloat(),
                                     animationSpec = lensSpring
                                 )
                             }

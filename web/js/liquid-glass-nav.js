@@ -1334,15 +1334,36 @@ function attachLiquidGlassSlider(track) {
   const reduceMotion =
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  const isDayStrip = track.classList.contains('day-strip');
+
+  // Build magnifying lens viewport inside the sliding glass thumb (matching bottom nav dock)
+  const lensTrack = document.createElement('div');
+  lensTrack.className = 'lg-seg-lens-track';
+  const lensItems = buttons.map((btn) => {
+    const item = document.createElement('div');
+    item.className = isDayStrip ? 'lg-seg-lens-item is-day' : 'lg-seg-lens-item';
+    item.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < btn.childNodes.length; i++) {
+      item.appendChild(btn.childNodes[i].cloneNode(true));
+    }
+    lensTrack.appendChild(item);
+    return item;
+  });
+
+  const lensViewport = document.createElement('div');
+  lensViewport.className = 'lg-seg-lens';
+  lensViewport.appendChild(lensTrack);
+
   const thumb = document.createElement('div');
   thumb.className = 'lg-seg-thumb';
   thumb.setAttribute('aria-hidden', 'true');
   thumb.dataset.lgSurface = '1';
-  thumb.dataset.lgZoom = '1.22';
+  thumb.dataset.lgZoom = String(CFG.lensZoom);
   thumb.dataset.lgRim = '0.46';
-  thumb.dataset.lgVeil = '0.16';
-  thumb.dataset.lgAccent = '0.12';
-  track.insertBefore(thumb, track.firstChild);
+  thumb.dataset.lgVeil = '0.12';
+  thumb.dataset.lgAccent = '0.08';
+  thumb.appendChild(lensViewport);
+  track.appendChild(thumb);
 
   let activeIdx = buttons.findIndex(
     (b) =>
@@ -1392,6 +1413,24 @@ function attachLiquidGlassSlider(track) {
     };
   }
 
+  function syncLensLayout() {
+    const bounds = getTrackBounds();
+    if (!bounds) return false;
+    const innerSpan = Math.max(20, bounds.maxX - bounds.minX);
+    lensTrack.style.width = `${innerSpan.toFixed(2)}px`;
+    for (let i = 0; i < buttons.length; i++) {
+      const g = getButtonGeom(i);
+      if (!g) continue;
+      buttons[i].style.setProperty('--btn-l', `${g.left.toFixed(2)}px`);
+      const li = lensItems[i];
+      if (li) {
+        li.style.left = `${(g.left - bounds.minX).toFixed(2)}px`;
+        li.style.width = `${g.width.toFixed(2)}px`;
+      }
+    }
+    return true;
+  }
+
   function findClosestButtonIndex(centerX) {
     let bestIdx = activeIdx;
     let bestDist = Infinity;
@@ -1429,15 +1468,42 @@ function attachLiquidGlassSlider(track) {
   }
 
   function applyThumbTransform() {
+    const bounds = getTrackBounds();
+    const trackH = track.clientHeight || 48;
+    const baseH = Math.max(28, trackH - 8);
     const speed = dragging ? Math.abs(dragVelocity) : Math.abs(vx);
-    const stretch = reduceMotion
+    const stretchGain = reduceMotion
       ? 0
-      : Math.min(0.11, (speed / 2400) * 0.11 * CFG.liquidMotion);
-    const scaleX = 1 + stretch;
-    const scaleY = 1 / Math.sqrt(scaleX);
+      : Math.min(speed * 0.00032 * CFG.dragStretch, 0.22);
+    const sxF = 1 + stretchGain;
+    const syF = 1 / Math.sqrt(sxF);
 
-    thumb.style.width = `${Math.max(24, w).toFixed(2)}px`;
-    thumb.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0) scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)})`;
+    const maxSpan = bounds ? Math.max(24, bounds.maxX - bounds.minX) : Math.max(24, w);
+    const minX = bounds ? bounds.minX : 4;
+    const maxX = bounds ? bounds.maxX : minX + maxSpan;
+
+    const cw = Math.min(maxSpan, Math.max(24, w * sxF));
+    const bx = Math.max(minX, Math.min(maxX - cw, x + (w - cw) * 0.5));
+    const ch = baseH * syF;
+    const dy = (baseH - ch) * 0.5;
+
+    thumb.style.width = `${cw.toFixed(2)}px`;
+    thumb.style.height = `${ch.toFixed(2)}px`;
+    thumb.style.transform = `translate3d(${bx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`;
+
+    // Update base-track feathered mask coordinates so base text never doubles beneath the lens
+    track.style.setProperty('--lg-lens-l0', `${(bx - 3).toFixed(2)}px`);
+    track.style.setProperty('--lg-lens-l1', `${(bx + 2).toFixed(2)}px`);
+    track.style.setProperty('--lg-lens-r1', `${(bx + cw - 2).toFixed(2)}px`);
+    track.style.setProperty('--lg-lens-r0', `${(bx + cw + 3).toFixed(2)}px`);
+
+    // Align and magnify cloned inner track around the exact center of the sliding lens bubble
+    const localLeft = bx - minX;
+    const zoomScale = dragging
+      ? Math.min(1.2, 1 + (CFG.lensZoom - 1) * 0.56)
+      : Math.min(1.16, 1 + (CFG.lensZoom - 1) * 0.46);
+    lensTrack.style.transformOrigin = `${(localLeft + cw * 0.5).toFixed(2)}px center`;
+    lensTrack.style.transform = `translate3d(${(-localLeft).toFixed(2)}px, 0, 0) scale(${zoomScale.toFixed(3)})`;
 
     if (stageController && typeof stageController.wake === 'function') {
       stageController.wake(120);
@@ -1450,6 +1516,7 @@ function attachLiquidGlassSlider(track) {
     const g = getButtonGeom(activeIdx);
     if (!g) return false;
 
+    syncLensLayout();
     tx = g.left;
     tw = g.width;
 
@@ -1467,6 +1534,7 @@ function attachLiquidGlassSlider(track) {
         vw = 0;
       }
       initialized = true;
+      track.classList.add('has-lens');
       thumb.classList.add('is-ready');
       applyThumbTransform();
       saveState(activeIdx);
@@ -1703,6 +1771,7 @@ function attachLiquidGlassSlider(track) {
         return;
       }
       if (!dragging) {
+        syncLensLayout();
         const g = getButtonGeom(activeIdx);
         if (g) {
           tx = g.left;

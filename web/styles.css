@@ -6864,14 +6864,13 @@ body {
 .lg-slider-ready > .lg-seg-thumb {
   position: absolute;
   top: 4px;
-  bottom: 4px;
   left: 0;
-  z-index: 0;
+  z-index: 2;
   border-radius: 999px;
   pointer-events: none;
+  overflow: hidden;
   opacity: 0;
-  will-change: transform, width;
-  transform-origin: center center;
+  will-change: transform, width, height;
   background: linear-gradient(
     180deg,
     color-mix(in srgb, var(--primary) 16%, rgba(255, 255, 255, 0.18)) 0%,
@@ -6925,6 +6924,52 @@ body.no-webgl .lg-slider-ready > .lg-seg-thumb {
   background: rgba(255, 255, 255, 0.88);
 }
 
+/* Magnifying inner lens layer clipped inside .lg-seg-thumb (matching bottom nav dock) */
+.lg-seg-lens {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.lg-seg-lens-track {
+  position: relative;
+  height: 100%;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.lg-seg-lens-item {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  color: var(--primary);
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.lg-seg-lens-item.is-day {
+  flex-direction: column;
+  gap: 2px;
+  padding: 0;
+}
+
+.lg-seg-lens-item .day-dot {
+  background: var(--primary);
+  transform: scale(1.22);
+}
+
 .lg-slider-ready > button {
   position: relative;
   z-index: 1;
@@ -6935,16 +6980,30 @@ body.no-webgl .lg-slider-ready > .lg-seg-thumb {
   -webkit-tap-highlight-color: transparent;
 }
 
-.lg-slider-ready > button:hover {
-  color: color-mix(in srgb, var(--ink) 86%, transparent);
+/* Punch out base track text right beneath the sliding magnifying lens so text never doubles */
+.lg-slider-ready.has-lens > button {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 0px,
+    #000 calc(var(--lg-lens-l0, -100px) - var(--btn-l, 0px)),
+    transparent calc(var(--lg-lens-l1, -100px) - var(--btn-l, 0px)),
+    transparent calc(var(--lg-lens-r1, -100px) - var(--btn-l, 0px)),
+    #000 calc(var(--lg-lens-r0, -100px) - var(--btn-l, 0px)),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 0px,
+    #000 calc(var(--lg-lens-l0, -100px) - var(--btn-l, 0px)),
+    transparent calc(var(--lg-lens-l1, -100px) - var(--btn-l, 0px)),
+    transparent calc(var(--lg-lens-r1, -100px) - var(--btn-l, 0px)),
+    #000 calc(var(--lg-lens-r0, -100px) - var(--btn-l, 0px)),
+    #000 100%
+  );
 }
 
-.lg-slider-ready > button.selected:not(.is-drag-muted),
-.lg-slider-ready > button.active:not(.is-drag-muted),
-.lg-slider-ready > button[aria-selected="true"]:not(.is-drag-muted),
-.lg-slider-ready > button.is-drag-target {
-  color: var(--primary);
-  font-weight: 700;
+.lg-slider-ready > button:hover {
+  color: color-mix(in srgb, var(--ink) 86%, transparent);
 }
 
 .lg-slider-ready > .day-pill.today:not(.selected):not(.is-drag-target) {
@@ -6953,12 +7012,6 @@ body.no-webgl .lg-slider-ready > .lg-seg-thumb {
 
 .lg-slider-ready > .day-pill .day-dot {
   background: color-mix(in srgb, var(--ink) 45%, transparent);
-}
-
-.lg-slider-ready > .day-pill.selected:not(.is-drag-muted) .day-dot,
-.lg-slider-ready > .day-pill.is-drag-target .day-dot {
-  background: var(--primary);
-  transform: scale(1.25);
 }
 
 /* --- Liquid Glass Switches & Sliders --- */
@@ -7353,6 +7406,88 @@ body.no-webgl #app-root :is(
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.theme-studio-section.is-collapsed {
+  gap: 0;
+}
+
+.theme-studio-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.theme-studio-header-btn {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.theme-studio-toggle-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--outline);
+  background: color-mix(in srgb, var(--surface-variant) 74%, transparent);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.16s var(--ease-spring);
+}
+
+.theme-studio-header-btn:hover .theme-studio-toggle-pill {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--outline));
+}
+
+.theme-studio-header-btn:active .theme-studio-toggle-pill {
+  transform: scale(0.96);
+}
+
+.theme-studio-chevron {
+  display: inline-block;
+  font-size: 14px;
+  line-height: 1;
+  transition: transform 0.24s var(--ease-spring);
+  transform: rotate(180deg);
+}
+
+.theme-studio-section.is-collapsed .theme-studio-chevron {
+  transform: rotate(0deg);
+}
+
+.theme-studio-preview-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+}
+
+.theme-studio-preview-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(128, 128, 148, 0.55);
+}
+
+.theme-studio-body[hidden] {
+  display: none !important;
 }
 
 .theme-preset-strip {

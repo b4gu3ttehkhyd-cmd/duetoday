@@ -1,7 +1,24 @@
 import { el, icon } from './dom.js?v=84';
-import { setLiquidGlassPalette } from './liquid-glass-nav.js?v=102';
+import { notifyLiquidGlassLayout, setLiquidGlassPalette } from './liquid-glass-nav.js?v=103';
 
 const STORAGE_KEY = 'duetoday_color_studio_v1';
+const COLLAPSE_STORAGE_KEY = 'duetoday_color_studio_collapsed_v1';
+
+function loadStudioCollapsed() {
+  try {
+    return localStorage.getItem(COLLAPSE_STORAGE_KEY) === '1';
+  } catch (_) {
+    return false;
+  }
+}
+
+function saveStudioCollapsed(collapsed) {
+  try {
+    localStorage.setItem(COLLAPSE_STORAGE_KEY, collapsed ? '1' : '0');
+  } catch (_) {
+    // Ignore storage quota errors
+  }
+}
 
 export const DEFAULT_THEME_PALETTE = {
   presetId: 'obsidian_white',
@@ -454,39 +471,14 @@ export function renderThemeStudioCard({ palette, onLiveChange, onCommitChange, o
     else onLiveChange(next);
   };
 
-  return el(
+  let isCollapsed = loadStudioCollapsed();
+
+  const bodyContainer = el(
     'div',
-    { className: 'card stack-md theme-studio-section' },
-    el(
-      'div',
-      { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
-      el(
-        'div',
-        { className: 'stack-sm', style: { gap: '2px' } },
-        el(
-          'div',
-          { className: 'row-wrap', style: { gap: '8px', alignItems: 'center' } },
-          el('h2', { className: 'heading-md' }, 'Colors & Glass Studio'),
-          el('span', { className: 'badge badge-primary' }, badgeLabel)
-        ),
-        el(
-          'span',
-          { className: 'muted', style: { fontSize: '13px' } },
-          'Replace the white accent, obsidian background, or glass tint with any color.'
-        )
-      ),
-      !isDefault
-        ? el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-outline btn-sm',
-              onClick: onReset
-            },
-            'Reset B&W'
-          )
-        : null
-    ),
+    {
+      className: 'theme-studio-body stack-md',
+      hidden: isCollapsed
+    },
     el(
       'div',
       { className: 'theme-preset-strip', role: 'list', 'aria-label': 'Theme presets' },
@@ -572,4 +564,88 @@ export function renderThemeStudioCard({ palette, onLiveChange, onCommitChange, o
       onPickCommit: (hex) => onCommitChange({ ...palette, presetId: 'custom', secondaryHex: hex })
     })
   );
+
+  const chevronEl = el('span', { className: 'theme-studio-chevron', 'aria-hidden': 'true' }, '▾');
+  const toggleLabelEl = el('span', { className: 'theme-studio-toggle-label' }, isCollapsed ? 'Expand' : 'Collapse');
+
+  const previewDots = el(
+    'span',
+    { className: 'theme-studio-preview-dots', 'aria-hidden': 'true' },
+    el('span', { className: 'theme-studio-preview-dot', style: { backgroundColor: palette.bgHex } }),
+    el('span', { className: 'theme-studio-preview-dot', style: { backgroundColor: palette.accentHex } }),
+    el('span', { className: 'theme-studio-preview-dot', style: { backgroundColor: palette.tintHex } })
+  );
+
+  const toggleBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'theme-studio-header-btn',
+      'aria-expanded': String(!isCollapsed),
+      'aria-label': isCollapsed ? 'Expand Colors and Glass Studio' : 'Collapse Colors and Glass Studio'
+    },
+    el(
+      'div',
+      { className: 'stack-sm', style: { gap: '2px', textAlign: 'left', flex: '1', minWidth: '0' } },
+      el(
+        'div',
+        { className: 'row-wrap', style: { gap: '8px', alignItems: 'center' } },
+        el('h2', { className: 'heading-md' }, 'Colors & Glass Studio'),
+        el('span', { className: 'badge badge-primary' }, badgeLabel),
+        previewDots
+      ),
+      el(
+        'span',
+        { className: 'muted', style: { fontSize: '13px' } },
+        'Replace the white accent, obsidian background, or glass tint with any color.'
+      )
+    ),
+    el(
+      'span',
+      { className: 'theme-studio-toggle-pill' },
+      toggleLabelEl,
+      chevronEl
+    )
+  );
+
+  const cardEl = el(
+    'div',
+    { className: `card stack-md theme-studio-section${isCollapsed ? ' is-collapsed' : ''}` },
+    el(
+      'div',
+      { className: 'theme-studio-header-row' },
+      toggleBtn,
+      !isDefault
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm',
+              onClick: (e) => {
+                e.stopPropagation();
+                onReset();
+              }
+            },
+            'Reset B&W'
+          )
+        : null
+    ),
+    bodyContainer
+  );
+
+  toggleBtn.addEventListener('click', () => {
+    isCollapsed = !isCollapsed;
+    saveStudioCollapsed(isCollapsed);
+    bodyContainer.hidden = isCollapsed;
+    cardEl.classList.toggle('is-collapsed', isCollapsed);
+    toggleBtn.setAttribute('aria-expanded', String(!isCollapsed));
+    toggleBtn.setAttribute(
+      'aria-label',
+      isCollapsed ? 'Expand Colors and Glass Studio' : 'Collapse Colors and Glass Studio'
+    );
+    toggleLabelEl.textContent = isCollapsed ? 'Expand' : 'Collapse';
+    requestAnimationFrame(() => notifyLiquidGlassLayout());
+  });
+
+  return cardEl;
 }

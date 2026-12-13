@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,16 +26,20 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,11 +65,13 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Draggable & tappable Liquid Glass sliding segmented control.
+ * Draggable & tappable Liquid Glass sliding segmented control with real optical lens
+ * magnification matching [LiquidGlassBottomNav].
  *
- * Users can either tap any segment or press-and-slide horizontally across the capsule
- * track. A unified refractive optical glass lens thumb follows the gesture with
- * spring physics, area-preserving liquid stretch/squash, and subtle haptic detents.
+ * Users can tap any segment or press-and-slide horizontally across the capsule track.
+ * A refractive optical glass lens bubble follows the gesture with spring physics,
+ * area-preserving liquid stretch/squash, base-layer punch-out masking, live 1.15x
+ * optical magnification of the label/indicators inside the lens, and haptic detents.
  */
 @Composable
 fun <T> LiquidGlassSegmentedSlider(
@@ -78,6 +87,10 @@ fun <T> LiquidGlassSegmentedSlider(
     if (items.isEmpty()) return
 
     val safeSelectedIndex = selectedIndex.coerceIn(0, items.lastIndex)
+    val latestItems by rememberUpdatedState(items)
+    val latestSelectedIndex by rememberUpdatedState(safeSelectedIndex)
+    val latestOnSelectIndex by rememberUpdatedState(onSelectIndex)
+
     val themeConfig = LocalAppThemeConfig.current
     val isLight = themeConfig.isLightSurface
     val resolvedAccent = accentColor ?: themeConfig.accentColor
@@ -87,6 +100,7 @@ fun <T> LiquidGlassSegmentedSlider(
 
     val innerPad = 4.dp
     val innerPadPx = with(density) { innerPad.toPx() }
+    val baseBubbleHeightPx = with(density) { (height - innerPad * 2).coerceAtLeast(32.dp).toPx() }
 
     val thumbIndexAnim = remember { Animatable(safeSelectedIndex.toFloat()) }
     var isDragging by remember { mutableStateOf(false) }
@@ -122,29 +136,33 @@ fun <T> LiquidGlassSegmentedSlider(
                 elevation = 2.dp
             )
             .clip(CircleShape)
-            .pointerInput(items, safeSelectedIndex) {
+            .pointerInput(Unit) {
                 detectTapGestures { offset ->
+                    val currentItems = latestItems
+                    if (currentItems.isEmpty()) return@detectTapGestures
                     val trackWidth = (size.width - innerPadPx * 2f).coerceAtLeast(1f)
-                    val slotWidth = trackWidth / items.size
+                    val slotWidth = trackWidth / currentItems.size
                     val idx = ((offset.x - innerPadPx) / slotWidth)
                         .toInt()
-                        .coerceIn(0, items.lastIndex)
-                    if (idx != safeSelectedIndex) {
+                        .coerceIn(0, currentItems.lastIndex)
+                    if (idx != latestSelectedIndex) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSelectIndex(idx)
+                        latestOnSelectIndex(idx)
                     }
                 }
             }
-            .pointerInput(items, safeSelectedIndex) {
+            .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { startOffset ->
+                        val currentItems = latestItems
+                        if (currentItems.isEmpty()) return@detectHorizontalDragGestures
                         isDragging = true
                         dragVelocityPx = 0f
                         val trackWidth = (size.width - innerPadPx * 2f).coerceAtLeast(1f)
-                        val slotWidth = trackWidth / items.size
+                        val slotWidth = trackWidth / currentItems.size
                         val targetIdx = ((startOffset.x - innerPadPx) / slotWidth - 0.5f)
-                            .coerceIn(0f, items.lastIndex.toFloat())
-                        val nearest = targetIdx.roundToInt().coerceIn(0, items.lastIndex)
+                            .coerceIn(0f, currentItems.lastIndex.toFloat())
+                        val nearest = targetIdx.roundToInt().coerceIn(0, currentItems.lastIndex)
                         if (nearest != lastHapticIndex) {
                             lastHapticIndex = nearest
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -154,13 +172,15 @@ fun <T> LiquidGlassSegmentedSlider(
                         }
                     },
                     onHorizontalDrag = { change, dragAmount ->
+                        val currentItems = latestItems
+                        if (currentItems.isEmpty()) return@detectHorizontalDragGestures
                         change.consume()
                         val trackWidth = (size.width - innerPadPx * 2f).coerceAtLeast(1f)
-                        val slotWidth = trackWidth / items.size
+                        val slotWidth = trackWidth / currentItems.size
                         dragVelocityPx = dragAmount * 48f
                         val nextVal = (thumbIndexAnim.value + dragAmount / slotWidth)
-                            .coerceIn(0f, items.lastIndex.toFloat())
-                        val nearest = nextVal.roundToInt().coerceIn(0, items.lastIndex)
+                            .coerceIn(0f, currentItems.lastIndex.toFloat())
+                        val nearest = nextVal.roundToInt().coerceIn(0, currentItems.lastIndex)
                         if (nearest != lastHapticIndex) {
                             lastHapticIndex = nearest
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -170,13 +190,15 @@ fun <T> LiquidGlassSegmentedSlider(
                         }
                     },
                     onDragEnd = {
+                        val currentItems = latestItems
                         isDragging = false
                         dragVelocityPx = 0f
+                        if (currentItems.isEmpty()) return@detectHorizontalDragGestures
                         val snapped = thumbIndexAnim.value
                             .roundToInt()
-                            .coerceIn(0, items.lastIndex)
-                        if (snapped != safeSelectedIndex) {
-                            onSelectIndex(snapped)
+                            .coerceIn(0, currentItems.lastIndex)
+                        if (snapped != latestSelectedIndex) {
+                            latestOnSelectIndex(snapped)
                         }
                         scope.launch {
                             thumbIndexAnim.animateTo(
@@ -190,7 +212,7 @@ fun <T> LiquidGlassSegmentedSlider(
                         dragVelocityPx = 0f
                         scope.launch {
                             thumbIndexAnim.animateTo(
-                                targetValue = safeSelectedIndex.toFloat(),
+                                targetValue = latestSelectedIndex.toFloat(),
                                 animationSpec = slideSpring
                             )
                         }
@@ -202,42 +224,96 @@ fun <T> LiquidGlassSegmentedSlider(
         val trackWidthPx = (totalWidthPx - innerPadPx * 2f).coerceAtLeast(1f)
         val slotWidthPx = trackWidthPx / items.size
         val slotWidthDp = with(density) { slotWidthPx.toDp() }
-        val thumbHeight = (height - innerPad * 2).coerceAtLeast(32.dp)
+        val trackWidthDp = with(density) { trackWidthPx.toDp() }
 
         val currentFraction = thumbIndexAnim.value.coerceIn(0f, items.lastIndex.toFloat())
-        val highlightedIndex = if (isDragging) {
-            currentFraction.roundToInt().coerceIn(0, items.lastIndex)
-        } else {
-            safeSelectedIndex
-        }
 
+        // Area-preserving liquid stretch/squash matching LiquidGlassBottomNav
         val effectiveVelocityPx = if (isDragging) {
             dragVelocityPx
         } else {
             thumbIndexAnim.velocity * slotWidthPx
         }
-        val stretch = (abs(effectiveVelocityPx) / 2600f).coerceIn(0f, 0.11f)
-        val scaleX = 1f + stretch
-        val scaleY = 1f / sqrt(scaleX)
+        val stretchGain = (abs(effectiveVelocityPx) * 0.00028f).coerceIn(0f, 0.22f)
+        val scaleXStretch = 1f + stretchGain
+        val scaleYSquash = 1f / sqrt(scaleXStretch)
 
-        val thumbOffsetX = innerPadPx + currentFraction * slotWidthPx
+        val bubbleCurrentWidthPx = (slotWidthPx * scaleXStretch).coerceAtMost(trackWidthPx)
+        val bubbleCurrentHeightPx = baseBubbleHeightPx * scaleYSquash
+        val rawBubbleLeftPx = innerPadPx + currentFraction * slotWidthPx +
+            (slotWidthPx - bubbleCurrentWidthPx) * 0.5f
+        val bubbleLeftPx = rawBubbleLeftPx.coerceIn(
+            innerPadPx,
+            (totalWidthPx - innerPadPx - bubbleCurrentWidthPx).coerceAtLeast(innerPadPx)
+        )
+        val bubbleTopPx = innerPadPx + (baseBubbleHeightPx - bubbleCurrentHeightPx) * 0.5f
+        val bubbleTrackLeftPx = bubbleLeftPx - innerPadPx
 
-        // Sliding Liquid Glass refractive lens pill thumb
+        // Layer 1: Base Track (masked out directly beneath the sliding lens bubble so text never doubles)
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPad)
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val maskStart = (bubbleTrackLeftPx - 2f).coerceAtLeast(0f)
+                    val maskWidth = (bubbleCurrentWidthPx + 4f).coerceAtLeast(1f)
+                    drawRoundRect(
+                        color = Color.Transparent,
+                        topLeft = Offset(maskStart, 0f),
+                        size = Size(maskWidth, size.height),
+                        cornerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f),
+                        blendMode = BlendMode.Clear
+                    )
+                },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEachIndexed { index, item ->
+                val isSelected = index == safeSelectedIndex
+                val tag = itemTestTag(index, item)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .semantics {
+                            role = Role.Tab
+                            selected = isSelected
+                            onClick {
+                                if (index != latestSelectedIndex) {
+                                    latestOnSelectIndex(index)
+                                }
+                                true
+                            }
+                        }
+                        .then(if (tag.isNotEmpty()) Modifier.testTag(tag) else Modifier),
+                    contentAlignment = Alignment.Center
+                ) {
+                    itemContent(item, false, false)
+                }
+            }
+        }
+
+        // Layer 2: Sliding Magnifying Refractive Glass Lens Bubble + Magnified Inner Track
+        val bubbleWidthDp = with(density) { bubbleCurrentWidthPx.toDp() }
+        val bubbleHeightDp = with(density) { bubbleCurrentHeightPx.toDp() }
+        val lensScale = if (isDragging) 1.18f else 1.14f
+        val pivotFractionX = ((bubbleTrackLeftPx + bubbleCurrentWidthPx * 0.5f) / trackWidthPx)
+            .coerceIn(0f, 1f)
+
         Box(
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .offset { IntOffset(thumbOffsetX.roundToInt(), 0) }
-                .width(slotWidthDp)
-                .height(thumbHeight)
-                .graphicsLayer {
-                    this.scaleX = scaleX
-                    this.scaleY = scaleY
-                    transformOrigin = TransformOrigin.Center
+                .offset {
+                    IntOffset(
+                        x = bubbleLeftPx.roundToInt(),
+                        y = bubbleTopPx.roundToInt()
+                    )
                 }
+                .size(width = bubbleWidthDp, height = bubbleHeightDp)
                 .liquidGlassSurface(
                     shape = CircleShape,
                     style = GlassSurfaceStyle.BUTTON,
-                    cornerRadiusDp = thumbHeight / 2,
+                    cornerRadiusDp = bubbleHeightDp / 2,
                     accentColor = resolvedAccent,
                     elevation = if (isDragging) 8.dp else 4.dp
                 )
@@ -265,14 +341,14 @@ fun <T> LiquidGlassSegmentedSlider(
                         colors = if (isLight) {
                             listOf(
                                 Color.White.copy(alpha = 0.96f),
-                                resolvedAccent.copy(alpha = 0.20f),
+                                resolvedAccent.copy(alpha = 0.22f),
                                 Color.White.copy(alpha = 0.85f)
                             )
                         } else {
                             listOf(
-                                Color.White.copy(alpha = if (isDragging) 0.68f else 0.50f),
-                                resolvedAccent.copy(alpha = 0.24f),
-                                Color.White.copy(alpha = if (isDragging) 0.44f else 0.30f)
+                                Color.White.copy(alpha = if (isDragging) 0.72f else 0.52f),
+                                resolvedAccent.copy(alpha = 0.28f),
+                                Color.White.copy(alpha = if (isDragging) 0.46f else 0.30f)
                             )
                         },
                         start = Offset(size.width * 0.5f, 0f),
@@ -286,37 +362,31 @@ fun <T> LiquidGlassSegmentedSlider(
                         style = Stroke(width = strokePx)
                     )
                 }
-        )
-
-        // Foreground labels & indicators sitting cleanly over the sliding pill
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPad),
-            verticalAlignment = Alignment.CenterVertically
+                .clip(CircleShape)
         ) {
-            items.forEachIndexed { index, item ->
-                val isSelected = index == safeSelectedIndex
-                val isHighlighted = index == highlightedIndex
-                val tag = itemTestTag(index, item)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .semantics {
-                            role = Role.Tab
-                            selected = isSelected
-                            onClick {
-                                if (index != safeSelectedIndex) {
-                                    onSelectIndex(index)
-                                }
-                                true
-                            }
-                        }
-                        .then(if (tag.isNotEmpty()) Modifier.testTag(tag) else Modifier),
-                    contentAlignment = Alignment.Center
-                ) {
-                    itemContent(item, isSelected, isHighlighted)
+            // Magnified inner track aligned to outer track coordinates and scaled around bubble center
+            Row(
+                modifier = Modifier
+                    .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                    .requiredWidth(trackWidthDp)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        translationX = -bubbleTrackLeftPx
+                        transformOrigin = TransformOrigin(pivotFractionX, 0.5f)
+                        scaleX = lensScale
+                        scaleY = lensScale
+                    },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items.forEach { item ->
+                    Box(
+                        modifier = Modifier
+                            .width(slotWidthDp)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        itemContent(item, true, true)
+                    }
                 }
             }
         }

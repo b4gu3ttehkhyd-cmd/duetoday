@@ -148,7 +148,7 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=102';
+} from './liquid-glass-nav.js?v=103';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -156,9 +156,9 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=102';
+} from './theme-studio.js?v=103';
 
-const WEB_APP_VERSION = 'v102';
+const WEB_APP_VERSION = 'v103';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
