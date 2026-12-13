@@ -117,8 +117,11 @@ uniform float uZoom;       // 1.0 standard, 1.24 lens bubble
 uniform float uMinRim;     // extra rim boost for small controls
 uniform float uVeil;       // card veil factor * 0.26
 uniform float uAccentMix;  // accent wash strength (0.0 for clear glass, >0 for solid white CTA)
-uniform float3 uTint;      // #FFFFFF
-uniform float3 uAccent;    // #FFFFFF (dark) / #111116 (light)
+uniform float3 uTint;      // Glass tint color (default #FFFFFF)
+uniform float3 uAccent;    // Primary accent color (default #FFFFFF dark / #111116 light)
+uniform float3 uBgBase;    // Custom canvas background color (default #030305 dark / #F2F2F6 light)
+uniform float3 uAmbientGlow; // Subtle optical depth orb color
+uniform float uTintDensity;  // 0.0 clear crystal glass .. 1.0 vivid tinted glass
 uniform float3 uLightDir;  // azimuth 275°, elevation 10°
 
 float smax(float a, float b, float k) {
@@ -136,19 +139,19 @@ float sdS(float2 p, float2 b, float rd, float k) {
     return min(smax(q.x, q.y, k), 0.0) + length(max(q, 0.0)) - rd;
 }
 
-// Pure monochrome obsidian/alabaster Liquid Optics stage backdrop (zero red glow)
+// Dynamic Liquid Optics stage backdrop (pure monochrome obsidian/alabaster at default)
 float3 evalBg(float2 uv) {
     float2 u = clamp(uv, float2(0.002), float2(0.998));
     float2 px = u * uViewport;
-    float3 base = mix(float3(0.008, 0.008, 0.014), float3(0.949, 0.949, 0.965), uLightMode);
+    float3 base = uBgBase;
 
-    // Subtle cool neutral specular ambience so 2.40 IOR refraction reveals pure optical depth
+    // Subtle specular ambience so 2.40 IOR refraction reveals crisp optical depth
     float2 c1 = float2(uViewport.x * 0.38, uViewport.y * 0.42);
     float r1 = min(uViewport.x, uViewport.y) * 0.56;
     float d1 = clamp(1.0 - length(px - c1) / max(r1, 1.0), 0.0, 1.0);
     float orb1 = d1 * d1;
-    float3 neutralGlow = mix(float3(0.86, 0.88, 0.94), float3(0.70, 0.72, 0.78), uLightMode);
-    base = mix(base, neutralGlow, orb1 * mix(0.055, 0.08, uLightMode));
+    float orbStrength = mix(0.055, 0.14, clamp(uTintDensity, 0.0, 1.0));
+    base = mix(base, uAmbientGlow, orb1 * mix(orbStrength, orbStrength + 0.03, uLightMode));
 
     // Faint 48dp optical refraction grid
     float stepPx = max(uGridPx, 8.0);
@@ -197,14 +200,13 @@ half4 main(float2 fragCoord) {
     float al = 1.0 - smoothstep(-0.009, 0.009, d);
     if (al <= 0.001) return half4(0.0);
 
-    // Exact CFG constants from user's new Liquid Optics code & screenshot
     float ior = 2.40;
     float thk = 40.0;
     float bev = 1.0;
     float dsp = 1.0;
     float frs = 0.11;
     float cst = 1.5;
-    float td = 0.0;
+    float td = clamp(uTintDensity, 0.0, 1.0);
     float spc = 0.0;
     float fres = 0.02;
     float eb = 0.24;
@@ -219,11 +221,11 @@ half4 main(float2 fragCoord) {
     if (ed >= 0.995 && isD < 0.5) {
         float3 col = samp(bu, br);
         float op = 0.18 * td;
-        if (op > 0.001) col = col * exp(-(1.0 - uTint) * op * 2.8) + uTint * (op * 0.22);
+        if (op > 0.001) col = col * exp(-(1.0 - uTint) * op * 2.8) + uTint * (op * 0.24);
         if (uVeil > 0.001) {
             float3 veilCol = mix(
-                mix(float3(0.04, 0.04, 0.06), uTint, 0.12),
-                mix(float3(0.96), uTint, 0.14),
+                mix(uBgBase + float3(0.035), uTint, mix(0.06, 0.22, td)),
+                mix(float3(0.97), uTint, mix(0.06, 0.18, td)),
                 uLightMode
             );
             col = mix(col, veilCol, uVeil);
@@ -262,12 +264,12 @@ half4 main(float2 fragCoord) {
     }
 
     float op = mix(0.18, 1.0, pow(1.0 - ed, 1.45)) * td;
-    col = col * exp(-(1.0 - uTint) * op * 2.8) + uTint * (op * 0.22);
+    col = col * exp(-(1.0 - uTint) * op * 2.8) + uTint * (op * 0.24);
 
     if (uVeil > 0.001) {
         float3 veilCol = mix(
-            mix(float3(0.04, 0.04, 0.06), uTint, 0.12),
-            mix(float3(0.96), uTint, 0.14),
+            mix(uBgBase + float3(0.035), uTint, mix(0.06, 0.22, td)),
+            mix(float3(0.97), uTint, mix(0.06, 0.18, td)),
             uLightMode
         );
         col = mix(col, veilCol, uVeil);
@@ -285,11 +287,13 @@ half4 main(float2 fragCoord) {
     float es = max(spc, uMinRim * 0.55);
     float ef = max(fres, uMinRim);
     float rm = smoothstep(0.09, 0.0, abs(ed - 0.045));
+    float3 rimTint = mix(mix(float3(1.0), float3(0.16), uLightMode), uTint, td * 0.55);
 
     col += pow(max(dot(N, H), 0.0), 64.0) * 1.05 * es
          + pow(1.0 - max(dot(N, V), 0.0), 3.0) * ef * 0.52;
-    col += mix(float3(1.0), float3(0.16), uLightMode) * rm * max(eb, uMinRim) * 0.5;
-    col += pow(max(dot(N, normalize(float3(-L.xy, 0.45))), 0.0), 6.0)
+    col += rimTint * rm * max(eb, uMinRim) * 0.5;
+    col += mix(float3(1.0), uTint, td * 0.45)
+         * pow(max(dot(N, normalize(float3(-L.xy, 0.45))), 0.0), 6.0)
          * (1.0 - ed) * 0.28 * cst * mix(0.4, 1.0, isD);
 
     return half4(clamp(col, 0.0, 1.0) * al, al);
@@ -315,24 +319,32 @@ fun LiquidGlassBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val isLight = colorScheme.surface.luminance() > 0.5f
+    val themeConfig = LocalAppThemeConfig.current
+    val isLight = themeConfig.isLightSurface
+    val bgBase = themeConfig.backgroundColor
+    val glowColor = themeConfig.ambientGlowColor
+    val tintIntensity = themeConfig.glassTintIntensity
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(if (isLight) Color(0xFFF2F2F6) else Color(0xFF030305))
+            .background(bgBase)
             .drawBehind {
                 val w = size.width
                 val h = size.height
                 if (w <= 0f || h <= 0f) return@drawBehind
 
-                // Subtle cool neutral specular glow (no red tint)
+                // Subtle optical depth orb driven by custom tint/accent color
                 val r1 = minOf(w, h) * 0.56f
+                val orbAlpha = if (isLight) {
+                    0.12f + tintIntensity * 0.10f
+                } else {
+                    0.045f + tintIntensity * 0.11f
+                }
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            if (isLight) Color(0xFFB4B8C4).copy(alpha = 0.14f) else Color.White.copy(alpha = 0.045f),
+                            glowColor.copy(alpha = orbAlpha.coerceIn(0.03f, 0.24f)),
                             Color.Transparent
                         ),
                         center = Offset(w * 0.38f, h * 0.42f),
@@ -381,9 +393,9 @@ fun Modifier.liquidGlassSurface(
         else -> 0.dp
     }
 ): Modifier = composed {
-    val colorScheme = MaterialTheme.colorScheme
-    val isLight = colorScheme.surface.luminance() > 0.5f
-    val resolvedAccent = accentColor ?: if (isLight) Color(0xFF111116) else Color.White
+    val themeConfig = LocalAppThemeConfig.current
+    val isLight = themeConfig.isLightSurface
+    val resolvedAccent = accentColor ?: themeConfig.accentColor
     val density = LocalDensity.current
     val config = LocalConfiguration.current
     val vwPx = with(density) { config.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
@@ -402,8 +414,10 @@ fun Modifier.liquidGlassSurface(
         }
     }
 
-    // Exact CFG tint: #FFFFFF (crystal clear monochrome glass)
-    val glassTint = Color.White
+    val glassTint = themeConfig.glassTintColor
+    val bgBase = themeConfig.backgroundColor
+    val ambientGlow = themeConfig.ambientGlowColor
+    val tintDensity = themeConfig.glassTintIntensity
 
     val veilFactor = when (style) {
         GlassSurfaceStyle.SHEET -> 0.84f
@@ -440,7 +454,7 @@ fun Modifier.liquidGlassSurface(
             shape = shape,
             ambientColor = Color.Black.copy(alpha = if (isLight) 0.14f else 0.56f),
             spotColor = if (accentMix > 0.5f && !isLight) {
-                Color.White.copy(alpha = 0.22f)
+                resolvedAccent.copy(alpha = 0.28f)
             } else {
                 Color.Black.copy(alpha = if (isLight) 0.12f else 0.48f)
             }
@@ -484,6 +498,9 @@ fun Modifier.liquidGlassSurface(
                 shader.setFloatUniform("uAccentMix", accentMix)
                 shader.setFloatUniform("uTint", glassTint.red, glassTint.green, glassTint.blue)
                 shader.setFloatUniform("uAccent", resolvedAccent.red, resolvedAccent.green, resolvedAccent.blue)
+                shader.setFloatUniform("uBgBase", bgBase.red, bgBase.green, bgBase.blue)
+                shader.setFloatUniform("uAmbientGlow", ambientGlow.red, ambientGlow.green, ambientGlow.blue)
+                shader.setFloatUniform("uTintDensity", tintDensity)
                 shader.setFloatUniform("uLightDir", SharedLightDir.first, SharedLightDir.second, SharedLightDir.third)
                 drawRect(brush = ShaderBrush(shader))
                 return@drawBehind
@@ -493,18 +510,26 @@ fun Modifier.liquidGlassSurface(
             val outline = shape.createOutline(size, layoutDirection, this)
             val fallbackBase = when {
                 accentMix > 0.5f -> resolvedAccent.copy(alpha = 0.94f)
-                accentMix > 0f -> Color(0xFF202028).copy(alpha = 0.66f)
-                isLight -> Color(0xFFFFFFFF).copy(alpha = 0.70f)
-                else -> Color(0xFF18181E).copy(alpha = 0.56f)
+                accentMix > 0f -> themeConfig.surfaceVariantColor.copy(alpha = 0.72f)
+                isLight -> themeConfig.surfaceColor.copy(alpha = 0.74f)
+                else -> themeConfig.surfaceColor.copy(alpha = 0.62f)
             }
             drawOutline(outline = outline, color = fallbackBase)
 
+            if (tintDensity > 0.01f && accentMix <= 0.5f) {
+                drawOutline(
+                    outline = outline,
+                    color = glassTint.copy(alpha = (tintDensity * 0.16f).coerceIn(0f, 0.20f))
+                )
+            }
+
             // Bottom caustic optical glow matching lightAzimuth=275°, lightElevation=10°
+            val causticColor = if (tintDensity > 0.02f) glassTint else Color.White
             drawOutline(
                 outline = outline,
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = if (isLight) 0.42f else 0.20f),
+                        causticColor.copy(alpha = if (isLight) 0.42f else 0.20f),
                         Color.Transparent
                     ),
                     center = Offset(size.width * 0.50f, size.height * 0.94f),
@@ -512,20 +537,21 @@ fun Modifier.liquidGlassSurface(
                 )
             )
 
-            // Crisp 1px rgba(255,255,255,0.18) glass rim
+            // Crisp 1px glass rim
             val strokePx = 1.dp.toPx()
+            val rimColor = if (tintDensity > 0.05f) glassTint else Color.White
             val rimBrush = Brush.linearGradient(
                 colors = if (isLight) {
                     listOf(
                         Color.White.copy(alpha = 0.90f),
                         Color.Black.copy(alpha = 0.10f),
-                        Color.White.copy(alpha = 0.72f)
+                        rimColor.copy(alpha = 0.72f)
                     )
                 } else {
                     listOf(
-                        Color.White.copy(alpha = 0.24f),
-                        Color.White.copy(alpha = 0.12f),
-                        Color.White.copy(alpha = 0.46f)
+                        rimColor.copy(alpha = 0.28f),
+                        rimColor.copy(alpha = 0.14f),
+                        rimColor.copy(alpha = 0.48f)
                     )
                 },
                 start = Offset(size.width * 0.5f, 0f),
@@ -706,8 +732,9 @@ fun LiquidGlassToggle(
     enabled: Boolean = true,
     accentColor: Color? = null
 ) {
-    val isLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
-    val onColor = accentColor ?: if (isLight) Color(0xFF111116) else Color.White
+    val themeConfig = LocalAppThemeConfig.current
+    val isLight = themeConfig.isLightSurface
+    val onColor = accentColor ?: themeConfig.accentColor
     val offDotColor = if (isLight) Color(0xFF0E0E12).copy(alpha = 0.28f) else Color.White.copy(alpha = 0.28f)
     val haptic = LocalHapticFeedback.current
 
@@ -832,8 +859,8 @@ fun LiquidGlassSlider(
     accentColor: Color? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val isLight = colorScheme.surface.luminance() > 0.5f
-    val accent = accentColor ?: if (isLight) Color(0xFF111116) else Color.White
+    val themeConfig = LocalAppThemeConfig.current
+    val accent = accentColor ?: themeConfig.accentColor
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
     val density = LocalDensity.current

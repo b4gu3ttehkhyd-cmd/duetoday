@@ -441,6 +441,11 @@ fun AccountCoursesScreen(
             )
         }
 
+        // Color & Glass Theme Studio Card
+        item(key = "theme_color_studio_card", contentType = "settings_card") {
+            com.example.ui.components.ThemeColorStudioCard()
+        }
+
         // Samsung One UI & Home Screen Widget Studio Card
         item(key = "samsung_widgets_studio_card", contentType = "settings_card") {
             val placedCount = remember(uiState.allItems.size, uiState.todayClasses.size) {

@@ -148,9 +148,17 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=99';
+} from './liquid-glass-nav.js?v=101';
+import {
+  DEFAULT_THEME_PALETTE,
+  THEME_PRESETS,
+  applyCustomThemePalette,
+  loadCustomThemePalette,
+  renderThemeStudioCard,
+  saveCustomThemePalette
+} from './theme-studio.js?v=101';
 
-const WEB_APP_VERSION = 'v99';
+const WEB_APP_VERSION = 'v101';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -176,6 +184,7 @@ const state = {
   showLanding: true,
   activeTab: 'today',
   theme: loadSavedTheme(),
+  customTheme: loadCustomThemePalette(loadSavedTheme()),
   buildInfo: null,
 
   // Synced Firestore workspace data
@@ -641,19 +650,49 @@ function loadSavedTheme() {
 }
 
 function applyTheme(theme) {
-  state.theme = theme;
-  document.documentElement.setAttribute('data-theme', theme);
+  const mode = applyCustomThemePalette(state.customTheme || loadCustomThemePalette(theme));
+  state.theme = mode;
   try {
-    localStorage.setItem('duetoday_theme', theme);
+    localStorage.setItem('duetoday_theme', mode);
   } catch {
     // Ignore storage errors
   }
-  notifyLiquidGlassLayout(theme);
+  notifyLiquidGlassLayout(mode);
+}
+
+function updateCustomTheme(nextPalette, { rerender = true } = {}) {
+  state.customTheme = { ...nextPalette };
+  saveCustomThemePalette(state.customTheme);
+  state.theme = applyCustomThemePalette(state.customTheme);
+  if (rerender) {
+    render();
+  }
+}
+
+function resetCustomTheme() {
+  updateCustomTheme({ ...DEFAULT_THEME_PALETTE }, { rerender: true });
+  showToast('Reset to Obsidian & White');
 }
 
 function toggleTheme() {
-  applyTheme(state.theme === 'dark' ? 'light' : 'dark');
-  render();
+  const targetPresetId = state.theme === 'dark' ? 'crystal_light' : 'obsidian_white';
+  const preset = THEME_PRESETS.find((p) => p.id === targetPresetId);
+  if (preset) {
+    updateCustomTheme(
+      {
+        presetId: preset.id,
+        bgHex: preset.bgHex,
+        accentHex: preset.accentHex,
+        secondaryHex: preset.secondaryHex,
+        tintHex: preset.tintHex,
+        tintDensity: preset.tintDensity
+      },
+      { rerender: true }
+    );
+  } else {
+    applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+    render();
+  }
 }
 
 let activeToastTimer = null;
@@ -4736,6 +4775,16 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
           )
         )
       ),
+      sIdx++,
+      shouldStagger
+    ),
+    staggerNode(
+      renderThemeStudioCard({
+        palette: state.customTheme,
+        onLiveChange: (next) => updateCustomTheme(next, { rerender: false }),
+        onCommitChange: (next) => updateCustomTheme(next, { rerender: true }),
+        onReset: resetCustomTheme
+      }),
       sIdx++,
       shouldStagger
     ),

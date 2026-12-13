@@ -191,6 +191,21 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             DueTodayTheme {
+                val isLightSurface = com.example.ui.theme.LocalAppThemeConfig.current.isLightSurface
+                LaunchedEffect(isLightSurface) {
+                    val barStyle = if (isLightSurface) {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    } else {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(
+                        statusBarStyle = barStyle,
+                        navigationBarStyle = barStyle
+                    )
+                }
                 DueTodayAuthGate(
                     firebaseReady = firebaseReady,
                     sharedImageUris = pendingSharedImages,

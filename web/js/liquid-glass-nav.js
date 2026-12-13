@@ -129,8 +129,9 @@ void main(){
   vec3 L=normalize(ld),H=normalize(L+V);
   float es=max(spc,mr*.55),ef=max(fres,mr),rm=smoothstep(.09,0.,abs(ed-.045));
   col+=pow(max(dot(N,H),0.),64.)*1.05*es+pow(1.-max(dot(N,V),0.),3.)*ef*.52;
-  col+=(lightM>.5?vec3(.16):vec3(1.))*rm*max(eb,mr)*.5;
-  col+=pow(max(dot(N,normalize(vec3(-L.xy,.45))),0.),6.)*(1.-ed)*.28*cst*(isD>.5?1.:.4);
+  vec3 rimTint=mix(lightM>.5?vec3(.16):vec3(1.),tint,td*.55);
+  col+=rimTint*rm*max(eb,mr)*.5;
+  col+=mix(vec3(1.),tint,td*.45)*pow(max(dot(N,normalize(vec3(-L.xy,.45))),0.),6.)*(1.-ed)*.28*cst*(isD>.5?1.:.4);
 
   gl_FragColor=vec4(clamp(col,0.,1.)*al,al);
 }`;
@@ -152,12 +153,27 @@ const LIGHT_DIR = (() => {
 })();
 
 function parseHexRgb(hex) {
-  const n = parseInt(String(hex || '').replace('#', ''), 16) || 0xffffff;
+  const clean = String(hex || '').replace('#', '').trim();
+  const full = clean.length === 3
+    ? clean.split('').map((c) => c + c).join('')
+    : clean;
+  const n = /^[0-9a-fA-F]{6}$/.test(full) ? parseInt(full, 16) : 0xffffff;
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
-const ACCENT_DARK_RGB = parseHexRgb(CFG.accentDark);
-const ACCENT_LIGHT_RGB = parseHexRgb(CFG.accentLight);
+function hexToRgba(hex, alpha) {
+  const [r, g, b] = parseHexRgb(hex);
+  return `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${alpha})`;
+}
+
+const PALETTE = {
+  bgDark: '#030305',
+  bgLight: '#F2F2F6',
+  glowDark: '#DCE0EE',
+  glowLight: '#AAAEC0',
+  accentDarkRgb: parseHexRgb(CFG.accentDark),
+  accentLightRgb: parseHexRgb(CFG.accentLight)
+};
 
 function resolveIsLightMode(theme) {
   const attr =
@@ -237,13 +253,17 @@ function createGlContext(canvas) {
 
 function drawLiquidOpticsStage(ctx, w, h, isLightMode) {
   if (!ctx || w < 2 || h < 2) return;
-  ctx.fillStyle = isLightMode ? '#F2F2F6' : '#020204';
+  ctx.fillStyle = isLightMode ? PALETTE.bgLight : PALETTE.bgDark;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle neutral white/silver ambient light (zero red) so pure 2.40 IOR refraction reveals crisp optical depth
-  const r1 = Math.min(w, h) * 0.48;
+  // Subtle ambient optical depth orb driven by custom glass tint / accent (pure cool neutral at default)
+  const r1 = Math.min(w, h) * 0.52;
   const g1 = ctx.createRadialGradient(w * 0.38, h * 0.42, 0, w * 0.38, h * 0.42, r1);
-  g1.addColorStop(0, isLightMode ? 'rgba(170, 174, 186, 0.14)' : 'rgba(255, 255, 255, 0.05)');
+  const orbAlpha = isLightMode
+    ? 0.12 + CFG.tintDensity * 0.1
+    : 0.05 + CFG.tintDensity * 0.12;
+  const glowHex = isLightMode ? PALETTE.glowLight : PALETTE.glowDark;
+  g1.addColorStop(0, hexToRgba(glowHex, Math.min(0.26, orbAlpha)));
   g1.addColorStop(1, 'transparent');
   ctx.fillStyle = g1;
   ctx.fillRect(0, 0, w, h);
@@ -265,7 +285,7 @@ function drawLiquidOpticsStage(ctx, w, h, isLightMode) {
 
 function bindSharedUniforms(gl, U, isLightMode) {
   const tintRgb = parseHexRgb(isLightMode ? CFG.tintLight : CFG.tintDark);
-  const accentRgb = isLightMode ? ACCENT_LIGHT_RGB : ACCENT_DARK_RGB;
+  const accentRgb = isLightMode ? PALETTE.accentLightRgb : PALETTE.accentDarkRgb;
   gl.uniform1i(U.bg, 0);
   gl.uniform1f(U.ior, CFG.ior);
   gl.uniform1f(U.thk, CFG.thickness);
@@ -526,33 +546,84 @@ function createLiquidGlassStageController() {
       refreshSurfaceList();
     }
 
+    gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(prog);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     bindSharedUniforms(gl, U, isLightMode);
 
+    const scaleX = glCanvas.width / vw;
+    const scaleY = glCanvas.height / vh;
+    const clipInfoCache = new Map();
+
+    const getAncestorClipInfo = (el) => {
+      if (clipInfoCache.has(el)) return clipInfoCache.get(el);
+      const cs = window.getComputedStyle(el);
+      const ox = cs.overflowX;
+      const oy = cs.overflowY;
+      const clipX = ox === 'hidden' || ox === 'auto' || ox === 'scroll' || ox === 'clip';
+      const clipY = oy === 'hidden' || oy === 'auto' || oy === 'scroll' || oy === 'clip';
+      const info = clipX || clipY ? { clipX, clipY, rect: el.getBoundingClientRect() } : null;
+      clipInfoCache.set(el, info);
+      return info;
+    };
+
+    gl.enable(gl.SCISSOR_TEST);
+
     for (let i = 0; i < cachedSurfaces.length; i++) {
       const node = cachedSurfaces[i];
       if (!node.isConnected) continue;
       const r = node.getBoundingClientRect();
-      if (
-        r.width < 2 ||
-        r.height < 2 ||
-        r.bottom < -4 ||
-        r.top > vh + 4 ||
-        r.right < -4 ||
-        r.left > vw + 4
-      ) {
+      if (r.width < 2 || r.height < 2) continue;
+
+      let clipL = 0;
+      let clipT = 0;
+      let clipR = vw;
+      let clipB = vh;
+      let p = node.parentElement;
+      while (p && p !== document.body && p !== document.documentElement) {
+        const info = getAncestorClipInfo(p);
+        if (info) {
+          if (info.clipX) {
+            if (info.rect.left > clipL) clipL = info.rect.left;
+            if (info.rect.right < clipR) clipR = info.rect.right;
+          }
+          if (info.clipY) {
+            if (info.rect.top > clipT) clipT = info.rect.top;
+            if (info.rect.bottom < clipB) clipB = info.rect.bottom;
+          }
+        }
+        p = p.parentElement;
+      }
+
+      const visL = Math.max(r.left, clipL);
+      const visR = Math.min(r.right, clipR);
+      const visT = Math.max(r.top, clipT);
+      const visB = Math.min(r.bottom, clipB);
+      if (visR - visL < 1 || visB - visT < 1) {
         continue;
       }
 
-      let meta = metaCache.get(node);
-      if (!meta || node.classList.contains('switch')) {
-        meta = classifySurface(node);
-        metaCache.set(node, meta);
+      const scX = Math.max(0, Math.floor(clipL * scaleX));
+      const scY = Math.max(0, Math.floor((vh - clipB) * scaleY));
+      const scR = Math.min(glCanvas.width, Math.ceil(clipR * scaleX));
+      const scTop = Math.min(glCanvas.height, Math.ceil((vh - clipT) * scaleY));
+      const scW = scR - scX;
+      const scH = scTop - scY;
+      if (scW <= 0 || scH <= 0) {
+        continue;
       }
 
+      const clsKey = node.className || '';
+      let cached = metaCache.get(node);
+      if (!cached || cached.clsKey !== clsKey) {
+        cached = { clsKey, meta: classifySurface(node) };
+        metaCache.set(node, cached);
+      }
+      const meta = cached.meta;
+
+      gl.scissor(scX, scY, scW, scH);
       gl.uniform4f(U.r, r.left / vw, r.top / vh, r.width / vw, r.height / vh);
       gl.uniform2f(U.sz, r.width, r.height);
       gl.uniform1f(U.tp, meta.tp);
@@ -563,6 +634,8 @@ function createLiquidGlassStageController() {
       gl.uniform1f(U.am, meta.am);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
+
+    gl.disable(gl.SCISSOR_TEST);
   }
 
   function wake(durationMs = 0) {
@@ -624,6 +697,11 @@ function createLiquidGlassStageController() {
     },
     setTheme(theme) {
       syncThemeFromDom(theme);
+    },
+    forceRepaint() {
+      bgDirty = true;
+      surfacesDirty = true;
+      wake(340);
     }
   };
 }
@@ -643,6 +721,61 @@ export function notifyLiquidGlassLayout(theme) {
     stageController.setTheme(theme);
   }
   stageController.notifyLayout();
+}
+
+export function setLiquidGlassPalette({
+  bgHex,
+  accentHex,
+  tintHex,
+  tintDensity = 0,
+  isLight = false
+} = {}) {
+  const safeDensity = Math.max(0, Math.min(1, Number(tintDensity) || 0));
+  CFG.tintDensity = safeDensity;
+  if (accentHex) {
+    if (isLight) {
+      CFG.accentLight = accentHex;
+      PALETTE.accentLightRgb = parseHexRgb(accentHex);
+    } else {
+      CFG.accentDark = accentHex;
+      PALETTE.accentDarkRgb = parseHexRgb(accentHex);
+    }
+  }
+  if (tintHex) {
+    if (isLight) {
+      CFG.tintLight = tintHex;
+    } else {
+      CFG.tintDark = tintHex;
+    }
+  }
+  if (bgHex) {
+    if (isLight) {
+      PALETTE.bgLight = bgHex;
+    } else {
+      PALETTE.bgDark = bgHex;
+    }
+  }
+  const glowSource =
+    safeDensity > 0.01 && tintHex
+      ? tintHex
+      : accentHex && accentHex.toUpperCase() !== '#FFFFFF' && accentHex.toUpperCase() !== '#111116'
+        ? accentHex
+        : isLight
+          ? '#AAAEC0'
+          : '#DCE0EE';
+  if (isLight) {
+    PALETTE.glowLight = glowSource;
+  } else {
+    PALETTE.glowDark = glowSource;
+  }
+
+  if (stageController) {
+    stageController.setTheme(isLight ? 'light' : 'dark');
+    stageController.forceRepaint();
+  }
+  if (singleton && typeof singleton.forceRepaint === 'function') {
+    singleton.forceRepaint(isLight);
+  }
 }
 
 /* ============================================================================
@@ -1139,7 +1272,17 @@ function createLiquidGlassNavController(tabs) {
     return wrapper;
   }
 
-  return { sync };
+  function forceRepaint(explicitLight) {
+    if (typeof explicitLight === 'boolean') {
+      isLightMode = explicitLight;
+      wrapper.classList.toggle('is-light', isLightMode);
+      wrapper.classList.toggle('is-dark', !isLightMode);
+    }
+    bgDirty = true;
+    wake();
+  }
+
+  return { sync, forceRepaint };
 }
 
 export function getLiquidGlassBottomNav({

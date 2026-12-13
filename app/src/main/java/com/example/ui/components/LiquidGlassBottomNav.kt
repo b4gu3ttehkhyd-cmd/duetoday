@@ -78,7 +78,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.AppThemeConfig
 import com.example.ui.theme.LIQUID_OPTICS_AGSL
+import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.SharedLightDir
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -105,7 +107,8 @@ fun <T> LiquidGlassBottomNav(
     if (items.isEmpty()) return
 
     val colorScheme = MaterialTheme.colorScheme
-    val isLightMode = colorScheme.surface.luminance() > 0.5f
+    val themeConfig = LocalAppThemeConfig.current
+    val isLightMode = themeConfig.isLightSurface
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -161,15 +164,11 @@ fun <T> LiquidGlassBottomNav(
         }
     }
 
-    val dockTint = Color.White
-    val bubbleTint = Color.White
-    val accentTint = if (isLightMode) Color(0xFF0E0E12) else Color.White
-    val inactiveInk = if (isLightMode) {
-        Color(0xFF0E0E12).copy(alpha = 0.62f)
-    } else {
-        Color.White.copy(alpha = 0.64f)
-    }
-    val activeInk = if (isLightMode) Color(0xFF0E0E12) else Color.White
+    val dockTint = themeConfig.glassTintColor
+    val bubbleTint = themeConfig.glassTintColor
+    val accentTint = themeConfig.accentColor
+    val inactiveInk = themeConfig.onBackgroundColor.copy(alpha = 0.62f)
+    val activeInk = themeConfig.readableAccentOnSurface
 
     val dockHeight = 64.dp
     val innerPad = 5.dp
@@ -311,7 +310,8 @@ fun <T> LiquidGlassBottomNav(
                     isLightMode = isLightMode,
                     isBubble = false,
                     tint = dockTint,
-                    accent = accentTint
+                    accent = accentTint,
+                    themeConfig = themeConfig
                 )
             }
 
@@ -395,7 +395,8 @@ fun <T> LiquidGlassBottomNav(
                         isLightMode = isLightMode,
                         isBubble = true,
                         tint = bubbleTint,
-                        accent = accentTint
+                        accent = accentTint,
+                        themeConfig = themeConfig
                     )
                 }
 
@@ -491,8 +492,13 @@ private fun DrawScope.drawLiquidGlassSurface(
     isLightMode: Boolean,
     isBubble: Boolean,
     tint: Color,
-    accent: Color
+    accent: Color,
+    themeConfig: AppThemeConfig
 ) {
+    val bgBase = themeConfig.backgroundColor
+    val ambientGlow = themeConfig.ambientGlowColor
+    val tintDensity = themeConfig.glassTintIntensity
+
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
         val w = size.width.coerceAtLeast(1f)
         val h = size.height.coerceAtLeast(1f)
@@ -509,6 +515,9 @@ private fun DrawScope.drawLiquidGlassSurface(
         shader.setFloatUniform("uAccentMix", 0.0f)
         shader.setFloatUniform("uTint", tint.red, tint.green, tint.blue)
         shader.setFloatUniform("uAccent", accent.red, accent.green, accent.blue)
+        shader.setFloatUniform("uBgBase", bgBase.red, bgBase.green, bgBase.blue)
+        shader.setFloatUniform("uAmbientGlow", ambientGlow.red, ambientGlow.green, ambientGlow.blue)
+        shader.setFloatUniform("uTintDensity", tintDensity)
         shader.setFloatUniform(
             "uLightDir",
             SharedLightDir.first,
@@ -531,9 +540,9 @@ private fun DrawScope.drawLiquidGlassSurface(
                 )
             } else {
                 listOf(
-                    Color.White.copy(alpha = 0.14f),
-                    Color.White.copy(alpha = 0.08f),
-                    Color.White.copy(alpha = 0.34f)
+                    tint.copy(alpha = 0.14f),
+                    accent.copy(alpha = 0.10f),
+                    tint.copy(alpha = 0.30f)
                 )
             }
         )
@@ -541,13 +550,13 @@ private fun DrawScope.drawLiquidGlassSurface(
         Brush.verticalGradient(
             colors = if (isLightMode) {
                 listOf(
-                    Color(0xFFF2F2F6).copy(alpha = 0.94f),
-                    Color(0xFFEAEAF2).copy(alpha = 0.88f)
+                    themeConfig.surfaceColor.copy(alpha = 0.94f),
+                    themeConfig.surfaceVariantColor.copy(alpha = 0.88f)
                 )
             } else {
                 listOf(
-                    Color(0xFF14141A).copy(alpha = 0.86f),
-                    Color(0xFF0E0E14).copy(alpha = 0.82f)
+                    themeConfig.surfaceColor.copy(alpha = 0.88f),
+                    themeConfig.backgroundColor.copy(alpha = 0.84f)
                 )
             }
         )

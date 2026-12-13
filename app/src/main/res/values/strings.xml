@@ -696,4 +696,31 @@
     <string name="course_grades_excluded_sub">Grades turned off • excluded from avg</string>
     <string name="course_grades_none_sub">No grade posted</string>
     <string name="courses_manage_grades_cta">Manage</string>
+
+    <!-- Color & Theme Studio -->
+    <string name="theme_studio_card_title">Colors &amp; Glass Theme</string>
+    <string name="theme_studio_card_subtitle">Swap white, black, and glass tint to any color across cards, buttons, and dock.</string>
+    <string name="theme_studio_open_cta">Customize All Colors</string>
+    <string name="theme_studio_sheet_title">Color &amp; Glass Studio</string>
+    <string name="theme_studio_sheet_subtitle">Change the white accent, background, glass tint, or secondary color live.</string>
+    <string name="theme_studio_preview_title">Live Liquid Glass Preview</string>
+    <string name="theme_studio_preview_subtitle">Updates every screen, button, and nav bar</string>
+    <string name="theme_studio_preview_cta">Primary</string>
+    <string name="theme_studio_preview_glass">Glass</string>
+    <string name="theme_studio_presets_label">Theme Presets</string>
+    <string name="theme_studio_customize_slot_label">Choose Color to Edit</string>
+    <string name="theme_studio_slot_accent">Accent (White)</string>
+    <string name="theme_studio_slot_background">Background</string>
+    <string name="theme_studio_slot_glass_tint">Glass Tint</string>
+    <string name="theme_studio_slot_secondary">Secondary</string>
+    <string name="theme_studio_swatches_label">Quick Swatches</string>
+    <string name="theme_studio_match_accent">Match Accent</string>
+    <string name="theme_studio_custom_mixer_label">Custom Color Mixer</string>
+    <string name="theme_studio_hue_label">Hue</string>
+    <string name="theme_studio_saturation_label">Saturation</string>
+    <string name="theme_studio_brightness_label">Brightness</string>
+    <string name="theme_studio_glass_intensity_label">Glass Tint Glow</string>
+    <string name="theme_studio_glass_crystal_clear">Crystal Clear</string>
+    <string name="theme_studio_reset_cta">Reset B&amp;W</string>
+    <string name="theme_studio_done_cta">Done</string>
 </resources>
