@@ -158,7 +158,7 @@ import {
   saveCustomThemePalette
 } from './theme-studio.js?v=103';
 
-const WEB_APP_VERSION = 'v103';
+const WEB_APP_VERSION = 'v104';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -3406,7 +3406,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
           { className: 'pulse-metrics' },
           pulseMetric(todayClasses.length, 'Classes'),
           pulseMetric(dueTodayOpen.length, 'Due Today'),
-          pulseMetric(overdueItems.length, 'Overdue'),
+          pulseMetric(overdueItems.length, 'Overdue', { isAlert: overdueItems.length > 0 }),
           pulseMetric(thisWeekCount, 'This Week')
         ),
         el(
@@ -3697,10 +3697,10 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   }
 }
 
-function pulseMetric(value, label) {
+function pulseMetric(value, label, { isAlert = false } = {}) {
   return el(
     'div',
-    { className: 'pulse-metric' },
+    { className: `pulse-metric${isAlert ? ' is-alert' : ''}` },
     el('span', { className: 'pulse-metric-value' }, String(value)),
     el('span', { className: 'pulse-metric-label' }, label)
   );

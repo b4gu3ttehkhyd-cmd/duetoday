@@ -95,7 +95,7 @@
     --tertiary-container: rgba(106, 212, 181, 0.18);
     --on-tertiary-container: #A5F0DA;
 
-    --error: #FF6B81;
+    --error: #FF4D67;
     --danger: #FF6B81;
     --on-error: #470611;
     --error-container: rgba(255, 107, 129, 0.22);
@@ -139,7 +139,7 @@
   --tertiary-container: rgba(106, 212, 181, 0.18);
   --on-tertiary-container: #A5F0DA;
 
-  --error: #FF6B81;
+  --error: #FF4D67;
   --danger: #FF6B81;
   --on-error: #470611;
   --error-container: rgba(255, 107, 129, 0.22);
@@ -1850,6 +1850,17 @@ a:hover {
 .pulse-metric-label {
   font-size: clamp(10.5px, 2.9vw, 12px);
   color: rgba(255, 255, 255, 0.78);
+}
+
+.pulse-metric.is-alert .pulse-metric-value {
+  color: #FF4D67;
+  font-weight: 700;
+  text-shadow: 0 0 18px rgba(255, 77, 103, 0.62);
+}
+
+.pulse-metric.is-alert .pulse-metric-label {
+  color: #FF8A9C;
+  font-weight: 600;
 }
 
 .progress-track {

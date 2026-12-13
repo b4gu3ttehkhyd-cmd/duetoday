@@ -51,9 +51,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -75,6 +77,7 @@ import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoStatStyle
+import com.example.ui.theme.SoftCrimson
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
@@ -479,15 +482,17 @@ fun TodayScreen(
                             valueColor = onPrimary,
                             labelColor = onPrimary.copy(alpha = 0.8f)
                         )
+                        val hasOverdue = uiState.overdueItems.isNotEmpty()
                         PulseMetric(
                             count = uiState.overdueItems.size,
                             label = stringResource(R.string.today_stat_overdue),
-                            valueColor = if (uiState.overdueItems.isNotEmpty()) {
-                                MaterialTheme.colorScheme.errorContainer
+                            valueColor = if (hasOverdue) SoftCrimson else onPrimary,
+                            labelColor = if (hasOverdue) {
+                                Color(0xFFFF8A9C)
                             } else {
-                                onPrimary
+                                onPrimary.copy(alpha = 0.8f)
                             },
-                            labelColor = onPrimary.copy(alpha = 0.8f)
+                            glowColor = if (hasOverdue) SoftCrimson.copy(alpha = 0.62f) else null
                         )
                         PulseMetric(
                             count = uiState.thisWeekPendingCount,
@@ -1090,18 +1095,32 @@ private fun PulseMetric(
     count: Int,
     label: String,
     valueColor: Color,
-    labelColor: Color
+    labelColor: Color,
+    glowColor: Color? = null
 ) {
     Column(horizontalAlignment = Alignment.Start) {
         Text(
             text = count.toString(),
-            style = MonoStatStyle,
+            style = if (glowColor != null) {
+                MonoStatStyle.copy(
+                    fontWeight = FontWeight.Bold,
+                    shadow = Shadow(
+                        color = glowColor,
+                        offset = Offset.Zero,
+                        blurRadius = 20f
+                    )
+                )
+            } else {
+                MonoStatStyle
+            },
             color = valueColor
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (glowColor != null) FontWeight.SemiBold else FontWeight.Medium
+            ),
             color = labelColor
         )
     }

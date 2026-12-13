@@ -60,7 +60,7 @@ val MintSage = Color(0xFF6AD4B5)
 val OnMintSage = Color(0xFF062E23)
 val DarkSageContainer = Color(0xFF15362D)
 
-val SoftCrimson = Color(0xFFFF6B81)
+val SoftCrimson = Color(0xFFFF4D67)
 val OnSoftCrimson = Color(0xFF470611)
 val DarkCrimsonContainer = Color(0xFF3A1820)
 
