@@ -4441,26 +4441,31 @@ a:hover {
 }
 
 .ai-shop-tabs {
+  position: relative;
   width: 100%;
+  min-height: 44px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
+  gap: 2px;
   padding: 4px;
-  border-radius: 16px;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--surface-variant) 70%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--outline) 65%, transparent);
+  overflow: hidden;
 }
 
 .ai-shop-tab-btn {
+  position: relative;
+  z-index: 1;
   min-height: 40px;
-  padding: 8px 10px;
+  padding: 0 10px;
   border: none;
-  border-radius: 12px;
+  border-radius: 999px;
   background: transparent;
-  color: var(--muted);
-  font-family: inherit;
+  color: color-mix(in srgb, var(--ink) 64%, transparent);
+  font-family: var(--font-display);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
@@ -4475,6 +4480,7 @@ a:hover {
 .ai-shop-tab-btn.is-active {
   background: var(--primary);
   color: var(--on-primary);
+  font-weight: 700;
   box-shadow: var(--shadow-xs);
 }
 
@@ -6875,6 +6881,7 @@ body {
 /* --- Liquid Glass Segmented Clusters, Chips, Day Strip & Pills --- */
 .segmented-control,
 .admin-seg-tabs,
+.ai-shop-tabs,
 .day-strip {
   background: var(--lg-cluster-bg);
   backdrop-filter: blur(20px) saturate(185%);
@@ -6893,14 +6900,16 @@ body {
 }
 
 .segmented-control button,
-.admin-seg-btn {
+.admin-seg-btn,
+.ai-shop-tab-btn {
   border-radius: 999px;
   transition: transform 0.2s var(--ease-spring), background 0.22s var(--ease-standard), box-shadow 0.22s var(--ease-standard);
 }
 
 .segmented-control button.active,
 .segmented-control button[aria-selected="true"],
-.admin-seg-btn.active {
+.admin-seg-btn.active,
+.ai-shop-tab-btn.is-active {
   background: var(--lg-cluster-active-bg);
   box-shadow:
     0 4px 14px -4px rgba(31, 58, 95, 0.22),
@@ -7021,7 +7030,8 @@ body {
     inset 0 -1px 1px rgba(14, 14, 18, 0.06);
 }
 
-body.no-webgl .lg-slider-ready > .lg-seg-thumb {
+body.no-webgl .lg-slider-ready > .lg-seg-thumb,
+.gemini-overlay .lg-slider-ready > .lg-seg-thumb {
   background: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.24) 0%,
@@ -7031,7 +7041,8 @@ body.no-webgl .lg-slider-ready > .lg-seg-thumb {
   -webkit-backdrop-filter: blur(12px) saturate(180%);
 }
 
-:root[data-theme="light"] body.no-webgl .lg-slider-ready > .lg-seg-thumb {
+:root[data-theme="light"] body.no-webgl .lg-slider-ready > .lg-seg-thumb,
+:root[data-theme="light"] .gemini-overlay .lg-slider-ready > .lg-seg-thumb {
   background: rgba(255, 255, 255, 0.88);
 }
 

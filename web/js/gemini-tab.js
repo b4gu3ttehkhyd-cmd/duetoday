@@ -1463,7 +1463,12 @@ function renderAiPaywallView({
 
   const shopTabsBar = el(
     'div',
-    { className: 'ai-shop-tabs', role: 'tablist', 'aria-label': 'Gemini Study Shop views' },
+    {
+      className: 'ai-shop-tabs',
+      role: 'tablist',
+      'aria-label': 'Gemini Study Shop views',
+      dataset: { lgSliderId: 'ai-shop-tabs' }
+    },
     ...[
       { id: 'shop', label: 'Choose & Pay' },
       { id: 'compare', label: 'Free vs Paid' },

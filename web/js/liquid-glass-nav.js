@@ -1359,13 +1359,18 @@ function attachLiquidGlassSlider(track) {
   thumb.appendChild(lensViewport);
   track.appendChild(thumb);
 
-  let activeIdx = buttons.findIndex(
-    (b) =>
-      b.classList.contains('selected') ||
-      b.classList.contains('active') ||
-      b.getAttribute('aria-selected') === 'true'
-  );
-  if (activeIdx < 0) activeIdx = 0;
+  function resolveActiveIdx() {
+    const idx = buttons.findIndex(
+      (b) =>
+        b.classList.contains('selected') ||
+        b.classList.contains('active') ||
+        b.classList.contains('is-active') ||
+        b.getAttribute('aria-selected') === 'true'
+    );
+    return idx >= 0 ? idx : 0;
+  }
+
+  let activeIdx = resolveActiveIdx();
 
   let x = 4;
   let w = 60;
@@ -1726,6 +1731,7 @@ function attachLiquidGlassSlider(track) {
     if (snappedIdx !== activeIdx && buttons[snappedIdx]) {
       activeIdx = snappedIdx;
       buttons[snappedIdx].click();
+      startLoop();
     } else {
       startLoop();
     }
@@ -1757,11 +1763,47 @@ function attachLiquidGlassSlider(track) {
     }
   });
 
+  // Keep thumb smoothly synced when a slider updates active classes/aria-selected in place
+  let attrObserver = null;
+  function syncActiveFromDom() {
+    if (!track.isConnected || dragging) return;
+    const nextIdx = resolveActiveIdx();
+    if (nextIdx === activeIdx) return;
+    activeIdx = nextIdx;
+    syncLensLayout();
+    const g = getButtonGeom(activeIdx);
+    if (g) {
+      tx = g.left;
+      tw = g.width;
+      if (!initialized) {
+        measureTarget(false);
+      }
+      startLoop();
+    }
+  }
+
+  if (typeof MutationObserver !== 'undefined') {
+    attrObserver = new MutationObserver(() => {
+      if (!track.isConnected) {
+        attrObserver.disconnect();
+        return;
+      }
+      syncActiveFromDom();
+    });
+    for (let i = 0; i < buttons.length; i++) {
+      attrObserver.observe(buttons[i], {
+        attributes: true,
+        attributeFilter: ['class', 'aria-selected']
+      });
+    }
+  }
+
   // Re-measure cleanly on viewport/layout resizes
   if (typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver(() => {
       if (!track.isConnected) {
         ro.disconnect();
+        if (attrObserver) attrObserver.disconnect();
         return;
       }
       if (!dragging) {
