@@ -128,6 +128,7 @@ import com.example.data.security.SecureCredentialsStore
 import com.example.data.workspace.GoogleWorkspaceSyncManager
 import com.example.ui.AppTab
 import com.example.ui.AppUpdateUiState
+import com.example.ui.CourseVisibilityTab
 import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
@@ -1043,12 +1044,16 @@ fun DueTodayApp(
         )
     }
 
-    // Show / Hide Classes in Due All Checklist Bottom Sheet
+    // Show / Hide Classes in Due All Checklist & Counted Grades Bottom Sheet
     if (uiState.showCourseVisibilitySheet) {
         CourseVisibilitySheet(
             options = uiState.courseVisibilityOptions,
+            selectedTab = uiState.courseVisibilityTab,
+            onSelectTab = { viewModel.selectCourseVisibilityTab(it) },
             onToggleCourse = { viewModel.toggleCourseVisibleInDueAll(it) },
             onShowAll = { viewModel.showAllCoursesInDueAll() },
+            onToggleCourseGrade = { viewModel.toggleCourseCountedInGrades(it) },
+            onIncludeAllGrades = { viewModel.includeAllCoursesInGrades() },
             onDismiss = { viewModel.closeCourseVisibilitySheet() }
         )
     }
@@ -1267,6 +1272,7 @@ fun DueTodayApp(
         WidgetStudioScreen(
             uiState = uiState,
             focusState = focusState,
+            onExcludedGradeCoursesChange = { viewModel.setExcludedGradeCourseIds(it) },
             onDismiss = { showWidgetStudio = false }
         )
     }
@@ -1474,7 +1480,8 @@ private fun MainTabContent(
                 onOpenTopUp = { viewModel.openGeminiHelper(openTopUp = true) },
                 onOpenAdminAiDialog = { viewModel.openAdminAiDialog() },
                 onOpenWidgetStudio = onOpenWidgetStudio,
-                onOpenCourseVisibility = { viewModel.openCourseVisibilitySheet() },
+                onOpenCourseVisibility = { viewModel.openCourseVisibilitySheet(CourseVisibilityTab.DUE_DATES) },
+                onOpenGradeVisibility = { viewModel.openCourseVisibilitySheet(CourseVisibilityTab.GRADES) },
                 listState = accountListState
             )
         }

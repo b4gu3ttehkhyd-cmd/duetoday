@@ -82,6 +82,7 @@ fun WidgetStudioScreen(
     uiState: MainUiState,
     focusState: FocusTimerUiState,
     onDismiss: () -> Unit,
+    onExcludedGradeCoursesChange: (Set<String>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -94,9 +95,15 @@ fun WidgetStudioScreen(
     var placedWidgets by remember { mutableStateOf(DueTodayWidgetUpdater.getPlacedWidgets(context)) }
     var config by remember(selectedKind, editingPlacedWidgetId) {
         mutableStateOf(
-            editingPlacedWidgetId?.let { id ->
+            (editingPlacedWidgetId?.let { id ->
                 WidgetConfigStore.loadForWidget(context, id, selectedKind)
-            } ?: WidgetConfigStore.loadTemplate(context, selectedKind)
+            } ?: WidgetConfigStore.loadTemplate(context, selectedKind)).let { loaded ->
+                if (loaded.kind == DueTodayWidgetKind.GRADES_PULSE && editingPlacedWidgetId == null) {
+                    loaded.copy(excludedGradeCourseIds = uiState.excludedGradeCourseIds)
+                } else {
+                    loaded
+                }
+            }
         )
     }
     var wallpaper by remember { mutableStateOf(SamsungWallpaperBackdrop.GALAXY_AURORA) }
@@ -105,21 +112,39 @@ fun WidgetStudioScreen(
         mutableStateOf(defaultPreviewSizeFor(selectedKind))
     }
 
+    LaunchedEffect(uiState.excludedGradeCourseIds, selectedKind, editingPlacedWidgetId) {
+        if (config.kind == DueTodayWidgetKind.GRADES_PULSE &&
+            editingPlacedWidgetId == null &&
+            config.excludedGradeCourseIds != uiState.excludedGradeCourseIds
+        ) {
+            config = config.copy(excludedGradeCourseIds = uiState.excludedGradeCourseIds)
+        }
+    }
+
     // Live data snapshot built straight from the active app state
     val liveSnapshot = remember(
         uiState.courses,
         uiState.allItems,
         uiState.allClassSessions,
         uiState.personalNotes,
+        uiState.excludedGradeCourseIds,
+        config.kind,
+        config.excludedGradeCourseIds,
         focusState
     ) {
+        val effectiveExcluded = if (config.kind == DueTodayWidgetKind.GRADES_PULSE) {
+            config.excludedGradeCourseIds
+        } else {
+            uiState.excludedGradeCourseIds
+        }
         WidgetDataSnapshot(
             nowMillis = System.currentTimeMillis(),
             courses = uiState.courses,
             allItems = uiState.allItems,
             allClasses = uiState.allClassSessions,
             allNotes = uiState.personalNotes,
-            focusState = focusState
+            focusState = focusState,
+            excludedGradeCourseIds = effectiveExcluded
         )
     }
 
@@ -128,6 +153,7 @@ fun WidgetStudioScreen(
     }
 
     val persistCurrentConfig: (WidgetStyleConfig) -> Unit = { updated ->
+        val previousExcluded = config.excludedGradeCourseIds
         config = updated
         val placedId = editingPlacedWidgetId
         if (placedId != null) {
@@ -135,6 +161,12 @@ fun WidgetStudioScreen(
             DueTodayWidgetUpdater.refreshSingleAsync(context, placedId, updated.kind)
         } else {
             WidgetConfigStore.saveTemplate(context, updated)
+        }
+        if (updated.kind == DueTodayWidgetKind.GRADES_PULSE && updated.excludedGradeCourseIds != previousExcluded) {
+            val placed = DueTodayWidgetUpdater.getPlacedWidgets(context)
+            WidgetConfigStore.syncExcludedGradeCourseIds(context, updated.excludedGradeCourseIds, placed)
+            onExcludedGradeCoursesChange(updated.excludedGradeCourseIds)
+            DueTodayWidgetUpdater.refreshAllAsync(context)
         }
     }
 

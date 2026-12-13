@@ -959,8 +959,8 @@ private fun PreviewGrades(
     size: WidgetPreviewSize
 ) {
     val scale = config.textScale.multiplier
-    val graded = snapshot.gradedCourses()
-    val avg = snapshot.overallAverageScore()
+    val graded = snapshot.gradedCourses(config)
+    val avg = snapshot.overallAverageScore(config)
     val maxCap = when (size) {
         WidgetPreviewSize.STRIP_4X1 -> 2
         WidgetPreviewSize.COMPACT_2X2, WidgetPreviewSize.STANDARD_4X2 -> 4
@@ -987,7 +987,11 @@ private fun PreviewGrades(
 
         if (graded.isEmpty()) {
             Text(
-                text = "Link Canvas to display live course grades",
+                text = if (snapshot.courses.isNotEmpty()) {
+                    "No counted classes — toggle classes on below"
+                } else {
+                    "Link Canvas to display live course grades"
+                },
                 color = Color(palette.secondaryTextColor),
                 fontSize = (11f * scale).sp
             )

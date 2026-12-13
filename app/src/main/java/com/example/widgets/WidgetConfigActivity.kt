@@ -47,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.security.SecureCredentialsStore
 import com.example.ui.focus.FocusTimerUiState
 import com.example.ui.theme.DueTodayTheme
 import com.example.ui.widgets.SamsungWallpaperBackdrop
@@ -213,7 +214,21 @@ private fun WidgetConfigScreen(
                             scope.launch {
                                 withContext(Dispatchers.IO) {
                                     WidgetConfigStore.saveForWidget(context, appWidgetId, config)
-                                    DueTodayWidgetUpdater.refreshSingleNow(context, appWidgetId, kind)
+                                    WidgetConfigStore.saveTemplate(context, config)
+                                    if (kind == DueTodayWidgetKind.GRADES_PULSE) {
+                                        SecureCredentialsStore(context).setExcludedGradeCourseIds(
+                                            config.excludedGradeCourseIds
+                                        )
+                                        val placed = DueTodayWidgetUpdater.getPlacedWidgets(context)
+                                        WidgetConfigStore.syncExcludedGradeCourseIds(
+                                            context,
+                                            config.excludedGradeCourseIds,
+                                            placed
+                                        )
+                                        DueTodayWidgetUpdater.refreshAllNow(context)
+                                    } else {
+                                        DueTodayWidgetUpdater.refreshSingleNow(context, appWidgetId, kind)
+                                    }
                                 }
                                 onSaveAndFinish(config)
                             }

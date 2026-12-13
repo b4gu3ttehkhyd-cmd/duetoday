@@ -8,6 +8,7 @@ import com.example.data.local.ClassSessionEntity
 import com.example.data.local.CourseEntity
 import com.example.data.local.DueTodayDatabase
 import com.example.data.local.PersonalNoteEntity
+import com.example.data.security.SecureCredentialsStore
 import com.example.ui.focus.FocusTimerUiState
 import com.example.ui.util.ClassLiveStatus
 import com.example.ui.util.CourseGradeDisplay
@@ -26,7 +27,8 @@ data class WidgetDataSnapshot(
     val allItems: List<AcademicItemEntity>,
     val allClasses: List<ClassSessionEntity>,
     val allNotes: List<PersonalNoteEntity>,
-    val focusState: FocusTimerUiState
+    val focusState: FocusTimerUiState,
+    val excludedGradeCourseIds: Set<String> = emptySet()
 ) {
     val todayIso: Int get() = DueDateFormatter.currentIsoDayOfWeek(nowMillis)
     val nowMinute: Int get() = DueDateFormatter.currentMinuteOfDay(nowMillis)
@@ -234,14 +236,20 @@ data class WidgetDataSnapshot(
         )
     }
 
-    fun gradedCourses(): List<Pair<CourseEntity, CourseGradeDisplay>> {
-        return courses.mapNotNull { course ->
-            GradeFormatter.formatCourseGrade(course)?.let { course to it }
-        }
+    fun gradedCourses(config: WidgetStyleConfig? = null): List<Pair<CourseEntity, CourseGradeDisplay>> {
+        val excluded = config?.excludedGradeCourseIds ?: excludedGradeCourseIds
+        return courses
+            .filter { !excluded.contains(it.id) }
+            .mapNotNull { course ->
+                GradeFormatter.formatCourseGrade(course)?.let { course to it }
+            }
     }
 
-    fun overallAverageScore(): Double? {
-        val scores = courses.mapNotNull { it.currentScore?.takeIf { s -> !s.isNaN() && !s.isInfinite() && s >= 0.0 } }
+    fun overallAverageScore(config: WidgetStyleConfig? = null): Double? {
+        val excluded = config?.excludedGradeCourseIds ?: excludedGradeCourseIds
+        val scores = courses
+            .filter { !excluded.contains(it.id) }
+            .mapNotNull { it.currentScore?.takeIf { s -> !s.isNaN() && !s.isInfinite() && s >= 0.0 } }
         return if (scores.isEmpty()) null else scores.average()
     }
 
@@ -251,13 +259,15 @@ data class WidgetDataSnapshot(
             val now = System.currentTimeMillis()
             val db = DueTodayDatabase.getInstance(appContext)
             val focusStore = FocusTimerStore(appContext)
+            val credentialsStore = SecureCredentialsStore(appContext)
             return WidgetDataSnapshot(
                 nowMillis = now,
                 courses = db.canvasDao().getAllCoursesOnce(),
                 allItems = db.canvasDao().getAllItemsOnce(),
                 allClasses = db.classScheduleDao().getAllSessionsOnce(),
                 allNotes = db.personalNoteDao().getAllNotesOnce(),
-                focusState = focusStore.loadState(now)
+                focusState = focusStore.loadState(now),
+                excludedGradeCourseIds = credentialsStore.metadata.value.excludedGradeCourseIds
             )
         }
     }

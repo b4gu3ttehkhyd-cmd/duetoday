@@ -157,9 +157,12 @@ fun ClassScheduleScreen(
     }
     val selectedDayIsToday = uiState.selectedClassDayIso == todayIso
     val classCount = uiState.selectedDayClasses.size
-    val sessionGrades = remember(uiState.selectedDayClasses, uiState.courses) {
+    val eligibleGradeCourses = remember(uiState.courses, uiState.excludedGradeCourseIds) {
+        uiState.courses.filter { !uiState.excludedGradeCourseIds.contains(it.id) }
+    }
+    val sessionGrades = remember(uiState.selectedDayClasses, eligibleGradeCourses) {
         uiState.selectedDayClasses.associate { session ->
-            val grade = GradeFormatter.findMatchingCourseForSession(session, uiState.courses)
+            val grade = GradeFormatter.findMatchingCourseForSession(session, eligibleGradeCourses)
                 ?.let { GradeFormatter.formatCourseGrade(it) }
             session.id to grade
         }

@@ -2,6 +2,7 @@ package com.example.widgets
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -26,7 +27,7 @@ object WidgetConfigStore {
     ): WidgetStyleConfig {
         val raw = prefs(context).getString(PREFIX_INSTANCE + appWidgetId, null)
         if (!raw.isNullOrBlank()) {
-            return decode(raw, fallbackKind)
+            return decode(context, raw, fallbackKind)
         }
         return loadTemplate(context, fallbackKind)
     }
@@ -92,9 +93,14 @@ object WidgetConfigStore {
     fun loadTemplate(context: Context, kind: DueTodayWidgetKind): WidgetStyleConfig {
         val raw = prefs(context).getString(PREFIX_TEMPLATE + kind.id, null)
         if (!raw.isNullOrBlank()) {
-            return decode(raw, kind)
+            return decode(context, raw, kind)
         }
-        return defaultConfigFor(kind)
+        val defaults = defaultConfigFor(kind)
+        return if (kind == DueTodayWidgetKind.GRADES_PULSE) {
+            defaults.copy(excludedGradeCourseIds = readAccountExcludedGradeIds(context))
+        } else {
+            defaults
+        }
     }
 
     fun saveTemplate(context: Context, config: WidgetStyleConfig) {
@@ -125,6 +131,39 @@ object WidgetConfigStore {
             editor.putString(PREFIX_INSTANCE + widgetId, encode(merged))
         }
         editor.apply()
+    }
+
+    fun syncExcludedGradeCourseIds(
+        context: Context,
+        excludedCourseIds: Set<String>,
+        placedWidgetKinds: Map<Int, DueTodayWidgetKind>
+    ) {
+        val clean = excludedCourseIds.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.toSet()
+        val editor = prefs(context).edit()
+        val template = loadTemplate(context, DueTodayWidgetKind.GRADES_PULSE)
+            .copy(excludedGradeCourseIds = clean)
+        editor.putString(PREFIX_TEMPLATE + DueTodayWidgetKind.GRADES_PULSE.id, encode(template))
+
+        placedWidgetKinds.forEach { (widgetId, kind) ->
+            if (kind == DueTodayWidgetKind.GRADES_PULSE) {
+                val current = loadForWidget(context, widgetId, kind)
+                editor.putString(
+                    PREFIX_INSTANCE + widgetId,
+                    encode(current.copy(excludedGradeCourseIds = clean))
+                )
+            }
+        }
+        editor.apply()
+    }
+
+    private fun readAccountExcludedGradeIds(context: Context): Set<String> {
+        val accountPrefs = context.applicationContext.getSharedPreferences(
+            "duetoday_secure_account",
+            Context.MODE_PRIVATE
+        )
+        return (accountPrefs.getStringSet("excluded_grade_course_ids", emptySet()) ?: emptySet())
+            .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+            .toSet()
     }
 
     private fun mergeVisualStyle(
@@ -215,10 +254,19 @@ object WidgetConfigStore {
             put("notesFilter", config.notesFilter.id)
             put("showGradePercentages", config.showGradePercentages)
             put("showOverallAverage", config.showOverallAverage)
+            put(
+                "excludedGradeCourseIds",
+                JSONArray().apply {
+                    config.excludedGradeCourseIds
+                        .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+                        .sorted()
+                        .forEach { put(it) }
+                }
+            )
         }.toString()
     }
 
-    private fun decode(raw: String, fallbackKind: DueTodayWidgetKind): WidgetStyleConfig {
+    private fun decode(context: Context, raw: String, fallbackKind: DueTodayWidgetKind): WidgetStyleConfig {
         val defaults = defaultConfigFor(fallbackKind)
         return runCatching {
             val obj = JSONObject(raw)
@@ -228,6 +276,21 @@ object WidgetConfigStore {
                 fallbackKind
             }
             val courseId = obj.optString("selectedCourseId", "").takeIf { it.isNotBlank() }
+            val excludedGradeCourseIds = if (obj.has("excludedGradeCourseIds")) {
+                val arr = obj.optJSONArray("excludedGradeCourseIds")
+                buildSet {
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val id = arr.optString(i, "").trim()
+                            if (id.isNotEmpty()) add(id)
+                        }
+                    }
+                }
+            } else if (kind == DueTodayWidgetKind.GRADES_PULSE) {
+                readAccountExcludedGradeIds(context)
+            } else {
+                emptySet()
+            }
             WidgetStyleConfig(
                 kind = kind,
                 themeMode = WidgetThemeMode.fromId(obj.optString("themeMode", defaults.themeMode.id)),
@@ -255,7 +318,8 @@ object WidgetConfigStore {
                     obj.optString("notesFilter", defaults.notesFilter.id)
                 ),
                 showGradePercentages = obj.optBoolean("showGradePercentages", defaults.showGradePercentages),
-                showOverallAverage = obj.optBoolean("showOverallAverage", defaults.showOverallAverage)
+                showOverallAverage = obj.optBoolean("showOverallAverage", defaults.showOverallAverage),
+                excludedGradeCourseIds = excludedGradeCourseIds
             )
         }.getOrDefault(defaults)
     }

@@ -25,11 +25,13 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -44,19 +46,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.CourseVisibilityOption
+import com.example.ui.CourseVisibilityTab
 import com.example.ui.theme.courseAccentColor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CourseVisibilitySheet(
     options: List<CourseVisibilityOption>,
+    selectedTab: CourseVisibilityTab,
+    onSelectTab: (CourseVisibilityTab) -> Unit,
     onToggleCourse: (String) -> Unit,
     onShowAll: () -> Unit,
+    onToggleCourseGrade: (String) -> Unit,
+    onIncludeAllGrades: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isGradesTab = selectedTab == CourseVisibilityTab.GRADES
     val shownCount = options.count { it.isShownInAll }
-    val hasHidden = shownCount < options.size
+    val countedGradesCount = options.count { it.isCountedInGrades }
+    val hasHiddenDue = shownCount < options.size
+    val hasExcludedGrades = countedGradesCount < options.size
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -86,7 +96,9 @@ fun CourseVisibilitySheet(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = stringResource(R.string.course_visibility_title),
+                        text = stringResource(
+                            if (isGradesTab) R.string.course_grades_title else R.string.course_visibility_title
+                        ),
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -103,11 +115,33 @@ fun CourseVisibilitySheet(
                 }
             }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = !isGradesTab,
+                    onClick = { onSelectTab(CourseVisibilityTab.DUE_DATES) },
+                    label = { Text(stringResource(R.string.course_visibility_tab_due)) },
+                    modifier = Modifier.testTag("course_visibility_tab_due")
+                )
+                FilterChip(
+                    selected = isGradesTab,
+                    onClick = { onSelectTab(CourseVisibilityTab.GRADES) },
+                    label = { Text(stringResource(R.string.course_visibility_tab_grades)) },
+                    modifier = Modifier.testTag("course_visibility_tab_grades")
+                )
+            }
+
             Text(
-                text = stringResource(R.string.course_visibility_subtitle),
+                text = stringResource(
+                    if (isGradesTab) R.string.course_grades_subtitle else R.string.course_visibility_subtitle
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp)
+                modifier = Modifier.padding(top = 6.dp)
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -119,16 +153,24 @@ fun CourseVisibilitySheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = stringResource(R.string.course_visibility_summary, shownCount, options.size),
+                        text = if (isGradesTab) {
+                            stringResource(R.string.course_grades_summary, countedGradesCount, options.size)
+                        } else {
+                            stringResource(R.string.course_visibility_summary, shownCount, options.size)
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     TextButton(
-                        onClick = onShowAll,
-                        enabled = hasHidden,
+                        onClick = if (isGradesTab) onIncludeAllGrades else onShowAll,
+                        enabled = if (isGradesTab) hasExcludedGrades else hasHiddenDue,
                         modifier = Modifier.testTag("course_visibility_show_all_button")
                     ) {
-                        Text(stringResource(R.string.course_visibility_show_all))
+                        Text(
+                            stringResource(
+                                if (isGradesTab) R.string.course_grades_include_all else R.string.course_visibility_show_all
+                            )
+                        )
                     }
                 }
             }
@@ -159,17 +201,18 @@ fun CourseVisibilitySheet(
                         items = options,
                         key = { "vis_${it.courseId}" }
                     ) { option ->
+                        val isActive = if (isGradesTab) option.isCountedInGrades else option.isShownInAll
                         val accent = courseAccentColor(option.colorIndex)
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (option.isShownInAll) {
+                            color = if (isActive) {
                                 MaterialTheme.colorScheme.surface
                             } else {
                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                             },
                             border = BorderStroke(
                                 width = 1.dp,
-                                color = if (option.isShownInAll) {
+                                color = if (isActive) {
                                     MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                                 } else {
                                     MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
@@ -178,7 +221,13 @@ fun CourseVisibilitySheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable { onToggleCourse(option.courseId) }
+                                .clickable {
+                                    if (isGradesTab) {
+                                        onToggleCourseGrade(option.courseId)
+                                    } else {
+                                        onToggleCourse(option.courseId)
+                                    }
+                                }
                                 .minimumInteractiveComponentSize()
                                 .testTag("course_visibility_row_${option.courseId}")
                         ) {
@@ -194,7 +243,7 @@ fun CourseVisibilitySheet(
                                         .size(12.dp)
                                         .clip(CircleShape)
                                         .background(
-                                            if (option.isShownInAll) accent else accent.copy(alpha = 0.4f)
+                                            if (isActive) accent else accent.copy(alpha = 0.4f)
                                         )
                                 )
 
@@ -205,7 +254,7 @@ fun CourseVisibilitySheet(
                                     Text(
                                         text = option.name,
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = if (option.isShownInAll) {
+                                        color = if (isActive) {
                                             MaterialTheme.colorScheme.onSurface
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -213,35 +262,58 @@ fun CourseVisibilitySheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    val subParts = buildList {
-                                        if (option.courseCode.isNotBlank() && option.courseCode != option.name) {
-                                            add(option.courseCode)
+                                    if (isGradesTab) {
+                                        val gradeSub = when {
+                                            !option.isCountedInGrades -> stringResource(R.string.course_grades_excluded_sub)
+                                            !option.gradeLabel.isNullOrBlank() -> option.gradeLabel
+                                            else -> stringResource(R.string.course_grades_none_sub)
                                         }
-                                        if (option.itemCount > 0) {
-                                            add(
-                                                stringResource(
-                                                    R.string.course_visibility_assignments_count,
-                                                    option.itemCount
-                                                )
-                                            )
-                                        }
-                                    }
-                                    if (subParts.isNotEmpty()) {
                                         Text(
-                                            text = subParts.joinToString(" • "),
+                                            text = gradeSub,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                    } else {
+                                        val subParts = buildList {
+                                            if (option.courseCode.isNotBlank() && option.courseCode != option.name) {
+                                                add(option.courseCode)
+                                            }
+                                            if (option.itemCount > 0) {
+                                                add(
+                                                    stringResource(
+                                                        R.string.course_visibility_assignments_count,
+                                                        option.itemCount
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        if (subParts.isNotEmpty()) {
+                                            Text(
+                                                text = subParts.joinToString(" • "),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
 
-                                Checkbox(
-                                    checked = option.isShownInAll,
-                                    onCheckedChange = { onToggleCourse(option.courseId) },
-                                    modifier = Modifier.testTag("course_visibility_checkbox_${option.courseId}")
-                                )
+                                if (isGradesTab) {
+                                    Switch(
+                                        checked = option.isCountedInGrades,
+                                        onCheckedChange = { onToggleCourseGrade(option.courseId) },
+                                        modifier = Modifier.testTag("course_grade_switch_${option.courseId}")
+                                    )
+                                } else {
+                                    Checkbox(
+                                        checked = option.isShownInAll,
+                                        onCheckedChange = { onToggleCourse(option.courseId) },
+                                        modifier = Modifier.testTag("course_visibility_checkbox_${option.courseId}")
+                                    )
+                                }
                             }
                         }
                     }

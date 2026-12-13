@@ -122,6 +122,7 @@ fun AccountCoursesScreen(
     onOpenAdminAiDialog: () -> Unit = {},
     onOpenWidgetStudio: () -> Unit = {},
     onOpenCourseVisibility: () -> Unit = {},
+    onOpenGradeVisibility: () -> Unit = {},
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
 ) {
@@ -134,7 +135,7 @@ fun AccountCoursesScreen(
     var passwordLinkNotice by remember { mutableStateOf<String?>(null) }
     var notifPermissionDenied by remember { mutableStateOf(false) }
     val now = remember(uiState.allItems.size, uiState.courses.size) { System.currentTimeMillis() }
-    val courseStats = remember(uiState.allItems, uiState.courses, now) {
+    val courseStats = remember(uiState.allItems, uiState.courses, uiState.excludedGradeCourseIds, now) {
         val byCourse = uiState.allItems.groupBy { it.courseId }
         uiState.courses.associate { course ->
             val courseItems = byCourse[course.id].orEmpty()
@@ -142,7 +143,12 @@ fun AccountCoursesScreen(
             val overdue = courseItems.count {
                 !it.isDone && (it.canvasMissing || DueDateFormatter.isItemPastDue(it, now))
             }
-            course.id to Triple(pending, overdue, GradeFormatter.formatCourseGrade(course))
+            val gradeDisplay = if (uiState.excludedGradeCourseIds.contains(course.id)) {
+                null
+            } else {
+                GradeFormatter.formatCourseGrade(course)
+            }
+            course.id to Triple(pending, overdue, gradeDisplay)
         }
     }
 
@@ -1268,12 +1274,11 @@ fun AccountCoursesScreen(
 
         // Enrolled Courses Section
         item(key = "enrolled_courses_header") {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = stringResource(R.string.account_synced_courses_count, uiState.courses.size),
@@ -1281,11 +1286,23 @@ fun AccountCoursesScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 if (uiState.courseVisibilityOptions.isNotEmpty()) {
-                    TextButton(
-                        onClick = onOpenCourseVisibility,
-                        modifier = Modifier.testTag("courses_manage_visibility_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(stringResource(R.string.courses_manage_visibility_cta))
+                        TextButton(
+                            onClick = onOpenCourseVisibility,
+                            modifier = Modifier.testTag("courses_manage_visibility_button")
+                        ) {
+                            Text(stringResource(R.string.courses_manage_visibility_cta))
+                        }
+                        TextButton(
+                            onClick = onOpenGradeVisibility,
+                            modifier = Modifier.testTag("courses_manage_grades_button")
+                        ) {
+                            Text(stringResource(R.string.course_visibility_tab_grades))
+                        }
                     }
                 }
             }
@@ -1393,7 +1410,21 @@ fun AccountCoursesScreen(
                             }
                         }
 
-                        if (gradeDisplay != null) {
+                        if (uiState.excludedGradeCourseIds.contains(course.id)) {
+                            Surface(
+                                onClick = onOpenGradeVisibility,
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.testTag("course_grade_off_badge_${course.id}")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.course_grades_off_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        } else if (gradeDisplay != null) {
                             GradeBadge(
                                 grade = gradeDisplay,
                                 modifier = Modifier.testTag("course_grade_badge_${course.id}")

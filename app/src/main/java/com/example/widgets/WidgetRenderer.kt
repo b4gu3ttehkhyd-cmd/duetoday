@@ -721,7 +721,7 @@ object WidgetRenderer {
         val rv = RemoteViews(context.packageName, R.layout.widget_grades_pulse)
         applyBaseSurface(context, rv, config, palette, widthDp, heightDp)
 
-        val avg = snapshot.overallAverageScore()
+        val avg = snapshot.overallAverageScore(config)
 
         rv.setViewVisibility(R.id.widget_header, if (config.showHeader) View.VISIBLE else View.GONE)
         rv.setTextViewText(R.id.widget_eyebrow, "CANVAS GRADES")
@@ -789,12 +789,21 @@ object WidgetRenderer {
             createConfigPendingIntent(context, appWidgetId)
         )
 
-        rv.setTextViewText(R.id.widget_empty_text, "Link Canvas in Account to display live class grades")
+        val emptyMessage = if (snapshot.courses.isNotEmpty() && snapshot.gradedCourses(config).isEmpty()) {
+            "No counted classes — tap settings to enable class grades"
+        } else {
+            "Link Canvas in Account to display live class grades"
+        }
+        rv.setTextViewText(R.id.widget_empty_text, emptyMessage)
         rv.setTextColor(R.id.widget_empty_text, palette.secondaryTextColor)
         rv.setTextViewTextSize(R.id.widget_empty_text, TypedValue.COMPLEX_UNIT_SP, scaledSp(11.5f, config))
         rv.setOnClickPendingIntent(
             R.id.widget_empty_text,
-            createLaunchAppPendingIntent(context, appWidgetId * 31 + 53, AppTab.ACCOUNT)
+            if (snapshot.courses.isNotEmpty()) {
+                createConfigPendingIntent(context, appWidgetId)
+            } else {
+                createLaunchAppPendingIntent(context, appWidgetId * 31 + 53, AppTab.ACCOUNT)
+            }
         )
 
         bindScrollableList(context, rv, appWidgetId, DueTodayWidgetKind.GRADES_PULSE)

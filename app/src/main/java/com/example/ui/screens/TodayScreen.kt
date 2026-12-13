@@ -123,15 +123,18 @@ fun TodayScreen(
         animationSpec = DueTodayMotion.spatialSpring(),
         label = "today_pulse_progress"
     )
-    val gradedCourses = remember(uiState.courses) {
-        uiState.courses.mapNotNull { course ->
+    val eligibleGradeCourses = remember(uiState.courses, uiState.excludedGradeCourseIds) {
+        uiState.courses.filter { !uiState.excludedGradeCourseIds.contains(it.id) }
+    }
+    val gradedCourses = remember(eligibleGradeCourses) {
+        eligibleGradeCourses.mapNotNull { course ->
             GradeFormatter.formatCourseGrade(course)?.let { course to it }
         }
     }
     val gradeRows = remember(gradedCourses) { gradedCourses.chunked(2) }
-    val sessionGrades = remember(uiState.todayClasses, uiState.courses) {
+    val sessionGrades = remember(uiState.todayClasses, eligibleGradeCourses) {
         uiState.todayClasses.associate { session ->
-            session.id to GradeFormatter.findMatchingCourseForSession(session, uiState.courses)
+            session.id to GradeFormatter.findMatchingCourseForSession(session, eligibleGradeCourses)
                 ?.let { GradeFormatter.formatCourseGrade(it) }
         }
     }

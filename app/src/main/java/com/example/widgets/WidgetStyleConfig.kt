@@ -241,7 +241,8 @@ data class WidgetStyleConfig(
     val previewTomorrowWhenDone: Boolean = true,
     val notesFilter: NotesWidgetFilter = NotesWidgetFilter.ALL_ACTIVE,
     val showGradePercentages: Boolean = true,
-    val showOverallAverage: Boolean = true
+    val showOverallAverage: Boolean = true,
+    val excludedGradeCourseIds: Set<String> = emptySet()
 )
 
 @Immutable

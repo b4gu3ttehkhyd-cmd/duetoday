@@ -28,6 +28,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.CourseEntity
+import com.example.ui.theme.courseAccentColor
+import com.example.ui.util.GradeFormatter
 import com.example.widgets.DeadlinesWidgetFilter
 import com.example.widgets.DueTodayWidgetKind
 import com.example.widgets.NotesWidgetFilter
@@ -493,6 +497,149 @@ fun WidgetCustomizerPanel(
                         onCheckedChange = { onConfigChange(config.copy(showGradePercentages = it)) },
                         testTag = "widget_grades_pct_switch"
                     )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Counted Classes",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Turn off non-graded classes like Chapel or Homeroom so they aren't counted as 0% in your widget or average.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (courses.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Link Canvas in Account to choose which classes count toward your grades.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    } else {
+                        val sortedCourses = courses.sortedBy { it.name.lowercase() }
+                        val includedCount = sortedCourses.count { !config.excludedGradeCourseIds.contains(it.id) }
+                        val hasExcluded = includedCount < sortedCourses.size
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$includedCount of ${sortedCourses.size} classes counted",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = {
+                                    onConfigChange(config.copy(excludedGradeCourseIds = emptySet()))
+                                },
+                                enabled = hasExcluded,
+                                modifier = Modifier.testTag("widget_grades_include_all_button")
+                            ) {
+                                Text("Include All")
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            sortedCourses.forEach { course ->
+                                val isCounted = !config.excludedGradeCourseIds.contains(course.id)
+                                val gradeDisplay = GradeFormatter.formatCourseGrade(course)
+                                val accent = courseAccentColor(course.colorIndex)
+                                val toggleCourse: (Boolean) -> Unit = { counted ->
+                                    val nextExcluded = if (counted) {
+                                        config.excludedGradeCourseIds - course.id
+                                    } else {
+                                        config.excludedGradeCourseIds + course.id
+                                    }
+                                    onConfigChange(config.copy(excludedGradeCourseIds = nextExcluded))
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isCounted) {
+                                        MaterialTheme.colorScheme.surface
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    },
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (isCounted) {
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { toggleCourse(!isCounted) }
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("widget_grade_course_row_${course.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isCounted) accent else accent.copy(alpha = 0.35f))
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = course.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = if (isCounted) {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (!isCounted) {
+                                                    "Grades turned off · excluded from avg"
+                                                } else if (gradeDisplay != null) {
+                                                    "Current: ${gradeDisplay.label}"
+                                                } else {
+                                                    "No grade posted"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Switch(
+                                            checked = isCounted,
+                                            onCheckedChange = toggleCourse,
+                                            modifier = Modifier.testTag("widget_grade_course_switch_${course.id}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 else -> Unit

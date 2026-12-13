@@ -62,6 +62,7 @@ import com.example.ui.focus.FocusMode
 import com.example.ui.focus.FocusTimerUiState
 import com.example.ui.util.DueBucket
 import com.example.ui.util.DueDateFormatter
+import com.example.ui.util.GradeFormatter
 import com.example.widgets.DueTodayWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -194,6 +195,11 @@ data class DueGroup(
     val items: List<AcademicItemEntity>
 )
 
+enum class CourseVisibilityTab {
+    DUE_DATES,
+    GRADES
+}
+
 @Immutable
 data class CourseVisibilityOption(
     val courseId: String,
@@ -201,7 +207,9 @@ data class CourseVisibilityOption(
     val courseCode: String,
     val colorIndex: Int,
     val itemCount: Int,
-    val isShownInAll: Boolean
+    val isShownInAll: Boolean,
+    val isCountedInGrades: Boolean = true,
+    val gradeLabel: String? = null
 )
 
 @Immutable
@@ -251,6 +259,7 @@ private data class UiControlState(
     val selectedAnnouncementIdForDetail: String? = null,
     val showAllAnnouncementsSheet: Boolean = false,
     val showCourseVisibilitySheet: Boolean = false,
+    val courseVisibilityTab: CourseVisibilityTab = CourseVisibilityTab.DUE_DATES,
     val showAddEditClassSheet: Boolean = false,
     val editingClassSession: ClassSessionEntity? = null,
     val notesFilter: NotesFilter = NotesFilter.ACTIVE,
@@ -306,8 +315,10 @@ data class MainUiState(
     val selectedDetailAnnouncement: AnnouncementEntity? = null,
     val showAllAnnouncementsSheet: Boolean = false,
     val showCourseVisibilitySheet: Boolean = false,
+    val courseVisibilityTab: CourseVisibilityTab = CourseVisibilityTab.DUE_DATES,
     val courseVisibilityOptions: List<CourseVisibilityOption> = emptyList(),
     val hiddenDueCourseIds: Set<String> = emptySet(),
+    val excludedGradeCourseIds: Set<String> = emptySet(),
     val showAddEditClassSheet: Boolean = false,
     val editingClassSession: ClassSessionEntity? = null,
     val showAddEditNoteSheet: Boolean = false,
@@ -422,8 +433,9 @@ class MainViewModel(
             !item.isDone && DueDateFormatter.isWithinThisWeek(item.dueAtMillis, now)
         }
 
-        // Schedule / Due Dates filtering
+        // Schedule / Due Dates & Grades filtering
         val hiddenCourseIds = account.hiddenDueCourseIds
+        val excludedGradeIds = account.excludedGradeCourseIds
         val itemsByCourseId = items.groupBy { it.courseId }
         val knownCourseIds = courses.map { it.id }.toSet()
         val extraCourseOptions = items
@@ -438,7 +450,8 @@ class MainViewModel(
                     courseCode = "",
                     colorIndex = item.courseColorIndex,
                     itemCount = count,
-                    isShownInAll = !hiddenCourseIds.contains(item.courseId)
+                    isShownInAll = !hiddenCourseIds.contains(item.courseId),
+                    isCountedInGrades = !excludedGradeIds.contains(item.courseId)
                 )
             }
             .toList()
@@ -450,7 +463,9 @@ class MainViewModel(
                     courseCode = course.courseCode,
                     colorIndex = course.colorIndex,
                     itemCount = itemsByCourseId[course.id]?.size ?: 0,
-                    isShownInAll = !hiddenCourseIds.contains(course.id)
+                    isShownInAll = !hiddenCourseIds.contains(course.id),
+                    isCountedInGrades = !excludedGradeIds.contains(course.id),
+                    gradeLabel = GradeFormatter.formatCourseGrade(course)?.label
                 )
             } + extraCourseOptions
             ).sortedBy { it.name.lowercase() }
@@ -579,8 +594,10 @@ class MainViewModel(
             selectedDetailAnnouncement = selectedAnnouncement,
             showAllAnnouncementsSheet = ctrl.showAllAnnouncementsSheet,
             showCourseVisibilitySheet = ctrl.showCourseVisibilitySheet,
+            courseVisibilityTab = ctrl.courseVisibilityTab,
             courseVisibilityOptions = courseVisibilityOptions,
             hiddenDueCourseIds = hiddenCourseIds,
+            excludedGradeCourseIds = excludedGradeIds,
             showAddEditClassSheet = ctrl.showAddEditClassSheet,
             editingClassSession = ctrl.editingClassSession,
             showAddEditNoteSheet = ctrl.showAddEditNoteSheet,
@@ -1278,8 +1295,17 @@ class MainViewModel(
         controls.update { it.copy(dueAttentionFilter = filter) }
     }
 
-    fun openCourseVisibilitySheet() {
-        controls.update { it.copy(showCourseVisibilitySheet = true) }
+    fun openCourseVisibilitySheet(initialTab: CourseVisibilityTab = CourseVisibilityTab.DUE_DATES) {
+        controls.update {
+            it.copy(
+                showCourseVisibilitySheet = true,
+                courseVisibilityTab = initialTab
+            )
+        }
+    }
+
+    fun selectCourseVisibilityTab(tab: CourseVisibilityTab) {
+        controls.update { it.copy(courseVisibilityTab = tab) }
     }
 
     fun closeCourseVisibilitySheet() {
@@ -1302,6 +1328,25 @@ class MainViewModel(
     fun showAllCoursesInDueAll() {
         viewModelScope.launch {
             repository.showAllCoursesInDueAll()
+        }
+    }
+
+    fun toggleCourseCountedInGrades(courseId: String) {
+        val currentlyExcluded = repository.accountMetadata.value.excludedGradeCourseIds.contains(courseId)
+        viewModelScope.launch {
+            repository.setCourseGradeExcluded(courseId, excluded = !currentlyExcluded)
+        }
+    }
+
+    fun setExcludedGradeCourseIds(courseIds: Set<String>) {
+        viewModelScope.launch {
+            repository.setExcludedGradeCourseIds(courseIds)
+        }
+    }
+
+    fun includeAllCoursesInGrades() {
+        viewModelScope.launch {
+            repository.includeAllCoursesInGrades()
         }
     }
 

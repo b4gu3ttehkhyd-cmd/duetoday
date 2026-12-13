@@ -106,7 +106,7 @@ private class DueTodayListFactory(
                     noteItems = snapshot.filteredNotes(loadedConfig).take(40)
                 }
                 DueTodayWidgetKind.GRADES_PULSE -> {
-                    gradeItems = snapshot.gradedCourses()
+                    gradeItems = snapshot.gradedCourses(loadedConfig)
                 }
                 DueTodayWidgetKind.FOCUS_TIMER -> Unit
             }

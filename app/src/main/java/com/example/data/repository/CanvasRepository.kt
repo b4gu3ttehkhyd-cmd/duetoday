@@ -39,6 +39,8 @@ import com.example.data.security.ConnectionMode
 import com.example.data.security.SecureCredentialsStore
 import com.example.data.security.UrlSecurityValidator
 import com.example.reminders.ClassReminderScheduler
+import com.example.widgets.DueTodayWidgetUpdater
+import com.example.widgets.WidgetConfigStore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.JsonEncodingException
@@ -1097,6 +1099,24 @@ class CanvasRepository(
 
     suspend fun showAllCoursesInDueAll() = withContext(Dispatchers.IO) {
         credentialsStore.setHiddenDueCourseIds(emptySet())
+    }
+
+    suspend fun setCourseGradeExcluded(courseId: String, excluded: Boolean) = withContext(Dispatchers.IO) {
+        credentialsStore.setCourseGradeExcluded(courseId, excluded)
+        syncGradeExclusionsToWidgets(credentialsStore.metadata.value.excludedGradeCourseIds)
+    }
+
+    suspend fun setExcludedGradeCourseIds(courseIds: Set<String>) = withContext(Dispatchers.IO) {
+        credentialsStore.setExcludedGradeCourseIds(courseIds)
+        syncGradeExclusionsToWidgets(credentialsStore.metadata.value.excludedGradeCourseIds)
+    }
+
+    suspend fun includeAllCoursesInGrades() = setExcludedGradeCourseIds(emptySet())
+
+    private fun syncGradeExclusionsToWidgets(excludedCourseIds: Set<String>) {
+        val placed = DueTodayWidgetUpdater.getPlacedWidgets(appContext)
+        WidgetConfigStore.syncExcludedGradeCourseIds(appContext, excludedCourseIds, placed)
+        DueTodayWidgetUpdater.refreshAllAsync(appContext)
     }
 
     fun skipOnboardingForNow() {

@@ -40,7 +40,8 @@ data class AccountMetadata(
     val workspaceLastSyncMillis: Long = 0L,
     val workspaceSyncedEventsCount: Int = 0,
     val workspaceSyncedTasksCount: Int = 0,
-    val hiddenDueCourseIds: Set<String> = emptySet()
+    val hiddenDueCourseIds: Set<String> = emptySet(),
+    val excludedGradeCourseIds: Set<String> = emptySet()
 ) {
     val isConnected: Boolean
         get() = mode != ConnectionMode.NONE && schoolHost.isNotBlank()
@@ -57,6 +58,14 @@ class SecureCredentialsStore(context: Context) {
 
     private val _metadata = MutableStateFlow(readMetadata())
     val metadata: StateFlow<AccountMetadata> = _metadata.asStateFlow()
+
+    private val preferenceChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        _metadata.value = readMetadata()
+    }
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(preferenceChangeListener)
+    }
 
     fun saveApiConnection(
         baseUrl: String,
@@ -131,6 +140,25 @@ class SecureCredentialsStore(context: Context) {
             current.remove(cleanId)
         }
         prefs.edit().putStringSet(KEY_HIDDEN_DUE_COURSE_IDS, current).apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun setExcludedGradeCourseIds(courseIds: Set<String>) {
+        val clean = courseIds.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.toHashSet()
+        prefs.edit().putStringSet(KEY_EXCLUDED_GRADE_COURSE_IDS, clean).apply()
+        _metadata.value = readMetadata()
+    }
+
+    fun setCourseGradeExcluded(courseId: String, excluded: Boolean) {
+        val cleanId = courseId.trim()
+        if (cleanId.isEmpty()) return
+        val current = HashSet(prefs.getStringSet(KEY_EXCLUDED_GRADE_COURSE_IDS, emptySet()) ?: emptySet())
+        if (excluded) {
+            current.add(cleanId)
+        } else {
+            current.remove(cleanId)
+        }
+        prefs.edit().putStringSet(KEY_EXCLUDED_GRADE_COURSE_IDS, current).apply()
         _metadata.value = readMetadata()
     }
 
@@ -283,6 +311,7 @@ class SecureCredentialsStore(context: Context) {
             .remove(KEY_SECRET_PAYLOAD)
             .remove(KEY_LAST_SYNC)
             .remove(KEY_HIDDEN_DUE_COURSE_IDS)
+            .remove(KEY_EXCLUDED_GRADE_COURSE_IDS)
             .putBoolean(KEY_ONBOARDING_SKIPPED, false)
             .commit()
         _metadata.value = readMetadata()
@@ -301,6 +330,7 @@ class SecureCredentialsStore(context: Context) {
             .remove(KEY_SECRET_PAYLOAD)
             .remove(KEY_LAST_SYNC)
             .remove(KEY_HIDDEN_DUE_COURSE_IDS)
+            .remove(KEY_EXCLUDED_GRADE_COURSE_IDS)
             .putBoolean(KEY_ONBOARDING_SKIPPED, false)
             .putBoolean(KEY_SHOW_COMPLETED, true)
             .putBoolean(KEY_CLASS_REMINDERS_ENABLED, false)
@@ -349,6 +379,9 @@ class SecureCredentialsStore(context: Context) {
             workspaceSyncedEventsCount = prefs.getInt(KEY_WORKSPACE_EVENTS_COUNT, 0),
             workspaceSyncedTasksCount = prefs.getInt(KEY_WORKSPACE_TASKS_COUNT, 0),
             hiddenDueCourseIds = (prefs.getStringSet(KEY_HIDDEN_DUE_COURSE_IDS, emptySet()) ?: emptySet())
+                .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+                .toSet(),
+            excludedGradeCourseIds = (prefs.getStringSet(KEY_EXCLUDED_GRADE_COURSE_IDS, emptySet()) ?: emptySet())
                 .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
                 .toSet()
         )
@@ -429,6 +462,7 @@ class SecureCredentialsStore(context: Context) {
         private const val KEY_DISMISSED_UPDATE_DIALOG = "dismissed_update_dialog_key"
         private const val KEY_DISMISSED_UPDATE_BANNER = "dismissed_update_banner_key"
         private const val KEY_HIDDEN_DUE_COURSE_IDS = "hidden_due_course_ids"
+        private const val KEY_EXCLUDED_GRADE_COURSE_IDS = "excluded_grade_course_ids"
         private const val KEY_LAST_APP_BUILD_FINGERPRINT = "last_app_build_fingerprint"
     }
 }
