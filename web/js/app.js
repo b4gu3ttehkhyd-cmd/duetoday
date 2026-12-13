@@ -148,9 +148,9 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=98';
+} from './liquid-glass-nav.js?v=99';
 
-const WEB_APP_VERSION = 'v98';
+const WEB_APP_VERSION = 'v99';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },

@@ -7,6 +7,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
@@ -17,7 +19,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Resolved ARGB palette for rendering a DueToday widget on the Samsung One UI home screen
+ * Resolved ARGB palette for rendering a DueToday Liquid Optics widget on the home screen
  * or inside the in-app live preview.
  */
 data class ResolvedWidgetPalette(
@@ -38,7 +40,8 @@ data class ResolvedWidgetPalette(
     @ColorInt val successSoftColor: Int,
     @ColorInt val dividerColor: Int,
     val effectiveAlpha: Float,
-    val isTransparentLook: Boolean
+    val isTransparentLook: Boolean,
+    val isLiquidOptics: Boolean = true
 )
 
 object WidgetThemeResolver {
@@ -60,6 +63,7 @@ object WidgetThemeResolver {
     ): ResolvedWidgetPalette {
         val systemDark = overrideDarkMode ?: isSystemDark(context)
         val useDark = when (config.themeMode) {
+            WidgetThemeMode.LIQUID_OPTICS -> true // Signature obsidian liquid glass
             WidgetThemeMode.ONE_UI_DYNAMIC,
             WidgetThemeMode.MATCH_SYSTEM,
             WidgetThemeMode.FROSTED_GLASS -> systemDark
@@ -69,20 +73,22 @@ object WidgetThemeResolver {
         }
 
         val rawOpacityFraction = (config.backgroundOpacity.coerceIn(0, 100) / 100f)
-        // Samsung One UI "Match with Dark mode" dims translucent widgets gently at night
         val effectiveAlpha = if (useDark && config.matchDarkModeDim && rawOpacityFraction in 0.15f..0.95f) {
-            (rawOpacityFraction * 0.92f).coerceIn(0f, 1f)
+            (rawOpacityFraction * 0.94f).coerceIn(0f, 1f)
         } else {
             rawOpacityFraction
         }
         val isTransparentLook = effectiveAlpha < 0.35f
+        val isLiquidOptics = config.themeMode == WidgetThemeMode.LIQUID_OPTICS ||
+            config.themeMode == WidgetThemeMode.FROSTED_GLASS ||
+            config.themeMode == WidgetThemeMode.AMOLED_BLACK
 
         val dynamicAccent = readSystemDynamicColor(
             context = context,
             lightRes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) android.R.color.system_accent1_600 else 0,
             darkRes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) android.R.color.system_accent1_200 else 0,
             useDark = useDark,
-            fallback = if (useDark) 0xFF8AB4F8.toInt() else 0xFF0381FE.toInt()
+            fallback = if (useDark) 0xFFFFFFFF.toInt() else 0xFF14141A.toInt()
         )
 
         val accentColor = when (config.accentPreset) {
@@ -91,65 +97,67 @@ object WidgetThemeResolver {
         }
 
         val onAccentColor = if (ColorUtils.calculateLuminance(accentColor) > 0.45) {
-            0xFF0E141B.toInt()
+            0xFF0A0A0E.toInt()
         } else {
             0xFFFFFFFF.toInt()
         }
 
         val baseBg = when (config.themeMode) {
+            WidgetThemeMode.LIQUID_OPTICS -> 0xFF0B0B10.toInt()
             WidgetThemeMode.ONE_UI_DYNAMIC -> readSystemDynamicColor(
                 context = context,
                 lightRes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) android.R.color.system_neutral1_50 else 0,
                 darkRes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) android.R.color.system_neutral1_900 else 0,
                 useDark = useDark,
-                fallback = if (useDark) 0xFF171A21.toInt() else 0xFFF7F8FC.toInt()
+                fallback = if (useDark) 0xFF0E0E14.toInt() else 0xFFF2F2F6.toInt()
             )
-            WidgetThemeMode.MATCH_SYSTEM -> if (useDark) 0xFF151922.toInt() else 0xFFFDFBF7.toInt()
-            WidgetThemeMode.LIGHT_PAPER -> 0xFFFAF8F4.toInt()
-            WidgetThemeMode.DARK_SLATE -> 0xFF121721.toInt()
-            WidgetThemeMode.AMOLED_BLACK -> 0xFF000000.toInt()
-            WidgetThemeMode.FROSTED_GLASS -> if (useDark) 0xFF1A202C.toInt() else 0xFFF7FAFF.toInt()
+            WidgetThemeMode.MATCH_SYSTEM -> if (useDark) 0xFF0B0B10.toInt() else 0xFFF2F2F6.toInt()
+            WidgetThemeMode.LIGHT_PAPER -> 0xFFF4F4F8.toInt()
+            WidgetThemeMode.DARK_SLATE -> 0xFF101016.toInt()
+            WidgetThemeMode.AMOLED_BLACK -> 0xFF030305.toInt()
+            WidgetThemeMode.FROSTED_GLASS -> if (useDark) 0xFF13131A.toInt() else 0xFFF5F5FA.toInt()
         }
 
         val topHighlight = when {
-            config.themeMode == WidgetThemeMode.FROSTED_GLASS && useDark -> 0x33FFFFFF
-            config.themeMode == WidgetThemeMode.FROSTED_GLASS && !useDark -> 0x66FFFFFF
-            useDark -> 0x10FFFFFF
-            else -> 0x26FFFFFF
+            config.themeMode == WidgetThemeMode.LIQUID_OPTICS -> 0x26FFFFFF
+            config.themeMode == WidgetThemeMode.FROSTED_GLASS && useDark -> 0x2EFFFFFF
+            config.themeMode == WidgetThemeMode.FROSTED_GLASS && !useDark -> 0x70FFFFFF
+            useDark -> 0x16FFFFFF
+            else -> 0x36FFFFFF
         }
 
-        // High-legibility text when user lowers transparency near 0% on wallpaper
         val primaryText = when {
-            isTransparentLook && !useDark -> 0xFF0D1117.toInt()
+            isTransparentLook && !useDark -> 0xFF0B0B10.toInt()
             isTransparentLook && useDark -> 0xFFFFFFFF.toInt()
-            useDark -> 0xFFF4F6FA.toInt()
-            else -> 0xFF151922.toInt()
+            useDark -> 0xFFFFFFFF.toInt()
+            else -> 0xFF121218.toInt()
         }
 
         val secondaryText = when {
-            isTransparentLook && !useDark -> 0xFF2E3745.toInt()
-            isTransparentLook && useDark -> 0xFFD9E1EE.toInt()
-            useDark -> 0xFFA5B0C2.toInt()
-            else -> 0xFF5A6270.toInt()
+            isTransparentLook && !useDark -> 0xFF2C2C36.toInt()
+            isTransparentLook && useDark -> 0xFFD2D2DC.toInt()
+            useDark -> 0xFFA3A3B0.toInt()
+            else -> 0xFF5A5A68.toInt()
         }
 
         val cardSurfaceAlpha = when {
-            effectiveAlpha < 0.15f -> if (useDark) 0x38000000 else 0x52FFFFFF
-            effectiveAlpha < 0.45f -> if (useDark) 0x4D111622 else 0x66FFFFFF
-            config.themeMode == WidgetThemeMode.AMOLED_BLACK -> 0xFF12151C.toInt()
-            useDark -> 0xFF1F2634.toInt()
-            config.themeMode == WidgetThemeMode.LIGHT_PAPER -> 0xFFF1ECE3.toInt()
-            else -> 0xFFEBF0F7.toInt()
+            effectiveAlpha < 0.15f -> if (useDark) 0x38000000 else 0x5AFFFFFF
+            effectiveAlpha < 0.45f -> if (useDark) 0x52121218 else 0x70FFFFFF
+            config.themeMode == WidgetThemeMode.AMOLED_BLACK -> 0xFF111116.toInt()
+            config.themeMode == WidgetThemeMode.LIQUID_OPTICS -> 0xFF181820.toInt()
+            useDark -> 0xFF191922.toInt()
+            config.themeMode == WidgetThemeMode.LIGHT_PAPER -> 0xFFEAEAF0.toInt()
+            else -> 0xFFE8E8EF.toInt()
         }
 
         val borderColor = when (config.borderStyle) {
             WidgetBorderStyle.NONE -> Color.TRANSPARENT
             WidgetBorderStyle.HAIRLINE -> if (useDark) {
-                ColorUtils.setAlphaComponent(0xFFFFFFFF.toInt(), if (config.themeMode == WidgetThemeMode.FROSTED_GLASS) 54 else 32)
+                ColorUtils.setAlphaComponent(0xFFFFFFFF.toInt(), if (isLiquidOptics) 56 else 38)
             } else {
-                ColorUtils.setAlphaComponent(0xFF0F172A.toInt(), if (config.themeMode == WidgetThemeMode.FROSTED_GLASS) 36 else 26)
+                ColorUtils.setAlphaComponent(0xFF111118.toInt(), if (isLiquidOptics) 34 else 24)
             }
-            WidgetBorderStyle.ACCENT_RIM -> ColorUtils.setAlphaComponent(accentColor, if (useDark) 138 else 115)
+            WidgetBorderStyle.ACCENT_RIM -> ColorUtils.setAlphaComponent(accentColor, if (useDark) 150 else 120)
         }
 
         val borderStrokeDp = when (config.borderStyle) {
@@ -158,8 +166,9 @@ object WidgetThemeResolver {
             WidgetBorderStyle.ACCENT_RIM -> 1.5f
         }
 
-        val urgentColor = if (useDark) 0xFFF28B82.toInt() else 0xFFC5221F.toInt()
-        val successColor = if (useDark) 0xFF7AD1B8.toInt() else 0xFF2E6F5E.toInt()
+        // Refined warm platinum-amber for overdue emphasis (zero crimson/red) + signature mint for live/eco status
+        val urgentColor = if (useDark) 0xFFF0C674.toInt() else 0xFFB06D10.toInt()
+        val successColor = if (useDark) 0xFF6AD4B5.toInt() else 0xFF1F7A63.toInt()
 
         return ResolvedWidgetPalette(
             isDark = useDark,
@@ -175,14 +184,15 @@ object WidgetThemeResolver {
             secondaryTextColor = secondaryText,
             accentColor = accentColor,
             onAccentColor = onAccentColor,
-            accentSoftColor = ColorUtils.setAlphaComponent(accentColor, if (useDark) 48 else 32),
+            accentSoftColor = ColorUtils.setAlphaComponent(accentColor, if (useDark) 44 else 28),
             urgentColor = urgentColor,
-            urgentSoftColor = ColorUtils.setAlphaComponent(urgentColor, if (useDark) 52 else 28),
+            urgentSoftColor = ColorUtils.setAlphaComponent(urgentColor, if (useDark) 48 else 28),
             successColor = successColor,
-            successSoftColor = ColorUtils.setAlphaComponent(successColor, if (useDark) 52 else 28),
-            dividerColor = if (useDark) 0x26FFFFFF else 0x1F0E1726,
+            successSoftColor = ColorUtils.setAlphaComponent(successColor, if (useDark) 48 else 28),
+            dividerColor = if (useDark) 0x26FFFFFF else 0x1F121218,
             effectiveAlpha = effectiveAlpha,
-            isTransparentLook = isTransparentLook
+            isTransparentLook = isTransparentLook,
+            isLiquidOptics = isLiquidOptics
         )
     }
 
@@ -201,9 +211,8 @@ object WidgetThemeResolver {
     }
 
     /**
-     * Renders a crisp rounded One UI container background bitmap with exact corner radius,
-     * background opacity, frosted gradient sheen, and hairline/accent border.
-     * Sized dynamically to widget dimensions while staying lightweight for RemoteViews IPC.
+     * Renders a crisp rounded Liquid Optics container background bitmap with smoked obsidian base,
+     * subtle top glass sheen, iconic bottom-rim white caustic glow, and beveled specular border.
      */
     fun renderBackgroundBitmap(
         context: Context,
@@ -222,6 +231,10 @@ object WidgetThemeResolver {
         val canvas = Canvas(bitmap)
         val inset = max(strokePx / 2f, 1f)
         val rect = RectF(inset, inset, wPx - inset, hPx - inset)
+        val clipPath = Path().apply { addRoundRect(rect, radiusPx, radiusPx, Path.Direction.CW) }
+
+        canvas.save()
+        canvas.clipPath(clipPath)
 
         if (Color.alpha(palette.backgroundBaseColor) > 0) {
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -230,11 +243,9 @@ object WidgetThemeResolver {
             }
             canvas.drawRoundRect(rect, radiusPx, radiusPx, bgPaint)
 
-            // Subtle top luminous sheen for One UI Glass & Dynamic themes
-            if (config.themeMode == WidgetThemeMode.FROSTED_GLASS ||
-                config.themeMode == WidgetThemeMode.ONE_UI_DYNAMIC
-            ) {
-                val sheenAlpha = (palette.effectiveAlpha * 0.85f).coerceIn(0f, 1f)
+            // 1. Subtle top optical specular sheen
+            if (palette.isLiquidOptics || config.themeMode == WidgetThemeMode.ONE_UI_DYNAMIC) {
+                val sheenAlpha = (palette.effectiveAlpha * 0.90f).coerceIn(0.25f, 1f)
                 val sheenTop = ColorUtils.setAlphaComponent(
                     palette.backgroundTopHighlightColor,
                     (Color.alpha(palette.backgroundTopHighlightColor) * sheenAlpha).roundToInt()
@@ -245,7 +256,7 @@ object WidgetThemeResolver {
                         0f,
                         0f,
                         0f,
-                        hPx * 0.55f,
+                        hPx * 0.45f,
                         sheenTop,
                         Color.TRANSPARENT,
                         Shader.TileMode.CLAMP
@@ -253,13 +264,73 @@ object WidgetThemeResolver {
                 }
                 canvas.drawRoundRect(rect, radiusPx, radiusPx, sheenPaint)
             }
+
+            // 2. Signature Liquid Optics bottom-rim white caustic light bloom (lightAzimuth 275deg)
+            if (palette.isLiquidOptics && palette.isDark) {
+                val bloomIntensity = if (config.themeMode == WidgetThemeMode.AMOLED_BLACK) 0.55f else 1.0f
+                val causticRadius = max(wPx * 0.58f, hPx * 0.85f)
+                val causticCenterX = wPx * 0.52f
+                val causticCenterY = hPx * 1.06f
+                val causticPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    shader = RadialGradient(
+                        causticCenterX,
+                        causticCenterY,
+                        causticRadius,
+                        intArrayOf(
+                            ColorUtils.setAlphaComponent(0xFFFFFFFF.toInt(), (44 * bloomIntensity).roundToInt()),
+                            ColorUtils.setAlphaComponent(0xFFFFFFFF.toInt(), (14 * bloomIntensity).roundToInt()),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, 0.45f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(rect, causticPaint)
+            }
         }
 
+        canvas.restore()
+
+        // 3. Beveled specular optical rim stroke
         if (strokePx > 0f && Color.alpha(palette.borderColor) > 0) {
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = strokePx
-                color = palette.borderColor
+                if (palette.isLiquidOptics && config.borderStyle == WidgetBorderStyle.HAIRLINE) {
+                    shader = if (palette.isDark) {
+                        LinearGradient(
+                            0f,
+                            0f,
+                            0f,
+                            hPx.toFloat(),
+                            intArrayOf(
+                                0x4AFFFFFF,
+                                0x1AFFFFFF,
+                                0x24FFFFFF,
+                                0x62FFFFFF
+                            ),
+                            floatArrayOf(0f, 0.35f, 0.78f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    } else {
+                        LinearGradient(
+                            0f,
+                            0f,
+                            0f,
+                            hPx.toFloat(),
+                            intArrayOf(
+                                0xCCFFFFFF.toInt(),
+                                0x22121218,
+                                0x38121218
+                            ),
+                            floatArrayOf(0f, 0.5f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                } else {
+                    color = palette.borderColor
+                }
             }
             canvas.drawRoundRect(rect, radiusPx, radiusPx, borderPaint)
         }
@@ -268,7 +339,7 @@ object WidgetThemeResolver {
     }
 
     /**
-     * Renders a crisp rounded pill/card surface bitmap for inner widget cards and action buttons.
+     * Renders a crisp rounded Liquid Optics pill/card surface bitmap for inner widget pills and buttons.
      */
     fun renderRoundedPillBitmap(
         context: Context,
@@ -295,6 +366,22 @@ object WidgetThemeResolver {
         }
         canvas.drawRoundRect(rect, radiusPx, radiusPx, fillPaint)
 
+        // Subtle glass sheen across pill top
+        val isLightFill = ColorUtils.calculateLuminance(fillColor) > 0.6
+        val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                0f,
+                0f,
+                0f,
+                hPx * 0.55f,
+                if (isLightFill) 0x33FFFFFF else 0x1EFFFFFF,
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(rect, radiusPx, radiusPx, sheenPaint)
+
         if (strokePx > 0f) {
             val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
@@ -307,7 +394,7 @@ object WidgetThemeResolver {
     }
 
     /**
-     * Renders a Samsung One UI-style circular progress ring bitmap (used for Today Pulse & Focus Timer).
+     * Renders a crisp circular progress ring bitmap (used for Today Pulse & Focus Timer).
      */
     fun renderProgressRingBitmap(
         context: Context,
@@ -347,7 +434,7 @@ object WidgetThemeResolver {
     }
 
     /**
-     * Renders a small course color dot or rounded checkbox indicator bitmap.
+     * Renders a rounded checkbox indicator bitmap with automatic high-contrast check ink.
      */
     fun renderCheckboxBitmap(
         context: Context,
@@ -371,10 +458,15 @@ object WidgetThemeResolver {
             }
             canvas.drawOval(rect, fillPaint)
 
+            val checkInk = if (ColorUtils.calculateLuminance(accentColor) > 0.45) {
+                0xFF0A0A0E.toInt()
+            } else {
+                Color.WHITE
+            }
             val checkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 2.2f * scale
-                color = Color.WHITE
+                color = checkInk
                 strokeCap = Paint.Cap.ROUND
                 strokeJoin = Paint.Join.ROUND
             }

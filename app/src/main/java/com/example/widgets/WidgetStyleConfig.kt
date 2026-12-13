@@ -60,47 +60,52 @@ enum class DueTodayWidgetKind(
 }
 
 /**
- * Theme modes tailored for Samsung One UI 6/7/8, AMOLED screens, and Material You Color Palette.
+ * Theme modes tailored for DueToday Liquid Optics, Samsung One UI, AMOLED screens, and Material You.
  */
 enum class WidgetThemeMode(
     val id: String,
     val label: String,
     val description: String
 ) {
+    LIQUID_OPTICS(
+        id = "liquid_optics",
+        label = "Liquid Glass",
+        description = "Smoked obsidian glass with luminous bottom-rim caustic glow"
+    ),
+    AMOLED_BLACK(
+        id = "amoled_black",
+        label = "Obsidian OLED",
+        description = "True #030305 obsidian black for OLED panels"
+    ),
+    FROSTED_GLASS(
+        id = "frosted_glass",
+        label = "Smoked Frosted",
+        description = "Translucent smoked finish with crisp specular rim"
+    ),
+    LIGHT_PAPER(
+        id = "light_paper",
+        label = "Crystal Light",
+        description = "Clean frosted alabaster monochrome surface"
+    ),
+    MATCH_SYSTEM(
+        id = "match_system",
+        label = "Match Dark Mode",
+        description = "Follows system Light / Dark schedule automatically"
+    ),
     ONE_UI_DYNAMIC(
         id = "one_ui_dynamic",
         label = "Galaxy Palette",
         description = "Syncs with Samsung Wallpaper & Color Palette"
     ),
-    MATCH_SYSTEM(
-        id = "match_system",
-        label = "Match Dark Mode",
-        description = "Follows One UI automatic Light / Dark schedule"
-    ),
-    LIGHT_PAPER(
-        id = "light_paper",
-        label = "Warm Paper",
-        description = "DueToday signature editorial light surface"
-    ),
     DARK_SLATE(
         id = "dark_slate",
-        label = "Midnight Slate",
-        description = "Low-glare dark study desk palette"
-    ),
-    AMOLED_BLACK(
-        id = "amoled_black",
-        label = "AMOLED Black",
-        description = "True #000000 black for Galaxy OLED panels"
-    ),
-    FROSTED_GLASS(
-        id = "frosted_glass",
-        label = "One UI Glass",
-        description = "Translucent frosted finish with luminous rim"
+        label = "Carbon Matte",
+        description = "Low-glare matte carbon study desk surface"
     );
 
     companion object {
         fun fromId(raw: String?): WidgetThemeMode =
-            entries.firstOrNull { it.id == raw } ?: ONE_UI_DYNAMIC
+            entries.firstOrNull { it.id == raw } ?: LIQUID_OPTICS
     }
 }
 
@@ -110,19 +115,20 @@ enum class WidgetAccentPreset(
     val lightArgb: Int,
     val darkArgb: Int
 ) {
+    CRYSTAL_WHITE("crystal_white", "Crystal White", 0xFF14141A.toInt(), 0xFFFFFFFF.toInt()),
+    MONOCHROME("monochrome", "Silver", 0xFF2B2B34.toInt(), 0xFFD4D4DF.toInt()),
+    FOREST_SAGE("forest_sage", "Mint", 0xFF1F7A63.toInt(), 0xFF6AD4B5.toInt()),
     DYNAMIC("dynamic", "Wallpaper", 0xFF1B72E8.toInt(), 0xFF8AB4F8.toInt()),
-    GALAXY_BLUE("galaxy_blue", "Galaxy Blue", 0xFF0381FE.toInt(), 0xFF5DAEFF.toInt()),
-    DEEP_INDIGO("deep_indigo", "Indigo", 0xFF1F3A5F.toInt(), 0xFF9EC2F7.toInt()),
-    TERRACOTTA("terracotta", "Terracotta", 0xFFC85A32.toInt(), 0xFFF08A62.toInt()),
-    FOREST_SAGE("forest_sage", "Sage", 0xFF2E6F5E.toInt(), 0xFF7AD1B8.toInt()),
-    AMETHYST("amethyst", "Amethyst", 0xFF7B4B94.toInt(), 0xFFD0A8E8.toInt()),
-    OCHRE_GOLD("ochre_gold", "Amber", 0xFFC48A1E.toInt(), 0xFFF3C35F.toInt()),
-    BERRY_ROSE("berry_rose", "Rose", 0xFFB8446C.toInt(), 0xFFF299B6.toInt()),
-    MONOCHROME("monochrome", "Graphite", 0xFF2C313A.toInt(), 0xFFD7DCE6.toInt());
+    GALAXY_BLUE("galaxy_blue", "Ice Blue", 0xFF0381FE.toInt(), 0xFF7CB9FF.toInt()),
+    DEEP_INDIGO("deep_indigo", "Slate", 0xFF263852.toInt(), 0xFFAABDE0.toInt()),
+    AMETHYST("amethyst", "Violet", 0xFF6B4C8C.toInt(), 0xFFD0B2F0.toInt()),
+    OCHRE_GOLD("ochre_gold", "Amber", 0xFFB07818.toInt(), 0xFFF0C674.toInt()),
+    TERRACOTTA("terracotta", "Sand", 0xFFB86B3B.toInt(), 0xFFE8AE84.toInt()),
+    BERRY_ROSE("berry_rose", "Blush", 0xFF9E4A6C.toInt(), 0xFFE6A5BE.toInt());
 
     companion object {
         fun fromId(raw: String?): WidgetAccentPreset =
-            entries.firstOrNull { it.id == raw } ?: GALAXY_BLUE
+            entries.firstOrNull { it.id == raw } ?: CRYSTAL_WHITE
     }
 }
 
@@ -131,9 +137,9 @@ enum class WidgetCornerStyle(
     val label: String,
     val radiusDp: Int
 ) {
-    SHARP("sharp", "Crisp", 10),
-    COMPACT("compact", "Soft", 16),
-    ONE_UI("one_ui", "One UI", 24),
+    SHARP("sharp", "Crisp", 12),
+    COMPACT("compact", "Soft", 18),
+    ONE_UI("one_ui", "Liquid", 24),
     PILL("pill", "Extra Round", 30);
 
     companion object {
@@ -147,8 +153,8 @@ enum class WidgetBorderStyle(
     val label: String
 ) {
     NONE("none", "None"),
-    HAIRLINE("hairline", "Hairline"),
-    ACCENT_RIM("accent_rim", "Accent Rim");
+    HAIRLINE("hairline", "Optical Rim"),
+    ACCENT_RIM("accent_rim", "Bright Rim");
 
     companion object {
         fun fromId(raw: String?): WidgetBorderStyle =
@@ -163,7 +169,7 @@ enum class WidgetDensity(
     val itemSpacingDp: Int
 ) {
     COMPACT("compact", "Compact", 10, 4),
-    BALANCED("balanced", "One UI", 14, 6),
+    BALANCED("balanced", "Balanced", 14, 6),
     COZY("cozy", "Cozy", 18, 8);
 
     companion object {
@@ -223,10 +229,10 @@ enum class NotesWidgetFilter(
 @Immutable
 data class WidgetStyleConfig(
     val kind: DueTodayWidgetKind = DueTodayWidgetKind.TODAY_OVERVIEW,
-    val themeMode: WidgetThemeMode = WidgetThemeMode.ONE_UI_DYNAMIC,
-    val accentPreset: WidgetAccentPreset = WidgetAccentPreset.GALAXY_BLUE,
-    val backgroundOpacity: Int = 88, // 0..100 (Samsung One UI style transparency)
-    val matchDarkModeDim: Boolean = true, // Matches Samsung's "Match with Dark mode" switch
+    val themeMode: WidgetThemeMode = WidgetThemeMode.LIQUID_OPTICS,
+    val accentPreset: WidgetAccentPreset = WidgetAccentPreset.CRYSTAL_WHITE,
+    val backgroundOpacity: Int = 82, // 0..100 (translucent obsidian glass default)
+    val matchDarkModeDim: Boolean = true,
     val cornerStyle: WidgetCornerStyle = WidgetCornerStyle.ONE_UI,
     val borderStyle: WidgetBorderStyle = WidgetBorderStyle.HAIRLINE,
     val density: WidgetDensity = WidgetDensity.BALANCED,
@@ -256,14 +262,14 @@ data class WidgetStylePreset(
 object SamsungWidgetPresets {
     val all: List<WidgetStylePreset> = listOf(
         WidgetStylePreset(
-            id = "one_ui_glass",
-            name = "One UI Glass",
-            tagline = "Frosted Samsung aesthetic"
+            id = "liquid_optics",
+            name = "Liquid Glass",
+            tagline = "Obsidian smoked glass & white rim"
         ) { base ->
             base.copy(
-                themeMode = WidgetThemeMode.FROSTED_GLASS,
-                accentPreset = WidgetAccentPreset.DYNAMIC,
-                backgroundOpacity = 64,
+                themeMode = WidgetThemeMode.LIQUID_OPTICS,
+                accentPreset = WidgetAccentPreset.CRYSTAL_WHITE,
+                backgroundOpacity = 82,
                 matchDarkModeDim = true,
                 cornerStyle = WidgetCornerStyle.ONE_UI,
                 borderStyle = WidgetBorderStyle.HAIRLINE
@@ -271,16 +277,58 @@ object SamsungWidgetPresets {
         },
         WidgetStylePreset(
             id = "galaxy_amoled",
-            name = "Galaxy AMOLED",
-            tagline = "True black OLED contrast"
+            name = "Obsidian OLED",
+            tagline = "Deep #030305 pure monochrome"
         ) { base ->
             base.copy(
                 themeMode = WidgetThemeMode.AMOLED_BLACK,
-                accentPreset = WidgetAccentPreset.GALAXY_BLUE,
+                accentPreset = WidgetAccentPreset.CRYSTAL_WHITE,
                 backgroundOpacity = 96,
                 matchDarkModeDim = false,
                 cornerStyle = WidgetCornerStyle.ONE_UI,
-                borderStyle = WidgetBorderStyle.ACCENT_RIM
+                borderStyle = WidgetBorderStyle.HAIRLINE
+            )
+        },
+        WidgetStylePreset(
+            id = "minimal_clear",
+            name = "Clear Optics",
+            tagline = "Translucent floating glass rim"
+        ) { base ->
+            base.copy(
+                themeMode = WidgetThemeMode.LIQUID_OPTICS,
+                accentPreset = WidgetAccentPreset.CRYSTAL_WHITE,
+                backgroundOpacity = 28,
+                matchDarkModeDim = true,
+                cornerStyle = WidgetCornerStyle.ONE_UI,
+                borderStyle = WidgetBorderStyle.HAIRLINE
+            )
+        },
+        WidgetStylePreset(
+            id = "editorial_paper",
+            name = "Crystal Light",
+            tagline = "Frosted white daylight glass"
+        ) { base ->
+            base.copy(
+                themeMode = WidgetThemeMode.LIGHT_PAPER,
+                accentPreset = WidgetAccentPreset.CRYSTAL_WHITE,
+                backgroundOpacity = 94,
+                matchDarkModeDim = false,
+                cornerStyle = WidgetCornerStyle.ONE_UI,
+                borderStyle = WidgetBorderStyle.HAIRLINE
+            )
+        },
+        WidgetStylePreset(
+            id = "one_ui_glass",
+            name = "Smoked Frost",
+            tagline = "Soft smoked glass & mint"
+        ) { base ->
+            base.copy(
+                themeMode = WidgetThemeMode.FROSTED_GLASS,
+                accentPreset = WidgetAccentPreset.FOREST_SAGE,
+                backgroundOpacity = 68,
+                matchDarkModeDim = true,
+                cornerStyle = WidgetCornerStyle.ONE_UI,
+                borderStyle = WidgetBorderStyle.HAIRLINE
             )
         },
         WidgetStylePreset(
@@ -291,51 +339,9 @@ object SamsungWidgetPresets {
             base.copy(
                 themeMode = WidgetThemeMode.ONE_UI_DYNAMIC,
                 accentPreset = WidgetAccentPreset.DYNAMIC,
-                backgroundOpacity = 90,
+                backgroundOpacity = 88,
                 matchDarkModeDim = true,
                 cornerStyle = WidgetCornerStyle.ONE_UI,
-                borderStyle = WidgetBorderStyle.HAIRLINE
-            )
-        },
-        WidgetStylePreset(
-            id = "minimal_clear",
-            name = "Crystal Clear",
-            tagline = "0% transparent wallpaper look"
-        ) { base ->
-            base.copy(
-                themeMode = WidgetThemeMode.MATCH_SYSTEM,
-                accentPreset = WidgetAccentPreset.GALAXY_BLUE,
-                backgroundOpacity = 0,
-                matchDarkModeDim = true,
-                cornerStyle = WidgetCornerStyle.ONE_UI,
-                borderStyle = WidgetBorderStyle.NONE
-            )
-        },
-        WidgetStylePreset(
-            id = "editorial_paper",
-            name = "DueToday Paper",
-            tagline = "Warm alabaster & indigo"
-        ) { base ->
-            base.copy(
-                themeMode = WidgetThemeMode.LIGHT_PAPER,
-                accentPreset = WidgetAccentPreset.DEEP_INDIGO,
-                backgroundOpacity = 100,
-                matchDarkModeDim = false,
-                cornerStyle = WidgetCornerStyle.ONE_UI,
-                borderStyle = WidgetBorderStyle.HAIRLINE
-            )
-        },
-        WidgetStylePreset(
-            id = "midnight_coral",
-            name = "Midnight Study",
-            tagline = "Deep slate & warm coral"
-        ) { base ->
-            base.copy(
-                themeMode = WidgetThemeMode.DARK_SLATE,
-                accentPreset = WidgetAccentPreset.TERRACOTTA,
-                backgroundOpacity = 94,
-                matchDarkModeDim = false,
-                cornerStyle = WidgetCornerStyle.PILL,
                 borderStyle = WidgetBorderStyle.HAIRLINE
             )
         }

@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_duetoday_mark_1795966530938"
+        android:drawable="@drawable/ic_duetoday_liquid_logo"
         android:gravity="center" />
 </layer-list>

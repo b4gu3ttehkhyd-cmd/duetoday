@@ -38,7 +38,7 @@
                 android:layout_height="match_parent"
                 android:gravity="center"
                 android:text="0"
-                android:textColor="#7AD1B8"
+                android:textColor="#FFFFFF"
                 android:textSize="13sp"
                 android:textStyle="bold" />
         </FrameLayout>
@@ -68,7 +68,7 @@
                     android:paddingVertical="2dp"
                     android:paddingEnd="6dp"
                     android:text="FOCUS ▾"
-                    android:textColor="#7AD1B8"
+                    android:textColor="#FFFFFF"
                     android:textSize="10.5sp"
                     android:textStyle="bold" />
 
@@ -81,7 +81,7 @@
                     android:paddingHorizontal="6dp"
                     android:paddingVertical="2dp"
                     android:text="+5m"
-                    android:textColor="#A5B0C2"
+                    android:textColor="#A3A3B0"
                     android:textSize="10.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -91,7 +91,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:countDown="true"
-                android:textColor="#F4F6FA"
+                android:textColor="#FFFFFF"
                 android:textSize="22sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
@@ -102,7 +102,7 @@
                 android:layout_height="wrap_content"
                 android:maxLines="1"
                 android:text="25:00"
-                android:textColor="#F4F6FA"
+                android:textColor="#FFFFFF"
                 android:textSize="22sp"
                 android:textStyle="bold" />
 
@@ -114,7 +114,7 @@
                 android:maxLines="1"
                 android:paddingTop="1dp"
                 android:text="Deep work session"
-                android:textColor="#A5B0C2"
+                android:textColor="#A3A3B0"
                 android:textSize="11sp" />
         </LinearLayout>
 

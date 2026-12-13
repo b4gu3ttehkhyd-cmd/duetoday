@@ -10,24 +10,25 @@ import { el, icon } from './dom.js?v=84';
  */
 
 const CFG = {
-  ior: 1.72,
-  thickness: 24,
-  bevel: 0.92,
-  dispersion: 0.72,
-  frost: 0.08,
-  caustic: 1.22,
-  lensZoom: 1.32,
-  tintDark: '#111116',
-  tintLight: '#F2F2F6',
-  accentHex: '#C82B52',
-  tintDensity: 0.28,
+  ior: 2.4,
+  thickness: 40,
+  bevel: 1.0,
+  dispersion: 1.0,
+  frost: 0.11,
+  caustic: 1.5,
+  lensZoom: 1.24,
+  tintDark: '#FFFFFF',
+  tintLight: '#FFFFFF',
+  accentDark: '#FFFFFF',
+  accentLight: '#111116',
+  tintDensity: 0,
   edgeBorder: 0.24,
   cardVeil: 0.26,
-  specular: 0.36,
-  fresnel: 0.42,
-  lightAzimuth: 300,
-  lightElevation: 38,
-  liquidMotion: 0,
+  specular: 0,
+  fresnel: 0.02,
+  lightAzimuth: 275,
+  lightElevation: 10,
+  liquidMotion: 0.74,
   stiffness: 340,
   damping: 26,
   dragStretch: 1
@@ -79,7 +80,7 @@ void main(){
   float maxRd=min(.46,a*.46);
   float rd=radPx>=0.?min(maxRd,radPx/max(sz.y,1.)):maxRd;
   float isD=(tp>.5&&tp<1.5)?1.:0.;
-  float ins=isD>.5?mix(.01,.028,clamp(lm*.45,0.,1.)):.01;
+  float ins=isD>.5?mix(.01,.03,clamp(lm*.45,0.,1.)):.01;
   vec2 hb=h-ins;
   float d=sd(p,hb,rd);
   float al=1.-smoothstep(-.009,.009,d);
@@ -101,7 +102,7 @@ void main(){
     return;
   }
 
-  float sk=max(rd*.72,bw*.9),e=.004,d0=sdS(p,hb,rd,sk);
+  float sk=max(rd*1.188,bw*.9),e=.004,d0=sdS(p,hb,rd,sk);
   vec2 g=vec2(sdS(p+vec2(e,0.),hb,rd,sk)-d0,sdS(p+vec2(0.,e),hb,rd,sk)-d0);
   float gl2=length(g);
   g=gl2>.0001?(g/gl2):vec2(0.);
@@ -155,7 +156,8 @@ function parseHexRgb(hex) {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
-const ACCENT_RGB = parseHexRgb(CFG.accentHex);
+const ACCENT_DARK_RGB = parseHexRgb(CFG.accentDark);
+const ACCENT_LIGHT_RGB = parseHexRgb(CFG.accentLight);
 
 function resolveIsLightMode(theme) {
   const attr =
@@ -238,24 +240,16 @@ function drawLiquidOpticsStage(ctx, w, h, isLightMode) {
   ctx.fillStyle = isLightMode ? '#F2F2F6' : '#020204';
   ctx.fillRect(0, 0, w, h);
 
-  // Exact crimson radial orb from user's drawBg() at (w*0.35, h*0.45), radius min(w,h)*0.42
-  const r1 = Math.min(w, h) * 0.42;
-  const g1 = ctx.createRadialGradient(w * 0.35, h * 0.45, 0, w * 0.35, h * 0.45, r1);
-  g1.addColorStop(0, isLightMode ? 'rgba(158, 27, 59, 0.20)' : 'rgba(158, 27, 59, 0.34)');
+  // Subtle neutral white/silver ambient light (zero red) so pure 2.40 IOR refraction reveals crisp optical depth
+  const r1 = Math.min(w, h) * 0.48;
+  const g1 = ctx.createRadialGradient(w * 0.38, h * 0.42, 0, w * 0.38, h * 0.42, r1);
+  g1.addColorStop(0, isLightMode ? 'rgba(170, 174, 186, 0.14)' : 'rgba(255, 255, 255, 0.05)');
   g1.addColorStop(1, 'transparent');
   ctx.fillStyle = g1;
   ctx.fillRect(0, 0, w, h);
 
-  // Secondary lower caustic glow so bottom cards & floating dock refract rich crimson warmth
-  const r2 = Math.min(w, h) * 0.46;
-  const g2 = ctx.createRadialGradient(w * 0.62, h * 0.88, 0, w * 0.62, h * 0.88, r2);
-  g2.addColorStop(0, isLightMode ? 'rgba(158, 27, 59, 0.11)' : 'rgba(158, 27, 59, 0.20)');
-  g2.addColorStop(1, 'transparent');
-  ctx.fillStyle = g2;
-  ctx.fillRect(0, 0, w, h);
-
-  // Exact 48px optical refraction grid
-  ctx.strokeStyle = isLightMode ? 'rgba(14, 14, 18, 0.08)' : 'rgba(255, 255, 255, 0.085)';
+  // Faint 48px optical refraction grid
+  ctx.strokeStyle = isLightMode ? 'rgba(14, 14, 18, 0.05)' : 'rgba(255, 255, 255, 0.032)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let x = (w % 48) * 0.5; x < w; x += 48) {
@@ -271,6 +265,7 @@ function drawLiquidOpticsStage(ctx, w, h, isLightMode) {
 
 function bindSharedUniforms(gl, U, isLightMode) {
   const tintRgb = parseHexRgb(isLightMode ? CFG.tintLight : CFG.tintDark);
+  const accentRgb = isLightMode ? ACCENT_LIGHT_RGB : ACCENT_DARK_RGB;
   gl.uniform1i(U.bg, 0);
   gl.uniform1f(U.ior, CFG.ior);
   gl.uniform1f(U.thk, CFG.thickness);
@@ -285,7 +280,7 @@ function bindSharedUniforms(gl, U, isLightMode) {
   gl.uniform1f(U.lightM, isLightMode ? 1 : 0);
   gl.uniform1f(U.eb, CFG.edgeBorder);
   gl.uniform3f(U.tint, tintRgb[0], tintRgb[1], tintRgb[2]);
-  gl.uniform3f(U.accent, ACCENT_RGB[0], ACCENT_RGB[1], ACCENT_RGB[2]);
+  gl.uniform3f(U.accent, accentRgb[0], accentRgb[1], accentRgb[2]);
   gl.uniform3f(U.ld, LIGHT_DIR[0], LIGHT_DIR[1], LIGHT_DIR[2]);
 }
 
@@ -361,25 +356,25 @@ function classifySurface(node) {
   const parsedRad = parseFloat(cs.borderTopLeftRadius);
   const radPx = Number.isFinite(parsedRad) ? parsedRad : 24;
 
-  // Crimson-tinted optical glass controls (primary buttons, FABs, selected pills, ON switches)
+  // Pure white optical glass CTAs (matching the crisp white Export pill in screenshot)
   if (
     cl.contains('fab-extended') ||
     cl.contains('btn-primary') ||
     cl.contains('focus-play-btn')
   ) {
-    return { tp: 1, zoom: 1.12, mr: 0.34, va: 0.16, am: 0.64, radPx: 999 };
+    return { tp: 1, zoom: 1.1, mr: 0.36, va: 0.12, am: 0.9, radPx: 999 };
   }
   if (cl.contains('btn-secondary')) {
-    return { tp: 1, zoom: 1.08, mr: 0.3, va: 0.18, am: 0.42, radPx: 999 };
+    return { tp: 1, zoom: 1.08, mr: 0.32, va: 0.24, am: 0.14, radPx: 999 };
   }
   if (cl.contains('switch')) {
-    return { tp: 0, zoom: 1.0, mr: 0.34, va: 0.2, am: cl.contains('on') ? 0.52 : 0.0, radPx: 999 };
+    return { tp: 0, zoom: 1.0, mr: 0.42, va: 0.24, am: cl.contains('on') ? 0.22 : 0.0, radPx: 999 };
   }
   if (cl.contains('btn-tonal') || (cl.contains('chip') && cl.contains('selected')) || cl.contains('is-selected')) {
-    return { tp: 0, zoom: 1.04, mr: 0.28, va: 0.22, am: 0.34, radPx: 999 };
+    return { tp: 0, zoom: 1.04, mr: 0.32, va: 0.24, am: 0.2, radPx: 999 };
   }
   if (cl.contains('ai-promo-card')) {
-    return { tp: 0, zoom: 1.0, mr: 0.24, va: 0.9 * CFG.cardVeil, am: 0.22, radPx };
+    return { tp: 0, zoom: 1.0, mr: 0.24, va: 0.9 * CFG.cardVeil, am: 0.06, radPx };
   }
   if (
     cl.contains('btn-outline') ||
@@ -390,7 +385,7 @@ function classifySurface(node) {
     cl.contains('ai-prompt-pill') ||
     cl.contains('sync-status-pill')
   ) {
-    return { tp: 1, zoom: 1.08, mr: 0.32, va: 0.45 * CFG.cardVeil, am: 0.0, radPx: 999 };
+    return { tp: 1, zoom: 1.08, mr: 0.4, va: 0.42 * CFG.cardVeil, am: 0.0, radPx: 999 };
   }
   if (cl.contains('segmented-control') || cl.contains('admin-seg-tabs') || cl.contains('day-strip')) {
     return { tp: 0, zoom: 1.0, mr: 0.24, va: 0.85 * CFG.cardVeil, am: 0.0, radPx };
@@ -798,32 +793,19 @@ function createLiquidGlassNavController(tabs) {
 
     const shiftX = Math.sin(scrollPhase * 0.012) * cw * 0.14;
     const g1 = bgCtx.createRadialGradient(
-      cw * 0.35 + shiftX,
-      ch * 0.45,
+      cw * 0.42 + shiftX,
+      ch * 0.5,
       4,
-      cw * 0.35 + shiftX,
-      ch * 0.45,
+      cw * 0.42 + shiftX,
+      ch * 0.5,
       cw * 0.48
     );
-    g1.addColorStop(0, isLightMode ? 'rgba(158, 27, 59, 0.20)' : 'rgba(158, 27, 59, 0.34)');
+    g1.addColorStop(0, isLightMode ? 'rgba(160, 165, 178, 0.14)' : 'rgba(255, 255, 255, 0.075)');
     g1.addColorStop(1, 'rgba(0, 0, 0, 0)');
     bgCtx.fillStyle = g1;
     bgCtx.fillRect(0, 0, cw, ch);
 
-    const g2 = bgCtx.createRadialGradient(
-      cw * 0.72 - shiftX * 0.65,
-      ch * 0.62,
-      4,
-      cw * 0.72 - shiftX * 0.65,
-      ch * 0.62,
-      cw * 0.40
-    );
-    g2.addColorStop(0, isLightMode ? 'rgba(200, 43, 82, 0.14)' : 'rgba(200, 43, 82, 0.24)');
-    g2.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    bgCtx.fillStyle = g2;
-    bgCtx.fillRect(0, 0, cw, ch);
-
-    bgCtx.strokeStyle = isLightMode ? 'rgba(14, 14, 18, 0.08)' : 'rgba(255, 255, 255, 0.085)';
+    bgCtx.strokeStyle = isLightMode ? 'rgba(14, 14, 18, 0.06)' : 'rgba(255, 255, 255, 0.045)';
     bgCtx.lineWidth = 1;
     bgCtx.beginPath();
     const step = 48;
@@ -961,10 +943,10 @@ function createLiquidGlassNavController(tabs) {
       gl.uniform2f(U.sz, r.width, r.height);
       gl.uniform1f(U.tp, isBub ? 1 : 0);
       gl.uniform1f(U.zoom, isBub ? CFG.lensZoom : 1.0);
-      gl.uniform1f(U.mr, isBub ? 0.28 : 0.20);
-      gl.uniform1f(U.va, (isBub ? 0.28 : 0.78) * CFG.cardVeil);
+      gl.uniform1f(U.mr, isBub ? 0.42 : 0.22);
+      gl.uniform1f(U.va, (isBub ? 0.14 : 0.85) * CFG.cardVeil);
       gl.uniform1f(U.radPx, -1.0);
-      gl.uniform1f(U.am, isBub ? (isLightMode ? 0.12 : 0.16) : 0.0);
+      gl.uniform1f(U.am, 0.0);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     });
   }

@@ -127,8 +127,8 @@ private fun WidgetConfigScreen(
 
     var config by remember { mutableStateOf(initialConfig) }
     var isSaving by remember { mutableStateOf(false) }
-    var wallpaper by remember { mutableStateOf(SamsungWallpaperBackdrop.GALAXY_AURORA) }
-    var previewDarkMode by remember { mutableStateOf(WidgetThemeResolver.isSystemDark(context)) }
+    var wallpaper by remember { mutableStateOf(SamsungWallpaperBackdrop.OBSIDIAN_OPTICS) }
+    var previewDarkMode by remember { mutableStateOf(true) }
     var previewSize by remember {
         mutableStateOf(
             when (kind) {

@@ -156,6 +156,14 @@ fun WidgetCustomizerPanel(
             ) {
                 WidgetAccentPreset.entries.forEach { accent ->
                     val selected = config.accentPreset == accent
+                    val isDarkSurface = MaterialTheme.colorScheme.background.red < 0.25f
+                    val swatchArgb = if (isDarkSurface) accent.darkArgb else accent.lightArgb
+                    val swatchColor = Color(swatchArgb)
+                    val iconTint = if (androidx.core.graphics.ColorUtils.calculateLuminance(swatchArgb) > 0.45) {
+                        Color(0xFF0A0A0E)
+                    } else {
+                        Color.White
+                    }
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -167,10 +175,10 @@ fun WidgetCustomizerPanel(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color(accent.lightArgb))
+                                .background(swatchColor)
                                 .border(
                                     width = if (selected) 2.5.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.45f),
+                                    color = if (selected) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.35f),
                                     shape = CircleShape
                                 ),
                             contentAlignment = Alignment.Center
@@ -179,13 +187,13 @@ fun WidgetCustomizerPanel(
                                 selected -> Icon(
                                     imageVector = Icons.Outlined.Check,
                                     contentDescription = accent.label,
-                                    tint = Color.White,
+                                    tint = iconTint,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 accent == WidgetAccentPreset.DYNAMIC -> Icon(
                                     imageVector = Icons.Outlined.AutoAwesome,
                                     contentDescription = accent.label,
-                                    tint = Color.White,
+                                    tint = iconTint,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }

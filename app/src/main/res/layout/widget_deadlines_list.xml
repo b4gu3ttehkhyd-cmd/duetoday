@@ -42,7 +42,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="CANVAS DEADLINES"
-                    android:textColor="#F08A62"
+                    android:textColor="#FFFFFF"
                     android:textSize="10sp"
                     android:textStyle="bold" />
 
@@ -53,7 +53,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="Deadlines"
-                    android:textColor="#F4F6FA"
+                    android:textColor="#FFFFFF"
                     android:textSize="15sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -82,7 +82,7 @@
                     android:maxLines="1"
                     android:paddingHorizontal="9dp"
                     android:text="7d · 4 ▾"
-                    android:textColor="#F08A62"
+                    android:textColor="#FFFFFF"
                     android:textSize="10.5sp"
                     android:textStyle="bold" />
             </FrameLayout>
@@ -130,7 +130,7 @@
                 android:gravity="center_vertical"
                 android:maxLines="2"
                 android:text="You're all caught up on Canvas deadlines!"
-                android:textColor="#A5B0C2"
+                android:textColor="#A3A3B0"
                 android:textSize="12sp"
                 android:visibility="gone" />
         </FrameLayout>

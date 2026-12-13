@@ -391,7 +391,7 @@ object WidgetRenderer {
         val pillBg = WidgetThemeResolver.renderRoundedPillBitmap(
             context = context,
             fillColor = palette.cardSurfaceColor,
-            strokeColor = palette.accentSoftColor,
+            strokeColor = palette.borderColor,
             widthDp = 82,
             heightDp = 30,
             cornerRadiusDp = 15
@@ -581,6 +581,7 @@ object WidgetRenderer {
         val toggleBg = WidgetThemeResolver.renderRoundedPillBitmap(
             context = context,
             fillColor = ringColor,
+            strokeColor = if (palette.isDark) 0x55FFFFFF else 0x26000000,
             widthDp = 46,
             heightDp = 46,
             cornerRadiusDp = 23
@@ -741,7 +742,7 @@ object WidgetRenderer {
             val pillBg = WidgetThemeResolver.renderRoundedPillBitmap(
                 context = context,
                 fillColor = palette.cardSurfaceColor,
-                strokeColor = palette.accentSoftColor,
+                strokeColor = palette.borderColor,
                 widthDp = 82,
                 heightDp = 30,
                 cornerRadiusDp = 15

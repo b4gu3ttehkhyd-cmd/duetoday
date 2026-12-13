@@ -20,7 +20,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="PINNED FIRST"
-            android:textColor="#F3C35F"
+            android:textColor="#FFFFFF"
             android:textSize="10sp"
             android:textStyle="bold" />
 
@@ -28,7 +28,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Notes &amp; To-Dos"
-            android:textColor="#F4F6FA"
+            android:textColor="#FFFFFF"
             android:textSize="15sp"
             android:textStyle="bold" />
 
@@ -39,7 +39,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="○  Bring lab goggles tomorrow"
-            android:textColor="#F4F6FA"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -50,7 +50,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="○  Email robotics advisor"
-            android:textColor="#A5B0C2"
+            android:textColor="#A3A3B0"
             android:textSize="12sp" />
     </LinearLayout>
 </FrameLayout>

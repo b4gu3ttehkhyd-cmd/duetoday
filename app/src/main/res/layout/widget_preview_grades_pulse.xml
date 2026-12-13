@@ -20,7 +20,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="CANVAS GRADES · AVG 93.4%"
-            android:textColor="#7AD1B8"
+            android:textColor="#6AD4B5"
             android:textSize="10sp"
             android:textStyle="bold" />
 
@@ -28,7 +28,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Class Grades"
-            android:textColor="#F4F6FA"
+            android:textColor="#FFFFFF"
             android:textSize="15sp"
             android:textStyle="bold" />
 
@@ -39,7 +39,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="●  AP Biology — A · 95%"
-            android:textColor="#F4F6FA"
+            android:textColor="#FFFFFF"
             android:textSize="12.5sp"
             android:textStyle="bold" />
 
@@ -50,7 +50,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="●  AP Calculus BC — A- · 91%"
-            android:textColor="#A5B0C2"
+            android:textColor="#A3A3B0"
             android:textSize="12sp" />
     </LinearLayout>
 </FrameLayout>

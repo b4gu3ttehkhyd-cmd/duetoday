@@ -100,10 +100,10 @@ enum class GlassSurfaceStyle {
 }
 
 /**
- * Exact AGSL port of the user's Liquid Optics WebGL fragment shader (`FS`).
- * Evaluates the live Liquid Optics backdrop (#020204 + rgba(158,27,59,0.34) crimson orb + 48dp grid)
- * in window coordinates and applies 3-channel Snell chromatic refraction, Beer-Lambert #111116
- * tint absorption, cardVeil, specular (pow 64), Fresnel rim, edge border, and opposite-side caustic.
+ * Pure Monochrome Liquid Optics shader port matching the user's screenshot & code:
+ * ior=2.40, thickness=40, bevel=1.0, dispersion=1.0, frost=0.11, caustic=1.5, lensZoom=1.24,
+ * tint=#FFFFFF, tintDensity=0, edgeBorder=0.24, cardVeil=0.26, specular=0, fresnel=0.02,
+ * lightAzimuth=275°, lightElevation=10°, liquidMotion=0.74, accent=#FFFFFF, zero red glow.
  */
 internal const val LIQUID_OPTICS_AGSL = """
 uniform float2 uSize;
@@ -112,14 +112,14 @@ uniform float2 uViewport;  // (vw, vh) in px
 uniform float uGridPx;     // 48dp in px
 uniform float uRadiusPx;   // corner radius in px
 uniform float uLightMode;  // 0.0 dark, 1.0 light
-uniform float uSurfaceType;// 0.0 standard glass, 1.0 lens bubble/knob
-uniform float uZoom;       // 1.0 standard, 1.32 lens bubble
+uniform float uSurfaceType;// 0.0 standard glass, 1.0 lens bubble/knob/button
+uniform float uZoom;       // 1.0 standard, 1.24 lens bubble
 uniform float uMinRim;     // extra rim boost for small controls
-uniform float uVeil;       // card veil factor (0.0..1.0) * 0.26
-uniform float uAccentMix;  // accent wash strength (0.0 for clear glass, >0 for crimson buttons/FABs)
-uniform float3 uTint;      // #111116
-uniform float3 uAccent;    // #C82B52
-uniform float3 uLightDir;  // azimuth 300°, elevation 38°
+uniform float uVeil;       // card veil factor * 0.26
+uniform float uAccentMix;  // accent wash strength (0.0 for clear glass, >0 for solid white CTA)
+uniform float3 uTint;      // #FFFFFF
+uniform float3 uAccent;    // #FFFFFF (dark) / #111116 (light)
+uniform float3 uLightDir;  // azimuth 275°, elevation 10°
 
 float smax(float a, float b, float k) {
     float h = max(k - abs(a - b), 0.0) / max(k, 0.0005);
@@ -136,37 +136,29 @@ float sdS(float2 p, float2 b, float rd, float k) {
     return min(smax(q.x, q.y, k), 0.0) + length(max(q, 0.0)) - rd;
 }
 
-// Procedural evaluation of the exact Liquid Optics stage backdrop (#lg-bg)
+// Pure monochrome obsidian/alabaster Liquid Optics stage backdrop (zero red glow)
 float3 evalBg(float2 uv) {
     float2 u = clamp(uv, float2(0.002), float2(0.998));
     float2 px = u * uViewport;
-    float3 base = mix(float3(0.008, 0.008, 0.016), float3(0.949, 0.949, 0.965), uLightMode);
+    float3 base = mix(float3(0.008, 0.008, 0.014), float3(0.949, 0.949, 0.965), uLightMode);
 
-    // Primary crimson radial orb at (0.35, 0.45), radius min(w,h) * 0.48
-    float2 c1 = float2(uViewport.x * 0.35, uViewport.y * 0.45);
+    // Subtle cool neutral specular ambience so 2.40 IOR refraction reveals pure optical depth
+    float2 c1 = float2(uViewport.x * 0.38, uViewport.y * 0.42);
     float r1 = min(uViewport.x, uViewport.y) * 0.56;
     float d1 = clamp(1.0 - length(px - c1) / max(r1, 1.0), 0.0, 1.0);
     float orb1 = d1 * d1;
-    float3 crimson = float3(158.0 / 255.0, 27.0 / 255.0, 59.0 / 255.0);
-    float orb1A = mix(0.36, 0.20, uLightMode);
-    base = mix(base, crimson, orb1 * orb1A);
+    float3 neutralGlow = mix(float3(0.86, 0.88, 0.94), float3(0.70, 0.72, 0.78), uLightMode);
+    base = mix(base, neutralGlow, orb1 * mix(0.055, 0.08, uLightMode));
 
-    // Secondary lower dock crimson caustic glow
-    float2 c2 = float2(uViewport.x * 0.55, uViewport.y * 0.90);
-    float r2 = min(uViewport.x, uViewport.y) * 0.52;
-    float d2 = clamp(1.0 - length(px - c2) / max(r2, 1.0), 0.0, 1.0);
-    float orb2 = d2 * d2;
-    base = mix(base, crimson, orb2 * mix(0.22, 0.11, uLightMode));
-
-    // Exact 48dp optical grid lines (rgba(255,255,255,0.085) dark / rgba(14,14,18,0.08) light)
+    // Faint 48dp optical refraction grid
     float stepPx = max(uGridPx, 8.0);
     float2 off = mod(uViewport, stepPx) * 0.5;
     float2 gp = mod(px - off + stepPx * 0.5, stepPx) - stepPx * 0.5;
-    float gx = 1.0 - smoothstep(0.0, 1.25, abs(gp.x));
-    float gy = 1.0 - smoothstep(0.0, 1.25, abs(gp.y));
+    float gx = 1.0 - smoothstep(0.0, 1.15, abs(gp.x));
+    float gy = 1.0 - smoothstep(0.0, 1.15, abs(gp.y));
     float grid = max(gx, gy);
     float3 gridCol = mix(float3(1.0), float3(0.055, 0.055, 0.071), uLightMode);
-    base = mix(base, gridCol, grid * mix(0.085, 0.08, uLightMode));
+    base = mix(base, gridCol, grid * mix(0.032, 0.05, uLightMode));
 
     return base;
 }
@@ -198,22 +190,23 @@ half4 main(float2 fragCoord) {
     float rd = min(maxRd, uRadiusPx / sz.y);
 
     float isD = step(0.5, uSurfaceType);
-    float ins = 0.01;
+    float lm = 0.74;
+    float ins = isD > 0.5 ? mix(0.01, 0.03, clamp(lm * 0.45, 0.0, 1.0)) : 0.01;
     float2 hb = h - ins;
     float d = sd(p, hb, rd);
     float al = 1.0 - smoothstep(-0.009, 0.009, d);
     if (al <= 0.001) return half4(0.0);
 
-    // Exact CFG constants from user's Liquid Optics code
-    float ior = 1.72;
-    float thk = 24.0;
-    float bev = 0.92;
-    float dsp = 0.72;
-    float frs = 0.08;
-    float cst = 1.22;
-    float td = 0.28;
-    float spc = 0.36;
-    float fres = 0.42;
+    // Exact CFG constants from user's new Liquid Optics code & screenshot
+    float ior = 2.40;
+    float thk = 40.0;
+    float bev = 1.0;
+    float dsp = 1.0;
+    float frs = 0.11;
+    float cst = 1.5;
+    float td = 0.0;
+    float spc = 0.0;
+    float fres = 0.02;
     float eb = 0.24;
 
     float minD = min(sz.x, sz.y);
@@ -226,7 +219,7 @@ half4 main(float2 fragCoord) {
     if (ed >= 0.995 && isD < 0.5) {
         float3 col = samp(bu, br);
         float op = 0.18 * td;
-        col = col * exp(-(1.0 - uTint) * op * 2.8) + uTint * (op * 0.22);
+        if (op > 0.001) col = col * exp(-(1.0 - uTint) * op * 2.8) + uTint * (op * 0.22);
         if (uVeil > 0.001) {
             float3 veilCol = mix(
                 mix(float3(0.04, 0.04, 0.06), uTint, 0.12),
@@ -241,7 +234,7 @@ half4 main(float2 fragCoord) {
         return half4(clamp(col, 0.0, 1.0) * al, al);
     }
 
-    float sk = max(rd * 0.72, bw * 0.9);
+    float sk = max(rd * 1.188, bw * 0.9);
     float e = 0.004;
     float d0 = sdS(p, hb, rd, sk);
     float2 g = float2(
@@ -304,8 +297,8 @@ half4 main(float2 fragCoord) {
 """
 
 internal val SharedLightDir: Triple<Float, Float, Float> by lazy {
-    val az = Math.toRadians(300.0)
-    val el = Math.toRadians(38.0)
+    val az = Math.toRadians(275.0)
+    val el = Math.toRadians(10.0)
     Triple(
         (cos(az) * cos(el)).toFloat(),
         (sin(az) * cos(el)).toFloat(),
@@ -314,9 +307,8 @@ internal val SharedLightDir: Triple<Float, Float, Float> by lazy {
 }
 
 /**
- * Exact recreation of `#lg-bg` from the user's Liquid Optics code:
- * `#020204` obsidian canvas, glowing `rgba(158, 27, 59, 0.34)` radial orb at (35%, 45%),
- * subtle lower caustic glow, and crisp 48dp optical grid (`rgba(255, 255, 255, 0.085)`).
+ * Pure monochrome obsidian Liquid Optics stage matching the user's screenshot:
+ * `#030305` obsidian canvas, subtle cool white optical depth glow (zero red), and faint 48dp grid.
  */
 @Composable
 fun LiquidGlassBackdrop(
@@ -329,48 +321,33 @@ fun LiquidGlassBackdrop(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(if (isLight) Color(0xFFF2F2F6) else Color(0xFF020204))
+            .background(if (isLight) Color(0xFFF2F2F6) else Color(0xFF030305))
             .drawBehind {
                 val w = size.width
                 val h = size.height
                 if (w <= 0f || h <= 0f) return@drawBehind
 
-                // Exact crimson radial orb from drawBg(): (w*0.35, h*0.45), rgba(158,27,59,0.34)
+                // Subtle cool neutral specular glow (no red tint)
                 val r1 = minOf(w, h) * 0.56f
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF9E1B3B).copy(alpha = if (isLight) 0.20f else 0.36f),
+                            if (isLight) Color(0xFFB4B8C4).copy(alpha = 0.14f) else Color.White.copy(alpha = 0.045f),
                             Color.Transparent
                         ),
-                        center = Offset(w * 0.35f, h * 0.45f),
+                        center = Offset(w * 0.38f, h * 0.42f),
                         radius = r1
                     ),
-                    center = Offset(w * 0.35f, h * 0.45f),
+                    center = Offset(w * 0.38f, h * 0.42f),
                     radius = r1
                 )
 
-                // Soft lower crimson caustic glow behind the floating liquid dock
-                val r2 = minOf(w, h) * 0.52f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF9E1B3B).copy(alpha = if (isLight) 0.11f else 0.22f),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.55f, h * 0.90f),
-                        radius = r2
-                    ),
-                    center = Offset(w * 0.55f, h * 0.90f),
-                    radius = r2
-                )
-
-                // Exact 48dp optical grid lines
+                // Faint 48dp optical grid lines
                 val gridStep = 48.dp.toPx()
                 val gridColor = if (isLight) {
-                    Color(0xFF0E0E12).copy(alpha = 0.08f)
+                    Color(0xFF0E0E12).copy(alpha = 0.05f)
                 } else {
-                    Color.White.copy(alpha = 0.085f)
+                    Color.White.copy(alpha = 0.032f)
                 }
                 var gx = (w % gridStep) * 0.5f
                 while (gx < w) {
@@ -406,7 +383,7 @@ fun Modifier.liquidGlassSurface(
 ): Modifier = composed {
     val colorScheme = MaterialTheme.colorScheme
     val isLight = colorScheme.surface.luminance() > 0.5f
-    val resolvedAccent = accentColor ?: Color(0xFFC82B52)
+    val resolvedAccent = accentColor ?: if (isLight) Color(0xFF111116) else Color.White
     val density = LocalDensity.current
     val config = LocalConfiguration.current
     val vwPx = with(density) { config.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
@@ -425,25 +402,25 @@ fun Modifier.liquidGlassSurface(
         }
     }
 
-    // Exact CFG tint: #111116 dark / #F2F2F6 light
-    val glassTint = if (isLight) Color(0xFFF2F2F6) else Color(0xFF111116)
+    // Exact CFG tint: #FFFFFF (crystal clear monochrome glass)
+    val glassTint = Color.White
 
     val veilFactor = when (style) {
-        GlassSurfaceStyle.SHEET -> 0.86f
-        GlassSurfaceStyle.RAIL -> 0.58f
-        GlassSurfaceStyle.CARD -> 0.34f
-        GlassSurfaceStyle.SUBTLE_CARD -> 0.26f
-        GlassSurfaceStyle.ACCENT_CARD -> 0.30f
-        GlassSurfaceStyle.INPUT -> 0.42f
-        GlassSurfaceStyle.CLUSTER -> 0.28f
-        GlassSurfaceStyle.BUTTON, GlassSurfaceStyle.PILL -> 0.16f
-        GlassSurfaceStyle.ACCENT_BUTTON, GlassSurfaceStyle.FAB -> 0.18f
+        GlassSurfaceStyle.SHEET -> 0.84f
+        GlassSurfaceStyle.RAIL -> 0.56f
+        GlassSurfaceStyle.CARD -> 0.26f
+        GlassSurfaceStyle.SUBTLE_CARD -> 0.20f
+        GlassSurfaceStyle.ACCENT_CARD -> 0.26f
+        GlassSurfaceStyle.INPUT -> 0.34f
+        GlassSurfaceStyle.CLUSTER -> 0.24f
+        GlassSurfaceStyle.BUTTON, GlassSurfaceStyle.PILL -> 0.14f
+        GlassSurfaceStyle.ACCENT_BUTTON, GlassSurfaceStyle.FAB -> 0.12f
     }
 
     val accentMix = when (style) {
-        GlassSurfaceStyle.FAB -> 0.78f
-        GlassSurfaceStyle.ACCENT_BUTTON -> 0.74f
-        GlassSurfaceStyle.ACCENT_CARD -> 0.24f
+        GlassSurfaceStyle.FAB -> 0.90f
+        GlassSurfaceStyle.ACCENT_BUTTON -> 0.88f
+        GlassSurfaceStyle.ACCENT_CARD -> 0.08f
         else -> 0.0f
     }
 
@@ -453,19 +430,19 @@ fun Modifier.liquidGlassSurface(
     }
 
     val minRim = when (style) {
-        GlassSurfaceStyle.BUTTON, GlassSurfaceStyle.ACCENT_BUTTON, GlassSurfaceStyle.FAB, GlassSurfaceStyle.PILL -> 0.32f
-        else -> 0.18f
+        GlassSurfaceStyle.BUTTON, GlassSurfaceStyle.ACCENT_BUTTON, GlassSurfaceStyle.FAB, GlassSurfaceStyle.PILL -> 0.36f
+        else -> 0.20f
     }
 
     val shadowMod = if (elevation > 0.dp) {
         this.shadow(
             elevation = elevation,
             shape = shape,
-            ambientColor = Color.Black.copy(alpha = if (isLight) 0.14f else 0.52f),
-            spotColor = if (accentMix > 0f) {
-                resolvedAccent.copy(alpha = 0.42f)
+            ambientColor = Color.Black.copy(alpha = if (isLight) 0.14f else 0.56f),
+            spotColor = if (accentMix > 0.5f && !isLight) {
+                Color.White.copy(alpha = 0.22f)
             } else {
-                Color.Black.copy(alpha = if (isLight) 0.12f else 0.44f)
+                Color.Black.copy(alpha = if (isLight) 0.12f else 0.48f)
             }
         )
     } else {
@@ -515,23 +492,23 @@ fun Modifier.liquidGlassSurface(
             // Fallback `.no-webgl` Liquid Optics surface for Android 7–12 (API 24–32)
             val outline = shape.createOutline(size, layoutDirection, this)
             val fallbackBase = when {
-                accentMix > 0.5f -> resolvedAccent.copy(alpha = 0.88f)
-                accentMix > 0f -> Color(0xFF28101A).copy(alpha = 0.68f)
-                isLight -> Color(0xFFFFFFFF).copy(alpha = 0.68f)
-                else -> Color(0xFF18181E).copy(alpha = 0.62f)
+                accentMix > 0.5f -> resolvedAccent.copy(alpha = 0.94f)
+                accentMix > 0f -> Color(0xFF202028).copy(alpha = 0.66f)
+                isLight -> Color(0xFFFFFFFF).copy(alpha = 0.70f)
+                else -> Color(0xFF18181E).copy(alpha = 0.56f)
             }
             drawOutline(outline = outline, color = fallbackBase)
 
-            // Directional specular top-left gleam
+            // Bottom caustic optical glow matching lightAzimuth=275°, lightElevation=10°
             drawOutline(
                 outline = outline,
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = if (isLight) 0.44f else 0.18f),
+                        Color.White.copy(alpha = if (isLight) 0.42f else 0.20f),
                         Color.Transparent
                     ),
-                    center = Offset(size.width * 0.18f, size.height * 0.08f),
-                    radius = maxOf(size.width, size.height) * 0.72f
+                    center = Offset(size.width * 0.50f, size.height * 0.94f),
+                    radius = maxOf(size.width, size.height) * 0.65f
                 )
             )
 
@@ -541,19 +518,18 @@ fun Modifier.liquidGlassSurface(
                 colors = if (isLight) {
                     listOf(
                         Color.White.copy(alpha = 0.90f),
-                        Color(0xFFC82B52).copy(alpha = 0.18f),
-                        Color.Black.copy(alpha = 0.10f)
+                        Color.Black.copy(alpha = 0.10f),
+                        Color.White.copy(alpha = 0.72f)
                     )
                 } else {
                     listOf(
-                        Color.White.copy(alpha = 0.34f),
-                        Color.White.copy(alpha = 0.18f),
-                        Color(0xFFC82B52).copy(alpha = 0.22f),
-                        Color.White.copy(alpha = 0.24f)
+                        Color.White.copy(alpha = 0.24f),
+                        Color.White.copy(alpha = 0.12f),
+                        Color.White.copy(alpha = 0.46f)
                     )
                 },
-                start = Offset.Zero,
-                end = Offset(size.width, size.height)
+                start = Offset(size.width * 0.5f, 0f),
+                end = Offset(size.width * 0.5f, size.height)
             )
             when (outline) {
                 is Outline.Rounded -> {
@@ -718,8 +694,8 @@ fun LiquidGlassButton(
 }
 
 /**
- * Exact Jetpack Compose recreation of `.lg-toggle-box` from the user's Liquid Optics code:
- * crimson `#C82B52` `0.24` glow wash when ON, glowing `#C82B52` indicator dot (left ON / right OFF),
+ * Exact Jetpack Compose recreation of `.lg-toggle-box` from the user's screenshot & code:
+ * pure white `#FFFFFF` `0.24` glow wash when ON, glowing `#FFFFFF` indicator dot (left ON / right OFF),
  * `rgba(255,255,255,0.28)` OFF dot, and spring-animated refractive pill knob with `0.58` rim.
  */
 @Composable
@@ -730,8 +706,9 @@ fun LiquidGlassToggle(
     enabled: Boolean = true,
     accentColor: Color? = null
 ) {
-    val onColor = accentColor ?: Color(0xFFC82B52)
-    val offDotColor = Color.White.copy(alpha = 0.28f)
+    val isLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val onColor = accentColor ?: if (isLight) Color(0xFF111116) else Color.White
+    val offDotColor = if (isLight) Color(0xFF0E0E12).copy(alpha = 0.28f) else Color.White.copy(alpha = 0.28f)
     val haptic = LocalHapticFeedback.current
 
     val progress by animateFloatAsState(
@@ -840,8 +817,8 @@ fun LiquidGlassToggle(
 }
 
 /**
- * Exact Jetpack Compose recreation of `.lg-slider-box` from the user's Liquid Optics code:
- * 48dp refractive glass box, `rgba(255,255,255,0.24)` 8dp track, glowing `#C82B52` fill,
+ * Exact Jetpack Compose recreation of `.lg-slider-box` from the user's screenshot & code:
+ * 48dp refractive glass box, `rgba(255,255,255,0.24)` 8dp track, glowing `#FFFFFF` fill,
  * 36dp × 24dp refractive pill thumb with `0.58` white rim, and monospace value readout.
  */
 @Composable
@@ -855,7 +832,8 @@ fun LiquidGlassSlider(
     accentColor: Color? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val accent = accentColor ?: Color(0xFFC82B52)
+    val isLight = colorScheme.surface.luminance() > 0.5f
+    val accent = accentColor ?: if (isLight) Color(0xFF111116) else Color.White
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
     val density = LocalDensity.current

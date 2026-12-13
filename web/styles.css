@@ -1,5 +1,5 @@
 :root {
-  /* Liquid Optics Light Palette (#F2F2F6 + #C82B52 Crimson + #0E0E12 Ink) */
+  /* Pure Monochrome Liquid Optics Light Palette (#F2F2F6 + #0E0E12 Ink) */
   --bg: #F2F2F6;
   --surface: #FFFFFF;
   --surface-variant: #E7E7EE;
@@ -15,15 +15,15 @@
   --glass-bg: rgba(242, 242, 246, 0.80);
   --glass-border: rgba(14, 14, 18, 0.12);
 
-  --primary: #C82B52;
+  --primary: #111116;
   --on-primary: #FFFFFF;
-  --primary-container: #FCE0E7;
-  --on-primary-container: #5A0B20;
+  --primary-container: rgba(14, 14, 18, 0.08);
+  --on-primary-container: #0E0E12;
 
-  --secondary: #9E1B3B;
+  --secondary: #3A3A46;
   --on-secondary: #FFFFFF;
-  --secondary-container: #F9D8E0;
-  --on-secondary-container: #470818;
+  --secondary-container: rgba(14, 14, 18, 0.06);
+  --on-secondary-container: #18181E;
 
   --tertiary: #2E8B73;
   --on-tertiary: #FFFFFF;
@@ -38,7 +38,7 @@
 
   --shadow-xs: 0 1px 2px rgba(14, 14, 18, 0.05);
   --shadow-sm: 0 2px 6px rgba(14, 14, 18, 0.06);
-  --shadow-md: 0 12px 32px -4px rgba(158, 27, 59, 0.10), 0 4px 10px -2px rgba(14, 14, 18, 0.06);
+  --shadow-md: 0 12px 32px -4px rgba(14, 14, 18, 0.10), 0 4px 10px -2px rgba(14, 14, 18, 0.06);
   --shadow-lg: 0 24px 56px -12px rgba(14, 14, 18, 0.22), 0 8px 20px -6px rgba(14, 14, 18, 0.10);
 
   --radius-sm: 10px;
@@ -80,15 +80,15 @@
     --glass-bg: rgba(17, 17, 22, 0.72);
     --glass-border: rgba(255, 255, 255, 0.18);
 
-    --primary: #C82B52;
-    --on-primary: #FFFFFF;
-    --primary-container: rgba(200, 43, 82, 0.26);
-    --on-primary-container: #FFDCE5;
+    --primary: #FFFFFF;
+    --on-primary: #0E0E12;
+    --primary-container: rgba(255, 255, 255, 0.18);
+    --on-primary-container: #FFFFFF;
 
-    --secondary: #E8567A;
-    --on-secondary: #FFFFFF;
-    --secondary-container: rgba(158, 27, 59, 0.30);
-    --on-secondary-container: #FFD0DC;
+    --secondary: #D4D4DF;
+    --on-secondary: #0E0E12;
+    --secondary-container: rgba(255, 255, 255, 0.12);
+    --on-secondary-container: #EAEAF2;
 
     --tertiary: #6AD4B5;
     --on-tertiary: #062E23;
@@ -98,7 +98,7 @@
     --error: #FF6B81;
     --danger: #FF6B81;
     --on-error: #470611;
-    --error-container: rgba(200, 43, 82, 0.28);
+    --error-container: rgba(255, 107, 129, 0.22);
     --on-error-container: #FFD6DC;
 
     --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.34);
@@ -124,15 +124,15 @@
   --glass-bg: rgba(17, 17, 22, 0.72);
   --glass-border: rgba(255, 255, 255, 0.18);
 
-  --primary: #C82B52;
-  --on-primary: #FFFFFF;
-  --primary-container: rgba(200, 43, 82, 0.26);
-  --on-primary-container: #FFDCE5;
+  --primary: #FFFFFF;
+  --on-primary: #0E0E12;
+  --primary-container: rgba(255, 255, 255, 0.18);
+  --on-primary-container: #FFFFFF;
 
-  --secondary: #E8567A;
-  --on-secondary: #FFFFFF;
-  --secondary-container: rgba(158, 27, 59, 0.30);
-  --on-secondary-container: #FFD0DC;
+  --secondary: #D4D4DF;
+  --on-secondary: #0E0E12;
+  --secondary-container: rgba(255, 255, 255, 0.12);
+  --on-secondary-container: #EAEAF2;
 
   --tertiary: #6AD4B5;
   --on-tertiary: #062E23;
@@ -142,7 +142,7 @@
   --error: #FF6B81;
   --danger: #FF6B81;
   --on-error: #470611;
-  --error-container: rgba(200, 43, 82, 0.28);
+  --error-container: rgba(255, 107, 129, 0.22);
   --on-error-container: #FFD6DC;
 
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.34);
@@ -243,8 +243,10 @@ a:hover {
 }
 
 .boot-logo {
-  border-radius: 16px;
-  box-shadow: var(--shadow-md);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  object-fit: contain;
   position: relative;
   z-index: 1;
 }
@@ -542,8 +544,10 @@ a:hover {
 .brand-icon {
   width: 38px;
   height: 38px;
-  border-radius: 11px;
-  box-shadow: var(--shadow-sm);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  object-fit: contain;
   flex-shrink: 0;
 }
 
@@ -645,7 +649,7 @@ a:hover {
   height: 460px;
   top: -190px;
   right: -120px;
-  background: radial-gradient(circle, rgba(158, 27, 59, 0.48) 0%, rgba(158, 27, 59, 0) 68%);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0) 68%);
 }
 
 .hero-card::after {
@@ -653,7 +657,7 @@ a:hover {
   height: 380px;
   bottom: -190px;
   left: -90px;
-  background: radial-gradient(circle, rgba(200, 43, 82, 0.28) 0%, rgba(200, 43, 82, 0) 68%);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 68%);
 }
 
 .hero-grid {
@@ -1795,7 +1799,7 @@ a:hover {
   flex-shrink: 0;
   border-radius: var(--radius-lg);
   padding: 22px 24px;
-  background: linear-gradient(135deg, #121218 0%, #1E0C14 60%, #0E0E13 100%);
+  background: linear-gradient(135deg, #131318 0%, #1A1A22 60%, #0D0D12 100%);
   border: 1px solid rgba(255, 255, 255, 0.18);
   color: #FFFFFF;
   box-shadow: var(--shadow-md);
@@ -1812,7 +1816,7 @@ a:hover {
   width: 220px;
   height: 220px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(158, 27, 59, 0.56) 0%, rgba(200, 43, 82, 0) 72%);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 72%);
   pointer-events: none;
 }
 
@@ -6315,20 +6319,21 @@ a:hover {
   );
   box-shadow:
     inset 0 1px 1.5px rgba(255, 255, 255, 0.90),
-    inset 0 -1px 1px rgba(158, 27, 59, 0.14),
-    0 4px 14px -2px rgba(158, 27, 59, 0.16);
+    inset 0 -1px 1px rgba(14, 14, 18, 0.12),
+    0 4px 14px -2px rgba(14, 14, 18, 0.14);
 }
 
 .mobile-bottom-nav-wrap.is-dark .lg-dock-bubble {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.22) 0%,
-    rgba(200, 43, 82, 0.24) 100%
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.06) 72%,
+    rgba(255, 255, 255, 0.24) 100%
   );
   box-shadow:
-    inset 0 1px 1.5px rgba(255, 255, 255, 0.58),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.34),
-    0 5px 16px -2px rgba(0, 0, 0, 0.52);
+    inset 0 1px 1px rgba(255, 255, 255, 0.34),
+    inset 0 -1.5px 2px rgba(255, 255, 255, 0.52),
+    0 6px 18px -2px rgba(0, 0, 0, 0.58);
 }
 
 .mobile-bottom-nav-wrap.no-webgl .lg-dock {
@@ -6397,7 +6402,7 @@ a:hover {
   --lg-card-subtle-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.62) 0%, rgba(235, 235, 242, 0.46) 100%);
   --lg-control-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(242, 242, 246, 0.56) 100%);
   --lg-cluster-bg: rgba(232, 232, 240, 0.62);
-  --lg-cluster-active-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(252, 224, 231, 0.74) 100%);
+  --lg-cluster-active-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(235, 235, 242, 0.80) 100%);
   --lg-sheet-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.88) 0%, rgba(242, 242, 246, 0.80) 100%);
   --lg-input-bg: rgba(255, 255, 255, 0.68);
   --lg-rail-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.76) 0%, rgba(242, 242, 246, 0.62) 100%);
@@ -6415,18 +6420,18 @@ a:hover {
     inset 0 1px 0 rgba(255, 255, 255, 0.86),
     inset 0 -1px 0 rgba(14, 14, 18, 0.08);
   --lg-shadow-primary:
-    0 12px 28px -6px rgba(200, 43, 82, 0.38),
-    0 4px 10px -2px rgba(158, 27, 59, 0.22),
-    inset 0 1px 1px rgba(255, 255, 255, 0.44),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.20);
+    0 12px 28px -6px rgba(14, 14, 18, 0.26),
+    0 4px 10px -2px rgba(14, 14, 18, 0.16),
+    inset 0 1px 1px rgba(255, 255, 255, 0.34),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.24);
   --lg-shadow-sheet:
     0 28px 68px -12px rgba(14, 14, 18, 0.24),
     0 8px 24px -6px rgba(14, 14, 18, 0.10),
     inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  --lg-orb-primary: rgba(158, 27, 59, 0.20);
-  --lg-orb-secondary: rgba(200, 43, 82, 0.11);
-  --lg-orb-tertiary: rgba(158, 27, 59, 0.12);
-  --lg-grid-line: rgba(14, 14, 18, 0.065);
+  --lg-orb-primary: rgba(14, 14, 18, 0.06);
+  --lg-orb-secondary: rgba(14, 14, 18, 0.04);
+  --lg-orb-tertiary: rgba(14, 14, 18, 0.04);
+  --lg-grid-line: rgba(14, 14, 18, 0.05);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -6435,7 +6440,7 @@ a:hover {
     --lg-card-subtle-bg: linear-gradient(155deg, rgba(24, 24, 30, 0.52) 0%, rgba(17, 17, 22, 0.42) 100%);
     --lg-control-bg: linear-gradient(180deg, rgba(32, 32, 40, 0.64) 0%, rgba(20, 20, 26, 0.54) 100%);
     --lg-cluster-bg: rgba(17, 17, 22, 0.68);
-    --lg-cluster-active-bg: linear-gradient(180deg, rgba(200, 43, 82, 0.34) 0%, rgba(200, 43, 82, 0.20) 100%);
+    --lg-cluster-active-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.16) 100%);
     --lg-sheet-bg: linear-gradient(165deg, rgba(24, 24, 30, 0.86) 0%, rgba(12, 12, 16, 0.80) 100%);
     --lg-input-bg: rgba(17, 17, 22, 0.62);
     --lg-rail-bg: linear-gradient(180deg, rgba(20, 20, 26, 0.74) 0%, rgba(11, 11, 15, 0.64) 100%);
@@ -6452,18 +6457,18 @@ a:hover {
       inset 0 1px 0 rgba(255, 255, 255, 0.24),
       inset 0 -1px 0 rgba(0, 0, 0, 0.36);
     --lg-shadow-primary:
-      0 14px 34px -6px rgba(200, 43, 82, 0.45),
+      0 14px 32px -8px rgba(255, 255, 255, 0.22),
       0 4px 12px -2px rgba(0, 0, 0, 0.52),
-      inset 0 1px 1px rgba(255, 255, 255, 0.50),
-      inset 0 -1px 1px rgba(80, 10, 28, 0.42);
+      inset 0 1px 1px rgba(255, 255, 255, 0.80),
+      inset 0 -1px 1px rgba(0, 0, 0, 0.18);
     --lg-shadow-sheet:
       0 32px 74px -12px rgba(0, 0, 0, 0.80),
       0 10px 28px -6px rgba(0, 0, 0, 0.54),
       inset 0 1px 0 rgba(255, 255, 255, 0.26);
-    --lg-orb-primary: rgba(158, 27, 59, 0.34);
-    --lg-orb-secondary: rgba(200, 43, 82, 0.16);
-    --lg-orb-tertiary: rgba(158, 27, 59, 0.20);
-    --lg-grid-line: rgba(255, 255, 255, 0.068);
+    --lg-orb-primary: rgba(255, 255, 255, 0.05);
+    --lg-orb-secondary: rgba(255, 255, 255, 0.03);
+    --lg-orb-tertiary: rgba(255, 255, 255, 0.03);
+    --lg-grid-line: rgba(255, 255, 255, 0.032);
   }
 }
 
@@ -6472,7 +6477,7 @@ a:hover {
   --lg-card-subtle-bg: linear-gradient(155deg, rgba(24, 24, 30, 0.52) 0%, rgba(17, 17, 22, 0.42) 100%);
   --lg-control-bg: linear-gradient(180deg, rgba(32, 32, 40, 0.64) 0%, rgba(20, 20, 26, 0.54) 100%);
   --lg-cluster-bg: rgba(17, 17, 22, 0.68);
-  --lg-cluster-active-bg: linear-gradient(180deg, rgba(200, 43, 82, 0.34) 0%, rgba(200, 43, 82, 0.20) 100%);
+  --lg-cluster-active-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.16) 100%);
   --lg-sheet-bg: linear-gradient(165deg, rgba(24, 24, 30, 0.86) 0%, rgba(12, 12, 16, 0.80) 100%);
   --lg-input-bg: rgba(17, 17, 22, 0.62);
   --lg-rail-bg: linear-gradient(180deg, rgba(20, 20, 26, 0.74) 0%, rgba(11, 11, 15, 0.64) 100%);
@@ -6489,18 +6494,18 @@ a:hover {
     inset 0 1px 0 rgba(255, 255, 255, 0.24),
     inset 0 -1px 0 rgba(0, 0, 0, 0.36);
   --lg-shadow-primary:
-    0 14px 34px -6px rgba(200, 43, 82, 0.45),
+    0 14px 32px -8px rgba(255, 255, 255, 0.22),
     0 4px 12px -2px rgba(0, 0, 0, 0.52),
-    inset 0 1px 1px rgba(255, 255, 255, 0.50),
-    inset 0 -1px 1px rgba(80, 10, 28, 0.42);
+    inset 0 1px 1px rgba(255, 255, 255, 0.80),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.18);
   --lg-shadow-sheet:
     0 32px 74px -12px rgba(0, 0, 0, 0.80),
     0 10px 28px -6px rgba(0, 0, 0, 0.54),
     inset 0 1px 0 rgba(255, 255, 255, 0.26);
-  --lg-orb-primary: rgba(158, 27, 59, 0.34);
-  --lg-orb-secondary: rgba(200, 43, 82, 0.16);
-  --lg-orb-tertiary: rgba(158, 27, 59, 0.20);
-  --lg-grid-line: rgba(255, 255, 255, 0.068);
+  --lg-orb-primary: rgba(255, 255, 255, 0.05);
+  --lg-orb-secondary: rgba(255, 255, 255, 0.03);
+  --lg-orb-tertiary: rgba(255, 255, 255, 0.03);
+  --lg-grid-line: rgba(255, 255, 255, 0.032);
 }
 
 /* --- Ambient Atmospheric Glass Backdrop (Liquid Optics Stage) --- */
@@ -7093,9 +7098,10 @@ body:not(.no-webgl) #app-root :is(
   box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.42);
 }
 
-/* Preserve crimson glow shadow on primary interactive WebGL glass buttons & FABs */
+/* Preserve luminous monochrome shadow on primary interactive WebGL glass buttons & FABs */
 body:not(.no-webgl) #app-root :is(.btn-primary, .fab-extended, .focus-play-btn) {
-  box-shadow: 0 14px 34px -8px rgba(200, 43, 82, 0.48);
+  color: var(--on-primary);
+  box-shadow: 0 12px 30px -8px rgba(255, 255, 255, 0.22);
 }
 
 /* Keep elements inside high-z Gemini overlay & Hero/Pulse cards crisp frosted glass */
@@ -7107,8 +7113,9 @@ body:not(.no-webgl) #app-root :is(.gemini-overlay, .pulse-card, .hero-card) :is(
 }
 
 body:not(.no-webgl) #app-root :is(.gemini-overlay, .pulse-card, .hero-card) .btn-primary {
-  background: linear-gradient(180deg, #D93860 0%, #C82B52 100%);
-  border-color: rgba(255, 255, 255, 0.34);
+  background: linear-gradient(180deg, #FFFFFF 0%, #EAEAF2 100%);
+  color: #0E0E12;
+  border-color: rgba(255, 255, 255, 0.85);
 }
 
 /* Exact Liquid Optics slider & toggle rim tokens */
@@ -7128,7 +7135,7 @@ input[type="range"]::-webkit-slider-thumb {
   border: 1.5px solid rgba(255, 255, 255, 0.58);
 }
 
-/* Exact .no-webgl CSS fallback from user's Liquid Optics code */
+/* Exact .no-webgl CSS fallback from user's Liquid Optics code (10.6px blur) */
 body.no-webgl #app-root :is(
   [data-lg-surface],
   .card,
@@ -7145,8 +7152,8 @@ body.no-webgl #app-root :is(
   .icon-btn
 ) {
   background: rgba(24, 24, 30, 0.56);
-  backdrop-filter: blur(9.9px) saturate(160%);
-  -webkit-backdrop-filter: blur(9.9px) saturate(160%);
+  backdrop-filter: blur(10.6px) saturate(160%);
+  -webkit-backdrop-filter: blur(10.6px) saturate(160%);
   border: 1px solid rgba(255, 255, 255, 0.18);
 }
 

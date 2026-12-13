@@ -42,7 +42,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="TODAY'S PULSE"
-                    android:textColor="#5DAEFF"
+                    android:textColor="#FFFFFF"
                     android:textSize="10sp"
                     android:textStyle="bold" />
 
@@ -53,7 +53,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="Today's Pulse"
-                    android:textColor="#F4F6FA"
+                    android:textColor="#FFFFFF"
                     android:textSize="15sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -101,7 +101,7 @@
                     android:layout_height="match_parent"
                     android:gravity="center"
                     android:text="100%"
-                    android:textColor="#F4F6FA"
+                    android:textColor="#FFFFFF"
                     android:textSize="10.5sp"
                     android:textStyle="bold" />
             </FrameLayout>
@@ -121,7 +121,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="0"
-                    android:textColor="#F4F6FA"
+                    android:textColor="#FFFFFF"
                     android:textSize="15.5sp"
                     android:textStyle="bold" />
 
@@ -131,7 +131,7 @@
                     android:layout_height="wrap_content"
                     android:maxLines="1"
                     android:text="Classes"
-                    android:textColor="#A5B0C2"
+                    android:textColor="#A3A3B0"
                     android:textSize="10sp" />
             </LinearLayout>
 
@@ -149,7 +149,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="0"
-                    android:textColor="#5DAEFF"
+                    android:textColor="#FFFFFF"
                     android:textSize="15.5sp"
                     android:textStyle="bold" />
 
@@ -159,7 +159,7 @@
                     android:layout_height="wrap_content"
                     android:maxLines="1"
                     android:text="Due Today"
-                    android:textColor="#A5B0C2"
+                    android:textColor="#A3A3B0"
                     android:textSize="10sp" />
             </LinearLayout>
 
@@ -177,7 +177,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="0"
-                    android:textColor="#F28B82"
+                    android:textColor="#6AD4B5"
                     android:textSize="15.5sp"
                     android:textStyle="bold" />
 
@@ -187,7 +187,7 @@
                     android:layout_height="wrap_content"
                     android:maxLines="1"
                     android:text="Overdue"
-                    android:textColor="#A5B0C2"
+                    android:textColor="#A3A3B0"
                     android:textSize="10sp" />
             </LinearLayout>
         </LinearLayout>
@@ -218,7 +218,7 @@
                 android:gravity="center_vertical"
                 android:maxLines="2"
                 android:text="All clear for today — tap to plan ahead"
-                android:textColor="#A5B0C2"
+                android:textColor="#A3A3B0"
                 android:textSize="12sp"
                 android:visibility="gone" />
         </FrameLayout>

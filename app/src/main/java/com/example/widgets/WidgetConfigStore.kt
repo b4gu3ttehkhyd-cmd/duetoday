@@ -12,13 +12,42 @@ import org.json.JSONObject
 object WidgetConfigStore {
 
     private const val PREFS_NAME = "duetoday_widget_configs"
+    private const val KEY_STYLE_EPOCH = "widget_style_epoch"
+    private const val CURRENT_STYLE_EPOCH = 2
     private const val PREFIX_INSTANCE = "widget_instance_"
     private const val PREFIX_TEMPLATE = "widget_template_"
     private const val PREFIX_CLASS_DAY_OFFSET = "widget_class_day_offset_"
     private const val PREFIX_CLASS_DAY_STAMP = "widget_class_day_stamp_"
 
-    private fun prefs(context: Context): SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private fun prefs(context: Context): SharedPreferences {
+        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        ensureLiquidOpticsMigration(sp)
+        return sp
+    }
+
+    /**
+     * One-time upgrade so widgets placed prior to the Liquid Optics redesign automatically
+     * transition from legacy blue/terracotta themes to obsidian Liquid Glass while preserving
+     * filters, course selections, density, and text size.
+     */
+    private fun ensureLiquidOpticsMigration(sp: SharedPreferences) {
+        if (sp.getInt(KEY_STYLE_EPOCH, 0) >= CURRENT_STYLE_EPOCH) return
+        val editor = sp.edit()
+        sp.all.forEach { (key, value) ->
+            if ((key.startsWith(PREFIX_INSTANCE) || key.startsWith(PREFIX_TEMPLATE)) && value is String) {
+                runCatching {
+                    val obj = JSONObject(value)
+                    obj.put("themeMode", WidgetThemeMode.LIQUID_OPTICS.id)
+                    obj.put("accentPreset", WidgetAccentPreset.CRYSTAL_WHITE.id)
+                    obj.put("backgroundOpacity", 82)
+                    obj.put("borderStyle", WidgetBorderStyle.HAIRLINE.id)
+                    editor.putString(key, obj.toString())
+                }
+            }
+        }
+        editor.putInt(KEY_STYLE_EPOCH, CURRENT_STYLE_EPOCH)
+        editor.apply()
+    }
 
     fun loadForWidget(
         context: Context,
@@ -186,45 +215,51 @@ object WidgetConfigStore {
         return when (kind) {
             DueTodayWidgetKind.TODAY_OVERVIEW -> WidgetStyleConfig(
                 kind = kind,
-                themeMode = WidgetThemeMode.ONE_UI_DYNAMIC,
-                accentPreset = WidgetAccentPreset.GALAXY_BLUE,
-                backgroundOpacity = 88,
+                themeMode = WidgetThemeMode.LIQUID_OPTICS,
+                accentPreset = WidgetAccentPreset.CRYSTAL_WHITE,
+                backgroundOpacity = 82,
+                borderStyle = WidgetBorderStyle.HAIRLINE,
                 maxItems = 3
             )
             DueTodayWidgetKind.CLASS_SCHEDULE -> WidgetStyleConfig(
                 kind = kind,
-                themeMode = WidgetThemeMode.ONE_UI_DYNAMIC,
-                accentPreset = WidgetAccentPreset.DEEP_INDIGO,
-                backgroundOpacity = 90,
+                themeMode = WidgetThemeMode.LIQUID_OPTICS,
+                accentPreset = WidgetAccentPreset.CRYSTAL_WHITE,
+                backgroundOpacity = 82,
+                borderStyle = WidgetBorderStyle.HAIRLINE,
                 maxItems = 4
             )
             DueTodayWidgetKind.DEADLINES_LIST -> WidgetStyleConfig(
                 kind = kind,
-                themeMode = WidgetThemeMode.MATCH_SYSTEM,
-                accentPreset = WidgetAccentPreset.TERRACOTTA,
-                backgroundOpacity = 92,
+                themeMode = WidgetThemeMode.LIQUID_OPTICS,
+                accentPreset = WidgetAccentPreset.CRYSTAL_WHITE,
+                backgroundOpacity = 82,
+                borderStyle = WidgetBorderStyle.HAIRLINE,
                 maxItems = 5,
                 deadlinesFilter = DeadlinesWidgetFilter.UPCOMING_7_DAYS
             )
             DueTodayWidgetKind.FOCUS_TIMER -> WidgetStyleConfig(
                 kind = kind,
-                themeMode = WidgetThemeMode.AMOLED_BLACK,
-                accentPreset = WidgetAccentPreset.FOREST_SAGE,
-                backgroundOpacity = 92,
+                themeMode = WidgetThemeMode.LIQUID_OPTICS,
+                accentPreset = WidgetAccentPreset.CRYSTAL_WHITE,
+                backgroundOpacity = 84,
+                borderStyle = WidgetBorderStyle.HAIRLINE,
                 maxItems = 2
             )
             DueTodayWidgetKind.PINNED_NOTES -> WidgetStyleConfig(
                 kind = kind,
-                themeMode = WidgetThemeMode.FROSTED_GLASS,
-                accentPreset = WidgetAccentPreset.OCHRE_GOLD,
-                backgroundOpacity = 76,
+                themeMode = WidgetThemeMode.LIQUID_OPTICS,
+                accentPreset = WidgetAccentPreset.CRYSTAL_WHITE,
+                backgroundOpacity = 80,
+                borderStyle = WidgetBorderStyle.HAIRLINE,
                 maxItems = 4
             )
             DueTodayWidgetKind.GRADES_PULSE -> WidgetStyleConfig(
                 kind = kind,
-                themeMode = WidgetThemeMode.ONE_UI_DYNAMIC,
-                accentPreset = WidgetAccentPreset.FOREST_SAGE,
-                backgroundOpacity = 90,
+                themeMode = WidgetThemeMode.LIQUID_OPTICS,
+                accentPreset = WidgetAccentPreset.CRYSTAL_WHITE,
+                backgroundOpacity = 82,
+                borderStyle = WidgetBorderStyle.HAIRLINE,
                 maxItems = 4
             )
         }

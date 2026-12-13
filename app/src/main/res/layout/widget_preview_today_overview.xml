@@ -20,7 +20,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="TODAY'S PULSE"
-            android:textColor="#5DAEFF"
+            android:textColor="#FFFFFF"
             android:textSize="10sp"
             android:textStyle="bold" />
 
@@ -28,7 +28,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Today's Pulse"
-            android:textColor="#F4F6FA"
+            android:textColor="#FFFFFF"
             android:textSize="15sp"
             android:textStyle="bold" />
 
@@ -44,7 +44,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="3 Classes"
-                android:textColor="#F4F6FA"
+                android:textColor="#FFFFFF"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
@@ -53,7 +53,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="2 Due Today"
-                android:textColor="#5DAEFF"
+                android:textColor="#D4D4DF"
                 android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -65,7 +65,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="○  Biology Lab Report · In 3h"
-            android:textColor="#F4F6FA"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -76,7 +76,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="○  Calculus Problem Set 4 · Tomorrow"
-            android:textColor="#A5B0C2"
+            android:textColor="#A3A3B0"
             android:textSize="12sp" />
     </LinearLayout>
 </FrameLayout>

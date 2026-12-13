@@ -73,29 +73,35 @@ enum class SamsungWallpaperBackdrop(
     val defaultDark: Boolean,
     val colors: List<Color>
 ) {
+    OBSIDIAN_OPTICS(
+        id = "obsidian_optics",
+        label = "Obsidian",
+        defaultDark = true,
+        colors = listOf(Color(0xFF020204), Color(0xFF0A0A10), Color(0xFF030305))
+    ),
+    AMOLED_NIGHT(
+        id = "amoled_night",
+        label = "AMOLED",
+        defaultDark = true,
+        colors = listOf(Color(0xFF000000), Color(0xFF07070B), Color(0xFF0E0E14))
+    ),
+    ONE_UI_DAYLIGHT(
+        id = "one_ui_daylight",
+        label = "Daylight",
+        defaultDark = false,
+        colors = listOf(Color(0xFFECECF2), Color(0xFFF4F4F8), Color(0xFFE4E4EC))
+    ),
     GALAXY_AURORA(
         id = "galaxy_aurora",
         label = "Galaxy",
         defaultDark = true,
         colors = listOf(Color(0xFF0A1633), Color(0xFF1A3A72), Color(0xFF3E2D6B))
     ),
-    AMOLED_NIGHT(
-        id = "amoled_night",
-        label = "AMOLED",
-        defaultDark = true,
-        colors = listOf(Color(0xFF000000), Color(0xFF090D16), Color(0xFF111827))
-    ),
-    ONE_UI_DAYLIGHT(
-        id = "one_ui_daylight",
-        label = "Daylight",
-        defaultDark = false,
-        colors = listOf(Color(0xFFD9E9FF), Color(0xFFEDE7F6), Color(0xFFFDF2E9))
-    ),
     WARM_DUSK(
         id = "warm_dusk",
-        label = "Sunset",
+        label = "Dusk",
         defaultDark = true,
-        colors = listOf(Color(0xFF28192A), Color(0xFF6B3749), Color(0xFFBD6B46))
+        colors = listOf(Color(0xFF1A1622), Color(0xFF332A3E), Color(0xFF1E1A26))
     )
 }
 
@@ -143,27 +149,37 @@ fun WidgetLivePreviewCanvas(
                 .fillMaxWidth()
                 .background(Brush.linearGradient(wallpaper.colors))
         ) {
-            // Subtle Galaxy S-style organic wallpaper glow orbs
+            // Subtle optical ambient light orbs
             Canvas(modifier = Modifier.matchParentSize()) {
-                val glow1 = if (wallpaper.defaultDark) Color(0x285DAEFF) else Color(0x45FFFFFF)
-                val glow2 = if (wallpaper.defaultDark) Color(0x22C85A32) else Color(0x389EC2F7)
+                val glow1 = when {
+                    wallpaper == SamsungWallpaperBackdrop.OBSIDIAN_OPTICS ||
+                        wallpaper == SamsungWallpaperBackdrop.AMOLED_NIGHT -> Color(0x1CFFFFFF)
+                    wallpaper.defaultDark -> Color(0x22FFFFFF)
+                    else -> Color(0x55FFFFFF)
+                }
+                val glow2 = when {
+                    wallpaper == SamsungWallpaperBackdrop.OBSIDIAN_OPTICS ||
+                        wallpaper == SamsungWallpaperBackdrop.AMOLED_NIGHT -> Color(0x14FFFFFF)
+                    wallpaper.defaultDark -> Color(0x18FFFFFF)
+                    else -> Color(0x30C8C8D4)
+                }
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(glow1, Color.Transparent),
-                        center = Offset(size.width * 0.2f, size.height * 0.22f),
+                        center = Offset(size.width * 0.22f, size.height * 0.2f),
                         radius = size.width * 0.55f
                     ),
                     radius = size.width * 0.55f,
-                    center = Offset(size.width * 0.2f, size.height * 0.22f)
+                    center = Offset(size.width * 0.22f, size.height * 0.2f)
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(glow2, Color.Transparent),
-                        center = Offset(size.width * 0.85f, size.height * 0.85f),
-                        radius = size.width * 0.5f
+                        center = Offset(size.width * 0.82f, size.height * 0.88f),
+                        radius = size.width * 0.52f
                     ),
-                    radius = size.width * 0.5f,
-                    center = Offset(size.width * 0.85f, size.height * 0.85f)
+                    radius = size.width * 0.52f,
+                    center = Offset(size.width * 0.82f, size.height * 0.88f)
                 )
             }
 
@@ -291,8 +307,23 @@ private fun SimulatedWidgetFrame(
     val shape = RoundedCornerShape(config.cornerStyle.radiusDp.dp)
     val bgColor = Color(palette.backgroundBaseColor)
     val borderColor = Color(palette.borderColor)
-    val showSheen = config.themeMode == WidgetThemeMode.FROSTED_GLASS ||
-        config.themeMode == WidgetThemeMode.ONE_UI_DYNAMIC
+    val showSheen = palette.isLiquidOptics || config.themeMode == WidgetThemeMode.ONE_UI_DYNAMIC
+    val opticalRimBrush = if (palette.isLiquidOptics && config.borderStyle.id == "hairline") {
+        if (palette.isDark) {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.29f),
+                0.35f to Color.White.copy(alpha = 0.10f),
+                0.78f to Color.White.copy(alpha = 0.15f),
+                1.0f to Color.White.copy(alpha = 0.38f)
+            )
+        } else {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.80f),
+                0.5f to Color(0xFF121218).copy(alpha = 0.14f),
+                1.0f to Color(0xFF121218).copy(alpha = 0.22f)
+            )
+        }
+    } else null
 
     Box(
         modifier = Modifier
@@ -307,7 +338,7 @@ private fun SimulatedWidgetFrame(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color(palette.backgroundTopHighlightColor).copy(
-                                    alpha = (Color(palette.backgroundTopHighlightColor).alpha * palette.effectiveAlpha).coerceIn(0f, 0.5f)
+                                    alpha = (Color(palette.backgroundTopHighlightColor).alpha * palette.effectiveAlpha).coerceIn(0f, 0.45f)
                                 ),
                                 Color.Transparent
                             )
@@ -319,20 +350,47 @@ private fun SimulatedWidgetFrame(
             )
             .then(
                 if (palette.borderStrokeDp > 0f && borderColor.alpha > 0f) {
-                    Modifier.border(palette.borderStrokeDp.dp, borderColor, shape)
+                    if (opticalRimBrush != null) {
+                        Modifier.border(palette.borderStrokeDp.dp, opticalRimBrush, shape)
+                    } else {
+                        Modifier.border(palette.borderStrokeDp.dp, borderColor, shape)
+                    }
                 } else {
                     Modifier
                 }
             )
-            .padding(config.density.paddingDp.dp)
     ) {
-        when (config.kind) {
-            DueTodayWidgetKind.TODAY_OVERVIEW -> PreviewTodayOverview(config, palette, snapshot, previewSize)
-            DueTodayWidgetKind.CLASS_SCHEDULE -> PreviewClassSchedule(config, palette, snapshot, previewSize)
-            DueTodayWidgetKind.DEADLINES_LIST -> PreviewDeadlines(config, palette, snapshot, previewSize)
-            DueTodayWidgetKind.FOCUS_TIMER -> PreviewFocusTimer(config, palette, snapshot, previewSize)
-            DueTodayWidgetKind.PINNED_NOTES -> PreviewNotes(config, palette, snapshot, previewSize)
-            DueTodayWidgetKind.GRADES_PULSE -> PreviewGrades(config, palette, snapshot, previewSize)
+        // Signature Liquid Optics bottom-rim white caustic bloom matching real RemoteViews bitmap
+        if (palette.isLiquidOptics && palette.isDark && palette.effectiveAlpha > 0.05f) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val bloomIntensity = if (config.themeMode == WidgetThemeMode.AMOLED_BLACK) 0.55f else 1f
+                val radius = maxOf(size.width * 0.58f, size.height * 0.85f)
+                val center = Offset(size.width * 0.52f, size.height * 1.06f)
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0f to Color.White.copy(alpha = 0.17f * bloomIntensity),
+                        0.45f to Color.White.copy(alpha = 0.055f * bloomIntensity),
+                        1f to Color.Transparent,
+                        center = center,
+                        radius = radius
+                    )
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(config.density.paddingDp.dp)
+        ) {
+            when (config.kind) {
+                DueTodayWidgetKind.TODAY_OVERVIEW -> PreviewTodayOverview(config, palette, snapshot, previewSize)
+                DueTodayWidgetKind.CLASS_SCHEDULE -> PreviewClassSchedule(config, palette, snapshot, previewSize)
+                DueTodayWidgetKind.DEADLINES_LIST -> PreviewDeadlines(config, palette, snapshot, previewSize)
+                DueTodayWidgetKind.FOCUS_TIMER -> PreviewFocusTimer(config, palette, snapshot, previewSize)
+                DueTodayWidgetKind.PINNED_NOTES -> PreviewNotes(config, palette, snapshot, previewSize)
+                DueTodayWidgetKind.GRADES_PULSE -> PreviewGrades(config, palette, snapshot, previewSize)
+            }
         }
     }
 }

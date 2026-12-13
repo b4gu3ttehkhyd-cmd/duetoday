@@ -161,15 +161,15 @@ fun <T> LiquidGlassBottomNav(
         }
     }
 
-    val dockTint = if (isLightMode) Color(0xFFF2F2F6) else Color(0xFF111116)
-    val bubbleTint = if (isLightMode) Color(0xFFFFFFFF) else Color(0xFF111116)
-    val accentTint = Color(0xFFC82B52)
+    val dockTint = Color.White
+    val bubbleTint = Color.White
+    val accentTint = if (isLightMode) Color(0xFF0E0E12) else Color.White
     val inactiveInk = if (isLightMode) {
         Color(0xFF0E0E12).copy(alpha = 0.62f)
     } else {
         Color.White.copy(alpha = 0.64f)
     }
-    val activeInk = if (isLightMode) Color(0xFFC82B52) else Color.White
+    val activeInk = if (isLightMode) Color(0xFF0E0E12) else Color.White
 
     val dockHeight = 64.dp
     val innerPad = 5.dp
@@ -503,10 +503,10 @@ private fun DrawScope.drawLiquidGlassSurface(
         shader.setFloatUniform("uRadiusPx", h * 0.5f)
         shader.setFloatUniform("uLightMode", if (isLightMode) 1f else 0f)
         shader.setFloatUniform("uSurfaceType", if (isBubble) 1f else 0f)
-        shader.setFloatUniform("uZoom", if (isBubble) 1.32f else 1.0f)
-        shader.setFloatUniform("uMinRim", if (isBubble) 0.28f else 0.20f)
-        shader.setFloatUniform("uVeil", if (isBubble) 0.08f else 0.22f)
-        shader.setFloatUniform("uAccentMix", if (isBubble) (if (isLightMode) 0.12f else 0.16f) else 0.0f)
+        shader.setFloatUniform("uZoom", if (isBubble) 1.24f else 1.0f)
+        shader.setFloatUniform("uMinRim", if (isBubble) 0.42f else 0.22f)
+        shader.setFloatUniform("uVeil", if (isBubble) 0.04f else 0.24f)
+        shader.setFloatUniform("uAccentMix", 0.0f)
         shader.setFloatUniform("uTint", tint.red, tint.green, tint.blue)
         shader.setFloatUniform("uAccent", accent.red, accent.green, accent.blue)
         shader.setFloatUniform(
@@ -531,9 +531,9 @@ private fun DrawScope.drawLiquidGlassSurface(
                 )
             } else {
                 listOf(
-                    Color.White.copy(alpha = 0.24f),
-                    accent.copy(alpha = 0.22f),
-                    Color.White.copy(alpha = 0.10f)
+                    Color.White.copy(alpha = 0.14f),
+                    Color.White.copy(alpha = 0.08f),
+                    Color.White.copy(alpha = 0.34f)
                 )
             }
         )
@@ -541,13 +541,13 @@ private fun DrawScope.drawLiquidGlassSurface(
         Brush.verticalGradient(
             colors = if (isLightMode) {
                 listOf(
-                    tint.copy(alpha = 0.94f),
-                    tint.copy(alpha = 0.88f)
+                    Color(0xFFF2F2F6).copy(alpha = 0.94f),
+                    Color(0xFFEAEAF2).copy(alpha = 0.88f)
                 )
             } else {
                 listOf(
-                    tint.copy(alpha = 0.90f),
-                    tint.copy(alpha = 0.84f)
+                    Color(0xFF14141A).copy(alpha = 0.86f),
+                    Color(0xFF0E0E14).copy(alpha = 0.82f)
                 )
             }
         )

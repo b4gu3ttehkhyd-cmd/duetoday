@@ -42,7 +42,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="CANVAS GRADES"
-                    android:textColor="#7AD1B8"
+                    android:textColor="#FFFFFF"
                     android:textSize="10sp"
                     android:textStyle="bold" />
 
@@ -53,7 +53,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="Class Grades"
-                    android:textColor="#F4F6FA"
+                    android:textColor="#FFFFFF"
                     android:textSize="15sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -81,7 +81,7 @@
                     android:maxLines="1"
                     android:paddingHorizontal="9dp"
                     android:text="Avg 93%"
-                    android:textColor="#7AD1B8"
+                    android:textColor="#6AD4B5"
                     android:textSize="11sp"
                     android:textStyle="bold" />
             </FrameLayout>
@@ -129,7 +129,7 @@
                 android:gravity="center_vertical"
                 android:maxLines="2"
                 android:text="Link Canvas in Account to display live class grades"
-                android:textColor="#A5B0C2"
+                android:textColor="#A3A3B0"
                 android:textSize="12sp"
                 android:visibility="gone" />
         </FrameLayout>

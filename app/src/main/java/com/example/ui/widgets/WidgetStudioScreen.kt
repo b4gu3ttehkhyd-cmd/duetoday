@@ -106,7 +106,7 @@ fun WidgetStudioScreen(
             }
         )
     }
-    var wallpaper by remember { mutableStateOf(SamsungWallpaperBackdrop.GALAXY_AURORA) }
+    var wallpaper by remember { mutableStateOf(SamsungWallpaperBackdrop.OBSIDIAN_OPTICS) }
     var previewDarkMode by remember { mutableStateOf(true) }
     var previewSize by remember(selectedKind) {
         mutableStateOf(defaultPreviewSizeFor(selectedKind))

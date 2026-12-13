@@ -417,9 +417,9 @@ fun TodayScreen(
             val pulseGradient = remember {
                 Brush.linearGradient(
                     colors = listOf(
-                        Color(0xFF14141A),
-                        Color(0xFF1E0D15),
-                        Color(0xFF111116)
+                        Color(0xFF141419),
+                        Color(0xFF1A1A22),
+                        Color(0xFF0E0E13)
                     )
                 )
             }
@@ -427,7 +427,7 @@ fun TodayScreen(
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = Color.Transparent,
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.large)
@@ -436,7 +436,7 @@ fun TodayScreen(
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    Color(0xFF9E1B3B).copy(alpha = 0.56f),
+                                    Color.White.copy(alpha = 0.14f),
                                     Color.Transparent
                                 ),
                                 center = Offset(size.width * 0.88f, size.height * 0.18f),
@@ -448,7 +448,7 @@ fun TodayScreen(
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    primaryColor.copy(alpha = 0.28f),
+                                    Color.White.copy(alpha = 0.08f),
                                     Color.Transparent
                                 ),
                                 center = Offset(size.width * 0.14f, size.height * 0.92f),
@@ -476,11 +476,7 @@ fun TodayScreen(
                         PulseMetric(
                             count = uiState.dueTodayPendingItems.size,
                             label = stringResource(R.string.today_stat_due_today),
-                            valueColor = if (uiState.dueTodayPendingItems.isNotEmpty()) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                onPrimary
-                            },
+                            valueColor = onPrimary,
                             labelColor = onPrimary.copy(alpha = 0.8f)
                         )
                         PulseMetric(

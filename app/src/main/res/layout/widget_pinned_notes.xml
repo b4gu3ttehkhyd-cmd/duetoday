@@ -42,7 +42,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="PINNED FIRST ▾"
-                    android:textColor="#F3C35F"
+                    android:textColor="#FFFFFF"
                     android:textSize="10sp"
                     android:textStyle="bold" />
 
@@ -53,7 +53,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="Notes"
-                    android:textColor="#F4F6FA"
+                    android:textColor="#FFFFFF"
                     android:textSize="15sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -101,7 +101,7 @@
                 android:gravity="center_vertical"
                 android:maxLines="2"
                 android:text="No notes yet — tap + to capture a quick reminder"
-                android:textColor="#A5B0C2"
+                android:textColor="#A3A3B0"
                 android:textSize="12sp"
                 android:visibility="gone" />
         </FrameLayout>
