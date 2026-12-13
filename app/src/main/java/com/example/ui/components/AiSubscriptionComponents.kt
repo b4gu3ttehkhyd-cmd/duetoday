@@ -121,6 +121,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
@@ -138,6 +139,8 @@ import com.example.data.cloud.evaluateAiAccess
 import com.example.data.cloud.formatShortExpiryDate
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.staggeredEntrance
@@ -507,241 +510,241 @@ fun AiModelSelectorRow(
     onOpenAutoGuide: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val choices = AiModelChoice.entries
     val effectiveSelected = selectedModel.effectiveFor(accessStatus)
-    Row(
+    val selectedIndex = choices.indexOf(effectiveSelected).coerceAtLeast(0)
+    val themeConfig = LocalAppThemeConfig.current
+    val hasOwnedBuckets = !accessStatus.isAdmin && choices.any { choice ->
+        val b = accessStatus.quotaFor(choice)
+        b != null && b.isOwned
+    }
+    val hasUtilityActions = onOpenAutoGuide != null ||
+        (accessStatus.isAdmin && onOpenAdminDialog != null) ||
+        (!accessStatus.isAdmin && accessStatus.allowed && onOpenTopUp != null)
+
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 12.dp, top = 2.dp, bottom = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AiModelChoice.entries.forEach { choice ->
-                val allowed = choice.isAllowedFor(accessStatus)
-                val isSelected = effectiveSelected == choice
-                val bucket = if (!accessStatus.isAdmin) accessStatus.quotaFor(choice) else null
-                val chipLabel = if (bucket != null && bucket.isOwned) {
-                    "${choice.shortLabel} · ${bucket.remaining}/${bucket.limit}"
-                } else {
-                    choice.shortLabel
+        LiquidGlassSegmentedSlider(
+            items = choices,
+            selectedIndex = selectedIndex,
+            onSelectIndex = { idx ->
+                if (enabled) {
+                    onSelectModel(choices[idx])
                 }
-                val isDepleted = bucket != null && bucket.isOwned && bucket.remaining <= 0
-                val chipInteraction = remember(choice) { MutableInteractionSource() }
-                val targetContainer = when {
-                    isSelected -> MaterialTheme.colorScheme.primaryContainer
-                    isDepleted -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                    !allowed -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
-                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                }
-                val targetBorder = when {
-                    isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                    isDepleted -> MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
-                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-                }
-                val targetTextColor = when {
-                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                    isDepleted -> MaterialTheme.colorScheme.onErrorContainer
-                    !allowed -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                }
-                val animatedContainer by animateColorAsState(
-                    targetValue = targetContainer,
-                    animationSpec = DueTodayMotion.fastFadeTween(180),
-                    label = "model_chip_bg_${choice.name}"
-                )
-                val animatedBorder by animateColorAsState(
-                    targetValue = targetBorder,
-                    animationSpec = DueTodayMotion.fastFadeTween(180),
-                    label = "model_chip_border_${choice.name}"
-                )
-                val animatedTextColor by animateColorAsState(
-                    targetValue = targetTextColor,
-                    animationSpec = DueTodayMotion.fastFadeTween(180),
-                    label = "model_chip_text_${choice.name}"
-                )
-                val selectedBump by animateFloatAsState(
-                    targetValue = if (isSelected) 1.03f else 1f,
-                    animationSpec = DueTodayMotion.expressiveSpring(),
-                    label = "model_chip_bump_${choice.name}"
-                )
-                Surface(
-                    onClick = { if (enabled) onSelectModel(choice) },
-                    interactionSource = chipInteraction,
-                    enabled = enabled,
-                    shape = RoundedCornerShape(999.dp),
-                    color = animatedContainer,
-                    border = BorderStroke(
-                        width = if (isSelected) 1.25.dp else 1.dp,
-                        color = animatedBorder
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 34.dp)
-                        .graphicsLayer {
-                            scaleX = selectedBump
-                            scaleY = selectedBump
-                        }
-                        .pressScale(chipInteraction, 0.94f)
-                        .testTag("ai_model_chip_${choice.storageValue.lowercase()}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        if (!allowed) {
-                            Icon(
-                                imageVector = Icons.Outlined.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                modifier = Modifier.size(12.dp)
-                            )
-                        } else if (choice == AiModelChoice.AUTO && isSelected) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(12.dp)
-                            )
-                        }
-                        Text(
-                            text = chipLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = animatedTextColor,
-                            maxLines = 1
-                        )
-                    }
-                }
+            },
+            enabled = enabled,
+            canSelectIndex = { idx -> choices[idx].isAllowedFor(accessStatus) },
+            height = if (hasOwnedBuckets) 50.dp else 46.dp,
+            itemTestTag = { _, choice -> "ai_model_chip_${choice.storageValue.lowercase()}" },
+            modifier = Modifier.testTag("ai_model_slider")
+        ) { choice, _, isHighlighted ->
+            val allowed = choice.isAllowedFor(accessStatus)
+            val bucket = if (!accessStatus.isAdmin) accessStatus.quotaFor(choice) else null
+            val isDepleted = bucket != null && bucket.isOwned && bucket.remaining <= 0
+            val labelColor = when {
+                isHighlighted -> themeConfig.readableAccentOnSurface
+                isDepleted -> MaterialTheme.colorScheme.error
+                !allowed -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.56f)
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
-            if (onOpenAutoGuide != null) {
-                val guideInteraction = remember { MutableInteractionSource() }
-                Surface(
-                    onClick = onOpenAutoGuide,
-                    interactionSource = guideInteraction,
-                    enabled = enabled,
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 34.dp)
-                        .pressScale(guideInteraction, 0.94f)
-                        .testTag("ai_how_it_works_pill")
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
+                    if (!allowed) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = labelColor,
+                            modifier = Modifier.size(10.dp)
+                        )
+                    } else if (choice == AiModelChoice.AUTO && isHighlighted) {
                         Icon(
                             imageVector = Icons.Outlined.AutoAwesome,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.ai_how_it_works_pill),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
+                            tint = labelColor,
+                            modifier = Modifier.size(11.dp)
                         )
                     }
+                    Text(
+                        text = choice.shortLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp),
+                        fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium,
+                        color = labelColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (bucket != null && bucket.isOwned) {
+                    Text(
+                        text = "${bucket.remaining}/${bucket.limit}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMono,
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp
+                        ),
+                        fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium,
+                        color = when {
+                            isDepleted -> MaterialTheme.colorScheme.error
+                            isHighlighted -> themeConfig.readableAccentOnSurface.copy(alpha = 0.85f)
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                        },
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
 
-        if (accessStatus.isAdmin && onOpenAdminDialog != null) {
-            val adminInteraction = remember { MutableInteractionSource() }
-            Surface(
-                onClick = onOpenAdminDialog,
-                interactionSource = adminInteraction,
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier
-                    .heightIn(min = 34.dp)
-                    .pressScale(adminInteraction, 0.94f)
-                    .testTag("gemini_admin_ai_button")
+        if (hasUtilityActions) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AdminPanelSettings,
-                        contentDescription = stringResource(R.string.ai_admin_dialog_title),
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = if (pendingAdminCount > 0) {
-                            stringResource(R.string.ai_admin_button_count, pendingAdminCount)
-                        } else {
-                            stringResource(R.string.ai_admin_button)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        maxLines = 1
-                    )
+                if (onOpenAutoGuide != null) {
+                    val guideInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 32.dp)
+                            .liquidGlassSurface(
+                                shape = CircleShape,
+                                style = GlassSurfaceStyle.PILL,
+                                cornerRadiusDp = 999.dp
+                            )
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = guideInteraction,
+                                indication = null,
+                                enabled = enabled,
+                                onClick = onOpenAutoGuide
+                            )
+                            .pressScale(guideInteraction, 0.94f)
+                            .padding(horizontal = 11.dp, vertical = 6.dp)
+                            .testTag("ai_how_it_works_pill"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.ai_how_it_works_pill),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
                 }
-            }
-        } else if (!accessStatus.isAdmin && accessStatus.allowed && onOpenTopUp != null) {
-            val addInteraction = remember { MutableInteractionSource() }
-            val addGradient = remember {
-                Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFF2A2A34),
-                        Color(0xFF3E3E4C),
-                        Color(0xFF23232C)
-                    )
-                )
-            }
-            Surface(
-                onClick = onOpenTopUp,
-                interactionSource = addInteraction,
-                shape = RoundedCornerShape(999.dp),
-                color = Color.Transparent,
-                shadowElevation = 4.dp,
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
-                modifier = Modifier
-                    .heightIn(min = 34.dp)
-                    .pressScale(addInteraction, 0.94f)
-                    .testTag("gemini_add_model_pill_button")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .background(addGradient)
-                        .padding(horizontal = 11.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Add,
-                        contentDescription = stringResource(R.string.ai_add_model_pill_cta),
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = if (accessStatus.canAddModels) {
-                            stringResource(R.string.ai_add_model_pill_cta)
-                        } else {
-                            "Top Up"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1
-                    )
+
+                if (accessStatus.isAdmin && onOpenAdminDialog != null) {
+                    val adminInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 32.dp)
+                            .liquidGlassSurface(
+                                shape = CircleShape,
+                                style = GlassSurfaceStyle.PILL,
+                                cornerRadiusDp = 999.dp
+                            )
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = adminInteraction,
+                                indication = null,
+                                onClick = onOpenAdminDialog
+                            )
+                            .pressScale(adminInteraction, 0.94f)
+                            .padding(horizontal = 11.dp, vertical = 6.dp)
+                            .testTag("gemini_admin_ai_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AdminPanelSettings,
+                                contentDescription = stringResource(R.string.ai_admin_dialog_title),
+                                tint = themeConfig.readableAccentOnSurface,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (pendingAdminCount > 0) {
+                                    stringResource(R.string.ai_admin_button_count, pendingAdminCount)
+                                } else {
+                                    stringResource(R.string.ai_admin_button)
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = themeConfig.readableAccentOnSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                } else if (!accessStatus.isAdmin && accessStatus.allowed && onOpenTopUp != null) {
+                    val addInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 32.dp)
+                            .liquidGlassSurface(
+                                shape = CircleShape,
+                                style = GlassSurfaceStyle.ACCENT_BUTTON,
+                                cornerRadiusDp = 999.dp
+                            )
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = addInteraction,
+                                indication = null,
+                                onClick = onOpenTopUp
+                            )
+                            .pressScale(addInteraction, 0.94f)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("gemini_add_model_pill_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = stringResource(R.string.ai_add_model_pill_cta),
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (accessStatus.canAddModels) {
+                                    stringResource(R.string.ai_add_model_pill_cta)
+                                } else {
+                                    "Top Up"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1144,10 +1147,13 @@ fun AiPaywallContent(
     paymentRequest: CloudAiPaymentRequest?,
     isSubmitting: Boolean,
     isScanningReceipt: Boolean = false,
+    isClaimingCircleTrial: Boolean = false,
     receiptScanError: String? = null,
     onClearReceiptScanError: () -> Unit = {},
+    onClaimCircleTrial: () -> Unit = {},
+    onStartCircleTrial: () -> Unit = {},
     onVerifyReceiptAndUnlock: (option: AiPaymentOption, alipayNote: String, alipayPhone: String, receiptUri: Uri) -> Unit = { _, _, _, _ -> },
-    onSubmitPaymentRequest: (option: AiPaymentOption, alipayNote: String, alipayPhone: String, receiptUri: Uri?) -> Unit,
+    onSubmitPaymentRequest: (option: AiPaymentOption, alipayNote: String, alipayPhone: String, receiptUri: Uri?, paidWithCash: Boolean) -> Unit,
     initialOption: AiPaymentOption? = null,
     onBackToChat: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -2174,7 +2180,8 @@ fun AiPaywallContent(
                                                                         selectedOption,
                                                                         trimmedAlipayName,
                                                                         trimmedAlipayPhone,
-                                                                        selectedReceiptUri
+                                                                        selectedReceiptUri,
+                                                                        false
                                                                     )
                                                                 } else {
                                                                     hasEditedAlipayName = true
@@ -2266,7 +2273,7 @@ fun AiPaywallContent(
                                         TextButton(
                                             onClick = {
                                                 if (isAlipayNameValid && isAlipayPhoneValid) {
-                                                    onSubmitPaymentRequest(selectedOption, trimmedAlipayName, trimmedAlipayPhone, null)
+                                                    onSubmitPaymentRequest(selectedOption, trimmedAlipayName, trimmedAlipayPhone, null, false)
                                                 } else {
                                                     hasEditedAlipayName = true
                                                     hasEditedAlipayPhone = true

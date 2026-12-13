@@ -1915,6 +1915,8 @@ class CloudSyncRepository(
                             "expiresAtMillis" to 0L,
                             "approvedBy" to "free-tier",
                             "freeLiteUsed" to 1L,
+                            "circleTrialClaimed" to false,
+                            "circleTrialUsed" to 0L,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -1936,6 +1938,8 @@ class CloudSyncRepository(
                     cycleKey = cycle,
                     expiresAtMillis = 0L,
                     freeLiteUsed = 1L,
+                    circleTrialClaimed = false,
+                    circleTrialUsed = 0L,
                     approvedBy = "free-tier"
                 )
             }
@@ -1951,6 +1955,160 @@ class CloudSyncRepository(
         }
     }
 
+    suspend fun claimCircleToSearchTrial(
+        userId: String,
+        email: String = "",
+        displayName: String = "",
+        cachedSubscription: CloudAiSubscription? = null
+    ): Result<CloudAiSubscription> {
+        val path = "users/$userId/ai_access/subscription"
+        return try {
+            val uid = requireUserId(userId)
+            val ref = aiSubscriptionDocRef(uid)
+            val snap = try {
+                withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get(Source.SERVER).await() }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) null else throw e
+            } catch (_: Exception) {
+                null
+            }
+            val exists = snap?.exists() == true
+            val latest = if (exists) {
+                snap?.toObject(
+                    CloudAiSubscription::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: cachedSubscription
+            } else {
+                null
+            }
+
+            if (exists && latest != null) {
+                if (latest.circleTrialClaimed) {
+                    return Result.success(latest)
+                }
+                withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                    ref.update(
+                        mapOf(
+                            "circleTrialClaimed" to true,
+                            "circleTrialUsed" to 0L,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                return Result.success(
+                    latest.copy(
+                        circleTrialClaimed = true,
+                        circleTrialUsed = 0L
+                    )
+                )
+            }
+
+            val cleanEmail = email.trim().ifBlank { auth.currentUser?.email.orEmpty() }.take(200)
+            val cleanName = displayName.trim().ifBlank { auth.currentUser?.displayName.orEmpty() }.take(120)
+            val cycle = currentAiCycleKey()
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "email" to cleanEmail,
+                        "displayName" to cleanName,
+                        "plan" to "NONE",
+                        "monthlyLimit" to 0L,
+                        "requestsUsed" to 0L,
+                        "cycleKey" to cycle,
+                        "expiresAtMillis" to 0L,
+                        "approvedBy" to "free-tier",
+                        "freeLiteUsed" to 0L,
+                        "circleTrialClaimed" to true,
+                        "circleTrialUsed" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(
+                CloudAiSubscription(
+                    id = "subscription",
+                    userId = uid,
+                    email = cleanEmail,
+                    displayName = cleanName,
+                    plan = "NONE",
+                    monthlyLimit = 0L,
+                    requestsUsed = 0L,
+                    cycleKey = cycle,
+                    expiresAtMillis = 0L,
+                    freeLiteUsed = 0L,
+                    circleTrialClaimed = true,
+                    circleTrialUsed = 0L,
+                    approvedBy = "free-tier"
+                )
+            )
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    suspend fun consumeCircleToSearchTrialQuota(
+        userId: String,
+        cachedSubscription: CloudAiSubscription? = null
+    ): Result<CloudAiSubscription?> {
+        val path = "users/$userId/ai_access/subscription"
+        return try {
+            val uid = requireUserId(userId)
+            if (isAdminAiEmail(auth.currentUser?.email)) {
+                return Result.success(cachedSubscription)
+            }
+            val ref = aiSubscriptionDocRef(uid)
+            val latest = try {
+                val snap = withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get(Source.SERVER).await() }
+                if (snap.exists()) {
+                    snap.toObject(
+                        CloudAiSubscription::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else {
+                    cachedSubscription
+                }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) cachedSubscription else throw e
+            } catch (_: Exception) {
+                cachedSubscription
+            } ?: return Result.success(null)
+
+            if (!latest.circleTrialClaimed) {
+                return Result.success(latest)
+            }
+            val currentUsed = latest.circleTrialUsed.coerceIn(0L, FREE_CIRCLE_TRIAL_LIMIT.toLong())
+            if (currentUsed >= FREE_CIRCLE_TRIAL_LIMIT.toLong()) {
+                return Result.success(latest)
+            }
+            val nextUsed = (currentUsed + 1L).coerceAtMost(FREE_CIRCLE_TRIAL_LIMIT.toLong())
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                ref.update(
+                    mapOf(
+                        "circleTrialUsed" to nextUsed,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(latest.copy(circleTrialUsed = nextUsed))
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
     suspend fun submitAiPaymentRequest(
         userId: String,
         email: String,
@@ -1962,7 +2120,8 @@ class CloudSyncRepository(
         receiptHash: String = "",
         aiVerified: Boolean = false,
         aiSummary: String = "",
-        aiExtractedAmountHkd: Double = 0.0
+        aiExtractedAmountHkd: Double = 0.0,
+        paidWithCash: Boolean = false
     ): Result<Unit> {
         val path = "ai_payment_requests/$userId"
         return try {
@@ -1970,25 +2129,47 @@ class CloudSyncRepository(
             val amountHkd = requestedOption.priceHkd.toLong()
             val cleanEmail = email.trim().take(200)
             val cleanName = displayName.trim().take(120)
-            val cleanNote = alipayNote.trim().take(160)
-            val cleanPhone = alipayPhone.trim().take(40)
+            val isCash = paidWithCash || alipayPhone.trim().equals("Cash (in person)", ignoreCase = true)
+            val cleanNote = if (isCash) {
+                alipayNote.trim()
+                    .ifBlank { cleanName.ifBlank { cleanEmail.substringBefore('@') }.ifBlank { "Cash payment" } }
+                    .take(160)
+            } else {
+                alipayNote.trim().take(160)
+            }
+            val cleanPhone = if (isCash) {
+                "Cash (in person)"
+            } else {
+                alipayPhone.trim().take(40)
+            }
             val phoneDigits = cleanPhone.count { it.isDigit() }
             if (cleanNote.isEmpty()) {
                 return Result.failure(IOException("Please enter your AlipayHK name before requesting access."))
             }
-            if (phoneDigits < 6) {
+            if (!isCash && phoneDigits < 6) {
                 return Result.failure(IOException("Please enter the phone number linked to the AlipayHK account you paid from."))
             }
             val nowMs = System.currentTimeMillis()
             val ref = aiPaymentRequestDocRef(uid)
             val exists = docExistsResilient(ref)
 
+            val effectiveSummary = if (isCash) {
+                aiSummary.trim().ifBlank { "Cash payment (in person) — student selected \"I paid with cash\"." }.take(400)
+            } else {
+                aiSummary.trim().take(400)
+            }
+
             val receiptFields = buildMap<String, Any> {
-                if (receiptImageBase64.isNotBlank()) put("receiptImageBase64", receiptImageBase64.take(235_000))
-                if (receiptHash.isNotBlank()) put("receiptHash", receiptHash.take(128))
-                if (aiSummary.isNotBlank()) put("aiSummary", aiSummary.take(400))
-                put("aiVerified", aiVerified)
-                put("aiExtractedAmountHkd", aiExtractedAmountHkd.coerceIn(0.0, 10000.0))
+                if (isCash) {
+                    put("receiptImageBase64", "")
+                    put("receiptHash", "")
+                } else {
+                    if (receiptImageBase64.isNotBlank()) put("receiptImageBase64", receiptImageBase64.take(235_000))
+                    if (receiptHash.isNotBlank()) put("receiptHash", receiptHash.take(128))
+                }
+                if (effectiveSummary.isNotBlank()) put("aiSummary", effectiveSummary)
+                put("aiVerified", if (isCash) false else aiVerified)
+                put("aiExtractedAmountHkd", if (isCash) 0.0 else aiExtractedAmountHkd.coerceIn(0.0, 10000.0))
                 put("needsAdminReview", true)
             }
 
@@ -2226,6 +2407,8 @@ class CloudSyncRepository(
                     flashUsed = flash.used,
                     flashExpiresAtMillis = flash.expiresAtMillis,
                     freeLiteUsed = existingSub?.freeLiteUsed ?: 0L,
+                    circleTrialClaimed = existingSub?.circleTrialClaimed ?: false,
+                    circleTrialUsed = existingSub?.circleTrialUsed ?: 0L,
                     approvedBy = "auto-gemini",
                     lastAutoReceiptHash = cleanHash
                 )
@@ -2671,6 +2854,7 @@ class CloudSyncRepository(
                         "hydrogenUsed" to 0L,
                         "flashUsed" to 0L,
                         "freeLiteUsed" to 0L,
+                        "circleTrialUsed" to 0L,
                         "cycleKey" to currentAiCycleKey(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )

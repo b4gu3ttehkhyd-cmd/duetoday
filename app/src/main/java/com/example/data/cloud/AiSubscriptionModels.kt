@@ -25,6 +25,7 @@ const val BUNDLE_ALL_NEON_REQUESTS = 80
 const val BUNDLE_ALL_PRICE_HKD = 50
 const val BUNDLE_ALL_TOTAL_REQUESTS = BUNDLE_ALL_NEON_REQUESTS + HYDROGEN_PACK_REQUESTS + FLASH_PACK_REQUESTS
 const val FREE_LITE_REQUESTS_LIMIT = 100
+const val FREE_CIRCLE_TRIAL_LIMIT = 5
 const val TOPUP_REQUESTS_AMOUNT = 100
 const val TOPUP_PRICE_HKD = 5
 
@@ -313,20 +314,41 @@ data class AiAccessStatus(
     val hydrogenQuota: ModelQuotaBucket = ModelQuotaBucket(AiModelChoice.HYDROGEN, "Hydrogen"),
     val flashQuota: ModelQuotaBucket = ModelQuotaBucket(AiModelChoice.FLASH_38, "Flash 3.8"),
     val freeLiteLimit: Int = FREE_LITE_REQUESTS_LIMIT,
-    val freeLiteUsed: Int = 0
+    val freeLiteUsed: Int = 0,
+    val circleTrialLimit: Int = FREE_CIRCLE_TRIAL_LIMIT,
+    val circleTrialClaimed: Boolean = false,
+    val circleTrialUsed: Int = 0
 ) {
     val freeLiteRemaining: Int
         get() = if (isAdmin) Int.MAX_VALUE else (freeLiteLimit - freeLiteUsed).coerceAtLeast(0)
+
+    val circleTrialRemaining: Int
+        get() = when {
+            isAdmin -> Int.MAX_VALUE
+            circleTrialClaimed -> (circleTrialLimit - circleTrialUsed).coerceAtLeast(0)
+            else -> 0
+        }
+
+    val circleTrialAvailableToClaim: Boolean
+        get() = !hasPaidOrAdminAccess && !circleTrialClaimed
 
     /** True when the student has an active paid pack (or is Admin), unlocking multi-model, Circle to Search, and file uploads. */
     val hasPaidOrAdminAccess: Boolean
         get() = isAdmin || allowed
 
+    /** True when the student can use Circle to Search (paid/admin OR remaining 3.8 Flash trial messages). */
+    val canUseCircleToSearch: Boolean
+        get() = hasPaidOrAdminAccess || circleTrialRemaining > 0
+
+    /** True when Circle to Search is currently running on the 5-message 3.8 Flash free trial. */
+    val isUsingCircleTrial: Boolean
+        get() = !hasPaidOrAdminAccess && circleTrialRemaining > 0
+
     /** True when the student can use Gemini Chat right now (either paid/admin OR remaining free 3.5 Lite requests). */
     val canChat: Boolean
         get() = hasPaidOrAdminAccess || freeLiteRemaining > 0
 
-    /** True when chatting is currently using the 100-request free Gemini 3.5 Flash-Lite tier (photos only, no Circle to Search). */
+    /** True when chatting is currently using the 100-request free Gemini 3.5 Flash-Lite tier (photos only). */
     val isUsingFreeLite: Boolean
         get() = !hasPaidOrAdminAccess && freeLiteRemaining > 0
 
@@ -397,6 +419,8 @@ data class CloudAiSubscription(
     val flashUsed: Long = 0L,
     val flashExpiresAtMillis: Long = 0L,
     val freeLiteUsed: Long = 0L,
+    val circleTrialClaimed: Boolean = false,
+    val circleTrialUsed: Long = 0L,
     val approvedBy: String = "",
     val lastAutoReceiptHash: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -500,11 +524,16 @@ fun evaluateAiAccess(
             usesPerModelBuckets = true,
             neonQuota = ModelQuotaBucket(AiModelChoice.NEON, "Neon", Int.MAX_VALUE, 0, Long.MAX_VALUE, true),
             hydrogenQuota = ModelQuotaBucket(AiModelChoice.HYDROGEN, "Hydrogen", Int.MAX_VALUE, 0, Long.MAX_VALUE, true),
-            flashQuota = ModelQuotaBucket(AiModelChoice.FLASH_38, "Flash 3.8", Int.MAX_VALUE, 0, Long.MAX_VALUE, true)
+            flashQuota = ModelQuotaBucket(AiModelChoice.FLASH_38, "Flash 3.8", Int.MAX_VALUE, 0, Long.MAX_VALUE, true),
+            circleTrialLimit = FREE_CIRCLE_TRIAL_LIMIT,
+            circleTrialClaimed = false,
+            circleTrialUsed = 0
         )
     }
 
     val safeFreeLiteUsed = (subscription?.freeLiteUsed ?: 0L).toInt().coerceIn(0, FREE_LITE_REQUESTS_LIMIT)
+    val safeCircleTrialClaimed = subscription?.circleTrialClaimed == true
+    val safeCircleTrialUsed = (subscription?.circleTrialUsed ?: 0L).toInt().coerceIn(0, FREE_CIRCLE_TRIAL_LIMIT)
     val tier = AiPlanTier.fromCloudValue(subscription?.plan)
     if (subscription == null || (tier == AiPlanTier.NONE && !subscription.hasExplicitBuckets())) {
         return AiAccessStatus(
@@ -518,7 +547,10 @@ fun evaluateAiAccess(
             cycleKey = cycle,
             expiresAtMillis = subscription?.expiresAtMillis ?: 0L,
             freeLiteLimit = FREE_LITE_REQUESTS_LIMIT,
-            freeLiteUsed = safeFreeLiteUsed
+            freeLiteUsed = safeFreeLiteUsed,
+            circleTrialLimit = FREE_CIRCLE_TRIAL_LIMIT,
+            circleTrialClaimed = safeCircleTrialClaimed,
+            circleTrialUsed = safeCircleTrialUsed
         )
     }
 
@@ -558,7 +590,10 @@ fun evaluateAiAccess(
                 hydrogenQuota = hydrogen,
                 flashQuota = flash,
                 freeLiteLimit = FREE_LITE_REQUESTS_LIMIT,
-                freeLiteUsed = safeFreeLiteUsed
+                freeLiteUsed = safeFreeLiteUsed,
+                circleTrialLimit = FREE_CIRCLE_TRIAL_LIMIT,
+                circleTrialClaimed = safeCircleTrialClaimed,
+                circleTrialUsed = safeCircleTrialUsed
             )
         }
         val totalLimit = activeBuckets.sumOf { it.limit }
@@ -585,7 +620,10 @@ fun evaluateAiAccess(
             hydrogenQuota = hydrogen,
             flashQuota = flash,
             freeLiteLimit = FREE_LITE_REQUESTS_LIMIT,
-            freeLiteUsed = safeFreeLiteUsed
+            freeLiteUsed = safeFreeLiteUsed,
+            circleTrialLimit = FREE_CIRCLE_TRIAL_LIMIT,
+            circleTrialClaimed = safeCircleTrialClaimed,
+            circleTrialUsed = safeCircleTrialUsed
         )
     }
 
@@ -603,7 +641,10 @@ fun evaluateAiAccess(
             cycleKey = cycle,
             expiresAtMillis = expires,
             freeLiteLimit = FREE_LITE_REQUESTS_LIMIT,
-            freeLiteUsed = safeFreeLiteUsed
+            freeLiteUsed = safeFreeLiteUsed,
+            circleTrialLimit = FREE_CIRCLE_TRIAL_LIMIT,
+            circleTrialClaimed = safeCircleTrialClaimed,
+            circleTrialUsed = safeCircleTrialUsed
         )
     }
 
@@ -645,6 +686,9 @@ fun evaluateAiAccess(
         hydrogenQuota = legacyHydrogen,
         flashQuota = legacyFlash,
         freeLiteLimit = FREE_LITE_REQUESTS_LIMIT,
-        freeLiteUsed = safeFreeLiteUsed
+        freeLiteUsed = safeFreeLiteUsed,
+        circleTrialLimit = FREE_CIRCLE_TRIAL_LIMIT,
+        circleTrialClaimed = safeCircleTrialClaimed,
+        circleTrialUsed = safeCircleTrialUsed
     )
 }

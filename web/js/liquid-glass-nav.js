@@ -1608,6 +1608,7 @@ function attachLiquidGlassSlider(track) {
 
   track.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (track.dataset.lgDisabled === '1') return;
     if (!initialized && !measureTarget(false)) return;
 
     pointerDown = true;
@@ -1720,17 +1721,22 @@ function attachLiquidGlassSlider(track) {
     }
 
     const snappedIdx = findClosestButtonIndex(x + w * 0.5);
-    const g = getButtonGeom(snappedIdx);
+    const snappedBtn = buttons[snappedIdx];
+    const isLockedTarget = Boolean(snappedBtn && snappedBtn.dataset.locked === '1');
+    const settleIdx = isLockedTarget ? activeIdx : snappedIdx;
+    const g = getButtonGeom(settleIdx);
     if (g) {
       tx = g.left;
       tw = g.width;
     }
     vx = dragVelocity * 0.32;
-    saveState(snappedIdx);
+    saveState(settleIdx);
 
-    if (snappedIdx !== activeIdx && buttons[snappedIdx]) {
-      activeIdx = snappedIdx;
-      buttons[snappedIdx].click();
+    if (snappedIdx !== activeIdx && snappedBtn) {
+      if (!isLockedTarget) {
+        activeIdx = snappedIdx;
+      }
+      snappedBtn.click();
       startLoop();
     } else {
       startLoop();

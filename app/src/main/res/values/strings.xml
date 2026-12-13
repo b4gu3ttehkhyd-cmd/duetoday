@@ -568,6 +568,11 @@
     <string name="ai_submit_payment_cta">I Paid HK$%1$d via AlipayHK — Request Access</string>
     <string name="ai_submit_topup_cta">I Paid HK$%1$d via AlipayHK — Request +100 Requests</string>
     <string name="ai_submit_payment_working">Sending Request…</string>
+    <string name="ai_paid_cash_label">I paid with cash</string>
+    <string name="ai_paid_cash_helper">No AlipayHK phone number or receipt screenshot needed — Jeffrey will confirm your cash payment.</string>
+    <string name="ai_paid_cash_name_label">Your Name (Optional)</string>
+    <string name="ai_paid_cash_name_helper">Optional — leave blank to use your account name.</string>
+    <string name="ai_paid_cash_submit_cta">I Paid with Cash — Request (HK$%1$d)</string>
     <string name="ai_status_pending_title">Payment Request Pending Approval</string>
     <string name="ai_status_pending_body">Requested %1$s (HK$%2$d). This screen unlocks automatically as soon as your payment is confirmed.</string>
     <string name="ai_status_rejected_title">Previous Request Not Approved</string>

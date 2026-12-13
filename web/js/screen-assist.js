@@ -89,7 +89,152 @@ function computeContainedRect(containerW, containerH, mediaW, mediaH) {
   return { x, y, w, h };
 }
 
-function createSparkleSvg(doc, size = 20, idSuffix = 'pip') {
+function normalizeThemeHex(hex, fallback) {
+  const cleaned = String(hex || '').trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{6}$/.test(cleaned)) return `#${cleaned.toUpperCase()}`;
+  if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
+    return `#${cleaned.split('').map((c) => c + c).join('').toUpperCase()}`;
+  }
+  return fallback;
+}
+
+function themeHexToRgb(hex) {
+  const clean = normalizeThemeHex(hex, '#FFFFFF').slice(1);
+  const n = parseInt(clean, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function themeRgbToHex(r, g, b) {
+  const c = (v) => Math.max(0, Math.min(255, Math.round(v)));
+  return `#${[c(r), c(g), c(b)].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+}
+
+function themeMixHex(hexA, hexB, weightB) {
+  const [r1, g1, b1] = themeHexToRgb(hexA);
+  const [r2, g2, b2] = themeHexToRgb(hexB);
+  const w = Math.max(0, Math.min(1, weightB));
+  return themeRgbToHex(r1 + (r2 - r1) * w, g1 + (g2 - g1) * w, b1 + (b2 - b1) * w);
+}
+
+function themeLuminance(hex) {
+  const lin = (v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const [r, g, b] = themeHexToRgb(hex);
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function themeHexRgba(hex, alpha) {
+  const [r, g, b] = themeHexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function resolveScreenAssistTheme(rawPalette) {
+  const rootStyle = typeof document !== 'undefined' && document.documentElement
+    ? getComputedStyle(document.documentElement)
+    : null;
+  const fallbackBg = normalizeThemeHex(rootStyle?.getPropertyValue('--bg'), '#030305');
+  const fallbackAccent = normalizeThemeHex(rootStyle?.getPropertyValue('--primary'), '#FFFFFF');
+  const fallbackSecondary = normalizeThemeHex(rootStyle?.getPropertyValue('--secondary'), '#D4D4DF');
+
+  const bgHex = normalizeThemeHex(rawPalette?.bgHex, fallbackBg);
+  const accentHex = normalizeThemeHex(rawPalette?.accentHex, fallbackAccent);
+  const secondaryHex = normalizeThemeHex(rawPalette?.secondaryHex, fallbackSecondary);
+  const tintHex = normalizeThemeHex(rawPalette?.tintHex, '#FFFFFF');
+  const tintDensity = Math.max(0, Math.min(1, Number(rawPalette?.tintDensity) || 0));
+
+  const isLight = themeLuminance(bgHex) > 0.45;
+  const isDefaultMono =
+    bgHex === '#030305' && accentHex === '#FFFFFF' && tintDensity <= 0.005;
+
+  const ink = isLight ? '#0E0E12' : '#FFFFFF';
+  const muted = isLight ? '#5A5A66' : 'rgba(255, 255, 255, 0.66)';
+  const onAccent = themeLuminance(accentHex) > 0.44 ? '#0E0E12' : '#FFFFFF';
+
+  const surface = isLight ? themeMixHex(bgHex, '#FFFFFF', 0.74) : themeMixHex(bgHex, '#FFFFFF', 0.072);
+  const surfaceVariant = isLight ? themeMixHex(bgHex, '#0E0E12', 0.06) : themeMixHex(bgHex, '#FFFFFF', 0.12);
+  const glassBg = themeHexRgba(
+    tintDensity > 0.02 ? themeMixHex(surface, tintHex, tintDensity * 0.18) : surface,
+    isLight ? 0.78 : 0.66
+  );
+  const glassBgHover = themeHexRgba(
+    tintDensity > 0.02 ? themeMixHex(surfaceVariant, tintHex, tintDensity * 0.2) : surfaceVariant,
+    isLight ? 0.9 : 0.82
+  );
+  const rimBase = tintDensity > 0.05 ? tintHex : isLight ? '#0E0E12' : '#FFFFFF';
+  const glassBorder = themeHexRgba(rimBase, isLight ? 0.15 : 0.18);
+  const glassRimStrong = themeHexRgba(rimBase, isLight ? 0.28 : 0.36);
+
+  const glowBase = tintDensity > 0.01
+    ? tintHex
+    : accentHex !== '#FFFFFF' && accentHex !== '#111116'
+      ? accentHex
+      : isLight
+        ? '#B4B8C4'
+        : '#DCE0EE';
+  const glowColor = themeHexRgba(glowBase, isLight ? 0.16 + tintDensity * 0.1 : 0.08 + tintDensity * 0.14);
+  const gridLine = isLight ? 'rgba(14, 14, 18, 0.055)' : 'rgba(255, 255, 255, 0.04)';
+
+  const accentSoft = themeHexRgba(accentHex, isLight ? 0.12 : 0.15);
+  const accentSoftHover = themeHexRgba(accentHex, isLight ? 0.2 : 0.24);
+  const accentBorder = themeHexRgba(accentHex, isLight ? 0.34 : 0.42);
+  const accentShadow = themeHexRgba(accentHex, isLight ? 0.22 : 0.26);
+
+  const auraMid = isDefaultMono ? '#B8B8C6' : secondaryHex;
+  const auraEnd = tintDensity > 0.04 ? tintHex : accentHex;
+  const lassoStops = [accentHex, auraMid, auraEnd];
+
+  const answerHighlightBase = isDefaultMono
+    ? isLight
+      ? '#1F7A63'
+      : '#FFFFFF'
+    : accentHex;
+
+  return {
+    bgHex,
+    accentHex,
+    secondaryHex,
+    tintHex,
+    tintDensity,
+    isLight,
+    ink,
+    muted,
+    onAccent,
+    surface,
+    surfaceVariant,
+    glassBg,
+    glassBgHover,
+    glassBorder,
+    glassRimStrong,
+    glowColor,
+    gridLine,
+    accentSoft,
+    accentSoftHover,
+    accentBorder,
+    accentShadow,
+    auraMid,
+    auraEnd,
+    lassoStops,
+    scrim: themeHexRgba(bgHex, isLight ? 0.46 : 0.58),
+    inputBg: themeHexRgba(surface, isLight ? 0.88 : 0.78),
+    bodyBg: themeHexRgba(surface, isLight ? 0.74 : 0.56),
+    headingColor: isLight ? themeMixHex(accentHex, '#0E0E12', 0.22) : themeMixHex(accentHex, '#FFFFFF', 0.22),
+    codeBg: isLight ? 'rgba(14, 14, 18, 0.08)' : 'rgba(255, 255, 255, 0.11)',
+    answerBg: themeHexRgba(answerHighlightBase, isLight ? 0.13 : 0.14),
+    answerBorder: themeHexRgba(answerHighlightBase, isLight ? 0.34 : 0.38),
+    answerInk: ink,
+    shimmerMid: themeHexRgba(accentHex, isLight ? 0.18 : 0.22),
+    shimmerEdge: isLight ? 'rgba(14, 14, 18, 0.06)' : 'rgba(255, 255, 255, 0.06)',
+    dangerBg: isLight ? 'rgba(200, 43, 82, 0.12)' : 'rgba(200, 43, 82, 0.22)',
+    dangerBgHover: isLight ? 'rgba(200, 43, 82, 0.2)' : 'rgba(200, 43, 82, 0.34)',
+    dangerBorder: isLight ? 'rgba(200, 43, 82, 0.36)' : 'rgba(244, 114, 142, 0.44)',
+    dangerFg: isLight ? '#9E1B3B' : '#FFD6DE',
+    dangerStrong: isLight ? '#B81D42' : '#D63054'
+  };
+}
+
+function createSparkleSvg(doc, size = 20, idSuffix = 'pip', stopsColors = ['#FFFFFF', '#D4D4DF', '#FFFFFF']) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = doc.createElementNS(ns, 'svg');
   svg.setAttribute('width', String(size));
@@ -100,15 +245,16 @@ function createSparkleSvg(doc, size = 20, idSuffix = 'pip') {
   const defs = doc.createElementNS(ns, 'defs');
   const grad = doc.createElementNS(ns, 'linearGradient');
   grad.setAttribute('id', `gem-grad-${idSuffix}`);
+  grad.setAttribute('data-gem-sparkle-grad', '1');
   grad.setAttribute('x1', '0%');
   grad.setAttribute('y1', '0%');
   grad.setAttribute('x2', '100%');
   grad.setAttribute('y2', '100%');
 
   const stops = [
-    ['0%', '#60A5FA'],
-    ['50%', '#818CF8'],
-    ['100%', '#38BDF8']
+    ['0%', stopsColors[0] || '#FFFFFF'],
+    ['50%', stopsColors[1] || '#D4D4DF'],
+    ['100%', stopsColors[2] || '#FFFFFF']
   ];
   for (const [offset, color] of stops) {
     const s = doc.createElementNS(ns, 'stop');
@@ -139,9 +285,11 @@ export function createScreenAssistController({
   onAnalyzeFrame,
   onSaveAnswerToChat,
   getModelState,
+  getThemePalette,
   onSelectModel,
   onToast
 }) {
+  let activeTheme = resolveScreenAssistTheme(getThemePalette?.());
   let stream = null;
   let videoEl = null;
   let captureCanvas = null;
@@ -358,15 +506,313 @@ export function createScreenAssistController({
     }
   }
 
+  function attachPipModelSliderBehavior(doc, slider) {
+    if (!slider || slider.dataset.sliderBound === '1') return;
+    slider.dataset.sliderBound = '1';
+
+    let pointerDown = false;
+    let dragging = false;
+    let pointerId = null;
+    let startClientX = 0;
+    let lastClientX = 0;
+    let startThumbX = 0;
+    let dragVelocity = 0;
+    let suppressClickUntil = 0;
+
+    let x = 3;
+    let w = 60;
+    let tx = 3;
+    let tw = 60;
+    let vx = 0;
+    let vw = 0;
+    let activeIdx = 0;
+    let initialized = false;
+    let raf = 0;
+    let lastTs = performance.now();
+
+    const getButtons = () => Array.from(slider.querySelectorAll(':scope > button.gem-model-seg'));
+    const getThumb = () => slider.querySelector(':scope > .gem-model-thumb');
+    const getLensTrack = () => slider.querySelector(':scope > .gem-model-thumb .gem-model-lens-track');
+
+    function getGeom(idx) {
+      const btns = getButtons();
+      const btn = btns[idx];
+      if (!btn || btn.offsetWidth < 4) return null;
+      return { left: btn.offsetLeft, width: btn.offsetWidth };
+    }
+
+    function getBounds() {
+      const btns = getButtons();
+      if (btns.length < 2) return null;
+      const first = getGeom(0);
+      const last = getGeom(btns.length - 1);
+      if (!first || !last) return null;
+      return { minX: first.left, maxX: last.left + last.width };
+    }
+
+    function syncLensItems() {
+      const btns = getButtons();
+      const lensTrack = getLensTrack();
+      const bounds = getBounds();
+      if (!lensTrack || !bounds) return false;
+      const lensItems = Array.from(lensTrack.children);
+      lensTrack.style.width = `${Math.max(20, bounds.maxX - bounds.minX).toFixed(2)}px`;
+      for (let i = 0; i < btns.length; i += 1) {
+        const g = getGeom(i);
+        if (!g) continue;
+        btns[i].style.setProperty('--btn-l', `${g.left.toFixed(2)}px`);
+        if (lensItems[i]) {
+          lensItems[i].style.left = `${(g.left - bounds.minX).toFixed(2)}px`;
+          lensItems[i].style.width = `${g.width.toFixed(2)}px`;
+        }
+      }
+      return true;
+    }
+
+    function applyTransform() {
+      const thumb = getThumb();
+      const lensTrack = getLensTrack();
+      if (!thumb) return;
+      const bounds = getBounds();
+      const trackH = slider.clientHeight || 36;
+      const baseH = Math.max(24, trackH - 6);
+      const speed = dragging ? Math.abs(dragVelocity) : Math.abs(vx);
+      const stretchGain = Math.min(speed * 0.00028, 0.2);
+      const sxF = 1 + stretchGain;
+      const syF = 1 / Math.sqrt(sxF);
+
+      const minX = bounds ? bounds.minX : 3;
+      const maxX = bounds ? bounds.maxX : minX + Math.max(24, w);
+      const maxSpan = Math.max(24, maxX - minX);
+
+      const cw = Math.min(maxSpan, Math.max(24, w * sxF));
+      const bx = Math.max(minX, Math.min(maxX - cw, x + (w - cw) * 0.5));
+      const ch = baseH * syF;
+      const dy = (baseH - ch) * 0.5;
+
+      thumb.style.width = `${cw.toFixed(2)}px`;
+      thumb.style.height = `${ch.toFixed(2)}px`;
+      thumb.style.transform = `translate3d(${bx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`;
+
+      slider.style.setProperty('--lg-lens-l0', `${(bx - 3).toFixed(2)}px`);
+      slider.style.setProperty('--lg-lens-l1', `${(bx + 2).toFixed(2)}px`);
+      slider.style.setProperty('--lg-lens-r1', `${(bx + cw - 2).toFixed(2)}px`);
+      slider.style.setProperty('--lg-lens-r0', `${(bx + cw + 3).toFixed(2)}px`);
+
+      if (lensTrack) {
+        const localLeft = bx - minX;
+        const zoom = dragging ? 1.13 : 1.09;
+        lensTrack.style.transformOrigin = `${(localLeft + cw * 0.5).toFixed(2)}px center`;
+        lensTrack.style.transform = `translate3d(${(-localLeft).toFixed(2)}px, 0, 0) scale(${zoom.toFixed(3)})`;
+      }
+    }
+
+    function tick(now) {
+      raf = 0;
+      const dt = Math.min(0.032, Math.max(0.004, (now - lastTs) / 1000));
+      lastTs = now;
+      if (!dragging) {
+        const k = 340;
+        const d = 26.5;
+        vx += (k * (tx - x) - d * vx) * dt;
+        x += vx * dt;
+        vw += (k * (tw - w) - d * vw) * dt;
+        w += vw * dt;
+      }
+      applyTransform();
+      if (dragging || Math.abs(tx - x) > 0.25 || Math.abs(vx) > 0.5 || Math.abs(tw - w) > 0.25) {
+        raf = doc.defaultView.requestAnimationFrame(tick);
+      } else {
+        x = tx;
+        w = tw;
+        vx = 0;
+        vw = 0;
+        applyTransform();
+      }
+    }
+
+    function startLoop() {
+      if (raf || !doc.defaultView) return;
+      lastTs = performance.now();
+      raf = doc.defaultView.requestAnimationFrame(tick);
+    }
+
+    function findClosest(centerX) {
+      const btns = getButtons();
+      let best = activeIdx;
+      let bestDist = Infinity;
+      for (let i = 0; i < btns.length; i += 1) {
+        const g = getGeom(i);
+        if (!g) continue;
+        const dist = Math.abs(g.left + g.width * 0.5 - centerX);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = i;
+        }
+      }
+      return best;
+    }
+
+    slider._syncSliderTarget = (nextIdx, animate = true) => {
+      activeIdx = nextIdx;
+      syncLensItems();
+      const g = getGeom(activeIdx);
+      const thumb = getThumb();
+      if (!g || !thumb) return;
+      tx = g.left;
+      tw = g.width;
+      if (!initialized || !animate) {
+        x = tx;
+        w = tw;
+        vx = 0;
+        vw = 0;
+        initialized = true;
+        thumb.classList.add('is-ready');
+        slider.classList.add('has-lens');
+        applyTransform();
+      } else {
+        thumb.classList.add('is-ready');
+        slider.classList.add('has-lens');
+        startLoop();
+      }
+    };
+
+    slider.addEventListener(
+      'click',
+      (e) => {
+        if (performance.now() < suppressClickUntil && e.isTrusted) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+      },
+      true
+    );
+
+    slider.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (!initialized) slider._syncSliderTarget(activeIdx, false);
+      pointerDown = true;
+      dragging = false;
+      pointerId = e.pointerId;
+      startClientX = e.clientX;
+      lastClientX = e.clientX;
+      dragVelocity = 0;
+      const rect = slider.getBoundingClientRect();
+      const localX = e.clientX - rect.left;
+      if (localX >= x && localX <= x + w) {
+        startThumbX = x;
+      } else {
+        const bounds = getBounds();
+        startThumbX = bounds
+          ? Math.max(bounds.minX, Math.min(bounds.maxX - w, localX - w * 0.5))
+          : x;
+      }
+    });
+
+    slider.addEventListener('pointermove', (e) => {
+      if (!pointerDown || e.pointerId !== pointerId) return;
+      const dx = e.clientX - startClientX;
+      if (!dragging) {
+        if (Math.abs(dx) < 5) return;
+        dragging = true;
+        slider.classList.add('is-dragging');
+        try {
+          slider.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+        vx = 0;
+        vw = 0;
+        x = startThumbX;
+      }
+      const bounds = getBounds();
+      if (!bounds) return;
+      const frameDx = e.clientX - lastClientX;
+      lastClientX = e.clientX;
+      dragVelocity = frameDx * 56;
+      x = Math.max(bounds.minX, Math.min(bounds.maxX - w, startThumbX + dx));
+      const nearest = findClosest(x + w * 0.5);
+      const ng = getGeom(nearest);
+      if (ng) {
+        w += (ng.width - w) * 0.35;
+        x = Math.max(bounds.minX, Math.min(bounds.maxX - w, x));
+      }
+      applyTransform();
+      startLoop();
+    });
+
+    function finishDrag(cancelled) {
+      if (!pointerDown) return;
+      const wasDragging = dragging;
+      const pid = pointerId;
+      pointerDown = false;
+      dragging = false;
+      pointerId = null;
+      slider.classList.remove('is-dragging');
+      if (pid !== null) {
+        try {
+          if (slider.hasPointerCapture?.(pid)) slider.releasePointerCapture(pid);
+        } catch {
+          // Ignore
+        }
+      }
+      if (!wasDragging) return;
+      suppressClickUntil = performance.now() + 260;
+
+      const btns = getButtons();
+      if (cancelled) {
+        const g = getGeom(activeIdx);
+        if (g) {
+          tx = g.left;
+          tw = g.width;
+        }
+        startLoop();
+        return;
+      }
+
+      const snapped = findClosest(x + w * 0.5);
+      const targetBtn = btns[snapped];
+      const isLocked = Boolean(targetBtn && targetBtn.dataset.locked === '1');
+      const settleIdx = isLocked ? activeIdx : snapped;
+      const g = getGeom(settleIdx);
+      if (g) {
+        tx = g.left;
+        tw = g.width;
+      }
+      vx = dragVelocity * 0.3;
+      if (snapped !== activeIdx && targetBtn) {
+        if (!isLocked) activeIdx = snapped;
+        targetBtn.click();
+      }
+      startLoop();
+    }
+
+    slider.addEventListener('pointerup', (e) => {
+      if (e.pointerId === pointerId) finishDrag(false);
+    });
+    slider.addEventListener('pointercancel', (e) => {
+      if (e.pointerId === pointerId) finishDrag(true);
+    });
+
+    if (doc.defaultView && typeof doc.defaultView.ResizeObserver !== 'undefined') {
+      const ro = new doc.defaultView.ResizeObserver(() => {
+        if (!dragging) slider._syncSliderTarget(activeIdx, false);
+      });
+      ro.observe(slider);
+    }
+  }
+
   function syncPipModelStrip(doc) {
     if (!doc || !getModelState) return;
     const modelWrap = doc.getElementById('gem-model-strip');
-    const pillsRow = doc.getElementById('gem-model-pills');
+    const sliderRow = doc.getElementById('gem-model-pills');
     const tipRow = doc.getElementById('gem-model-tip');
     const tipText = doc.getElementById('gem-model-tip-text');
     const tipBtn = doc.getElementById('gem-model-tip-btn');
     const askInput = doc.getElementById('gem-ask-input');
-    if (!modelWrap || !pillsRow) return;
+    if (!modelWrap || !sliderRow) return;
+
+    attachPipModelSliderBehavior(doc, sliderRow);
 
     const modelState = getModelState() || {};
     const aiAccess = modelState.aiAccess || null;
@@ -375,20 +821,50 @@ export function createScreenAssistController({
     const bucketByModel = new Map(activeBuckets.map((b) => [b.model, b]));
     const rec = recommendCircleToSearchModel(activeChoice, aiAccess, askInput?.value || '');
 
-    pillsRow.replaceChildren();
-    for (const opt of AI_MODEL_OPTIONS) {
+    const compactLabels = {
+      AUTO: 'Auto',
+      NEON: '4 Neon',
+      HYDROGEN: '4 Hydro',
+      FLASH_38: '3.8 Flash'
+    };
+
+    let existingThumb = sliderRow.querySelector(':scope > .gem-model-thumb');
+    let lensTrack = existingThumb?.querySelector('.gem-model-lens-track');
+    if (!existingThumb) {
+      existingThumb = doc.createElement('div');
+      existingThumb.className = 'gem-model-thumb';
+      existingThumb.setAttribute('aria-hidden', 'true');
+      const lensViewport = doc.createElement('div');
+      lensViewport.className = 'gem-model-lens';
+      lensTrack = doc.createElement('div');
+      lensTrack.className = 'gem-model-lens-track';
+      lensViewport.appendChild(lensTrack);
+      existingThumb.appendChild(lensViewport);
+    }
+
+    const oldButtons = Array.from(sliderRow.querySelectorAll(':scope > button.gem-model-seg'));
+    oldButtons.forEach((b) => b.remove());
+    lensTrack.replaceChildren();
+
+    let activeIdx = 0;
+    AI_MODEL_OPTIONS.forEach((opt, idx) => {
       const allowed = isModelChoiceAllowed(opt.id, aiAccess);
       const isSelected = activeChoice === opt.id;
+      if (isSelected) activeIdx = idx;
       const isRecommended = Boolean(rec.isUpgradeTip && rec.recommendedChoice === opt.id && !isSelected);
       const bucket = !aiAccess?.isAdmin ? bucketByModel.get(opt.id) : null;
+      const prefix = !allowed ? '🔒 ' : isRecommended ? '★ ' : opt.id === 'AUTO' && isSelected ? '✦ ' : '';
+      const shortName = compactLabels[opt.id] || opt.label;
+      const quotaSuffix = bucket ? ` · ${bucket.remaining}` : '';
+      const text = `${prefix}${shortName}${quotaSuffix}`;
 
       const btn = doc.createElement('button');
       btn.type = 'button';
-      btn.className = `gem-model-pill${isSelected ? ' is-selected' : ''}${!allowed ? ' is-locked' : ''}${isRecommended ? ' is-recommended' : ''}`;
-      btn.setAttribute('aria-pressed', String(isSelected));
-      const prefix = !allowed ? '🔒 ' : isRecommended ? '★ ' : opt.id === 'AUTO' && isSelected ? '✦ ' : '';
-      const quotaSuffix = bucket ? ` · ${bucket.remaining}` : '';
-      btn.textContent = `${prefix}${opt.label}${quotaSuffix}`;
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(isSelected));
+      btn.dataset.locked = allowed ? '0' : '1';
+      btn.className = `gem-model-seg${isSelected ? ' is-selected' : ''}${!allowed ? ' is-locked' : ''}${isRecommended ? ' is-recommended' : ''}`;
+      btn.textContent = text;
       btn.title = allowed
         ? `${opt.fullLabel} — ${opt.description}`
         : `Add ${opt.fullLabel} (HK$${opt.priceHkd}/30d) in DueToday`;
@@ -396,8 +872,21 @@ export function createScreenAssistController({
         onSelectModel?.(opt.id);
         syncPipModelStrip(doc);
       });
-      pillsRow.appendChild(btn);
+      sliderRow.insertBefore(btn, existingThumb.parentNode === sliderRow ? existingThumb : null);
+
+      const lensItem = doc.createElement('div');
+      lensItem.className = `gem-model-lens-item${!allowed ? ' is-locked' : ''}`;
+      lensItem.textContent = text;
+      lensTrack.appendChild(lensItem);
+    });
+
+    if (existingThumb.parentNode !== sliderRow) {
+      sliderRow.appendChild(existingThumb);
     }
+
+    doc.defaultView?.requestAnimationFrame(() => {
+      sliderRow._syncSliderTarget?.(activeIdx, true);
+    });
 
     if (tipRow && tipText) {
       tipRow.classList.toggle('is-upgrade', Boolean(rec.isUpgradeTip));
@@ -696,36 +1185,123 @@ export function createScreenAssistController({
     return lines;
   }
 
+  function applyThemeToPipDoc(doc, themeObj = activeTheme) {
+    if (!doc?.documentElement || !themeObj) return;
+    const t = themeObj;
+    const root = doc.documentElement;
+    root.setAttribute('data-theme', t.isLight ? 'light' : 'dark');
+    const vars = {
+      '--gem-bg': t.bgHex,
+      '--gem-surface': t.surface,
+      '--gem-surface-variant': t.surfaceVariant,
+      '--gem-ink': t.ink,
+      '--gem-muted': t.muted,
+      '--gem-accent': t.accentHex,
+      '--gem-on-accent': t.onAccent,
+      '--gem-accent-soft': t.accentSoft,
+      '--gem-accent-soft-hover': t.accentSoftHover,
+      '--gem-accent-border': t.accentBorder,
+      '--gem-accent-shadow': t.accentShadow,
+      '--gem-glass-bg': t.glassBg,
+      '--gem-glass-bg-hover': t.glassBgHover,
+      '--gem-glass-border': t.glassBorder,
+      '--gem-rim-strong': t.glassRimStrong,
+      '--gem-glow': t.glowColor,
+      '--gem-grid': t.gridLine,
+      '--gem-aura-0': t.lassoStops[0],
+      '--gem-aura-1': t.lassoStops[1],
+      '--gem-aura-2': t.lassoStops[2],
+      '--gem-input-bg': t.inputBg,
+      '--gem-body-bg': t.bodyBg,
+      '--gem-heading': t.headingColor,
+      '--gem-code-bg': t.codeBg,
+      '--gem-answer-bg': t.answerBg,
+      '--gem-answer-border': t.answerBorder,
+      '--gem-answer-ink': t.answerInk,
+      '--gem-shimmer-mid': t.shimmerMid,
+      '--gem-shimmer-edge': t.shimmerEdge,
+      '--gem-danger-bg': t.dangerBg,
+      '--gem-danger-bg-hover': t.dangerBgHover,
+      '--gem-danger-border': t.dangerBorder,
+      '--gem-danger-fg': t.dangerFg,
+      '--gem-danger-strong': t.dangerStrong,
+      '--gem-shadow-drop': t.isLight ? 'rgba(14, 14, 18, 0.14)' : 'rgba(0, 0, 0, 0.48)',
+      '--gem-caustic': t.isLight ? 'rgba(255, 255, 255, 0.65)' : 'rgba(255, 255, 255, 0.14)'
+    };
+    for (const [k, v] of Object.entries(vars)) {
+      root.style.setProperty(k, v);
+    }
+    const grads = doc.querySelectorAll('linearGradient[data-gem-sparkle-grad="1"]');
+    grads.forEach((g) => {
+      const stops = g.querySelectorAll('stop');
+      if (stops[0]) stops[0].setAttribute('stop-color', t.lassoStops[0]);
+      if (stops[1]) stops[1].setAttribute('stop-color', t.lassoStops[1]);
+      if (stops[2]) stops[2].setAttribute('stop-color', t.lassoStops[2]);
+    });
+  }
+
+  function syncTheme(nextPalette) {
+    activeTheme = resolveScreenAssistTheme(nextPalette || getThemePalette?.());
+    if (pipWindow && !pipWindow.closed) {
+      applyThemeToPipDoc(pipWindow.document, activeTheme);
+    }
+    if (current.pipMode === 'video') {
+      renderVideoPipCanvas();
+    }
+  }
+
   function renderVideoPipCanvas() {
     if (!videoPipCanvas || !videoPipCtx) return;
+    const t = resolveScreenAssistTheme(getThemePalette?.());
+    activeTheme = t;
     const ctx = videoPipCtx;
     const W = videoPipCanvas.width;
     const H = videoPipCanvas.height;
 
-    // Deep Gemini dark surface + soft top aurora glow
-    ctx.fillStyle = '#0d1017';
+    // Liquid Glass canvas background + subtle optical grid + depth glow
+    ctx.fillStyle = t.bgHex;
     ctx.fillRect(0, 0, W, H);
 
-    const glow = ctx.createRadialGradient(W * 0.5, 0, 20, W * 0.5, 0, W * 0.72);
-    glow.addColorStop(0, 'rgba(66, 133, 244, 0.28)');
-    glow.addColorStop(0.5, 'rgba(129, 140, 248, 0.14)');
-    glow.addColorStop(1, 'rgba(13, 16, 23, 0)');
+    const glow = ctx.createRadialGradient(W * 0.38, H * 0.18, 20, W * 0.38, H * 0.18, W * 0.72);
+    glow.addColorStop(0, t.glowColor);
+    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, W, 240);
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.strokeStyle = t.gridLine;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = (W % 48) * 0.5; x < W; x += 48) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H);
+    }
+    for (let y = (H % 48) * 0.5; y < H; y += 48) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+    }
+    ctx.stroke();
+
+    // Top optical prism strip
+    const topGrad = ctx.createLinearGradient(0, 0, W, 0);
+    topGrad.addColorStop(0, t.lassoStops[0]);
+    topGrad.addColorStop(0.5, t.lassoStops[1]);
+    topGrad.addColorStop(1, t.lassoStops[2]);
+    ctx.fillStyle = topGrad;
+    ctx.fillRect(0, 0, W, 5);
 
     // Header
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillStyle = t.glassBorder;
     ctx.fillRect(0, 96, W, 1);
 
-    ctx.fillStyle = '#60a5fa';
+    ctx.fillStyle = t.accentHex;
     ctx.font = '700 30px system-ui, -apple-system, sans-serif';
     ctx.fillText('✦', 30, 56);
 
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = t.ink;
     ctx.font = '700 28px system-ui, -apple-system, sans-serif';
     ctx.fillText('Gemini Live', 66, 54);
 
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = t.muted;
     ctx.font = '500 20px system-ui, -apple-system, sans-serif';
     ctx.fillText(current.status || 'Ready to solve', 66, 82);
 
@@ -750,28 +1326,28 @@ export function createScreenAssistController({
         continue;
       }
       if (current.error) {
-        ctx.fillStyle = '#fca5a5';
+        ctx.fillStyle = t.dangerFg;
         ctx.font = '600 24px system-ui, -apple-system, sans-serif';
       } else if (item.isAnswer) {
-        ctx.fillStyle = '#86efac';
+        ctx.fillStyle = t.ink;
         ctx.font = '700 26px system-ui, -apple-system, sans-serif';
       } else if (item.isHeading) {
-        ctx.fillStyle = '#93c5fd';
+        ctx.fillStyle = t.headingColor;
         ctx.font = '700 25px system-ui, -apple-system, sans-serif';
       } else if (!current.answer) {
-        ctx.fillStyle = '#94a3b8';
+        ctx.fillStyle = t.muted;
         ctx.font = '500 24px system-ui, -apple-system, sans-serif';
       } else {
-        ctx.fillStyle = '#e2e8f0';
+        ctx.fillStyle = t.ink;
         ctx.font = '500 23px system-ui, -apple-system, sans-serif';
       }
       ctx.fillText(item.text, padX, y);
       y += item.isAnswer ? 38 : 34;
     }
 
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillStyle = t.glassBorder;
     ctx.fillRect(0, H - 46, W, 1);
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = t.muted;
     ctx.font = '500 18px system-ui, -apple-system, sans-serif';
     ctx.fillText('Always on top • Circle to Search & Gemini Live', padX, H - 17);
   }
@@ -1058,16 +1634,18 @@ export function createScreenAssistController({
     pipCircleMode = !current.answer;
     lastPipBodySignature = '';
 
+    activeTheme = resolveScreenAssistTheme(getThemePalette?.());
     const doc = pipWindow.document;
     doc.title = 'Gemini Live — Circle to Search';
+    applyThemeToPipDoc(doc, activeTheme);
     const style = doc.createElement('style');
     style.textContent = `
       * { box-sizing: border-box; }
       html, body { height: 100%; margin: 0; padding: 0; }
       body {
-        font-family: "Google Sans", "DM Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        background: #0d1017;
-        color: #f1f5f9;
+        font-family: "Plus Jakarta Sans", "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: var(--gem-bg, #030305);
+        color: var(--gem-ink, #FFFFFF);
         overflow: hidden;
         user-select: none;
       }
@@ -1077,9 +1655,12 @@ export function createScreenAssistController({
         flex-direction: column;
         height: 100vh;
         width: 100%;
-        background:
-          radial-gradient(120% 42% at 50% -10%, rgba(66, 133, 244, 0.28), rgba(129, 140, 248, 0.14) 42%, rgba(13, 16, 23, 0) 76%),
-          #0d1017;
+        background-color: var(--gem-bg, #030305);
+        background-image:
+          radial-gradient(96% 48% at 38% 12%, var(--gem-glow, rgba(220,224,238,0.09)), transparent 72%),
+          linear-gradient(to right, var(--gem-grid, rgba(255,255,255,0.04)) 1px, transparent 1px),
+          linear-gradient(to bottom, var(--gem-grid, rgba(255,255,255,0.04)) 1px, transparent 1px);
+        background-size: 100% 100%, 48px 48px, 48px 48px;
         overflow: hidden;
       }
       .gem-shell::before {
@@ -1089,9 +1670,9 @@ export function createScreenAssistController({
         left: 0;
         right: 0;
         height: 3px;
-        background: linear-gradient(90deg, #4285f4, #818cf8, #38bdf8, #4285f4);
+        background: linear-gradient(90deg, var(--gem-aura-0, #FFFFFF), var(--gem-aura-1, #D4D4DF), var(--gem-aura-2, #FFFFFF), var(--gem-aura-0, #FFFFFF));
         background-size: 220% 100%;
-        opacity: 0.9;
+        opacity: 0.92;
         z-index: 4;
       }
       .gem-shell.is-solving::before {
@@ -1125,11 +1706,14 @@ export function createScreenAssistController({
         min-width: 0;
       }
       .gem-sparkle-wrap {
-        width: 30px;
-        height: 30px;
+        width: 32px;
+        height: 32px;
         border-radius: 50%;
-        background: rgba(66, 133, 244, 0.14);
-        border: 1px solid rgba(129, 140, 248, 0.35);
+        background: var(--gem-accent-soft);
+        border: 1px solid var(--gem-accent-border);
+        backdrop-filter: blur(12px) saturate(160%);
+        -webkit-backdrop-filter: blur(12px) saturate(160%);
+        box-shadow: inset 0 1px 0 var(--gem-caustic);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1152,22 +1736,22 @@ export function createScreenAssistController({
       .gem-title {
         font-size: 16px;
         font-weight: 700;
-        letter-spacing: -0.01em;
-        color: #f8fafc;
+        letter-spacing: -0.015em;
+        color: var(--gem-ink);
       }
       .gem-tag {
         font-size: 10.5px;
         font-weight: 700;
         letter-spacing: 0.02em;
-        color: #bae6fd;
-        background: linear-gradient(135deg, rgba(66,133,244,0.24), rgba(129,140,248,0.24));
-        border: 1px solid rgba(147, 197, 253, 0.34);
+        color: var(--gem-ink);
+        background: var(--gem-accent-soft);
+        border: 1px solid var(--gem-accent-border);
         border-radius: 999px;
-        padding: 2px 8px;
+        padding: 2px 9px;
       }
       .gem-status {
         font-size: 12px;
-        color: #94a3b8;
+        color: var(--gem-muted);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -1179,25 +1763,28 @@ export function createScreenAssistController({
         flex-shrink: 0;
       }
       .gem-ghost-btn {
-        border: 1px solid rgba(255,255,255,0.13);
-        background: rgba(255,255,255,0.06);
-        color: #e2e8f0;
+        border: 1px solid var(--gem-glass-border);
+        background: var(--gem-glass-bg);
+        backdrop-filter: blur(12px) saturate(160%);
+        -webkit-backdrop-filter: blur(12px) saturate(160%);
+        box-shadow: inset 0 1px 0 var(--gem-caustic);
+        color: var(--gem-ink);
         border-radius: 999px;
         padding: 6px 12px;
         font-size: 12px;
         font-weight: 600;
         cursor: pointer;
-        transition: background 0.14s ease, border-color 0.14s ease;
+        transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
       }
-      .gem-ghost-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(147,197,253,0.4); }
+      .gem-ghost-btn:hover { background: var(--gem-glass-bg-hover); border-color: var(--gem-rim-strong); }
       .gem-ghost-btn.danger {
-        color: #fecaca;
-        border-color: rgba(248, 113, 113, 0.35);
-        background: rgba(239, 68, 68, 0.14);
+        color: var(--gem-danger-fg);
+        border-color: var(--gem-danger-border);
+        background: var(--gem-danger-bg);
       }
-      .gem-ghost-btn.danger:hover { background: rgba(239, 68, 68, 0.26); }
+      .gem-ghost-btn.danger:hover { background: var(--gem-danger-bg-hover); }
 
-      /* Compact Model Chooser + Smart Recommendation inside Circle to Search */
+      /* Draggable Liquid Glass Model Slider + Smart Recommendation inside Circle to Search */
       .gem-model-strip {
         display: flex;
         flex-direction: column;
@@ -1205,67 +1792,154 @@ export function createScreenAssistController({
         padding: 0 14px 8px;
         flex-shrink: 0;
       }
-      .gem-model-pills {
-        display: flex;
+      .gem-model-slider {
+        position: relative;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         align-items: center;
-        gap: 6px;
-        overflow-x: auto;
-        scrollbar-width: none;
-      }
-      .gem-model-pills::-webkit-scrollbar { display: none; }
-      .gem-model-pill {
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        background: rgba(255, 255, 255, 0.05);
-        color: #cbd5e1;
+        gap: 2px;
+        padding: 3px;
+        min-height: 36px;
         border-radius: 999px;
-        padding: 5px 11px;
-        font-size: 11.5px;
-        font-weight: 700;
+        background: var(--gem-glass-bg);
+        backdrop-filter: blur(14px) saturate(165%);
+        -webkit-backdrop-filter: blur(14px) saturate(165%);
+        border: 1px solid var(--gem-glass-border);
+        box-shadow: inset 0 1px 0 var(--gem-caustic);
+        user-select: none;
+        -webkit-user-select: none;
+        touch-action: pan-y;
+        cursor: grab;
+        overflow: hidden;
+      }
+      .gem-model-slider.is-dragging {
+        cursor: grabbing;
+      }
+      .gem-model-seg {
+        position: relative;
+        z-index: 1;
+        border: none;
+        background: transparent;
+        color: var(--gem-muted);
+        border-radius: 999px;
+        padding: 6px 4px;
+        font-size: 11px;
+        font-weight: 600;
         cursor: pointer;
         white-space: nowrap;
-        flex-shrink: 0;
-        transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        transition: color 0.14s ease;
       }
-      .gem-model-pill:hover {
-        background: rgba(255, 255, 255, 0.11);
-        border-color: rgba(147, 197, 253, 0.42);
+      .gem-model-seg:hover {
+        color: var(--gem-ink);
       }
-      .gem-model-pill.is-selected {
-        background: linear-gradient(135deg, #2563eb, #4f46e5);
-        border-color: rgba(147, 197, 253, 0.85);
-        color: #ffffff;
-        box-shadow: 0 3px 12px rgba(37, 99, 235, 0.35);
+      .gem-model-seg.is-recommended {
+        color: var(--gem-readable-accent);
       }
-      .gem-model-pill.is-recommended {
-        background: rgba(14, 165, 233, 0.22);
-        border-color: rgba(56, 189, 248, 0.65);
-        color: #bae6fd;
+      .gem-model-seg.is-locked {
+        opacity: 0.56;
       }
-      .gem-model-pill.is-locked {
-        opacity: 0.62;
-        color: #94a3b8;
+      .gem-model-slider.has-lens > .gem-model-seg {
+        -webkit-mask-image: linear-gradient(
+          to right,
+          #000 0px,
+          #000 calc(var(--lg-lens-l0, -100px) - var(--btn-l, 0px)),
+          transparent calc(var(--lg-lens-l1, -100px) - var(--btn-l, 0px)),
+          transparent calc(var(--lg-lens-r1, -100px) - var(--btn-l, 0px)),
+          #000 calc(var(--lg-lens-r0, -100px) - var(--btn-l, 0px)),
+          #000 100%
+        );
+        mask-image: linear-gradient(
+          to right,
+          #000 0px,
+          #000 calc(var(--lg-lens-l0, -100px) - var(--btn-l, 0px)),
+          transparent calc(var(--lg-lens-l1, -100px) - var(--btn-l, 0px)),
+          transparent calc(var(--lg-lens-r1, -100px) - var(--btn-l, 0px)),
+          #000 calc(var(--lg-lens-r0, -100px) - var(--btn-l, 0px)),
+          #000 100%
+        );
+      }
+      .gem-model-thumb {
+        position: absolute;
+        top: 3px;
+        left: 0;
+        z-index: 2;
+        border-radius: 999px;
+        pointer-events: none;
+        overflow: hidden;
+        opacity: 0;
+        will-change: transform, width, height;
+        background: var(--gem-accent-soft);
+        backdrop-filter: blur(12px) saturate(180%);
+        -webkit-backdrop-filter: blur(12px) saturate(180%);
+        border: 1px solid var(--gem-accent-border);
+        box-shadow:
+          0 6px 16px -6px rgba(0, 0, 0, 0.44),
+          inset 0 1px 1px var(--gem-caustic);
+        transition: opacity 0.14s ease, border-color 0.16s ease;
+      }
+      .gem-model-thumb.is-ready {
+        opacity: 1;
+      }
+      .gem-model-lens {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        border-radius: inherit;
+        pointer-events: none;
+      }
+      .gem-model-lens-track {
+        position: relative;
+        height: 100%;
+        will-change: transform;
+        pointer-events: none;
+      }
+      .gem-model-lens-item {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 4px;
+        color: var(--gem-readable-accent);
+        font-size: 11px;
+        font-weight: 700;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        pointer-events: none;
+      }
+      .gem-model-lens-item.is-locked {
+        color: var(--gem-muted);
       }
       .gem-model-tip {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        padding: 6px 10px;
-        border-radius: 12px;
-        background: rgba(99, 102, 241, 0.12);
-        border: 1px solid rgba(129, 140, 248, 0.28);
+        padding: 7px 11px;
+        border-radius: 14px;
+        background: var(--gem-glass-bg);
+        backdrop-filter: blur(12px) saturate(160%);
+        -webkit-backdrop-filter: blur(12px) saturate(160%);
+        border: 1px solid var(--gem-glass-border);
+        box-shadow: inset 0 1px 0 var(--gem-caustic);
         font-size: 11.5px;
         line-height: 1.35;
-        color: #dbeafe;
+        color: var(--gem-muted);
       }
       .gem-model-tip.is-upgrade {
-        background: rgba(14, 165, 233, 0.16);
-        border-color: rgba(56, 189, 248, 0.45);
+        background: var(--gem-accent-soft);
+        border-color: var(--gem-accent-border);
+        color: var(--gem-ink);
       }
       .gem-model-tip-btn {
         border: none;
-        background: linear-gradient(135deg, #2563eb, #0284c7);
-        color: #ffffff;
+        background: var(--gem-accent);
+        color: var(--gem-on-accent);
         border-radius: 999px;
         padding: 4px 10px;
         font-size: 11px;
@@ -1274,7 +1948,7 @@ export function createScreenAssistController({
         white-space: nowrap;
         flex-shrink: 0;
       }
-      .gem-model-tip-btn:hover { filter: brightness(1.1); }
+      .gem-model-tip-btn:hover { filter: brightness(1.06); }
 
       /* Setup Hero */
       .gem-setup {
@@ -1288,12 +1962,14 @@ export function createScreenAssistController({
         padding: 28px 26px 40px;
       }
       .gem-hero-orb {
-        width: 72px;
-        height: 72px;
+        width: 74px;
+        height: 74px;
         border-radius: 24px;
-        background: radial-gradient(circle at 30% 30%, rgba(96, 165, 250, 0.32), rgba(129, 140, 248, 0.16) 60%, rgba(15, 23, 42, 0.9));
-        border: 1px solid rgba(147, 197, 253, 0.36);
-        box-shadow: 0 12px 36px rgba(59, 130, 246, 0.25);
+        background: var(--gem-glass-bg);
+        backdrop-filter: blur(14px) saturate(165%);
+        -webkit-backdrop-filter: blur(14px) saturate(165%);
+        border: 1px solid var(--gem-rim-strong);
+        box-shadow: inset 0 1px 0 var(--gem-caustic), 0 14px 36px var(--gem-shadow-drop);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1303,28 +1979,28 @@ export function createScreenAssistController({
         font-size: 21px;
         font-weight: 700;
         letter-spacing: -0.02em;
-        color: #f8fafc;
+        color: var(--gem-ink);
       }
       .gem-setup p {
         margin: 0;
         font-size: 13.5px;
         line-height: 1.55;
-        color: #94a3b8;
+        color: var(--gem-muted);
         max-width: 340px;
       }
       .gem-setup-cta {
-        border: none;
-        background: linear-gradient(135deg, #3b82f6, #6366f1 55%, #0ea5e9);
-        color: #ffffff;
+        border: 1px solid var(--gem-rim-strong);
+        background: var(--gem-accent);
+        color: var(--gem-on-accent);
         border-radius: 999px;
         padding: 13px 26px;
         font-size: 14.5px;
         font-weight: 700;
         cursor: pointer;
-        box-shadow: 0 10px 28px rgba(59, 130, 246, 0.42);
+        box-shadow: 0 10px 28px var(--gem-accent-shadow);
         transition: transform 0.14s ease, filter 0.14s ease;
       }
-      .gem-setup-cta:hover { filter: brightness(1.08); transform: translateY(-1px); }
+      .gem-setup-cta:hover { filter: brightness(1.06); transform: translateY(-1px); }
 
       /* Live Workspace */
       .gem-live {
@@ -1348,11 +2024,11 @@ export function createScreenAssistController({
         position: relative;
         flex: 1;
         min-height: 200px;
-        border-radius: 20px;
+        border-radius: 22px;
         overflow: hidden;
-        background: #07090e;
-        border: 1.5px solid rgba(96, 165, 250, 0.42);
-        box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.18), 0 14px 34px rgba(0, 0, 0, 0.45);
+        background: var(--gem-bg);
+        border: 1.5px solid var(--gem-accent-border);
+        box-shadow: inset 0 1px 0 var(--gem-caustic), 0 14px 34px var(--gem-shadow-drop);
         cursor: crosshair;
         touch-action: none;
       }
@@ -1383,14 +2059,15 @@ export function createScreenAssistController({
         gap: 7px;
         padding: 7px 14px;
         border-radius: 999px;
-        background: rgba(13, 16, 23, 0.84);
-        backdrop-filter: blur(10px);
-        border: 1px solid rgba(147, 197, 253, 0.38);
-        color: #f8fafc;
+        background: var(--gem-glass-bg);
+        backdrop-filter: blur(14px) saturate(165%);
+        -webkit-backdrop-filter: blur(14px) saturate(165%);
+        border: 1px solid var(--gem-rim-strong);
+        color: var(--gem-ink);
         font-size: 12.5px;
         font-weight: 600;
         white-space: nowrap;
-        box-shadow: 0 6px 20px rgba(0,0,0,0.4);
+        box-shadow: inset 0 1px 0 var(--gem-caustic), 0 6px 20px var(--gem-shadow-drop);
       }
       .gem-stage-bar {
         display: flex;
@@ -1400,12 +2077,14 @@ export function createScreenAssistController({
       }
       .gem-stage-tip {
         font-size: 12px;
-        color: #94a3b8;
+        color: var(--gem-muted);
       }
       .gem-solve-full-btn {
-        border: 1px solid rgba(147, 197, 253, 0.35);
-        background: rgba(59, 130, 246, 0.18);
-        color: #dbeafe;
+        border: 1px solid var(--gem-accent-border);
+        background: var(--gem-accent-soft);
+        backdrop-filter: blur(12px) saturate(160%);
+        -webkit-backdrop-filter: blur(12px) saturate(160%);
+        color: var(--gem-ink);
         border-radius: 999px;
         padding: 7px 14px;
         font-size: 12.5px;
@@ -1413,7 +2092,7 @@ export function createScreenAssistController({
         cursor: pointer;
         white-space: nowrap;
       }
-      .gem-solve-full-btn:hover { background: rgba(59, 130, 246, 0.3); }
+      .gem-solve-full-btn:hover { background: var(--gem-accent-soft-hover); }
 
       /* Compact Circled Area Chip (shown once answer sheet is visible) */
       .gem-crop-chip-bar {
@@ -1422,9 +2101,12 @@ export function createScreenAssistController({
         justify-content: space-between;
         gap: 10px;
         padding: 8px 10px;
-        border-radius: 16px;
-        background: rgba(255,255,255,0.045);
-        border: 1px solid rgba(255,255,255,0.1);
+        border-radius: 18px;
+        background: var(--gem-glass-bg);
+        backdrop-filter: blur(12px) saturate(160%);
+        -webkit-backdrop-filter: blur(12px) saturate(160%);
+        border: 1px solid var(--gem-glass-border);
+        box-shadow: inset 0 1px 0 var(--gem-caustic);
         flex-shrink: 0;
       }
       .gem-crop-meta {
@@ -1438,14 +2120,14 @@ export function createScreenAssistController({
         height: 38px;
         object-fit: cover;
         border-radius: 10px;
-        border: 1px solid rgba(147,197,253,0.35);
-        background: #07090e;
+        border: 1px solid var(--gem-glass-border);
+        background: var(--gem-bg);
         flex-shrink: 0;
       }
       .gem-crop-label {
         font-size: 12.5px;
         font-weight: 700;
-        color: #e2e8f0;
+        color: var(--gem-ink);
       }
       .gem-crop-btns {
         display: flex;
@@ -1461,9 +2143,12 @@ export function createScreenAssistController({
         justify-content: space-between;
         gap: 10px;
         padding: 10px 14px;
-        border-radius: 16px;
-        background: linear-gradient(135deg, rgba(66,133,244,0.18), rgba(129,140,248,0.16));
-        border: 1px solid rgba(147, 197, 253, 0.35);
+        border-radius: 18px;
+        background: var(--gem-accent-soft);
+        backdrop-filter: blur(12px) saturate(160%);
+        -webkit-backdrop-filter: blur(12px) saturate(160%);
+        border: 1px solid var(--gem-accent-border);
+        box-shadow: inset 0 1px 0 var(--gem-caustic);
         flex-shrink: 0;
       }
       .gem-solving-label {
@@ -1472,12 +2157,12 @@ export function createScreenAssistController({
         gap: 8px;
         font-size: 13px;
         font-weight: 600;
-        color: #dbeafe;
+        color: var(--gem-ink);
       }
       .gem-stop-solve-btn {
-        border: 1px solid rgba(248, 113, 113, 0.55);
-        background: rgba(220, 38, 38, 0.24);
-        color: #fecaca;
+        border: 1px solid var(--gem-danger-border);
+        background: var(--gem-danger-bg);
+        color: var(--gem-danger-fg);
         border-radius: 999px;
         padding: 6px 14px;
         font-size: 12.5px;
@@ -1485,7 +2170,7 @@ export function createScreenAssistController({
         cursor: pointer;
         white-space: nowrap;
       }
-      .gem-stop-solve-btn:hover { background: rgba(220, 38, 38, 0.4); }
+      .gem-stop-solve-btn:hover { background: var(--gem-danger-bg-hover); }
 
       /* Answer Sheet */
       .gem-body {
@@ -1493,24 +2178,27 @@ export function createScreenAssistController({
         min-height: 0;
         overflow-y: auto;
         padding: 14px 16px;
-        border-radius: 20px;
-        background: rgba(255, 255, 255, 0.04);
-        border: 1px solid rgba(255, 255, 255, 0.09);
+        border-radius: 22px;
+        background: var(--gem-body-bg);
+        backdrop-filter: blur(12px) saturate(160%);
+        -webkit-backdrop-filter: blur(12px) saturate(160%);
+        border: 1px solid var(--gem-glass-border);
+        box-shadow: inset 0 1px 0 var(--gem-caustic);
         font-size: 14.5px;
         line-height: 1.62;
-        color: #eef2ff;
+        color: var(--gem-ink);
         user-select: text;
       }
       .gem-body p { margin: 0 0 10px; }
       .gem-body ul, .gem-body ol { margin: 4px 0 10px; padding-left: 20px; }
       .gem-body li { margin-bottom: 5px; }
       .gem-answer-highlight {
-        background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(59, 130, 246, 0.14));
-        border: 1px solid rgba(52, 211, 153, 0.36);
-        border-radius: 13px;
+        background: var(--gem-answer-bg);
+        border: 1px solid var(--gem-answer-border);
+        border-radius: 14px;
         padding: 9px 12px;
         font-weight: 600;
-        color: #ecfdf5;
+        color: var(--gem-answer-ink);
         list-style-position: inside;
       }
       .gem-check-badge {
@@ -1518,18 +2206,18 @@ export function createScreenAssistController({
         -webkit-user-select: none;
       }
       .gem-question-line {
-        color: #cbd5e1;
+        color: var(--gem-muted);
         font-weight: 600;
         margin-bottom: 4px;
       }
-      .ai-md-heading { font-weight: 700; margin: 12px 0 6px; color: #93c5fd; font-size: 14.5px; }
-      .ai-md-code { background: rgba(255,255,255,0.1); padding: 2px 6px; border-radius: 6px; font-family: ui-monospace, monospace; font-size: 13px; }
+      .ai-md-heading { font-weight: 700; margin: 12px 0 6px; color: var(--gem-heading); font-size: 14.5px; }
+      .ai-md-code { background: var(--gem-code-bg); padding: 2px 6px; border-radius: 6px; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 13px; }
       .gem-error-card {
         padding: 12px 14px;
         border-radius: 14px;
-        background: rgba(239, 68, 68, 0.14);
-        border: 1px solid rgba(248, 113, 113, 0.35);
-        color: #fecaca;
+        background: var(--gem-danger-bg);
+        border: 1px solid var(--gem-danger-border);
+        color: var(--gem-danger-fg);
         font-size: 13.5px;
       }
       .gem-shimmer-stack {
@@ -1541,7 +2229,7 @@ export function createScreenAssistController({
       .gem-shimmer-line {
         height: 14px;
         border-radius: 999px;
-        background: linear-gradient(90deg, rgba(255,255,255,0.06), rgba(147,197,253,0.22), rgba(255,255,255,0.06));
+        background: linear-gradient(90deg, var(--gem-shimmer-edge), var(--gem-shimmer-mid), var(--gem-shimmer-edge));
         background-size: 200% 100%;
         animation: gemShimmer 1.4s ease-in-out infinite;
       }
@@ -1558,7 +2246,7 @@ export function createScreenAssistController({
         flex-shrink: 0;
       }
 
-      /* Floating Gemini / Circle-to-Search Bottom Pill Bar */
+      /* Floating Liquid Glass Bottom Ask Pill Bar */
       .gem-ask-bar {
         display: flex;
         align-items: center;
@@ -1566,22 +2254,24 @@ export function createScreenAssistController({
         margin: 0 14px 14px;
         padding: 7px 8px 7px 9px;
         border-radius: 999px;
-        background: #161c29;
-        border: 1.5px solid rgba(147, 197, 253, 0.28);
-        box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42);
+        background: var(--gem-input-bg);
+        backdrop-filter: blur(14px) saturate(165%);
+        -webkit-backdrop-filter: blur(14px) saturate(165%);
+        border: 1px solid var(--gem-rim-strong);
+        box-shadow: inset 0 1px 0 var(--gem-caustic), 0 8px 26px var(--gem-shadow-drop);
         flex-shrink: 0;
       }
       .gem-ask-bar:focus-within {
-        border-color: #60a5fa;
-        box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2), 0 8px 26px rgba(0, 0, 0, 0.42);
+        border-color: var(--gem-accent);
+        box-shadow: 0 0 0 3px var(--gem-accent-soft), 0 8px 26px var(--gem-shadow-drop);
       }
       .gem-circle-pill {
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        border: 1px solid rgba(147, 197, 253, 0.3);
-        background: rgba(59, 130, 246, 0.16);
-        color: #dbeafe;
+        border: 1px solid var(--gem-accent-border);
+        background: var(--gem-accent-soft);
+        color: var(--gem-ink);
         border-radius: 999px;
         padding: 7px 12px;
         font-size: 12px;
@@ -1590,24 +2280,24 @@ export function createScreenAssistController({
         flex-shrink: 0;
       }
       .gem-circle-pill.is-active, .gem-circle-pill:hover {
-        background: rgba(59, 130, 246, 0.32);
-        border-color: #60a5fa;
+        background: var(--gem-accent-soft-hover);
+        border-color: var(--gem-accent);
       }
       .gem-ask-input {
         flex: 1;
         min-width: 0;
         border: none;
         background: transparent;
-        color: #f8fafc;
+        color: var(--gem-ink);
         font-size: 13.5px;
         outline: none;
         padding: 4px 4px;
       }
-      .gem-ask-input::placeholder { color: #64748b; }
+      .gem-ask-input::placeholder { color: var(--gem-muted); }
       .gem-pill-send {
         border: none;
-        background: linear-gradient(135deg, #3b82f6, #6366f1);
-        color: #ffffff;
+        background: var(--gem-accent);
+        color: var(--gem-on-accent);
         border-radius: 999px;
         padding: 8px 16px;
         font-size: 12.5px;
@@ -1616,13 +2306,15 @@ export function createScreenAssistController({
         flex-shrink: 0;
       }
       .gem-pill-send.is-ready {
-        background: linear-gradient(135deg, #2563eb, #6366f1 55%, #0ea5e9);
-        box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.3), 0 6px 18px rgba(59, 130, 246, 0.45);
+        background: var(--gem-accent);
+        color: var(--gem-on-accent);
+        box-shadow: 0 0 0 3px var(--gem-accent-soft), 0 6px 18px var(--gem-accent-shadow);
       }
       .gem-pill-send.is-stop {
-        background: linear-gradient(135deg, #dc2626, #ef4444);
+        background: var(--gem-danger-strong);
+        color: #ffffff;
       }
-      .gem-pill-send:hover { filter: brightness(1.08); }
+      .gem-pill-send:hover { filter: brightness(1.06); }
     `;
     doc.head.appendChild(style);
 
@@ -1639,7 +2331,7 @@ export function createScreenAssistController({
 
     const sparkleWrap = doc.createElement('div');
     sparkleWrap.className = 'gem-sparkle-wrap';
-    sparkleWrap.appendChild(createSparkleSvg(doc, 18, 'hdr'));
+    sparkleWrap.appendChild(createSparkleSvg(doc, 18, 'hdr', activeTheme.lassoStops));
 
     const titleCol = doc.createElement('div');
     titleCol.className = 'gem-title-col';
@@ -1693,7 +2385,9 @@ export function createScreenAssistController({
 
     const modelPillsRow = doc.createElement('div');
     modelPillsRow.id = 'gem-model-pills';
-    modelPillsRow.className = 'gem-model-pills';
+    modelPillsRow.className = 'gem-model-slider';
+    modelPillsRow.setAttribute('role', 'tablist');
+    modelPillsRow.setAttribute('aria-label', 'Gemini model selection');
 
     const modelTipRow = doc.createElement('div');
     modelTipRow.id = 'gem-model-tip';
@@ -1719,7 +2413,7 @@ export function createScreenAssistController({
 
     const heroOrb = doc.createElement('div');
     heroOrb.className = 'gem-hero-orb';
-    heroOrb.appendChild(createSparkleSvg(doc, 38, 'hero'));
+    heroOrb.appendChild(createSparkleSvg(doc, 38, 'hero', activeTheme.lassoStops));
 
     const setupH2 = doc.createElement('h2');
     setupH2.textContent = 'Circle anything on your screen';
@@ -1820,10 +2514,11 @@ export function createScreenAssistController({
       const rect = stage.getBoundingClientRect();
       const ctx = lassoCanvas.getContext('2d');
       if (!ctx || !rect.width || !rect.height) return;
+      const t = activeTheme;
       ctx.clearRect(0, 0, rect.width, rect.height);
 
       if (finalBox) {
-        ctx.fillStyle = 'rgba(5, 8, 15, 0.56)';
+        ctx.fillStyle = t.scrim;
         ctx.fillRect(0, 0, rect.width, rect.height);
         ctx.clearRect(finalBox.x, finalBox.y, finalBox.w, finalBox.h);
 
@@ -1833,12 +2528,12 @@ export function createScreenAssistController({
           finalBox.x + finalBox.w,
           finalBox.y + finalBox.h
         );
-        grad.addColorStop(0, '#60a5fa');
-        grad.addColorStop(0.5, '#818cf8');
-        grad.addColorStop(1, '#38bdf8');
+        grad.addColorStop(0, t.lassoStops[0]);
+        grad.addColorStop(0.5, t.lassoStops[1]);
+        grad.addColorStop(1, t.lassoStops[2]);
         ctx.strokeStyle = grad;
         ctx.lineWidth = 3;
-        ctx.shadowColor = 'rgba(96, 165, 250, 0.8)';
+        ctx.shadowColor = themeHexRgba(t.accentHex, 0.72);
         ctx.shadowBlur = 12;
         ctx.beginPath();
         ctx.roundRect(finalBox.x, finalBox.y, finalBox.w, finalBox.h, 12);
@@ -1849,17 +2544,17 @@ export function createScreenAssistController({
 
       if (points.length < 2) return;
       const grad = ctx.createLinearGradient(0, 0, rect.width, rect.height);
-      grad.addColorStop(0, '#60a5fa');
-      grad.addColorStop(0.5, '#a78bfa');
-      grad.addColorStop(1, '#38bdf8');
+      grad.addColorStop(0, t.lassoStops[0]);
+      grad.addColorStop(0.5, t.lassoStops[1]);
+      grad.addColorStop(1, t.lassoStops[2]);
 
-      // Outer Gemini glow
+      // Outer Liquid Optics prism glow
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.strokeStyle = grad;
       ctx.lineWidth = 7;
-      ctx.shadowColor = 'rgba(96, 165, 250, 0.9)';
+      ctx.shadowColor = themeHexRgba(t.accentHex, 0.78);
       ctx.shadowBlur = 16;
       ctx.beginPath();
       ctx.moveTo(points[0].x, points[0].y);
@@ -2012,7 +2707,7 @@ export function createScreenAssistController({
 
     const solvingLabel = doc.createElement('div');
     solvingLabel.className = 'gem-solving-label';
-    solvingLabel.appendChild(createSparkleSvg(doc, 16, 'solve'));
+    solvingLabel.appendChild(createSparkleSvg(doc, 16, 'solve', activeTheme.lassoStops));
     const solvingSpan = doc.createElement('span');
     solvingSpan.textContent = 'Gemini is solving…';
     solvingLabel.appendChild(solvingSpan);
@@ -2199,6 +2894,7 @@ export function createScreenAssistController({
     switchScreen: () => beginScreenCapture({ fromPip: false, keepFocusOnApp: !current.pipOpen }),
     openFloatingWindow,
     syncModelState: () => syncPipWindow(),
+    syncTheme,
     isSupported: isScreenShareSupported,
     isPipSupported: isFloatingWindowSupported
   };

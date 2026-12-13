@@ -127,6 +127,7 @@ data class GeminiStudyUiState(
     val selectedSourceMode: AiSourceMode = AiSourceMode.STANDARD,
     val isSubmittingPaymentRequest: Boolean = false,
     val isScanningReceipt: Boolean = false,
+    val isClaimingCircleTrial: Boolean = false,
     val receiptScanError: String? = null,
     val receiptScanSummary: String? = null,
     val showAdminAiDialog: Boolean = false,
@@ -2053,7 +2054,8 @@ class MainViewModel(
         option: AiPaymentOption,
         alipayNote: String,
         alipayPhone: String,
-        receiptUri: Uri? = null
+        receiptUri: Uri? = null,
+        paidWithCash: Boolean = false
     ) {
         if (_geminiState.value.isSubmittingPaymentRequest || _geminiState.value.isScanningReceipt) return
         val cleanNote = alipayNote.trim()
@@ -2062,7 +2064,7 @@ class MainViewModel(
             showSnackbar(appContext.getString(R.string.ai_alipay_name_required_error))
             return
         }
-        if (cleanPhone.count { it.isDigit() } < 6) {
+        if (!paidWithCash && cleanPhone.count { it.isDigit() } < 6) {
             showSnackbar(appContext.getString(R.string.ai_alipay_phone_required_error))
             return
         }
@@ -2086,7 +2088,8 @@ class MainViewModel(
                     receiptHash = receiptHash,
                     aiVerified = false,
                     aiSummary = _geminiState.value.receiptScanSummary.orEmpty(),
-                    aiExtractedAmountHkd = 0.0
+                    aiExtractedAmountHkd = 0.0,
+                    paidWithCash = paidWithCash
                 )
                 result.fold(
                     onSuccess = {
@@ -2106,6 +2109,25 @@ class MainViewModel(
                 )
             } finally {
                 _geminiState.update { it.copy(isSubmittingPaymentRequest = false) }
+            }
+        }
+    }
+
+    fun claimCircleToSearchTrial() {
+        if (_geminiState.value.isClaimingCircleTrial) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(isClaimingCircleTrial = true) }
+            try {
+                repository.claimCircleToSearchTrial().fold(
+                    onSuccess = {
+                        showSnackbar("Circle to Search trial unlocked!")
+                    },
+                    onFailure = { err ->
+                        showSnackbar(err.localizedMessage ?: "Could not claim Circle to Search trial.")
+                    }
+                )
+            } finally {
+                _geminiState.update { it.copy(isClaimingCircleTrial = false) }
             }
         }
     }

@@ -118,8 +118,8 @@ import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=91';
-import { createScreenAssistController } from './screen-assist.js?v=87';
+} from './gemini-tab.js?v=93';
+import { createScreenAssistController } from './screen-assist.js?v=89';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -148,7 +148,7 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=105';
+} from './liquid-glass-nav.js?v=106';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -158,7 +158,7 @@ import {
   saveCustomThemePalette
 } from './theme-studio.js?v=105';
 
-const WEB_APP_VERSION = 'v106';
+const WEB_APP_VERSION = 'v108';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -385,6 +385,7 @@ const screenAssist = createScreenAssistController({
     selectedModel: state.selectedAiModel,
     aiAccess: evaluateAiAccess(state.user, state.aiSubscription)
   }),
+  getThemePalette: () => state.customTheme,
   onSelectModel: (choiceId) => handleSelectAiModel(choiceId, { fromPip: true }),
   onSaveAnswerToChat: saveScreenAssistAnswerToChat,
   onToast: (msg, opts) => showToast(msg, opts)
@@ -658,12 +659,14 @@ function applyTheme(theme) {
     // Ignore storage errors
   }
   notifyLiquidGlassLayout(mode);
+  screenAssist.syncTheme(state.customTheme);
 }
 
 function updateCustomTheme(nextPalette, { rerender = true } = {}) {
   state.customTheme = { ...nextPalette };
   saveCustomThemePalette(state.customTheme);
   state.theme = applyCustomThemePalette(state.customTheme);
+  screenAssist.syncTheme(state.customTheme);
   if (rerender) {
     render();
   }

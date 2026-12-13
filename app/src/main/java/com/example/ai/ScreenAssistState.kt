@@ -42,6 +42,15 @@ fun recommendCircleToSearchModel(
     accessStatus: AiAccessStatus,
     questionText: String = ""
 ): CircleModelRecommendation {
+    if (accessStatus.isUsingCircleTrial) {
+        val left = accessStatus.circleTrialRemaining
+        return CircleModelRecommendation(
+            recommendedChoice = AiModelChoice.FLASH_38,
+            message = "Free Trial (3.8 Flash) · $left/${accessStatus.circleTrialLimit} Circle to Search messages left",
+            actionLabel = null,
+            isUpgradeTip = false
+        )
+    }
     val effectiveSelected = selectedModel.effectiveFor(accessStatus)
     val q = questionText.trim()
     val isDeep = q.isNotEmpty() && CIRCLE_DEEP_REGEX.containsMatchIn(q)

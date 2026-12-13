@@ -2261,6 +2261,31 @@ class CanvasRepository(
         }
     }
 
+    suspend fun claimCircleToSearchTrial(): Result<CloudAiSubscription> {
+        val uid = signedInUserId?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IOException("Please sign in first."))
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.claimCircleToSearchTrial(
+            userId = uid,
+            email = signedInEmail,
+            displayName = effectiveDisplayName(),
+            cachedSubscription = _aiSubscription.value
+        ).onSuccess { updated ->
+            _aiSubscription.value = updated
+        }
+    }
+
+    suspend fun consumeCircleToSearchTrialQuota(): Result<Unit> {
+        val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
+        val syncRepo = cloudSync ?: return Result.success(Unit)
+        return syncRepo.consumeCircleToSearchTrialQuota(uid, _aiSubscription.value).map { updated ->
+            if (updated != null) {
+                _aiSubscription.value = updated
+            }
+        }
+    }
+
     suspend fun submitAiPaymentRequest(
         option: AiPaymentOption,
         alipayNote: String,
@@ -2269,7 +2294,8 @@ class CanvasRepository(
         receiptHash: String = "",
         aiVerified: Boolean = false,
         aiSummary: String = "",
-        aiExtractedAmountHkd: Double = 0.0
+        aiExtractedAmountHkd: Double = 0.0,
+        paidWithCash: Boolean = false
     ): Result<Unit> {
         val uid = signedInUserId?.takeIf { it.isNotBlank() }
             ?: return Result.failure(IOException("Please sign in first."))
@@ -2286,7 +2312,8 @@ class CanvasRepository(
             receiptHash = receiptHash,
             aiVerified = aiVerified,
             aiSummary = aiSummary,
-            aiExtractedAmountHkd = aiExtractedAmountHkd
+            aiExtractedAmountHkd = aiExtractedAmountHkd,
+            paidWithCash = paidWithCash
         )
     }
 

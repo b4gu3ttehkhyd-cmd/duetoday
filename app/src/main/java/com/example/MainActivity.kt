@@ -700,7 +700,7 @@ fun DueTodayApp(
     val toggleLiveScreenAssist: () -> Unit = {
         if (screenAssistState.isRunning) {
             ScreenAssistService.stop(context)
-        } else if (!geminiState.aiAccessStatus.hasPaidOrAdminAccess) {
+        } else if (!geminiState.aiAccessStatus.canUseCircleToSearch) {
             viewModel.openGeminiHelper(openTopUp = true)
         } else if (!Settings.canDrawOverlays(context)) {
             showOverlayPermissionDialog = true
@@ -1177,9 +1177,10 @@ fun DueTodayApp(
                 viewModel.verifyReceiptAndUnlock(option, note, phone, uri)
             },
             onClearReceiptScanError = { viewModel.clearReceiptScanFeedback() },
-            onSubmitAiPaymentRequest = { option, note, phone, uri ->
-                viewModel.submitAiPaymentRequest(option, note, phone, uri)
+            onSubmitAiPaymentRequest = { option, note, phone, uri, paidWithCash ->
+                viewModel.submitAiPaymentRequest(option, note, phone, uri, paidWithCash)
             },
+            onClaimCircleTrial = { viewModel.claimCircleToSearchTrial() },
             onConsumeOpenToTopUp = { viewModel.consumeGeminiTopUpFlag() },
             onOpenAdminAiDialog = { viewModel.openAdminAiDialog() },
             onSelectModel = { viewModel.selectAiModel(it) },

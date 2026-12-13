@@ -1932,57 +1932,89 @@ export function renderGeminiTab(container, {
     ? el(
         'div',
         { className: 'ai-model-bar', role: 'group', 'aria-label': 'Gemini model selection' },
-        ...AI_MODEL_OPTIONS.map((opt) => {
-          const allowed = isModelChoiceAllowed(opt.id, aiAccess);
-          const isSelected = activeModelChoice === opt.id;
-          const ownedBucket = !isAdmin ? bucketByModel.get(opt.id) : null;
-          const isDepleted = Boolean(ownedBucket && ownedBucket.remaining <= 0);
-          const pillLabel = ownedBucket
-            ? `${opt.label} · ${ownedBucket.remaining}/${ownedBucket.limit}`
-            : opt.label;
-          const exp = ownedBucket ? formatShortExpiryDate(ownedBucket.expiresAtMillis) : '';
-          return el(
-            'button',
-            {
-              type: 'button',
-              className: `ai-model-pill${isSelected ? ' is-selected' : ''}${!allowed ? ' is-locked' : ''}${isDepleted ? ' is-depleted' : ''}`,
-              disabled: isStreaming,
-              'aria-pressed': String(isSelected),
-              title: allowed
-                ? `${opt.fullLabel}${ownedBucket ? ` (${ownedBucket.remaining}/${ownedBucket.limit} left${exp ? `, exp ${exp}` : ''})` : ''} — ${opt.description}`
-                : `Add ${opt.fullLabel} (HK$${opt.priceHkd} / 30d)`,
-              onClick: () => onSelectModel?.(opt.id)
-            },
-            !allowed ? icon('lock', 12) : opt.id === 'AUTO' && isSelected ? icon('sparkle', 12) : null,
-            el('span', {}, pillLabel)
-          );
-        }),
-        onOpenAutoGuide
-          ? el(
+        el(
+          'div',
+          {
+            className: `segmented-control ai-model-slider${isStreaming ? ' is-disabled' : ''}`,
+            role: 'tablist',
+            'aria-label': 'Gemini model selection',
+            dataset: {
+              lgSliderId: 'gemini-model-slider',
+              lgDisabled: isStreaming ? '1' : '0'
+            }
+          },
+          ...AI_MODEL_OPTIONS.map((opt) => {
+            const allowed = isModelChoiceAllowed(opt.id, aiAccess);
+            const isSelected = activeModelChoice === opt.id;
+            const ownedBucket = !isAdmin ? bucketByModel.get(opt.id) : null;
+            const isDepleted = Boolean(ownedBucket && ownedBucket.remaining <= 0);
+            const exp = ownedBucket ? formatShortExpiryDate(ownedBucket.expiresAtMillis) : '';
+            return el(
               'button',
               {
                 type: 'button',
-                className: 'ai-model-pill is-how-it-works',
+                role: 'tab',
+                className: `segment-btn ai-model-seg-btn${isSelected ? ' selected' : ''}${!allowed ? ' is-locked' : ''}${isDepleted ? ' is-depleted' : ''}`,
                 disabled: isStreaming,
-                title: 'See how Auto Smart Routing chooses between 4 Hydrogen, 4 Neon, and 3.8 Flash',
-                onClick: onOpenAutoGuide
+                'aria-selected': String(isSelected),
+                dataset: { locked: allowed ? '0' : '1' },
+                title: allowed
+                  ? `${opt.fullLabel}${ownedBucket ? ` (${ownedBucket.remaining}/${ownedBucket.limit} left${exp ? `, exp ${exp}` : ''})` : ''} — ${opt.description}`
+                  : `Add ${opt.fullLabel} (HK$${opt.priceHkd} / 30d)`,
+                onClick: () => onSelectModel?.(opt.id)
               },
-              icon('sparkle', 12),
-              el('span', {}, 'How it works')
-            )
-          : null,
-        hasPaidAccess && !isAdmin && onOpenTopUp && !showTopUpPaywall
+              el(
+                'span',
+                { className: 'ai-model-seg-inner' },
+                el(
+                  'span',
+                  { className: 'ai-model-seg-main' },
+                  !allowed ? icon('lock', 11) : opt.id === 'AUTO' && isSelected ? icon('sparkle', 11) : null,
+                  el('span', {}, opt.label)
+                ),
+                ownedBucket
+                  ? el(
+                      'span',
+                      { className: `ai-model-seg-quota${isDepleted ? ' is-depleted' : ''}` },
+                      `${ownedBucket.remaining}/${ownedBucket.limit}`
+                    )
+                  : null
+              )
+            );
+          })
+        ),
+        onOpenAutoGuide || (hasPaidAccess && !isAdmin && onOpenTopUp && !showTopUpPaywall)
           ? el(
-              'button',
-              {
-                type: 'button',
-                className: 'ai-model-pill is-add-action',
-                disabled: isStreaming,
-                title: 'View your active plan, add another model pack, or top up',
-                onClick: onOpenTopUp
-              },
-              icon('plus', 12),
-              el('span', {}, aiAccess?.canAddModels ? 'Add Model' : 'Top Up')
+              'div',
+              { className: 'ai-model-bar-actions' },
+              onOpenAutoGuide
+                ? el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'ai-model-pill is-how-it-works',
+                      disabled: isStreaming,
+                      title: 'See how Auto Smart Routing chooses between 4 Hydrogen, 4 Neon, and 3.8 Flash',
+                      onClick: onOpenAutoGuide
+                    },
+                    icon('sparkle', 12),
+                    el('span', {}, 'How it works')
+                  )
+                : null,
+              hasPaidAccess && !isAdmin && onOpenTopUp && !showTopUpPaywall
+                ? el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'ai-model-pill is-add-action',
+                      disabled: isStreaming,
+                      title: 'View your active plan, add another model pack, or top up',
+                      onClick: onOpenTopUp
+                    },
+                    icon('plus', 12),
+                    el('span', {}, aiAccess?.canAddModels ? 'Add Model' : 'Top Up')
+                  )
+                : null
             )
           : null
       )
@@ -2427,9 +2459,14 @@ export function renderGeminiTab(container, {
       const r = circleStage.getBoundingClientRect();
       const ctx = circleCanvas.getContext('2d');
       if (!ctx || !r.width || !r.height) return;
+      const rootStyle = getComputedStyle(document.documentElement);
+      const isLight = document.documentElement.dataset.theme === 'light';
+      const primaryColor = rootStyle.getPropertyValue('--primary').trim() || (isLight ? '#111116' : '#FFFFFF');
+      const secondaryColor = rootStyle.getPropertyValue('--secondary').trim() || (isLight ? '#3A3A46' : '#D4D4DF');
+      const scrimFill = isLight ? 'rgba(14, 14, 18, 0.34)' : 'rgba(3, 3, 5, 0.56)';
       ctx.clearRect(0, 0, r.width, r.height);
       if (finalBox) {
-        ctx.fillStyle = 'rgba(5, 8, 15, 0.54)';
+        ctx.fillStyle = scrimFill;
         ctx.fillRect(0, 0, r.width, r.height);
         ctx.clearRect(finalBox.x, finalBox.y, finalBox.w, finalBox.h);
         const grad = ctx.createLinearGradient(
@@ -2438,37 +2475,37 @@ export function renderGeminiTab(container, {
           finalBox.x + finalBox.w,
           finalBox.y + finalBox.h
         );
-        grad.addColorStop(0, '#60a5fa');
-        grad.addColorStop(0.5, '#818cf8');
-        grad.addColorStop(1, '#38bdf8');
+        grad.addColorStop(0, primaryColor);
+        grad.addColorStop(0.5, secondaryColor);
+        grad.addColorStop(1, primaryColor);
         ctx.strokeStyle = grad;
         ctx.lineWidth = 3;
-        ctx.shadowColor = 'rgba(96, 165, 250, 0.8)';
+        ctx.shadowColor = primaryColor;
         ctx.shadowBlur = 10;
         ctx.beginPath();
-        ctx.roundRect(finalBox.x, finalBox.y, finalBox.w, finalBox.h, 10);
+        ctx.roundRect(finalBox.x, finalBox.y, finalBox.w, finalBox.h, 12);
         ctx.stroke();
         ctx.shadowBlur = 0;
         return;
       }
       if (pts.length < 2) return;
       const grad = ctx.createLinearGradient(0, 0, r.width, r.height);
-      grad.addColorStop(0, '#60a5fa');
-      grad.addColorStop(0.5, '#818cf8');
-      grad.addColorStop(1, '#38bdf8');
+      grad.addColorStop(0, primaryColor);
+      grad.addColorStop(0.5, secondaryColor);
+      grad.addColorStop(1, primaryColor);
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.strokeStyle = grad;
       ctx.lineWidth = 6;
-      ctx.shadowColor = 'rgba(96, 165, 250, 0.85)';
+      ctx.shadowColor = primaryColor;
       ctx.shadowBlur = 12;
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.stroke();
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.strokeStyle = isLight ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 255, 255, 0.92)';
       ctx.lineWidth = 2;
       ctx.stroke();
       ctx.restore();

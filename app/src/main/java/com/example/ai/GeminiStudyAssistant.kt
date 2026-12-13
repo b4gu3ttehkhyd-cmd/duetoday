@@ -550,6 +550,17 @@ class GeminiStudyAssistant(private val appContext: Context) {
                     }
                 }
             }
+            if (isEmpty() && accessStatus.isUsingCircleTrial) {
+                add(candidateFor(AiModelChoice.FLASH_38, hardOrMath, sourceMode))
+                add(
+                    ModelCandidate(
+                        choice = AiModelChoice.FLASH_38,
+                        modelName = FREE_LITE_MODEL_NAME,
+                        model = getOrCreateFreeLiteModel(sourceMode),
+                        timeoutMs = FALLBACK_TIMEOUT_MS
+                    )
+                )
+            }
         }
         if (candidates.isEmpty()) {
             throw IllegalStateException("No remaining AI requests for the selected model. Add a model pack via AlipayHK.")

@@ -62,6 +62,8 @@ import com.example.data.cloud.CloudSyncRepository
 import com.example.data.cloud.evaluateAiAccess
 import com.example.data.cloud.loadSelectedAiModel
 import com.example.data.cloud.saveSelectedAiModel
+import com.example.ui.theme.AppThemeConfig
+import com.example.ui.theme.AppThemeStore
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -71,6 +73,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -108,30 +111,44 @@ class ScreenAssistService : Service() {
     private var isOverlayFocusable = false
 
     // Floating Gemini Live sheet UI references
+    private var currentThemeConfig: AppThemeConfig = AppThemeConfig()
+    private var currentPalette: OverlayGlassPalette = OverlayGlassPalette.from(currentThemeConfig)
     private var overlayRoot: View? = null
     private var overlayParams: WindowManager.LayoutParams? = null
+    private var auraStripView: View? = null
+    private var sparkleBadgeView: TextView? = null
+    private var titleView: TextView? = null
     private var statusView: TextView? = null
     private var answerContainer: LinearLayout? = null
     private var answerScroll: ScrollView? = null
     private var controlsRow: LinearLayout? = null
-    private var modelPickerScroll: HorizontalScrollView? = null
-    private var modelPillViews: MutableMap<AiModelChoice, TextView> = mutableMapOf()
+    private var modelSliderView: LiquidGlassModelSliderView? = null
     private var modelTipRow: LinearLayout? = null
     private var modelTipText: TextView? = null
     private var modelTipActionBtn: TextView? = null
     private var stagedPreviewRow: LinearLayout? = null
     private var stagedPreviewImage: ImageView? = null
+    private var stagedPreviewTitleView: TextView? = null
+    private var stagedPreviewSubtitleView: TextView? = null
+    private var clearPreviewBtnView: TextView? = null
     private var askBarRow: LinearLayout? = null
     private var askInputView: EditText? = null
     private var askSubmitBtn: TextView? = null
+    private var circleActionBtn: TextView? = null
     private var solveActionBtn: TextView? = null
     private var copyActionBtn: TextView? = null
+    private var openAppActionBtn: TextView? = null
     private var collapseButtonView: TextView? = null
+    private var closeButtonView: TextView? = null
     private var isOverlayCollapsed = false
     private var lastRenderedAnswerKey: String = ""
 
     // Full-screen Circle-to-Search lasso selector overlay
     private var selectorOverlayRoot: View? = null
+    private var selectorLassoView: CircleLassoOverlayView? = null
+    private var selectorBannerView: LinearLayout? = null
+    private var selectorHintView: TextView? = null
+    private var selectorCancelBtnView: TextView? = null
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -143,10 +160,23 @@ class ScreenAssistService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        AppThemeStore.ensureInitialized(applicationContext)
+        currentThemeConfig = AppThemeStore.state.value
+        currentPalette = OverlayGlassPalette.from(currentThemeConfig)
         studyAssistant = GeminiStudyAssistant(applicationContext)
         cloudSyncRepository = CloudSyncRepository(applicationContext)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         ensureNotificationChannel()
+
+        serviceScope.launch {
+            AppThemeStore.state.collectLatest { cfg ->
+                if (cfg != currentThemeConfig) {
+                    currentThemeConfig = cfg
+                    currentPalette = OverlayGlassPalette.from(cfg)
+                    applyThemeToOverlay()
+                }
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -468,23 +498,29 @@ class ScreenAssistService : Service() {
                 ScreenAssistStateHolder.latestAiAccessStatus = access
                 ScreenAssistStateHolder.latestAiSubscription = liveSub
 
-                if (!access.allowed) {
-                    val lockMsg = when (access.reason) {
-                        AiAccessReason.QUOTA_REACHED ->
+                if (!access.canUseCircleToSearch) {
+                    val lockMsg = when {
+                        access.circleTrialClaimed && access.circleTrialRemaining <= 0 ->
+                            "All ${access.circleTrialLimit} free 3.8 Flash Circle to Search messages used. Open DueToday Study Helper to unlock a pack via AlipayHK."
+                        access.reason == AiAccessReason.QUOTA_REACHED ->
                             "Monthly limit reached (${access.requestsUsed}/${access.monthlyLimit}). Open DueToday Study Helper to renew or upgrade."
-                        AiAccessReason.EXPIRED ->
+                        access.reason == AiAccessReason.EXPIRED ->
                             "Your Gemini plan expired. Open DueToday Study Helper to renew via AlipayHK."
                         else ->
-                            "Gemini AI plan required. Open DueToday Study Helper to unlock via AlipayHK."
+                            "Claim 5 free 3.8 Flash Circle to Search messages or unlock a pack in DueToday Study Helper."
                     }
                     ScreenAssistStateHolder.update {
                         it.copy(
                             isAnalyzing = false,
                             errorMessage = lockMsg,
-                            statusText = "AI plan required"
+                            statusText = if (access.circleTrialClaimed && access.circleTrialRemaining <= 0) {
+                                "5 free trial messages used"
+                            } else {
+                                "AI plan required"
+                            }
                         )
                     }
-                    updateNotification("AI plan required — open DueToday")
+                    updateNotification("Open DueToday to unlock Circle to Search")
                     return@launch
                 }
 
@@ -505,11 +541,18 @@ class ScreenAssistService : Service() {
 
                 if (!access.isAdmin && currentUser != null && answer.isNotBlank()) {
                     val updatedSub = withContext(Dispatchers.IO) {
-                        cloudSyncRepository.consumeAiRequestQuota(
-                            userId = currentUser.uid,
-                            usedModel = usedModel,
-                            cachedSubscription = liveSub
-                        ).getOrNull()
+                        when {
+                            access.allowed -> cloudSyncRepository.consumeAiRequestQuota(
+                                userId = currentUser.uid,
+                                usedModel = usedModel,
+                                cachedSubscription = liveSub
+                            ).getOrNull()
+                            access.isUsingCircleTrial -> cloudSyncRepository.consumeCircleToSearchTrialQuota(
+                                userId = currentUser.uid,
+                                cachedSubscription = liveSub
+                            ).getOrNull()
+                            else -> null
+                        }
                     }
                     if (updatedSub != null) {
                         ScreenAssistStateHolder.latestAiSubscription = updatedSub
@@ -606,7 +649,7 @@ class ScreenAssistService : Service() {
                 val bottom = ((params.y + overlay.height) * scaleY).coerceIn(top, captureHeight.toFloat())
                 val canvas = Canvas(fullFrame)
                 val maskPaint = Paint().apply {
-                    color = Color.rgb(13, 16, 23)
+                    color = currentPalette.backgroundBase
                     style = Paint.Style.FILL
                 }
                 canvas.drawRect(left, top, right, bottom, maskPaint)
@@ -650,10 +693,11 @@ class ScreenAssistService : Service() {
 
         val density = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).roundToInt()
+        val p = currentPalette
 
         val root = FrameLayout(this)
 
-        val lassoView = CircleLassoOverlayView(this) { selectedNormalizedRect ->
+        val lassoView = CircleLassoOverlayView(this, p) { selectedNormalizedRect ->
             removeSelectorOverlay()
             if (selectedNormalizedRect != null) {
                 stageCircledRegion(selectedNormalizedRect)
@@ -662,6 +706,7 @@ class ScreenAssistService : Service() {
                 refreshOverlayUi()
             }
         }
+        selectorLassoView = lassoView
         root.addView(
             lassoView,
             FrameLayout.LayoutParams(
@@ -670,31 +715,35 @@ class ScreenAssistService : Service() {
             )
         )
 
-        // Floating top Circle-to-Search pill banner
+        // Floating top Circle-to-Search Liquid Glass pill banner
         val banner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), dp(10), dp(10), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.argb(238, 16, 21, 32))
-                cornerRadius = dp(999).toFloat()
-                setStroke(dp(1), Color.argb(170, 96, 165, 250))
-            }
+            background = LiquidGlassViewDrawable(
+                fillColor = p.cardFill,
+                cornerRadiusPx = dp(999).toFloat(),
+                palette = p,
+                strokeWidthPx = dp(1).toFloat()
+            )
             elevation = dp(12).toFloat()
         }
+        selectorBannerView = banner
 
         val hintTv = TextView(this).apply {
             text = "✦ Circle or drag over any question"
-            setTextColor(Color.WHITE)
+            setTextColor(p.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, dp(10), 0)
         }
-        val cancelBtn = makePillButton("Cancel", bgColor = Color.rgb(44, 53, 72)) {
+        selectorHintView = hintTv
+        val cancelBtn = makeGlassPillButton("Cancel", primary = false) {
             removeSelectorOverlay()
             overlayRoot?.visibility = View.VISIBLE
             refreshOverlayUi()
         }
+        selectorCancelBtnView = cancelBtn
         banner.addView(hintTv)
         banner.addView(cancelBtn)
 
@@ -738,6 +787,10 @@ class ScreenAssistService : Service() {
         val view = selectorOverlayRoot ?: return
         runCatching { windowManager.removeView(view) }
         selectorOverlayRoot = null
+        selectorLassoView = null
+        selectorBannerView = null
+        selectorHintView = null
+        selectorCancelBtnView = null
     }
 
     private fun attachOverlayIfPermitted() {
@@ -746,35 +799,36 @@ class ScreenAssistService : Service() {
 
         val density = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).roundToInt()
+        val p = currentPalette
 
         val expandedWidthPx = min((screenWidthPx * 0.92f).roundToInt(), dp(410))
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             clipToOutline = true
-            background = GradientDrawable().apply {
-                setColor(Color.argb(248, 13, 16, 23))
-                cornerRadius = dp(24).toFloat()
-                setStroke(dp(1), Color.argb(135, 96, 165, 250))
-            }
-            elevation = dp(14).toFloat()
+            background = LiquidGlassViewDrawable(
+                fillColor = p.cardFill,
+                cornerRadiusPx = dp(24).toFloat(),
+                palette = p,
+                strokeWidthPx = dp(1).toFloat(),
+                drawOpticalGrid = true,
+                gridStepPx = dp(48).toFloat()
+            )
+            elevation = dp(16).toFloat()
         }
 
-        // Signature Gemini multi-hue top aura bar
+        // Theme-matched Liquid Optics top prism bar
         val auraStrip = View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(
-                    Color.rgb(66, 133, 244),
-                    Color.rgb(129, 140, 248),
-                    Color.rgb(56, 189, 248)
-                )
+                p.auraGradient
             )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(3)
             )
         }
+        auraStripView = auraStrip
         card.addView(auraStrip)
 
         val inner = LinearLayout(this).apply {
@@ -798,18 +852,21 @@ class ScreenAssistService : Service() {
 
         val sparkleBadge = TextView(this).apply {
             text = "✦"
-            setTextColor(Color.rgb(147, 197, 253))
+            setTextColor(p.readableAccent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.argb(50, 66, 133, 244))
-                setStroke(dp(1), Color.argb(110, 129, 140, 248))
-            }
+            background = LiquidGlassViewDrawable(
+                fillColor = p.softAccentFill,
+                cornerRadiusPx = dp(15).toFloat(),
+                palette = p,
+                strokeWidthPx = dp(1).toFloat(),
+                overrideStrokeColor = p.accentStroke
+            )
             layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
                 marginEnd = dp(9)
             }
         }
+        sparkleBadgeView = sparkleBadge
 
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -818,16 +875,17 @@ class ScreenAssistService : Service() {
 
         val titleTv = TextView(this).apply {
             text = "Gemini • Circle to Search"
-            setTextColor(Color.WHITE)
+            setTextColor(p.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
             typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
+        titleView = titleTv
 
         val statusTv = TextView(this).apply {
             text = "Ready — tap Circle or Solve"
-            setTextColor(Color.rgb(156, 173, 200))
+            setTextColor(p.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -836,7 +894,7 @@ class ScreenAssistService : Service() {
         titleCol.addView(titleTv)
         titleCol.addView(statusTv)
 
-        val collapseBtn = makePillButton("Mini", bgColor = Color.rgb(31, 40, 58)) {
+        val collapseBtn = makeGlassPillButton("Mini", primary = false) {
             isOverlayCollapsed = !isOverlayCollapsed
             if (isOverlayCollapsed) {
                 setOverlayFocusable(false)
@@ -845,10 +903,11 @@ class ScreenAssistService : Service() {
         }
         collapseButtonView = collapseBtn
 
-        val closeBtn = makePillButton("✕", bgColor = Color.rgb(96, 32, 42)) {
+        val closeBtn = makeGlassPillButton("✕", danger = true) {
             stopSessionAndSelf()
         }
         (closeBtn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
+        closeButtonView = closeBtn
 
         header.addView(sparkleBadge)
         header.addView(titleCol)
@@ -868,11 +927,12 @@ class ScreenAssistService : Service() {
         }
         controlsRow = controls
 
-        val circleBtn = makePillButton("◯ Circle", bgColor = Color.rgb(37, 99, 235)) {
+        val circleBtn = makeGlassPillButton("◯ Circle", primary = true) {
             openCircleToSearchSelector()
         }
+        circleActionBtn = circleBtn
 
-        val solveBtn = makePillButton("Solve Screen", bgColor = Color.rgb(42, 54, 78)) {
+        val solveBtn = makeGlassPillButton("Solve Screen", primary = false) {
             if (ScreenAssistStateHolder.state.value.isAnalyzing) {
                 cancelSolving()
             } else {
@@ -882,7 +942,7 @@ class ScreenAssistService : Service() {
         (solveBtn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
         solveActionBtn = solveBtn
 
-        val copyBtn = makePillButton("Copy", bgColor = Color.rgb(34, 43, 60)) {
+        val copyBtn = makeGlassPillButton("Copy", primary = false) {
             val raw = ScreenAssistStateHolder.state.value.latestAnswer
             if (raw.isNotBlank()) {
                 val clean = toCleanPlainText(raw)
@@ -895,68 +955,47 @@ class ScreenAssistService : Service() {
         copyBtn.visibility = View.GONE
         copyActionBtn = copyBtn
 
-        val openAppChip = makePillButton("App", bgColor = Color.rgb(31, 40, 56)) {
+        val openAppChip = makeGlassPillButton("App", primary = false) {
             val openIntent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
             runCatching { startActivity(openIntent) }
         }
         (openAppChip.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
+        openAppActionBtn = openAppChip
 
         controls.addView(circleBtn)
         controls.addView(solveBtn)
         controls.addView(copyBtn)
         controls.addView(openAppChip)
 
-        // Compact Model Selector Row (Auto, 4 Neon, 4 Hydrogen, 3.8 Flash)
-        val modelScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
+        // Draggable Liquid Glass Model Selector Slider (Auto, 4 Neon, 4 Hydrogen, 3.8 Flash)
+        val modelSlider = LiquidGlassModelSliderView(
+            context = this,
+            initialPalette = p,
+            onSelect = { choice -> handleOverlayModelSelect(choice) }
+        ).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                dp(36)
             ).apply {
                 topMargin = dp(8)
             }
         }
-        val modelRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        modelPillViews.clear()
-        AiModelChoice.entries.forEachIndexed { idx, choice ->
-            val pill = TextView(this).apply {
-                text = choice.shortLabel
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                minHeight = dp(28)
-                setPadding(dp(10), dp(4), dp(10), dp(4))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    if (idx > 0) marginStart = dp(6)
-                }
-                setOnClickListener {
-                    handleOverlayModelSelect(choice)
-                }
-            }
-            modelPillViews[choice] = pill
-            modelRow.addView(pill)
-        }
-        modelScroll.addView(modelRow)
-        modelPickerScroll = modelScroll
+        modelSliderView = modelSlider
 
         // Smart Model Recommendation Strip for Circle to Search
         val tipRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(6), dp(8), dp(6))
-            background = GradientDrawable().apply {
-                setColor(Color.argb(46, 56, 189, 248))
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.argb(95, 96, 165, 250))
-            }
+            background = LiquidGlassViewDrawable(
+                fillColor = p.tipFill,
+                cornerRadiusPx = dp(12).toFloat(),
+                palette = p,
+                strokeWidthPx = dp(1).toFloat(),
+                overrideStrokeColor = p.tipStroke
+            )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -965,7 +1004,7 @@ class ScreenAssistService : Service() {
             }
         }
         val tipTv = TextView(this).apply {
-            setTextColor(Color.rgb(219, 234, 254))
+            setTextColor(p.tipText)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -973,16 +1012,19 @@ class ScreenAssistService : Service() {
         }
         modelTipText = tipTv
         val tipBtn = TextView(this).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(p.onAccent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             minHeight = dp(26)
             setPadding(dp(9), dp(3), dp(9), dp(3))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(37, 99, 235))
-                cornerRadius = dp(999).toFloat()
-            }
+            background = LiquidGlassViewDrawable(
+                fillColor = p.accent,
+                cornerRadiusPx = dp(999).toFloat(),
+                palette = p,
+                strokeWidthPx = dp(1).toFloat(),
+                isPrimaryAccent = true
+            )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1001,11 +1043,13 @@ class ScreenAssistService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = GradientDrawable().apply {
-                setColor(Color.argb(65, 37, 99, 235))
-                cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), Color.argb(150, 96, 165, 250))
-            }
+            background = LiquidGlassViewDrawable(
+                fillColor = p.softAccentFill,
+                cornerRadiusPx = dp(14).toFloat(),
+                palette = p,
+                strokeWidthPx = dp(1).toFloat(),
+                overrideStrokeColor = p.accentStroke
+            )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1017,7 +1061,7 @@ class ScreenAssistService : Service() {
         val previewThumb = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = GradientDrawable().apply {
-                setColor(Color.rgb(10, 14, 22))
+                setColor(p.backgroundBase)
                 cornerRadius = dp(8).toFloat()
             }
             clipToOutline = true
@@ -1031,25 +1075,26 @@ class ScreenAssistService : Service() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        previewTextCol.addView(
-            TextView(this).apply {
-                text = "Circled area ready"
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                typeface = Typeface.DEFAULT_BOLD
-            }
-        )
-        previewTextCol.addView(
-            TextView(this).apply {
-                text = "Add a question below (optional) & tap Ask"
-                setTextColor(Color.rgb(191, 219, 254))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            }
-        )
+        val previewTitleTv = TextView(this).apply {
+            text = "Circled area ready"
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        stagedPreviewTitleView = previewTitleTv
+        val previewSubTv = TextView(this).apply {
+            text = "Add a question below (optional) & tap Ask"
+            setTextColor(p.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        }
+        stagedPreviewSubtitleView = previewSubTv
+        previewTextCol.addView(previewTitleTv)
+        previewTextCol.addView(previewSubTv)
 
-        val clearPreviewBtn = makePillButton("Clear", bgColor = Color.rgb(34, 43, 62)) {
+        val clearPreviewBtn = makeGlassPillButton("Clear", primary = false) {
             clearStagedSelection(refreshUi = true)
         }
+        clearPreviewBtnView = clearPreviewBtn
         previewRow.addView(previewThumb)
         previewRow.addView(previewTextCol)
         previewRow.addView(clearPreviewBtn)
@@ -1068,11 +1113,13 @@ class ScreenAssistService : Service() {
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = true
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(20, 25, 37))
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.argb(38, 255, 255, 255))
-            }
+            background = LiquidGlassViewDrawable(
+                fillColor = p.panelFill,
+                cornerRadiusPx = dp(16).toFloat(),
+                palette = p,
+                strokeWidthPx = dp(1).toFloat(),
+                overrideStrokeColor = p.subtleStroke
+            )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(215)
@@ -1103,11 +1150,13 @@ class ScreenAssistService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(5), dp(6), dp(5))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(22, 28, 41))
-                cornerRadius = dp(999).toFloat()
-                setStroke(dp(1), Color.argb(115, 147, 197, 253))
-            }
+            background = LiquidGlassViewDrawable(
+                fillColor = p.inputFill,
+                cornerRadiusPx = dp(999).toFloat(),
+                palette = p,
+                strokeWidthPx = dp(1).toFloat(),
+                overrideStrokeColor = p.accentStroke
+            )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1119,8 +1168,8 @@ class ScreenAssistService : Service() {
 
         val askInput = EditText(this).apply {
             hint = "Ask about this screen…"
-            setHintTextColor(Color.rgb(122, 138, 166))
-            setTextColor(Color.WHITE)
+            setHintTextColor(p.textMuted)
+            setTextColor(p.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             background = null
             maxLines = 2
@@ -1159,7 +1208,7 @@ class ScreenAssistService : Service() {
         }
         askInputView = askInput
 
-        val askBtn = makePillButton("Ask", bgColor = Color.rgb(37, 99, 235)) {
+        val askBtn = makeGlassPillButton("Ask", primary = true) {
             submitAskAction()
         }
         askSubmitBtn = askBtn
@@ -1169,7 +1218,7 @@ class ScreenAssistService : Service() {
 
         inner.addView(header)
         inner.addView(controls)
-        inner.addView(modelScroll)
+        inner.addView(modelSlider)
         inner.addView(tipRow)
         inner.addView(previewRow)
         inner.addView(scroll)
@@ -1241,25 +1290,75 @@ class ScreenAssistService : Service() {
         }
     }
 
-    private fun makePillButton(
+    private fun applyGlassPillStyle(
+        view: TextView,
+        primary: Boolean = false,
+        danger: Boolean = false,
+        dangerStrong: Boolean = false
+    ) {
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).roundToInt()
+        val p = currentPalette
+        when {
+            dangerStrong -> {
+                view.setTextColor(Color.WHITE)
+                view.background = LiquidGlassViewDrawable(
+                    fillColor = p.dangerStrongBg,
+                    cornerRadiusPx = dp(999).toFloat(),
+                    palette = p,
+                    strokeWidthPx = dp(1).toFloat(),
+                    overrideStrokeColor = p.dangerStroke,
+                    isPrimaryAccent = true
+                )
+            }
+            danger -> {
+                view.setTextColor(p.dangerFg)
+                view.background = LiquidGlassViewDrawable(
+                    fillColor = p.dangerBg,
+                    cornerRadiusPx = dp(999).toFloat(),
+                    palette = p,
+                    strokeWidthPx = dp(1).toFloat(),
+                    overrideStrokeColor = p.dangerStroke
+                )
+            }
+            primary -> {
+                view.setTextColor(p.onAccent)
+                view.background = LiquidGlassViewDrawable(
+                    fillColor = p.accent,
+                    cornerRadiusPx = dp(999).toFloat(),
+                    palette = p,
+                    strokeWidthPx = dp(1).toFloat(),
+                    isPrimaryAccent = true
+                )
+            }
+            else -> {
+                view.setTextColor(p.textPrimary)
+                view.background = LiquidGlassViewDrawable(
+                    fillColor = p.pillFill,
+                    cornerRadiusPx = dp(999).toFloat(),
+                    palette = p,
+                    strokeWidthPx = dp(1).toFloat()
+                )
+            }
+        }
+    }
+
+    private fun makeGlassPillButton(
         label: String,
-        bgColor: Int = Color.rgb(38, 48, 68),
+        primary: Boolean = false,
+        danger: Boolean = false,
         onClick: () -> Unit
     ): TextView {
         val density = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).roundToInt()
         return TextView(this).apply {
             text = label
-            setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             minHeight = dp(34)
             setPadding(dp(12), dp(6), dp(12), dp(6))
-            background = GradientDrawable().apply {
-                setColor(bgColor)
-                cornerRadius = dp(999).toFloat()
-            }
+            applyGlassPillStyle(this, primary = primary, danger = danger)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1268,9 +1367,93 @@ class ScreenAssistService : Service() {
         }
     }
 
+    private fun applyThemeToOverlay() {
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).roundToInt()
+        val p = currentPalette
+
+        overlayRoot?.background = LiquidGlassViewDrawable(
+            fillColor = p.cardFill,
+            cornerRadiusPx = dp(24).toFloat(),
+            palette = p,
+            strokeWidthPx = dp(1).toFloat(),
+            drawOpticalGrid = true,
+            gridStepPx = dp(48).toFloat()
+        )
+        auraStripView?.background = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            p.auraGradient
+        )
+        sparkleBadgeView?.apply {
+            setTextColor(p.readableAccent)
+            background = LiquidGlassViewDrawable(
+                fillColor = p.softAccentFill,
+                cornerRadiusPx = dp(15).toFloat(),
+                palette = p,
+                strokeWidthPx = dp(1).toFloat(),
+                overrideStrokeColor = p.accentStroke
+            )
+        }
+        titleView?.setTextColor(p.textPrimary)
+        statusView?.setTextColor(p.textSecondary)
+        collapseButtonView?.let { applyGlassPillStyle(it, primary = false) }
+        closeButtonView?.let { applyGlassPillStyle(it, danger = true) }
+        circleActionBtn?.let { applyGlassPillStyle(it, primary = true) }
+        copyActionBtn?.let { applyGlassPillStyle(it, primary = false) }
+        openAppActionBtn?.let { applyGlassPillStyle(it, primary = false) }
+        clearPreviewBtnView?.let { applyGlassPillStyle(it, primary = false) }
+        stagedPreviewRow?.background = LiquidGlassViewDrawable(
+            fillColor = p.softAccentFill,
+            cornerRadiusPx = dp(14).toFloat(),
+            palette = p,
+            strokeWidthPx = dp(1).toFloat(),
+            overrideStrokeColor = p.accentStroke
+        )
+        stagedPreviewImage?.background = GradientDrawable().apply {
+            setColor(p.backgroundBase)
+            cornerRadius = dp(8).toFloat()
+        }
+        stagedPreviewTitleView?.setTextColor(p.textPrimary)
+        stagedPreviewSubtitleView?.setTextColor(p.textSecondary)
+        answerScroll?.background = LiquidGlassViewDrawable(
+            fillColor = p.panelFill,
+            cornerRadiusPx = dp(16).toFloat(),
+            palette = p,
+            strokeWidthPx = dp(1).toFloat(),
+            overrideStrokeColor = p.subtleStroke
+        )
+        askBarRow?.background = LiquidGlassViewDrawable(
+            fillColor = p.inputFill,
+            cornerRadiusPx = dp(999).toFloat(),
+            palette = p,
+            strokeWidthPx = dp(1).toFloat(),
+            overrideStrokeColor = p.accentStroke
+        )
+        askInputView?.apply {
+            setHintTextColor(p.textMuted)
+            setTextColor(p.textPrimary)
+        }
+        modelTipText?.setTextColor(p.tipText)
+        modelTipActionBtn?.let { applyGlassPillStyle(it, primary = true) }
+
+        selectorBannerView?.background = LiquidGlassViewDrawable(
+            fillColor = p.cardFill,
+            cornerRadiusPx = dp(999).toFloat(),
+            palette = p,
+            strokeWidthPx = dp(1).toFloat()
+        )
+        selectorHintView?.setTextColor(p.textPrimary)
+        selectorCancelBtnView?.let { applyGlassPillStyle(it, primary = false) }
+        selectorLassoView?.updatePalette(p)
+
+        lastRenderedAnswerKey = ""
+        refreshOverlayUi()
+    }
+
     private fun populateAnswerViews(state: ScreenAssistUiState) {
         val container = answerContainer ?: return
-        val key = "${state.isAnalyzing}|${state.errorMessage}|${state.latestAnswer}"
+        val p = currentPalette
+        val key = "${state.isAnalyzing}|${state.errorMessage}|${state.latestAnswer}|${currentThemeConfig.hashCode()}"
         if (key == lastRenderedAnswerKey) return
         lastRenderedAnswerKey = key
 
@@ -1284,7 +1467,7 @@ class ScreenAssistService : Service() {
                 container.addView(
                     TextView(this).apply {
                         text = state.errorMessage
-                        setTextColor(Color.rgb(254, 202, 202))
+                        setTextColor(p.dangerFg)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                     }
                 )
@@ -1298,7 +1481,7 @@ class ScreenAssistService : Service() {
                         } else {
                             "✦ Solving everything on screen… Tap Stop Solving anytime."
                         }
-                        setTextColor(Color.rgb(191, 219, 254))
+                        setTextColor(p.readableAccent)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                         setLineSpacing(dp(2).toFloat(), 1.2f)
                     }
@@ -1318,7 +1501,7 @@ class ScreenAssistService : Service() {
                             container.addView(
                                 TextView(this).apply {
                                     text = cleanMarkdownLine(answerOnly)
-                                    setTextColor(Color.rgb(203, 213, 225))
+                                    setTextColor(p.textSecondary)
                                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                                     typeface = Typeface.DEFAULT_BOLD
                                     setPadding(0, dp(4), 0, dp(4))
@@ -1331,11 +1514,13 @@ class ScreenAssistService : Service() {
                         val highlightRow = LinearLayout(this).apply {
                             orientation = LinearLayout.HORIZONTAL
                             setPadding(dp(11), dp(9), dp(11), dp(9))
-                            background = GradientDrawable().apply {
-                                setColor(Color.argb(46, 16, 185, 129))
-                                cornerRadius = dp(12).toFloat()
-                                setStroke(dp(1), Color.argb(100, 52, 211, 153))
-                            }
+                            background = LiquidGlassViewDrawable(
+                                fillColor = p.answerHighlightBg,
+                                cornerRadiusPx = dp(12).toFloat(),
+                                palette = p,
+                                strokeWidthPx = dp(1).toFloat(),
+                                overrideStrokeColor = p.answerHighlightStroke
+                            )
                             layoutParams = LinearLayout.LayoutParams(
                                 LinearLayout.LayoutParams.MATCH_PARENT,
                                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1351,7 +1536,7 @@ class ScreenAssistService : Service() {
                         }
                         val answerTv = TextView(this).apply {
                             text = cleanMarkdownLine(answerOnly)
-                            setTextColor(Color.rgb(236, 253, 245))
+                            setTextColor(p.answerHighlightText)
                             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                             typeface = Typeface.DEFAULT_BOLD
                             setLineSpacing(dp(2).toFloat(), 1.18f)
@@ -1367,7 +1552,7 @@ class ScreenAssistService : Service() {
                         container.addView(
                             TextView(this).apply {
                                 text = display
-                                setTextColor(if (isHeading) Color.rgb(147, 197, 253) else Color.rgb(226, 232, 240))
+                                setTextColor(if (isHeading) p.readableAccent else p.textPrimary)
                                 setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isHeading) 14f else 13.5f)
                                 if (isHeading) typeface = Typeface.DEFAULT_BOLD
                                 setLineSpacing(dp(2).toFloat(), 1.18f)
@@ -1388,7 +1573,7 @@ class ScreenAssistService : Service() {
                 container.addView(
                     TextView(this).apply {
                         text = "Tap ◯ Circle to circle any question on screen (math, English, multiple choice, code, diagrams, or anything else), or tap Solve Screen."
-                        setTextColor(Color.rgb(148, 163, 184))
+                        setTextColor(p.textSecondary)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                         setLineSpacing(dp(2).toFloat(), 1.2f)
                     }
@@ -1418,8 +1603,6 @@ class ScreenAssistService : Service() {
 
     private fun updateAskSubmitButtonStyle() {
         val state = ScreenAssistStateHolder.state.value
-        val density = resources.displayMetrics.density
-        fun dp(v: Int): Int = (v * density).roundToInt()
         val hasTypedQuestion = !askInputView?.text?.toString().isNullOrBlank()
         val isPendingCircle = hasPendingCircledArea && activeCropRegion != null
         askSubmitBtn?.apply {
@@ -1428,16 +1611,11 @@ class ScreenAssistService : Service() {
                 isPendingCircle || hasTypedQuestion -> "Ask"
                 else -> "Solve"
             }
-            background = GradientDrawable().apply {
-                setColor(
-                    when {
-                        state.isAnalyzing -> Color.rgb(220, 38, 38)
-                        isPendingCircle -> Color.rgb(37, 99, 235)
-                        else -> Color.rgb(59, 130, 246)
-                    }
-                )
-                cornerRadius = dp(999).toFloat()
-            }
+            applyGlassPillStyle(
+                view = this,
+                primary = !state.isAnalyzing,
+                dangerStrong = state.isAnalyzing
+            )
         }
     }
 
@@ -1469,61 +1647,44 @@ class ScreenAssistService : Service() {
         )
         val density = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).roundToInt()
+        val p = currentPalette
 
-        for ((choice, pill) in modelPillViews) {
+        val sliderSegments = AiModelChoice.entries.map { choice ->
             val allowed = choice.isAllowedFor(access)
             val isSelected = choice == currentSelected
             val isRecommended = rec.isUpgradeTip && choice == rec.recommendedChoice && !isSelected
+            val shortName = when (choice) {
+                AiModelChoice.AUTO -> "Auto"
+                AiModelChoice.NEON -> "4 Neon"
+                AiModelChoice.HYDROGEN -> "4 Hydro"
+                AiModelChoice.FLASH_38 -> "3.8 Flash"
+            }
             val prefix = when {
                 !allowed -> "🔒 "
                 isRecommended -> "★ "
                 choice == AiModelChoice.AUTO && isSelected -> "✦ "
                 else -> ""
             }
-            pill.text = "$prefix${choice.shortLabel}"
-            pill.setTextColor(
-                when {
-                    isSelected -> Color.WHITE
-                    !allowed -> Color.rgb(120, 134, 160)
-                    isRecommended -> Color.rgb(186, 230, 253)
-                    else -> Color.rgb(203, 213, 225)
-                }
+            ModelSliderSegment(
+                choice = choice,
+                label = "$prefix$shortName",
+                allowed = allowed,
+                recommended = isRecommended
             )
-            pill.background = GradientDrawable().apply {
-                setColor(
-                    when {
-                        isSelected -> Color.rgb(37, 99, 235)
-                        !allowed -> Color.argb(40, 148, 163, 184)
-                        isRecommended -> Color.argb(72, 14, 165, 233)
-                        else -> Color.rgb(28, 36, 52)
-                    }
-                )
-                cornerRadius = dp(999).toFloat()
-                if (isSelected) {
-                    setStroke(dp(1), Color.rgb(147, 197, 253))
-                } else if (isRecommended) {
-                    setStroke(dp(1), Color.argb(175, 56, 189, 248))
-                } else {
-                    setStroke(dp(1), Color.argb(45, 255, 255, 255))
-                }
-            }
         }
+        val activeIdx = AiModelChoice.entries.indexOf(currentSelected).coerceAtLeast(0)
+        modelSliderView?.updatePalette(p)
+        modelSliderView?.setSegments(sliderSegments, activeIdx)
 
+        modelTipText?.setTextColor(p.tipText)
         modelTipText?.text = "✦ ${rec.message}"
-        modelTipRow?.background = GradientDrawable().apply {
-            setColor(
-                if (rec.isUpgradeTip) {
-                    Color.argb(58, 14, 165, 233)
-                } else {
-                    Color.argb(38, 99, 102, 241)
-                }
-            )
-            cornerRadius = dp(12).toFloat()
-            setStroke(
-                dp(1),
-                if (rec.isUpgradeTip) Color.argb(130, 56, 189, 248) else Color.argb(85, 129, 140, 248)
-            )
-        }
+        modelTipRow?.background = LiquidGlassViewDrawable(
+            fillColor = if (rec.isUpgradeTip) p.tipUpgradeFill else p.tipFill,
+            cornerRadiusPx = dp(12).toFloat(),
+            palette = p,
+            strokeWidthPx = dp(1).toFloat(),
+            overrideStrokeColor = if (rec.isUpgradeTip) p.tipUpgradeStroke else p.tipStroke
+        )
         val actionLabel = rec.actionLabel
         val tipBtn = modelTipActionBtn
         if (tipBtn != null) {
@@ -1536,6 +1697,7 @@ class ScreenAssistService : Service() {
                     else -> rec.recommendedChoice
                 }
                 tipBtn.text = actionLabel
+                applyGlassPillStyle(tipBtn, primary = true)
                 tipBtn.visibility = View.VISIBLE
                 tipBtn.setOnClickListener {
                     handleOverlayModelSelect(targetChoice)
@@ -1556,7 +1718,7 @@ class ScreenAssistService : Service() {
         statusView?.text = state.statusText.ifBlank { "Ready — tap Circle, then press Ask" }
         collapseButtonView?.text = if (isOverlayCollapsed) "Expand" else "Mini"
         controlsRow?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
-        modelPickerScroll?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
+        modelSliderView?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
         modelTipRow?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
         stagedPreviewRow?.visibility = if (!isOverlayCollapsed && isPendingCircle) View.VISIBLE else View.GONE
         answerScroll?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
@@ -1576,10 +1738,11 @@ class ScreenAssistService : Service() {
 
         solveActionBtn?.apply {
             text = if (state.isAnalyzing) "■ Stop Solving" else "Solve Screen"
-            background = GradientDrawable().apply {
-                setColor(if (state.isAnalyzing) Color.rgb(220, 38, 38) else Color.rgb(42, 54, 78))
-                cornerRadius = dp(999).toFloat()
-            }
+            applyGlassPillStyle(
+                view = this,
+                primary = false,
+                dangerStrong = state.isAnalyzing
+            )
         }
         copyActionBtn?.visibility = if (!state.isAnalyzing && state.latestAnswer.isNotBlank()) {
             View.VISIBLE
@@ -1608,23 +1771,31 @@ class ScreenAssistService : Service() {
         runCatching { windowManager.removeView(view) }
         overlayRoot = null
         overlayParams = null
+        auraStripView = null
+        sparkleBadgeView = null
+        titleView = null
         statusView = null
         answerContainer = null
         answerScroll = null
         controlsRow = null
-        modelPickerScroll = null
-        modelPillViews.clear()
+        modelSliderView = null
         modelTipRow = null
         modelTipText = null
         modelTipActionBtn = null
         stagedPreviewRow = null
         stagedPreviewImage = null
+        stagedPreviewTitleView = null
+        stagedPreviewSubtitleView = null
+        clearPreviewBtnView = null
         askBarRow = null
         askInputView = null
         askSubmitBtn = null
+        circleActionBtn = null
         solveActionBtn = null
         copyActionBtn = null
+        openAppActionBtn = null
         collapseButtonView = null
+        closeButtonView = null
         isOverlayFocusable = false
         lastRenderedAnswerKey = ""
     }
@@ -1720,9 +1891,11 @@ class ScreenAssistService : Service() {
      */
     private class CircleLassoOverlayView(
         context: Context,
+        initialPalette: OverlayGlassPalette,
         private val onRegionSelected: (RectF?) -> Unit
     ) : View(context) {
 
+        private var palette: OverlayGlassPalette = initialPalette
         private val path = Path()
         private var minX = Float.MAX_VALUE
         private var minY = Float.MAX_VALUE
@@ -1731,7 +1904,7 @@ class ScreenAssistService : Service() {
         private var hasMoved = false
 
         private val scrimPaint = Paint().apply {
-            color = Color.argb(115, 8, 12, 22)
+            color = palette.lassoScrim
             style = Paint.Style.FILL
         }
 
@@ -1748,26 +1921,34 @@ class ScreenAssistService : Service() {
             strokeWidth = 7f
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            color = Color.WHITE
+            color = palette.lassoCore
         }
 
-        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-            super.onSizeChanged(w, h, oldw, oldh)
+        fun updatePalette(next: OverlayGlassPalette) {
+            palette = next
+            scrimPaint.color = next.lassoScrim
+            corePaint.color = next.lassoCore
+            rebuildGlowShader(width, height)
+            invalidate()
+        }
+
+        private fun rebuildGlowShader(w: Int, h: Int) {
             if (w > 0 && h > 0) {
                 glowPaint.shader = LinearGradient(
                     0f,
                     0f,
                     w.toFloat(),
                     h.toFloat(),
-                    intArrayOf(
-                        Color.rgb(66, 133, 244),
-                        Color.rgb(129, 140, 248),
-                        Color.rgb(56, 189, 248)
-                    ),
+                    palette.lassoGradient,
                     null,
                     Shader.TileMode.CLAMP
                 )
             }
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            rebuildGlowShader(w, h)
         }
 
         override fun onDraw(canvas: Canvas) {

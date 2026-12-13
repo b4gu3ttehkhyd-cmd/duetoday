@@ -207,7 +207,8 @@ fun GeminiStudyScreen(
     onCircleLiveScreenArea: () -> Unit = {},
     onVerifyReceiptAndUnlock: (AiPaymentOption, String, String, Uri) -> Unit = { _, _, _, _ -> },
     onClearReceiptScanError: () -> Unit = {},
-    onSubmitAiPaymentRequest: (AiPaymentOption, String, String, Uri?) -> Unit = { _, _, _, _ -> },
+    onSubmitAiPaymentRequest: (AiPaymentOption, String, String, Uri?, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onClaimCircleTrial: () -> Unit = {},
     onConsumeOpenToTopUp: () -> Unit = {},
     onOpenAdminAiDialog: () -> Unit = {},
     onSelectModel: (AiModelChoice) -> Unit = {},
@@ -439,38 +440,55 @@ fun GeminiStudyScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (hasPaidAccess || screenAssistState.isRunning) {
+                        if (hasPaidAccess || geminiState.aiAccessStatus.canUseCircleToSearch || screenAssistState.isRunning) {
                             val liveScreenInteraction = remember { MutableInteractionSource() }
-                            val liveBg by animateColorAsState(
-                                targetValue = if (screenAssistState.isRunning) {
-                                    MaterialTheme.colorScheme.errorContainer
-                                } else {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
-                                },
-                                animationSpec = DueTodayMotion.fastFadeTween(200),
-                                label = "live_screen_bg"
-                            )
                             val liveFg by animateColorAsState(
                                 targetValue = if (screenAssistState.isRunning) {
                                     MaterialTheme.colorScheme.onErrorContainer
                                 } else {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                    MaterialTheme.colorScheme.onSurface
                                 },
                                 animationSpec = DueTodayMotion.fastFadeTween(200),
                                 label = "live_screen_fg"
                             )
-                            Surface(
-                                onClick = onToggleLiveScreen,
-                                interactionSource = liveScreenInteraction,
-                                shape = RoundedCornerShape(999.dp),
-                                color = liveBg,
+                            Box(
                                 modifier = Modifier
                                     .padding(end = 2.dp)
                                     .pressScale(liveScreenInteraction, 0.94f)
+                                    .liquidGlassSurface(
+                                        shape = CircleShape,
+                                        style = if (screenAssistState.isRunning) {
+                                            GlassSurfaceStyle.ACCENT_CARD
+                                        } else {
+                                            GlassSurfaceStyle.PILL
+                                        },
+                                        cornerRadiusDp = 20.dp,
+                                        accentColor = if (screenAssistState.isRunning) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                        elevation = 4.dp
+                                    )
+                                    .then(
+                                        if (screenAssistState.isRunning) {
+                                            Modifier.background(
+                                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.52f),
+                                                CircleShape
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .clickable(
+                                        interactionSource = liveScreenInteraction,
+                                        indication = androidx.compose.material3.ripple(color = liveFg),
+                                        onClick = onToggleLiveScreen
+                                    )
                                     .testTag("gemini_live_screen_button")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
@@ -481,14 +499,17 @@ fun GeminiStudyScreen(
                                             Icons.Outlined.ScreenShare
                                         },
                                         contentDescription = stringResource(R.string.gemini_live_screen_cd),
-                                        tint = liveFg,
+                                        tint = if (screenAssistState.isRunning) liveFg else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
-                                        text = if (screenAssistState.isRunning) {
-                                            stringResource(R.string.gemini_live_screen_stop)
-                                        } else {
-                                            stringResource(R.string.gemini_live_screen)
+                                        text = when {
+                                            screenAssistState.isRunning ->
+                                                stringResource(R.string.gemini_live_screen_stop)
+                                            geminiState.aiAccessStatus.isUsingCircleTrial ->
+                                                "${stringResource(R.string.gemini_live_screen)} (${geminiState.aiAccessStatus.circleTrialRemaining}/5 Free)"
+                                            else ->
+                                                stringResource(R.string.gemini_live_screen)
                                         },
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
@@ -579,166 +600,204 @@ fun GeminiStudyScreen(
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-                            ),
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .liquidGlassSurface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    style = GlassSurfaceStyle.CARD,
+                                    cornerRadiusDp = 22.dp
+                                )
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Gemini Circle to Search",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = screenAssistState.errorMessage
-                                                ?: screenAssistState.statusText.ifBlank { "Tap Circle or Solve Screen" },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (!screenAssistState.errorMessage.isNullOrBlank()) {
-                                                MaterialTheme.colorScheme.error
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (screenAssistState.isRunning) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            SuggestionChip(
-                                                onClick = onCircleLiveScreenArea,
-                                                label = {
-                                                    Text(
-                                                        "Circle",
-                                                        style = MaterialTheme.typography.labelSmall
-                                                    )
-                                                }
-                                            )
-                                            FilledTonalButton(
-                                                onClick = {
-                                                    if (screenAssistState.isAnalyzing) {
-                                                        onCancelLiveScreenSolve()
-                                                    } else {
-                                                        onScanLiveScreenNow()
-                                                    }
-                                                },
-                                                colors = if (screenAssistState.isAnalyzing) {
-                                                    ButtonDefaults.filledTonalButtonColors(
-                                                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                                    )
-                                                } else {
-                                                    ButtonDefaults.filledTonalButtonColors()
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                            ) {
-                                                Text(
-                                                    if (screenAssistState.isAnalyzing) "Stop Solving" else "Solve",
-                                                    style = MaterialTheme.typography.labelSmall
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                if (screenAssistState.isRunning) {
-                                    val circleRec = remember(geminiState.selectedAiModel, geminiState.aiAccessStatus) {
-                                        recommendCircleToSearchModel(
-                                            selectedModel = geminiState.selectedAiModel,
-                                            accessStatus = geminiState.aiAccessStatus
-                                        )
-                                    }
-                                    val recTarget = when (circleRec.actionLabel) {
-                                        "4 Neon" -> AiModelChoice.NEON
-                                        "Use Auto" -> AiModelChoice.AUTO
-                                        else -> circleRec.recommendedChoice
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (circleRec.isUpgradeTip) {
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                                        } else {
-                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                                        },
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (circleRec.isUpgradeTip) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                                            } else {
-                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-                                            }
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("circle_search_model_recommendation")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.AutoAwesome,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Text(
-                                                text = circleRec.message,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (circleRec.isUpgradeTip) {
-                                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                                modifier = Modifier.weight(1f),
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (!circleRec.actionLabel.isNullOrBlank()) {
-                                                Surface(
-                                                    onClick = { onSelectModel(recTarget) },
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.testTag("circle_search_rec_switch_button")
-                                                ) {
-                                                    Text(
-                                                        text = circleRec.actionLabel,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = MaterialTheme.colorScheme.onPrimary,
-                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                if (screenAssistState.latestAnswer.isNotBlank()) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = MathTextFormatter.cleanPlainCopy(screenAssistState.latestAnswer),
+                                        text = "Gemini Circle to Search",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = screenAssistState.errorMessage
+                                            ?: screenAssistState.statusText.ifBlank { "Tap Circle or Solve Screen" },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 6,
+                                        color = if (!screenAssistState.errorMessage.isNullOrBlank()) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                if (screenAssistState.isRunning) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        val circleInteraction = remember { MutableInteractionSource() }
+                                        Box(
+                                            modifier = Modifier
+                                                .pressScale(circleInteraction, 0.94f)
+                                                .liquidGlassSurface(
+                                                    shape = CircleShape,
+                                                    style = GlassSurfaceStyle.ACCENT_BUTTON,
+                                                    cornerRadiusDp = 18.dp,
+                                                    elevation = 4.dp
+                                                )
+                                                .clickable(
+                                                    interactionSource = circleInteraction,
+                                                    indication = androidx.compose.material3.ripple(color = MaterialTheme.colorScheme.onPrimary),
+                                                    onClick = onCircleLiveScreenArea
+                                                )
+                                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                                .testTag("circle_search_circle_button")
+                                        ) {
+                                            Text(
+                                                "◯ Circle",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                        }
+                                        val solveInteraction = remember { MutableInteractionSource() }
+                                        val solveFg = if (screenAssistState.isAnalyzing) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .pressScale(solveInteraction, 0.94f)
+                                                .liquidGlassSurface(
+                                                    shape = CircleShape,
+                                                    style = GlassSurfaceStyle.PILL,
+                                                    cornerRadiusDp = 18.dp,
+                                                    elevation = 2.dp
+                                                )
+                                                .then(
+                                                    if (screenAssistState.isAnalyzing) {
+                                                        Modifier.background(
+                                                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                                                            CircleShape
+                                                        )
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .clickable(
+                                                    interactionSource = solveInteraction,
+                                                    indication = androidx.compose.material3.ripple(color = solveFg),
+                                                    onClick = {
+                                                        if (screenAssistState.isAnalyzing) {
+                                                            onCancelLiveScreenSolve()
+                                                        } else {
+                                                            onScanLiveScreenNow()
+                                                        }
+                                                    }
+                                                )
+                                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                                .testTag("circle_search_solve_button")
+                                        ) {
+                                            Text(
+                                                if (screenAssistState.isAnalyzing) "Stop Solving" else "Solve",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = solveFg
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (screenAssistState.isRunning) {
+                                val circleRec = remember(geminiState.selectedAiModel, geminiState.aiAccessStatus) {
+                                    recommendCircleToSearchModel(
+                                        selectedModel = geminiState.selectedAiModel,
+                                        accessStatus = geminiState.aiAccessStatus
+                                    )
+                                }
+                                val recTarget = when (circleRec.actionLabel) {
+                                    "4 Neon" -> AiModelChoice.NEON
+                                    "Use Auto" -> AiModelChoice.AUTO
+                                    else -> circleRec.recommendedChoice
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .liquidGlassSurface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            style = if (circleRec.isUpgradeTip) {
+                                                GlassSurfaceStyle.ACCENT_CARD
+                                            } else {
+                                                GlassSurfaceStyle.SUBTLE_CARD
+                                            },
+                                            cornerRadiusDp = 14.dp,
+                                            elevation = 0.dp
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                        .testTag("circle_search_model_recommendation"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = circleRec.message,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (circleRec.isUpgradeTip) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!circleRec.actionLabel.isNullOrBlank()) {
+                                        val recInteraction = remember { MutableInteractionSource() }
+                                        Box(
+                                            modifier = Modifier
+                                                .pressScale(recInteraction, 0.94f)
+                                                .liquidGlassSurface(
+                                                    shape = CircleShape,
+                                                    style = GlassSurfaceStyle.ACCENT_BUTTON,
+                                                    cornerRadiusDp = 16.dp,
+                                                    elevation = 2.dp
+                                                )
+                                                .clickable(
+                                                    interactionSource = recInteraction,
+                                                    indication = androidx.compose.material3.ripple(color = MaterialTheme.colorScheme.onPrimary),
+                                                    onClick = { onSelectModel(recTarget) }
+                                                )
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                .testTag("circle_search_rec_switch_button")
+                                        ) {
+                                            Text(
+                                                text = circleRec.actionLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (screenAssistState.latestAnswer.isNotBlank()) {
+                                Text(
+                                    text = MathTextFormatter.cleanPlainCopy(screenAssistState.latestAnswer),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 6,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -1123,8 +1182,17 @@ fun GeminiStudyScreen(
                     paymentRequest = geminiState.aiPaymentRequest,
                     isSubmitting = geminiState.isSubmittingPaymentRequest,
                     isScanningReceipt = geminiState.isScanningReceipt,
+                    isClaimingCircleTrial = geminiState.isClaimingCircleTrial,
                     receiptScanError = geminiState.receiptScanError,
                     onClearReceiptScanError = onClearReceiptScanError,
+                    onClaimCircleTrial = onClaimCircleTrial,
+                    onStartCircleTrial = {
+                        showTopUpPaywall = false
+                        selectedPaywallInitialOption = null
+                        if (!screenAssistState.isRunning) {
+                            onToggleLiveScreen()
+                        }
+                    },
                     onVerifyReceiptAndUnlock = onVerifyReceiptAndUnlock,
                     onSubmitPaymentRequest = onSubmitAiPaymentRequest,
                     initialOption = selectedPaywallInitialOption,

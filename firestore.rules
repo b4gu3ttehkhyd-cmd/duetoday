@@ -210,6 +210,18 @@ service cloud.firestore {
       return !('freeLiteUsed' in data) || (data.freeLiteUsed is int && data.freeLiteUsed >= 0 && data.freeLiteUsed <= 100);
     }
 
+    function boolOrFalse(data, field) {
+      return (field in data) && data[field] == true;
+    }
+
+    function isValidOptionalCircleTrialClaimed(data) {
+      return !('circleTrialClaimed' in data) || (data.circleTrialClaimed is bool);
+    }
+
+    function isValidOptionalCircleTrialUsed(data) {
+      return !('circleTrialUsed' in data) || (data.circleTrialUsed is int && data.circleTrialUsed >= 0 && data.circleTrialUsed <= 5);
+    }
+
     function isValidFreeLiteInitCreate() {
       return incoming().plan == 'NONE' &&
         incoming().monthlyLimit == 0 &&
@@ -218,6 +230,8 @@ service cloud.firestore {
         incoming().approvedBy == 'free-tier' &&
         ('freeLiteUsed' in incoming()) &&
         incoming().freeLiteUsed == 1 &&
+        !boolOrFalse(incoming(), 'circleTrialClaimed') &&
+        bucketIntOrZero(incoming(), 'circleTrialUsed') == 0 &&
         bucketIntOrZero(incoming(), 'neonLimit') == 0 &&
         bucketIntOrZero(incoming(), 'neonUsed') == 0 &&
         bucketIntOrZero(incoming(), 'neonExpiresAtMillis') == 0 &&
@@ -235,6 +249,45 @@ service cloud.firestore {
         incoming().freeLiteUsed is int &&
         incoming().freeLiteUsed == bucketIntOrZero(existing(), 'freeLiteUsed') + 1 &&
         incoming().freeLiteUsed <= 100;
+    }
+
+    function isValidCircleTrialInitCreate() {
+      return incoming().plan == 'NONE' &&
+        incoming().monthlyLimit == 0 &&
+        incoming().requestsUsed == 0 &&
+        incoming().expiresAtMillis == 0 &&
+        incoming().approvedBy == 'free-tier' &&
+        bucketIntOrZero(incoming(), 'freeLiteUsed') == 0 &&
+        ('circleTrialClaimed' in incoming()) &&
+        incoming().circleTrialClaimed == true &&
+        bucketIntOrZero(incoming(), 'circleTrialUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'neonLimit') == 0 &&
+        bucketIntOrZero(incoming(), 'neonUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'neonExpiresAtMillis') == 0 &&
+        bucketIntOrZero(incoming(), 'hydrogenLimit') == 0 &&
+        bucketIntOrZero(incoming(), 'hydrogenUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'hydrogenExpiresAtMillis') == 0 &&
+        bucketIntOrZero(incoming(), 'flashLimit') == 0 &&
+        bucketIntOrZero(incoming(), 'flashUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'flashExpiresAtMillis') == 0;
+    }
+
+    function isValidCircleTrialClaim() {
+      return !boolOrFalse(existing(), 'circleTrialClaimed') &&
+        bucketIntOrZero(existing(), 'circleTrialUsed') == 0 &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['circleTrialClaimed', 'circleTrialUsed', 'updatedAt']) &&
+        ('circleTrialClaimed' in incoming()) &&
+        incoming().circleTrialClaimed == true &&
+        bucketIntOrZero(incoming(), 'circleTrialUsed') == 0;
+    }
+
+    function isValidCircleTrialConsume() {
+      return boolOrFalse(existing(), 'circleTrialClaimed') &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['circleTrialUsed', 'updatedAt']) &&
+        ('circleTrialUsed' in incoming()) &&
+        incoming().circleTrialUsed is int &&
+        incoming().circleTrialUsed == bucketIntOrZero(existing(), 'circleTrialUsed') + 1 &&
+        incoming().circleTrialUsed <= 5;
     }
 
     function isValidAiSubscription(data, userId) {
@@ -258,6 +311,8 @@ service cloud.firestore {
         isValidOptionalBucketCount(data, 'flashUsed') &&
         isValidOptionalBucketExpiry(data, 'flashExpiresAtMillis') &&
         isValidOptionalFreeLiteUsed(data) &&
+        isValidOptionalCircleTrialClaimed(data) &&
+        isValidOptionalCircleTrialUsed(data) &&
         (!('lastAutoReceiptHash' in data) || (data.lastAutoReceiptHash is string && data.lastAutoReceiptHash.size() <= 128)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -729,6 +784,7 @@ service cloud.firestore {
             'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
             'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
             'freeLiteUsed',
+            'circleTrialClaimed', 'circleTrialUsed',
             'lastAutoReceiptHash',
             'createdAt', 'updatedAt'
           ]) &&
@@ -736,7 +792,8 @@ service cloud.firestore {
           (
             isAdmin() ||
             (isOwner(userId) && isValidAutoReceiptGrantCreate(userId)) ||
-            (isOwner(userId) && isValidFreeLiteInitCreate())
+            (isOwner(userId) && isValidFreeLiteInitCreate()) ||
+            (isOwner(userId) && isValidCircleTrialInitCreate())
           );
 
         allow update: if isValidId(userId) &&
@@ -753,11 +810,16 @@ service cloud.firestore {
               'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
               'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
               'freeLiteUsed',
+              'circleTrialClaimed', 'circleTrialUsed',
               'lastAutoReceiptHash',
               'updatedAt'
             ])) ||
             // Student owner: consume +1 of their 100 free Gemini 3.5 Flash-Lite requests
             (isOwner(userId) && isValidFreeLiteConsume()) ||
+            // Student owner: claim one-time 5-message free Circle to Search trial
+            (isOwner(userId) && isValidCircleTrialClaim()) ||
+            // Student owner: consume +1 of their 5 free Circle to Search trial messages
+            (isOwner(userId) && isValidCircleTrialConsume()) ||
             // Student owner: strictly consume +1 request on a single active model bucket, or legacy monthly pool
             (isOwner(userId) &&
               (

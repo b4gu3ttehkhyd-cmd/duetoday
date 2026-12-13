@@ -80,6 +80,8 @@ fun <T> LiquidGlassSegmentedSlider(
     onSelectIndex: (Int) -> Unit,
     modifier: Modifier = Modifier,
     height: Dp = 48.dp,
+    enabled: Boolean = true,
+    canSelectIndex: (Int) -> Boolean = { true },
     accentColor: Color? = null,
     itemTestTag: (index: Int, item: T) -> String = { _, _ -> "" },
     itemContent: @Composable (item: T, isSelected: Boolean, isHighlighted: Boolean) -> Unit
@@ -90,6 +92,8 @@ fun <T> LiquidGlassSegmentedSlider(
     val latestItems by rememberUpdatedState(items)
     val latestSelectedIndex by rememberUpdatedState(safeSelectedIndex)
     val latestOnSelectIndex by rememberUpdatedState(onSelectIndex)
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestCanSelectIndex by rememberUpdatedState(canSelectIndex)
 
     val themeConfig = LocalAppThemeConfig.current
     val isLight = themeConfig.isLightSurface
@@ -128,6 +132,7 @@ fun <T> LiquidGlassSegmentedSlider(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.62f }
             .liquidGlassSurface(
                 shape = CircleShape,
                 style = GlassSurfaceStyle.CLUSTER,
@@ -138,6 +143,7 @@ fun <T> LiquidGlassSegmentedSlider(
             .clip(CircleShape)
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
+                    if (!latestEnabled) return@detectTapGestures
                     val currentItems = latestItems
                     if (currentItems.isEmpty()) return@detectTapGestures
                     val trackWidth = (size.width - innerPadPx * 2f).coerceAtLeast(1f)
@@ -154,6 +160,7 @@ fun <T> LiquidGlassSegmentedSlider(
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { startOffset ->
+                        if (!latestEnabled) return@detectHorizontalDragGestures
                         val currentItems = latestItems
                         if (currentItems.isEmpty()) return@detectHorizontalDragGestures
                         isDragging = true
@@ -172,6 +179,7 @@ fun <T> LiquidGlassSegmentedSlider(
                         }
                     },
                     onHorizontalDrag = { change, dragAmount ->
+                        if (!latestEnabled || !isDragging) return@detectHorizontalDragGestures
                         val currentItems = latestItems
                         if (currentItems.isEmpty()) return@detectHorizontalDragGestures
                         change.consume()
@@ -190,6 +198,7 @@ fun <T> LiquidGlassSegmentedSlider(
                         }
                     },
                     onDragEnd = {
+                        if (!isDragging) return@detectHorizontalDragGestures
                         val currentItems = latestItems
                         isDragging = false
                         dragVelocityPx = 0f
@@ -197,17 +206,20 @@ fun <T> LiquidGlassSegmentedSlider(
                         val snapped = thumbIndexAnim.value
                             .roundToInt()
                             .coerceIn(0, currentItems.lastIndex)
+                        val canSelect = latestCanSelectIndex(snapped)
                         if (snapped != latestSelectedIndex) {
                             latestOnSelectIndex(snapped)
                         }
+                        val settleTarget = if (canSelect) snapped.toFloat() else latestSelectedIndex.toFloat()
                         scope.launch {
                             thumbIndexAnim.animateTo(
-                                targetValue = snapped.toFloat(),
+                                targetValue = settleTarget,
                                 animationSpec = slideSpring
                             )
                         }
                     },
                     onDragCancel = {
+                        if (!isDragging) return@detectHorizontalDragGestures
                         isDragging = false
                         dragVelocityPx = 0f
                         scope.launch {
