@@ -7,6 +7,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private val LightColorScheme = lightColorScheme(
@@ -40,11 +41,11 @@ private val DarkColorScheme = darkColorScheme(
     primary = SoftPeriwinkle,
     onPrimary = OnSoftPeriwinkle,
     primaryContainer = DarkIndigoContainer,
-    onPrimaryContainer = SoftPeriwinkle,
+    onPrimaryContainer = Color(0xFFFFDCE5),
     secondary = AmberCoral,
     onSecondary = OnAmberCoral,
     secondaryContainer = DarkTerracottaContainer,
-    onSecondaryContainer = AmberCoral,
+    onSecondaryContainer = Color(0xFFFFD0DC),
     tertiary = MintSage,
     onTertiary = OnMintSage,
     tertiaryContainer = DarkSageContainer,
@@ -52,7 +53,7 @@ private val DarkColorScheme = darkColorScheme(
     error = SoftCrimson,
     onError = OnSoftCrimson,
     errorContainer = DarkCrimsonContainer,
-    onErrorContainer = SoftCrimson,
+    onErrorContainer = Color(0xFFFFD6DC),
     background = MidnightSlate,
     onBackground = SoftPaperInk,
     surface = DeepDesk,
@@ -72,7 +73,7 @@ val DueTodayShapes = Shapes(
 
 @Composable
 fun DueTodayTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme

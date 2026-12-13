@@ -60,6 +60,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -75,133 +78,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.LIQUID_OPTICS_AGSL
+import com.example.ui.theme.SharedLightDir
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlin.math.sqrt
 
-/**
- * Optical liquid-glass shader written in AGSL (Android 13+ / API 33+).
- * Recreates the signed-distance capsule bevel, Fresnel rim, directional specular gleam,
- * chromatic RGB edge dispersion, and caustic bounce from the Liquid Glass specification.
- */
-private const val LIQUID_GLASS_AGSL = """
-uniform float2 uSize;
-uniform float uLightMode;
-uniform float uSurfaceType;
-uniform float4 uTint;
-uniform float4 uAccent;
-uniform float3 uLightDir;
-
-float smax(float a, float b, float k) {
-    float h = max(k - abs(a - b), 0.0) / max(k, 0.0005);
-    return max(a, b) + h * h * k * 0.25;
-}
-
-float sdCapsule(float2 p, float2 b, float rd) {
-    float2 q = abs(p) - b + rd;
-    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - rd;
-}
-
-float sdCapsuleSmooth(float2 p, float2 b, float rd, float k) {
-    float2 q = abs(p) - b + rd;
-    return min(smax(q.x, q.y, k), 0.0) + length(max(q, 0.0)) - rd;
-}
-
-half4 main(float2 fragCoord) {
-    float2 safeSize = max(uSize, float2(1.0, 1.0));
-    float2 v = fragCoord / safeSize;
-    float aspect = safeSize.x / safeSize.y;
-    float2 p = (v - 0.5) * float2(aspect, 1.0);
-    float2 halfBox = float2(aspect * 0.5, 0.5);
-    float rd = min(0.48, aspect * 0.48);
-    float isBubble = step(0.5, uSurfaceType);
-    float inset = mix(0.012, 0.016, isBubble);
-    float2 hb = halfBox - inset;
-
-    float d = sdCapsule(p, hb, rd);
-    float alphaEdge = 1.0 - smoothstep(-0.012, 0.012, d);
-    if (alphaEdge <= 0.001) {
-        return half4(0.0);
-    }
-
-    float minDim = min(safeSize.x, safeSize.y);
-    float bevelWidth = mix(6.0, min(24.0, minDim * 0.44), 0.92) / safeSize.y;
-    float ed = clamp(-d / max(bevelWidth, 0.02), 0.0, 1.0);
-
-    float sk = max(rd * 0.72, bevelWidth * 0.9);
-    float eps = 0.004;
-    float d0 = sdCapsuleSmooth(p, hb, rd, sk);
-    float2 grad = float2(
-        sdCapsuleSmooth(p + float2(eps, 0.0), hb, rd, sk) - d0,
-        sdCapsuleSmooth(p + float2(0.0, eps), hb, rd, sk) - d0
-    );
-    float gl = length(grad);
-    grad = gl > 0.0001 ? (grad / gl) : float2(0.0);
-
-    float slope = pow(1.0 - ed, 1.2) * (1.0 - smoothstep(0.66, 1.0, ed)) * 0.92;
-    float3 N = normalize(float3(grad * slope, sqrt(max(0.08, 1.0 - slope * slope))));
-    float3 V = float3(0.0, 0.0, 1.0);
-    float3 L = normalize(uLightDir);
-    float3 H = normalize(L + V);
-
-    // Base translucent glass body with subtle vertical depth gradient
-    float3 baseCol = uTint.rgb;
-    float verticalShade = mix(1.08, 0.92, v.y);
-    baseCol *= verticalShade;
-
-    // Chromatic RGB dispersion along the refractive bevel
-    float dispFactor = (1.0 - ed) * (1.0 - smoothstep(0.45, 0.95, ed)) * mix(0.10, 0.20, isBubble);
-    float3 prism = float3(
-        clamp(-grad.x * 0.7 - grad.y * 0.4, 0.0, 1.0),
-        clamp(abs(grad.y) * 0.55, 0.0, 1.0),
-        clamp(grad.x * 0.7 + grad.y * 0.4, 0.0, 1.0)
-    );
-    float3 dispersionTint = mix(prism * 0.95 + uAccent.rgb * 0.35, prism * 0.55 + uAccent.rgb * 0.25, uLightMode);
-    baseCol += dispersionTint * dispFactor;
-
-    // Accent optical tint inside the sliding lens bubble
-    float bubbleGlow = isBubble * mix(0.14, 0.24, 1.0 - ed);
-    baseCol = mix(baseCol, uAccent.rgb, bubbleGlow * mix(0.55, 0.34, uLightMode));
-
-    // Specular highlight & Fresnel rim lighting
-    float spec = pow(max(dot(N, H), 0.0), 56.0) * mix(0.52, 0.82, isBubble);
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8) * mix(0.42, 0.58, isBubble);
-    float rimBand = smoothstep(0.11, 0.0, abs(ed - 0.05));
-
-    float3 highlightCol = mix(float3(1.0, 1.0, 1.0), float3(1.0, 0.99, 0.97), uLightMode);
-    float3 rimCol = mix(float3(1.0, 1.0, 1.0), float3(0.18, 0.24, 0.34), uLightMode * 0.45);
-
-    baseCol += highlightCol * spec;
-    baseCol += highlightCol * fresnel * mix(0.48, 0.62, uLightMode);
-    baseCol += rimCol * rimBand * mix(0.32, 0.46, isBubble);
-
-    // Opposite-side internal caustic bounce
-    float3 causticL = normalize(float3(-L.xy, 0.45));
-    float caustic = pow(max(dot(N, causticL), 0.0), 6.0) * (1.0 - ed) * mix(0.14, 0.36, isBubble);
-    baseCol += mix(uAccent.rgb, highlightCol, 0.5) * caustic;
-
-    // Subtle edge depth darkening in light mode for crisp silhouette separation
-    if (uLightMode > 0.5) {
-        baseCol -= (1.0 - smoothstep(0.0, 0.22, ed)) * mix(0.05, 0.035, isBubble);
-    }
-
-    float baseAlpha = isBubble > 0.5
-        ? mix(0.34, 0.62, pow(1.0 - ed, 1.25))
-        : mix(0.84, 0.94, pow(1.0 - ed, 1.3));
-    if (uLightMode > 0.5) {
-        baseAlpha = isBubble > 0.5
-            ? mix(0.44, 0.72, pow(1.0 - ed, 1.2))
-            : mix(0.86, 0.95, pow(1.0 - ed, 1.3));
-    }
-
-    float finalAlpha = clamp(baseAlpha + spec * 0.32 + rimBand * 0.22, 0.0, 0.98) * alphaEdge;
-    float3 premul = clamp(baseCol, 0.0, 1.0) * finalAlpha;
-    return half4(premul, finalAlpha);
-}
-"""
 
 data class LiquidGlassNavItem<T>(
     val id: T,
@@ -255,46 +138,38 @@ fun <T> LiquidGlassBottomNav(
         }
     }
 
-    // Light direction matching azimuth = 300°, elevation = 38°
-    val lightDir = remember {
-        val az = Math.toRadians(300.0)
-        val el = Math.toRadians(38.0)
-        Triple(
-            (cos(az) * cos(el)).toFloat(),
-            (sin(az) * cos(el)).toFloat(),
-            sin(el).toFloat().coerceAtLeast(0.15f)
-        )
-    }
+    val config = LocalConfiguration.current
+    val vwPx = with(density) { config.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
+    val vhPx = with(density) { config.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
+    val gridPx = with(density) { 48.dp.toPx() }
+    var dockWinX by remember { mutableFloatStateOf(0f) }
+    var dockWinY by remember { mutableFloatStateOf(0f) }
 
-    // Prepare AGSL RuntimeShaders on Android 13+ (API 33+)
+    // Prepare exact Liquid Optics AGSL RuntimeShaders on Android 13+ (API 33+)
     val dockShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(LIQUID_GLASS_AGSL) }.getOrNull()
+            runCatching { RuntimeShader(LIQUID_OPTICS_AGSL) }.getOrNull()
         } else {
             null
         }
     }
     val bubbleShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(LIQUID_GLASS_AGSL) }.getOrNull()
+            runCatching { RuntimeShader(LIQUID_OPTICS_AGSL) }.getOrNull()
         } else {
             null
         }
     }
 
-    val dockTint = if (isLightMode) {
-        colorScheme.surface.copy(alpha = 0.92f)
+    val dockTint = if (isLightMode) Color(0xFFF2F2F6) else Color(0xFF111116)
+    val bubbleTint = if (isLightMode) Color(0xFFFFFFFF) else Color(0xFF111116)
+    val accentTint = Color(0xFFC82B52)
+    val inactiveInk = if (isLightMode) {
+        Color(0xFF0E0E12).copy(alpha = 0.62f)
     } else {
-        Color(0xFF141821)
+        Color.White.copy(alpha = 0.64f)
     }
-    val bubbleTint = if (isLightMode) {
-        colorScheme.surface
-    } else {
-        Color(0xFF232B3A)
-    }
-    val accentTint = colorScheme.primary
-    val inactiveInk = colorScheme.onSurfaceVariant.copy(alpha = if (isLightMode) 0.78f else 0.70f)
-    val activeInk = if (isLightMode) colorScheme.primary else colorScheme.onSurface
+    val activeInk = if (isLightMode) Color(0xFFC82B52) else Color.White
 
     val dockHeight = 64.dp
     val innerPad = 5.dp
@@ -313,6 +188,11 @@ fun <T> LiquidGlassBottomNav(
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
                 .height(dockHeight)
+                .onGloballyPositioned { coords ->
+                    val pos = coords.positionInWindow()
+                    dockWinX = pos.x
+                    dockWinY = pos.y
+                }
                 .shadow(
                     elevation = if (isLightMode) 14.dp else 20.dp,
                     shape = CircleShape,
@@ -419,15 +299,19 @@ fun <T> LiquidGlassBottomNav(
             val bubbleTopPx = innerPadPx + (bubbleHeightPx - bubbleCurrentHeightPx) * 0.5f
             val bubbleTrackLeftPx = bubbleLeftPx - innerPadPx
 
-            // Layer 1: Outer Liquid Glass Capsule Surface (AGSL shader on API 33+, Canvas fallback below)
+            // Layer 1: Outer Liquid Glass Capsule Surface (exact Liquid Optics AGSL shader on API 33+)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawLiquidGlassSurface(
                     shader = dockShader,
+                    winX = dockWinX,
+                    winY = dockWinY,
+                    vwPx = vwPx,
+                    vhPx = vhPx,
+                    gridPx = gridPx,
                     isLightMode = isLightMode,
                     isBubble = false,
                     tint = dockTint,
-                    accent = accentTint,
-                    lightDir = lightDir
+                    accent = accentTint
                 )
             }
 
@@ -499,15 +383,19 @@ fun <T> LiquidGlassBottomNav(
                     .size(width = bubbleWidthDp, height = bubbleHeightDp)
                     .clip(CircleShape)
             ) {
-                // Refractive optical bubble shader / gradient
+                // Refractive optical bubble shader (live 1.32x lens magnification & RGB dispersion)
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawLiquidGlassSurface(
                         shader = bubbleShader,
+                        winX = dockWinX + bubbleLeftPx,
+                        winY = dockWinY + bubbleTopPx,
+                        vwPx = vwPx,
+                        vhPx = vhPx,
+                        gridPx = gridPx,
                         isLightMode = isLightMode,
                         isBubble = true,
                         tint = bubbleTint,
-                        accent = accentTint,
-                        lightDir = lightDir
+                        accent = accentTint
                     )
                 }
 
@@ -595,19 +483,38 @@ private fun LiquidGlassTabVisual(
 
 private fun DrawScope.drawLiquidGlassSurface(
     shader: RuntimeShader?,
+    winX: Float,
+    winY: Float,
+    vwPx: Float,
+    vhPx: Float,
+    gridPx: Float,
     isLightMode: Boolean,
     isBubble: Boolean,
     tint: Color,
-    accent: Color,
-    lightDir: Triple<Float, Float, Float>
+    accent: Color
 ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
-        shader.setFloatUniform("uSize", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+        val w = size.width.coerceAtLeast(1f)
+        val h = size.height.coerceAtLeast(1f)
+        shader.setFloatUniform("uSize", w, h)
+        shader.setFloatUniform("uRect", winX / vwPx, winY / vhPx, w / vwPx, h / vhPx)
+        shader.setFloatUniform("uViewport", vwPx, vhPx)
+        shader.setFloatUniform("uGridPx", gridPx)
+        shader.setFloatUniform("uRadiusPx", h * 0.5f)
         shader.setFloatUniform("uLightMode", if (isLightMode) 1f else 0f)
         shader.setFloatUniform("uSurfaceType", if (isBubble) 1f else 0f)
-        shader.setFloatUniform("uTint", tint.red, tint.green, tint.blue, tint.alpha)
-        shader.setFloatUniform("uAccent", accent.red, accent.green, accent.blue, accent.alpha)
-        shader.setFloatUniform("uLightDir", lightDir.first, lightDir.second, lightDir.third)
+        shader.setFloatUniform("uZoom", if (isBubble) 1.32f else 1.0f)
+        shader.setFloatUniform("uMinRim", if (isBubble) 0.28f else 0.20f)
+        shader.setFloatUniform("uVeil", if (isBubble) 0.08f else 0.22f)
+        shader.setFloatUniform("uAccentMix", if (isBubble) (if (isLightMode) 0.12f else 0.16f) else 0.0f)
+        shader.setFloatUniform("uTint", tint.red, tint.green, tint.blue)
+        shader.setFloatUniform("uAccent", accent.red, accent.green, accent.blue)
+        shader.setFloatUniform(
+            "uLightDir",
+            SharedLightDir.first,
+            SharedLightDir.second,
+            SharedLightDir.third
+        )
         drawRect(brush = ShaderBrush(shader))
         return
     }

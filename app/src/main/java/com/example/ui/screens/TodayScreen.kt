@@ -413,14 +413,13 @@ fun TodayScreen(
         // 2. Atmospheric Pulse Card (gradient indigo + terracotta glow, 4 metrics + animated progress bar)
         item(key = "today_pulse_card", contentType = "pulse") {
             val primaryColor = MaterialTheme.colorScheme.primary
-            val secondaryColor = MaterialTheme.colorScheme.secondary
-            val onPrimary = MaterialTheme.colorScheme.onPrimary
-            val pulseGradient = remember(primaryColor) {
+            val onPrimary = Color.White
+            val pulseGradient = remember {
                 Brush.linearGradient(
                     colors = listOf(
-                        primaryColor,
-                        primaryColor.copy(alpha = 0.92f),
-                        primaryColor.copy(alpha = 0.82f)
+                        Color(0xFF14141A),
+                        Color(0xFF1E0D15),
+                        Color(0xFF111116)
                     )
                 )
             }
@@ -428,21 +427,35 @@ fun TodayScreen(
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = Color.Transparent,
-                border = BorderStroke(1.dp, onPrimary.copy(alpha = 0.14f)),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.large)
                     .background(pulseGradient)
                     .drawBehind {
                         drawCircle(
-                            color = secondaryColor.copy(alpha = 0.22f),
-                            radius = size.height * 0.76f,
-                            center = Offset(size.width * 0.94f, size.height * 0.12f)
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0xFF9E1B3B).copy(alpha = 0.56f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.88f, size.height * 0.18f),
+                                radius = size.height * 0.95f
+                            ),
+                            radius = size.height * 0.95f,
+                            center = Offset(size.width * 0.88f, size.height * 0.18f)
                         )
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.055f),
-                            radius = size.height * 0.62f,
-                            center = Offset(size.width * 0.08f, size.height * 0.96f)
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    primaryColor.copy(alpha = 0.28f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.14f, size.height * 0.92f),
+                                radius = size.height * 0.75f
+                            ),
+                            radius = size.height * 0.75f,
+                            center = Offset(size.width * 0.14f, size.height * 0.92f)
                         )
                     }
             ) {
@@ -514,8 +527,8 @@ fun TodayScreen(
                                 .fillMaxWidth()
                                 .height(7.dp)
                                 .clip(RoundedCornerShape(4.dp)),
-                            color = MaterialTheme.colorScheme.tertiaryContainer,
-                            trackColor = onPrimary.copy(alpha = 0.22f),
+                            color = primaryColor,
+                            trackColor = onPrimary.copy(alpha = 0.24f),
                             strokeCap = StrokeCap.Round
                         )
                     }

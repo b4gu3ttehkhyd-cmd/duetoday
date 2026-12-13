@@ -2,64 +2,79 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Light Palette — Warm Editorial Paper & Deep Academic Indigo
-val WarmAlabaster = Color(0xFFFAF8F4)
+// Liquid Optics Palette — Exact colors from user's Liquid Glass specification
+// Core tokens: --lg-bg: #030305, --lg-ink: #FFFFFF, --lg-ink-dim: rgba(255,255,255,0.64),
+// --lg-accent / --lg-on-color: #C82B52, radial glow: #9E1B3B, glass tint: #111116 / #18181E,
+// light fallback: #F2F2F6 / #0E0E12.
+
+val LiquidObsidianBg = Color(0xFF030305)
+val LiquidObsidianCanvas = Color(0xFF020204)
+val LiquidGlassTint = Color(0xFF111116)
+val LiquidGlassSurface = Color(0xFF18181E)
+val LiquidGlassBorder = Color(0x2EFFFFFF) // rgba(255, 255, 255, 0.18)
+val LiquidCrimsonAccent = Color(0xFFC82B52)
+val LiquidCrimsonOrb = Color(0xFF9E1B3B)
+val LiquidInkWhite = Color(0xFFFFFFFF)
+val LiquidInkDim = Color(0xFFA3A3B0) // ~rgba(255, 255, 255, 0.64)
+
+// Light Palette — Liquid Optics Light (#F2F2F6 + #C82B52 Crimson + #0E0E12 Ink)
+val WarmAlabaster = Color(0xFFF2F2F6)
 val CrispIvory = Color(0xFFFFFFFF)
-val SoftParchment = Color(0xFFF2EDE5)
-val WarmDivider = Color(0xFFE5DFD5)
-val CharcoalInk = Color(0xFF161920)
-val SlateMuted = Color(0xFF5A6170)
+val SoftParchment = Color(0xFFE7E7EE)
+val WarmDivider = Color(0xFFD5D5E0)
+val CharcoalInk = Color(0xFF0E0E12)
+val SlateMuted = Color(0xFF5A5A66)
 
-val DeepIndigo = Color(0xFF1F3A5F)
-val DeepIndigoContainer = Color(0xFFD8E4F5)
-val OnDeepIndigoContainer = Color(0xFF0E213B)
+val DeepIndigo = Color(0xFFC82B52)
+val DeepIndigoContainer = Color(0xFFFCE0E7)
+val OnDeepIndigoContainer = Color(0xFF5A0B20)
 
-val WarmTerracotta = Color(0xFFC85A32)
-val WarmTerracottaContainer = Color(0xFFFBE1D6)
-val OnWarmTerracottaContainer = Color(0xFF471807)
+val WarmTerracotta = Color(0xFF9E1B3B)
+val WarmTerracottaContainer = Color(0xFFF9D8E0)
+val OnWarmTerracottaContainer = Color(0xFF470818)
 
-val ForestSage = Color(0xFF2E6F5E)
-val ForestSageContainer = Color(0xFFD4ECE5)
-val OnForestSageContainer = Color(0xFF0C3329)
+val ForestSage = Color(0xFF2E8B73)
+val ForestSageContainer = Color(0xFFD6F2EA)
+val OnForestSageContainer = Color(0xFF0A362B)
 
-val CrimsonInk = Color(0xFFB3261E)
-val CrimsonContainer = Color(0xFFFCE4E2)
-val OnCrimsonContainer = Color(0xFF4A0A07)
+val CrimsonInk = Color(0xFFD6324A)
+val CrimsonContainer = Color(0xFFFEE2E6)
+val OnCrimsonContainer = Color(0xFF520A16)
 
-// Dark Palette — Late-Night Editorial Study Desk
-val MidnightSlate = Color(0xFF0E1218)
-val DeepDesk = Color(0xFF161C26)
-val ElevatedSlate = Color(0xFF202836)
-val DarkOutline = Color(0xFF313B4D)
-val SoftPaperInk = Color(0xFFF3F0EA)
-val MutedSilverInk = Color(0xFFA6B0C2)
+// Dark Palette — Liquid Optics Obsidian (#030305 + #111116 Glass + #C82B52 Crimson + #FFFFFF Ink)
+val MidnightSlate = Color(0xFF030305)
+val DeepDesk = Color(0xFF111116)
+val ElevatedSlate = Color(0xFF18181E)
+val DarkOutline = Color(0xFF2D2D38)
+val SoftPaperInk = Color(0xFFFFFFFF)
+val MutedSilverInk = Color(0xFFA3A3B0)
 
-val SoftPeriwinkle = Color(0xFF9EC2F7)
-val OnSoftPeriwinkle = Color(0xFF0C264A)
-val DarkIndigoContainer = Color(0xFF233857)
+val SoftPeriwinkle = Color(0xFFC82B52)
+val OnSoftPeriwinkle = Color(0xFFFFFFFF)
+val DarkIndigoContainer = Color(0xFF3E101E)
 
-val AmberCoral = Color(0xFFF08A62)
-val OnAmberCoral = Color(0xFF491704)
-val DarkTerracottaContainer = Color(0xFF532413)
+val AmberCoral = Color(0xFFE8567A)
+val OnAmberCoral = Color(0xFFFFFFFF)
+val DarkTerracottaContainer = Color(0xFF35111C)
 
-val MintSage = Color(0xFF7AD1B8)
-val OnMintSage = Color(0xFF06362A)
-val DarkSageContainer = Color(0xFF1A473B)
+val MintSage = Color(0xFF6AD4B5)
+val OnMintSage = Color(0xFF062E23)
+val DarkSageContainer = Color(0xFF15362D)
 
-val SoftCrimson = Color(0xFFF28B82)
-val OnSoftCrimson = Color(0xFF560D09)
-val DarkCrimsonContainer = Color(0xFF5C1916)
+val SoftCrimson = Color(0xFFFF6B81)
+val OnSoftCrimson = Color(0xFF470611)
+val DarkCrimsonContainer = Color(0xFF4A101B)
 
-// Deterministic Academic Course Accent Swatches
+// Deterministic Academic Course Accent Swatches (harmonized with Obsidian & Ruby Crimson)
 val CourseAccentPalette = listOf(
-    Color(0xFF2B59C3), // Cobalt
-    Color(0xFFC85A32), // Terracotta
-    Color(0xFF2E6F5E), // Forest Sage
-    Color(0xFF7B4B94), // Academic Plum
-    Color(0xFFC48A1E), // Ochre Gold
-    Color(0xFF1D7A8A), // Deep Teal
-    Color(0xFFB8446C), // Berry Rose
-    Color(0xFF4F5D75), // Oxford Slate
+    Color(0xFFC82B52), // Signature Ruby Crimson
+    Color(0xFFE8567A), // Rose Quartz
+    Color(0xFF6AD4B5), // Glacial Mint
+    Color(0xFF9B6BFF), // Amethyst
+    Color(0xFFF09D51), // Warm Amber
+    Color(0xFF4CC3E8), // Cyan Glass
+    Color(0xFFD94B8B), // Magenta Berry
+    Color(0xFF8C94B0), // Cool Silver Slate
 )
 
 fun courseAccentColor(colorIndex: Int): Color {

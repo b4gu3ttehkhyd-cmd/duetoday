@@ -1,10 +1,12 @@
 import { el, icon } from './dom.js?v=84';
 
 /**
- * Liquid Glass Bottom Navigation controller for DueToday Web/PWA.
- * Preserves a single persistent dock + WebGL optical refraction shader instance
- * across full workspace re-renders so spring physics, drag-stretch, and lens
- * magnification glide uninterrupted between tab switches.
+ * Liquid Optics Fullscreen WebGL Engine + Persistent Floating Bottom Navigation Dock
+ * Implements the exact Liquid Optics optical refraction specification across the entire
+ * DueToday Web/PWA workspace (#lg-bg stage + #lg-gl fullscreen WebGL shader + floating .lg-dock):
+ * ior=1.72, thickness=24, bevel=0.92, dispersion=0.72, frost=0.08, caustic=1.22, lensZoom=1.32,
+ * tint=#111116, tintDensity=0.28, edgeBorder=0.24, cardVeil=0.26, specular=0.36, fresnel=0.42,
+ * lightAzimuth=300, lightElevation=38, stiffness=340, damping=26.
  */
 
 const CFG = {
@@ -15,13 +17,14 @@ const CFG = {
   frost: 0.08,
   caustic: 1.22,
   lensZoom: 1.32,
-  tintDark: '#111620',
-  tintLight: '#FAF8F4',
-  tintDensity: 0.30,
-  edgeBorder: 0.26,
-  cardVeil: 0.24,
-  specular: 0.38,
-  fresnel: 0.44,
+  tintDark: '#111116',
+  tintLight: '#F2F2F6',
+  accentHex: '#C82B52',
+  tintDensity: 0.28,
+  edgeBorder: 0.24,
+  cardVeil: 0.26,
+  specular: 0.36,
+  fresnel: 0.42,
   lightAzimuth: 300,
   lightElevation: 38,
   liquidMotion: 0,
@@ -38,8 +41,8 @@ varying vec2 v;
 uniform sampler2D bg;
 uniform vec4 r;
 uniform vec2 sz;
-uniform float ior,thk,bev,dsp,frs,cst,zoom,td,spc,fres,lm,lightM,eb,mr,va,tp;
-uniform vec3 tint,ld;
+uniform float ior,thk,bev,dsp,frs,cst,zoom,td,spc,fres,lm,lightM,eb,mr,va,tp,radPx,am;
+uniform vec3 tint,accent,ld;
 
 float smax(float a,float b,float k){
   float h=max(k-abs(a-b),0.)/max(k,.0005);
@@ -73,12 +76,13 @@ vec3 sampD(vec2 uv,float b){
 void main(){
   float a=sz.x/max(sz.y,1.);
   vec2 p=(v-.5)*vec2(a,1.),h=vec2(a*.5,.5);
-  float rd=min(.47,a*.47);
+  float maxRd=min(.46,a*.46);
+  float rd=radPx>=0.?min(maxRd,radPx/max(sz.y,1.)):maxRd;
   float isD=(tp>.5&&tp<1.5)?1.:0.;
   float ins=isD>.5?mix(.01,.028,clamp(lm*.45,0.,1.)):.01;
   vec2 hb=h-ins;
   float d=sd(p,hb,rd);
-  float al=1.-smoothstep(-.01,.01,d);
+  float al=1.-smoothstep(-.009,.009,d);
   if(al<=.001)discard;
 
   float minD=min(sz.x,sz.y);
@@ -87,16 +91,13 @@ void main(){
   vec2 bu=r.xy+v*r.zw;
   float br=frs*.013,thS=thk/16.;
 
-  float centerAlpha=isD>.5?(lightM>.5?.54:.44):(lightM>.5?.58:.52);
-  float edgeAlpha=isD>.5?.92:.88;
-
   if(ed>=.995&&isD<.5){
     vec3 col=samp(bu,br);
     float op=.18*td;
     if(op>.001)col=col*exp(-(1.-tint)*op*2.8)+tint*(op*.22);
-    if(va>.001)col=mix(col,lightM>.5?mix(vec3(.98),tint,.14):mix(vec3(.06,.08,.12),tint,.14),va);
-    float outA=centerAlpha*al;
-    gl_FragColor=vec4(clamp(col,0.,1.)*outA,outA);
+    if(va>.001)col=mix(col,lightM>.5?mix(vec3(.96),tint,.14):mix(vec3(.04,.04,.06),tint,.12),va);
+    if(am>.001)col=mix(col,accent,am);
+    gl_FragColor=vec4(clamp(col,0.,1.)*al,al);
     return;
   }
 
@@ -120,42 +121,545 @@ void main(){
 
   float op=mix(.18,1.,pow(1.-ed,1.45))*td;
   if(op>.001)col=col*exp(-(1.-tint)*op*2.8)+tint*(op*.22);
-  if(va>.001)col=mix(col,lightM>.5?mix(vec3(.98),tint,.14):mix(vec3(.06,.08,.12),tint,.14),va);
-  if(lightM>.5)col-=(1.-smoothstep(0.,.24,ed))*.06;
+  if(va>.001)col=mix(col,lightM>.5?mix(vec3(.96),tint,.14):mix(vec3(.04,.04,.06),tint,.12),va);
+  if(am>.001)col=mix(col,accent,am*mix(.86,1.,ed));
+  if(lightM>.5)col-=(1.-smoothstep(0.,.24,ed))*.07;
 
   vec3 L=normalize(ld),H=normalize(L+V);
-  float es=max(spc,mr*.55),ef=max(fres,mr),rm=smoothstep(.10,0.,abs(ed-.048));
-  float specV=pow(max(dot(N,H),0.),64.)*1.05*es;
-  float fresV=pow(1.-max(dot(N,V),0.),3.)*ef*.52;
-  col+=specV+fresV;
-  col+=(lightM>.5?vec3(.24,.30,.42):vec3(1.))*rm*max(eb,mr)*.52;
+  float es=max(spc,mr*.55),ef=max(fres,mr),rm=smoothstep(.09,0.,abs(ed-.045));
+  col+=pow(max(dot(N,H),0.),64.)*1.05*es+pow(1.-max(dot(N,V),0.),3.)*ef*.52;
+  col+=(lightM>.5?vec3(.16):vec3(1.))*rm*max(eb,mr)*.5;
   col+=pow(max(dot(N,normalize(vec3(-L.xy,.45))),0.),6.)*(1.-ed)*.28*cst*(isD>.5?1.:.4);
 
-  float outA=clamp(mix(edgeAlpha,centerAlpha,smoothstep(.06,.88,ed))+specV*.35+rm*.25,0.,.96)*al;
-  gl_FragColor=vec4(clamp(col,0.,1.)*outA,outA);
+  gl_FragColor=vec4(clamp(col,0.,1.)*al,al);
 }`;
+
+const UNIFORM_NAMES = [
+  'bg', 'r', 'sz', 'ior', 'thk', 'bev', 'dsp', 'frs', 'cst',
+  'zoom', 'td', 'spc', 'fres', 'lm', 'lightM', 'eb', 'mr', 'va',
+  'tint', 'accent', 'ld', 'tp', 'radPx', 'am'
+];
+
+const LIGHT_DIR = (() => {
+  const az = (CFG.lightAzimuth * Math.PI) / 180;
+  const elRad = (CFG.lightElevation * Math.PI) / 180;
+  return [
+    Math.cos(az) * Math.cos(elRad),
+    Math.sin(az) * Math.cos(elRad),
+    Math.max(0.15, Math.sin(elRad))
+  ];
+})();
 
 function parseHexRgb(hex) {
   const n = parseInt(String(hex || '').replace('#', ''), 16) || 0xffffff;
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
+const ACCENT_RGB = parseHexRgb(CFG.accentHex);
+
 function resolveIsLightMode(theme) {
-  if (theme === 'light') return true;
-  if (theme === 'dark') return false;
-  if (typeof window !== 'undefined' && window.matchMedia) {
-    return !window.matchMedia('(prefers-color-scheme: dark)').matches;
-  }
-  return true;
+  const attr =
+    theme ||
+    (typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme'));
+  if (attr === 'light') return true;
+  if (attr === 'dark') return false;
+  return false;
 }
+
+function isBudgetDevice() {
+  return (
+    (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
+    (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
+    (window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
+  );
+}
+
+function createGlContext(canvas) {
+  const opts = {
+    alpha: true,
+    premultipliedAlpha: true,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    preserveDrawingBuffer: false,
+    powerPreference: 'low-power'
+  };
+  const gl = canvas.getContext('webgl2', opts) || canvas.getContext('webgl', opts);
+  if (!gl) return null;
+
+  const compile = (type, src) => {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    return sh;
+  };
+
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    return null;
+  }
+
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(
+    gl.ARRAY_BUFFER,
+    new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]),
+    gl.STATIC_DRAW
+  );
+  const pLoc = gl.getAttribLocation(prog, 'p');
+  gl.enableVertexAttribArray(pLoc);
+  gl.vertexAttribPointer(pLoc, 2, gl.FLOAT, false, 0, 0);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+  const U = {};
+  UNIFORM_NAMES.forEach((k) => {
+    U[k] = gl.getUniformLocation(prog, k);
+  });
+
+  return { gl, prog, tex, U };
+}
+
+function drawLiquidOpticsStage(ctx, w, h, isLightMode) {
+  if (!ctx || w < 2 || h < 2) return;
+  ctx.fillStyle = isLightMode ? '#F2F2F6' : '#020204';
+  ctx.fillRect(0, 0, w, h);
+
+  // Exact crimson radial orb from user's drawBg() at (w*0.35, h*0.45), radius min(w,h)*0.42
+  const r1 = Math.min(w, h) * 0.42;
+  const g1 = ctx.createRadialGradient(w * 0.35, h * 0.45, 0, w * 0.35, h * 0.45, r1);
+  g1.addColorStop(0, isLightMode ? 'rgba(158, 27, 59, 0.20)' : 'rgba(158, 27, 59, 0.34)');
+  g1.addColorStop(1, 'transparent');
+  ctx.fillStyle = g1;
+  ctx.fillRect(0, 0, w, h);
+
+  // Secondary lower caustic glow so bottom cards & floating dock refract rich crimson warmth
+  const r2 = Math.min(w, h) * 0.46;
+  const g2 = ctx.createRadialGradient(w * 0.62, h * 0.88, 0, w * 0.62, h * 0.88, r2);
+  g2.addColorStop(0, isLightMode ? 'rgba(158, 27, 59, 0.11)' : 'rgba(158, 27, 59, 0.20)');
+  g2.addColorStop(1, 'transparent');
+  ctx.fillStyle = g2;
+  ctx.fillRect(0, 0, w, h);
+
+  // Exact 48px optical refraction grid
+  ctx.strokeStyle = isLightMode ? 'rgba(14, 14, 18, 0.08)' : 'rgba(255, 255, 255, 0.085)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = (w % 48) * 0.5; x < w; x += 48) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+  }
+  for (let y = (h % 48) * 0.5; y < h; y += 48) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+  }
+  ctx.stroke();
+}
+
+function bindSharedUniforms(gl, U, isLightMode) {
+  const tintRgb = parseHexRgb(isLightMode ? CFG.tintLight : CFG.tintDark);
+  gl.uniform1i(U.bg, 0);
+  gl.uniform1f(U.ior, CFG.ior);
+  gl.uniform1f(U.thk, CFG.thickness);
+  gl.uniform1f(U.bev, CFG.bevel);
+  gl.uniform1f(U.dsp, CFG.dispersion);
+  gl.uniform1f(U.frs, CFG.frost);
+  gl.uniform1f(U.cst, CFG.caustic);
+  gl.uniform1f(U.td, CFG.tintDensity);
+  gl.uniform1f(U.spc, CFG.specular);
+  gl.uniform1f(U.fres, CFG.fresnel);
+  gl.uniform1f(U.lm, CFG.liquidMotion);
+  gl.uniform1f(U.lightM, isLightMode ? 1 : 0);
+  gl.uniform1f(U.eb, CFG.edgeBorder);
+  gl.uniform3f(U.tint, tintRgb[0], tintRgb[1], tintRgb[2]);
+  gl.uniform3f(U.accent, ACCENT_RGB[0], ACCENT_RGB[1], ACCENT_RGB[2]);
+  gl.uniform3f(U.ld, LIGHT_DIR[0], LIGHT_DIR[1], LIGHT_DIR[2]);
+}
+
+/* ============================================================================
+ * 1. FULLSCREEN LIQUID OPTICS STAGE ENGINE (#lg-bg + #lg-gl)
+ *    Renders real Snell-refracted, Fresnel-rimmed, RGB-dispersed WebGL glass
+ *    behind ALL cards, buttons, segmented clusters, chips, toggles, inputs,
+ *    desktop rail, and FABs inside #app-root.
+ * ============================================================================ */
+
+const GLASS_SURFACE_SELECTOR = [
+  '[data-lg-surface]',
+  '.card',
+  '.card-subtle',
+  '.item-card',
+  '.grade-card',
+  '.feature-card',
+  '.focus-hero-card',
+  '.focus-stat-cell',
+  '.ai-promo-card',
+  '.ai-paywall-card',
+  '.ai-plan-card',
+  '.ai-active-plan-summary',
+  '.ai-active-plan-bar',
+  '.ai-free-lite-bar',
+  '.ai-auto-rule-row',
+  '.admin-presence-card',
+  '.course-visibility-row',
+  '.empty-state',
+  '.info-callout',
+  '.hero-preview-window',
+  '.desktop-rail',
+  '.segmented-control',
+  '.admin-seg-tabs',
+  '.day-strip',
+  '.btn-outline',
+  '.btn-tonal',
+  '.btn-primary',
+  '.btn-secondary',
+  '.icon-btn',
+  '.focus-side-btn',
+  '.focus-play-btn',
+  '.fab-extended',
+  '.chip',
+  '.ai-model-pill',
+  '.ai-prompt-pill',
+  '.sync-status-pill',
+  '.switch',
+  '.input'
+].join(',');
+
+let stageController = null;
+
+function classifySurface(node) {
+  const cl = node.classList;
+  const ds = node.dataset || {};
+
+  // Explicit data-lg-* attributes win first
+  if (ds.lgSurface !== undefined) {
+    const cs = window.getComputedStyle(node);
+    const rad = parseFloat(cs.borderTopLeftRadius);
+    return {
+      tp: Number(ds.lgSurface || 0),
+      zoom: Number(ds.lgZoom || 1),
+      mr: Number(ds.lgRim || 0.2),
+      va: Number(ds.lgVeil !== undefined ? ds.lgVeil : 0.85) * CFG.cardVeil,
+      am: Number(ds.lgAccent || 0),
+      radPx: Number.isFinite(rad) ? rad : 24
+    };
+  }
+
+  const cs = window.getComputedStyle(node);
+  const parsedRad = parseFloat(cs.borderTopLeftRadius);
+  const radPx = Number.isFinite(parsedRad) ? parsedRad : 24;
+
+  // Crimson-tinted optical glass controls (primary buttons, FABs, selected pills, ON switches)
+  if (
+    cl.contains('fab-extended') ||
+    cl.contains('btn-primary') ||
+    cl.contains('focus-play-btn')
+  ) {
+    return { tp: 1, zoom: 1.12, mr: 0.34, va: 0.16, am: 0.64, radPx: 999 };
+  }
+  if (cl.contains('btn-secondary')) {
+    return { tp: 1, zoom: 1.08, mr: 0.3, va: 0.18, am: 0.42, radPx: 999 };
+  }
+  if (cl.contains('switch')) {
+    return { tp: 0, zoom: 1.0, mr: 0.34, va: 0.2, am: cl.contains('on') ? 0.52 : 0.0, radPx: 999 };
+  }
+  if (cl.contains('btn-tonal') || (cl.contains('chip') && cl.contains('selected')) || cl.contains('is-selected')) {
+    return { tp: 0, zoom: 1.04, mr: 0.28, va: 0.22, am: 0.34, radPx: 999 };
+  }
+  if (cl.contains('ai-promo-card')) {
+    return { tp: 0, zoom: 1.0, mr: 0.24, va: 0.9 * CFG.cardVeil, am: 0.22, radPx };
+  }
+  if (
+    cl.contains('btn-outline') ||
+    cl.contains('icon-btn') ||
+    cl.contains('focus-side-btn') ||
+    cl.contains('chip') ||
+    cl.contains('ai-model-pill') ||
+    cl.contains('ai-prompt-pill') ||
+    cl.contains('sync-status-pill')
+  ) {
+    return { tp: 1, zoom: 1.08, mr: 0.32, va: 0.45 * CFG.cardVeil, am: 0.0, radPx: 999 };
+  }
+  if (cl.contains('segmented-control') || cl.contains('admin-seg-tabs') || cl.contains('day-strip')) {
+    return { tp: 0, zoom: 1.0, mr: 0.24, va: 0.85 * CFG.cardVeil, am: 0.0, radPx };
+  }
+  if (cl.contains('desktop-rail')) {
+    return { tp: 0, zoom: 1.0, mr: 0.14, va: 1.35 * CFG.cardVeil, am: 0.0, radPx: 0 };
+  }
+  if (cl.contains('input')) {
+    return { tp: 0, zoom: 1.0, mr: 0.22, va: 1.15 * CFG.cardVeil, am: 0.0, radPx };
+  }
+  if (cl.contains('card-subtle') || cl.contains('focus-stat-cell') || cl.contains('info-callout')) {
+    return { tp: 0, zoom: 1.0, mr: 0.2, va: 0.8 * CFG.cardVeil, am: 0.0, radPx };
+  }
+
+  // Standard Liquid Glass cards (.card, .item-card, .grade-card, .feature-card, etc.)
+  return { tp: 0, zoom: 1.0, mr: 0.2, va: 1.0 * CFG.cardVeil, am: 0.0, radPx };
+}
+
+function createLiquidGlassStageController() {
+  const bgCanvas = document.getElementById('lg-bg');
+  const glCanvas = document.getElementById('lg-gl');
+  const appRoot = document.getElementById('app-root');
+  if (!bgCanvas || !glCanvas) {
+    document.body.classList.add('no-webgl');
+    return { notifyLayout() {}, setTheme() {} };
+  }
+
+  const budget = isBudgetDevice();
+  const reduceMotion =
+    window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const bgCtx = bgCanvas.getContext('2d', { alpha: false });
+  const glBundle = !reduceMotion ? createGlContext(glCanvas) : null;
+
+  let gl = glBundle ? glBundle.gl : null;
+  let prog = glBundle ? glBundle.prog : null;
+  let tex = glBundle ? glBundle.tex : null;
+  let U = glBundle ? glBundle.U : {};
+
+  if (!gl) {
+    document.body.classList.add('no-webgl');
+  } else {
+    document.body.classList.remove('no-webgl');
+    glCanvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      gl = null;
+      document.body.classList.add('no-webgl');
+    });
+  }
+
+  let isLightMode = resolveIsLightMode();
+  let bgDirty = true;
+  let surfacesDirty = true;
+  let cachedSurfaces = [];
+  const metaCache = new WeakMap();
+  let texW = 0;
+  let texH = 0;
+  let raf = 0;
+  let activeUntil = 0;
+
+  function refreshSurfaceList() {
+    surfacesDirty = false;
+    if (!appRoot) {
+      cachedSurfaces = [];
+      return;
+    }
+    const found = appRoot.querySelectorAll(GLASS_SURFACE_SELECTOR);
+    const list = [];
+    for (let i = 0; i < found.length; i++) {
+      const node = found[i];
+      if (
+        node.closest('.mobile-bottom-nav-wrap') ||
+        node.closest('.gemini-overlay') ||
+        node.closest('.pulse-card') ||
+        node.closest('.hero-card')
+      ) {
+        continue;
+      }
+      if (node.classList.contains('pulse-card') || node.classList.contains('hero-card')) {
+        continue;
+      }
+      list.push(node);
+    }
+    cachedSurfaces = list;
+  }
+
+  function resizeAndDrawBg() {
+    const vw = window.innerWidth || 1;
+    const vh = window.innerHeight || 1;
+    const bgDpr = Math.min(window.devicePixelRatio || 1, budget ? 1.25 : 1.5);
+    const glDpr = Math.min(window.devicePixelRatio || 1, budget ? 1.25 : 1.75);
+
+    const bw = Math.max(16, Math.floor(vw * bgDpr));
+    const bh = Math.max(16, Math.floor(vh * bgDpr));
+    if (bgCanvas.width !== bw || bgCanvas.height !== bh) {
+      bgCanvas.width = bw;
+      bgCanvas.height = bh;
+      bgDirty = true;
+    }
+
+    if (bgDirty && bgCtx) {
+      bgCtx.setTransform(bgDpr, 0, 0, bgDpr, 0, 0);
+      drawLiquidOpticsStage(bgCtx, vw, vh, isLightMode);
+    }
+
+    if (gl) {
+      const gw = Math.max(16, Math.floor(vw * glDpr));
+      const gh = Math.max(16, Math.floor(vh * glDpr));
+      if (glCanvas.width !== gw || glCanvas.height !== gh) {
+        glCanvas.width = gw;
+        glCanvas.height = gh;
+        bgDirty = true;
+      }
+      gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+
+      if (bgDirty) {
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        if (texW !== bgCanvas.width || texH !== bgCanvas.height) {
+          texW = bgCanvas.width;
+          texH = bgCanvas.height;
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, texW, texH, 0, gl.RGBA, gl.UNSIGNED_BYTE, bgCanvas);
+        } else {
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bgCanvas);
+        }
+      }
+    }
+
+    bgDirty = false;
+  }
+
+  function renderFrame() {
+    const vw = window.innerWidth || 1;
+    const vh = window.innerHeight || 1;
+
+    resizeAndDrawBg();
+    if (!gl || !prog) return;
+
+    if (surfacesDirty) {
+      refreshSurfaceList();
+    }
+
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(prog);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    bindSharedUniforms(gl, U, isLightMode);
+
+    for (let i = 0; i < cachedSurfaces.length; i++) {
+      const node = cachedSurfaces[i];
+      if (!node.isConnected) continue;
+      const r = node.getBoundingClientRect();
+      if (
+        r.width < 2 ||
+        r.height < 2 ||
+        r.bottom < -4 ||
+        r.top > vh + 4 ||
+        r.right < -4 ||
+        r.left > vw + 4
+      ) {
+        continue;
+      }
+
+      let meta = metaCache.get(node);
+      if (!meta || node.classList.contains('switch')) {
+        meta = classifySurface(node);
+        metaCache.set(node, meta);
+      }
+
+      gl.uniform4f(U.r, r.left / vw, r.top / vh, r.width / vw, r.height / vh);
+      gl.uniform2f(U.sz, r.width, r.height);
+      gl.uniform1f(U.tp, meta.tp);
+      gl.uniform1f(U.zoom, meta.zoom);
+      gl.uniform1f(U.mr, meta.mr);
+      gl.uniform1f(U.va, meta.va);
+      gl.uniform1f(U.radPx, meta.radPx);
+      gl.uniform1f(U.am, meta.am);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+  }
+
+  function wake(durationMs = 0) {
+    if (durationMs > 0) {
+      activeUntil = Math.max(activeUntil, performance.now() + durationMs);
+    }
+    if (raf) return;
+    raf = requestAnimationFrame(tick);
+  }
+
+  function tick(now) {
+    raf = 0;
+    renderFrame();
+    if (now < activeUntil) {
+      raf = requestAnimationFrame(tick);
+    }
+  }
+
+  function syncThemeFromDom(explicitTheme) {
+    const nextLight = resolveIsLightMode(explicitTheme);
+    if (nextLight !== isLightMode) {
+      isLightMode = nextLight;
+      bgDirty = true;
+    }
+    wake(160);
+  }
+
+  // Capture-phase scroll listener catches scrolling inside .workspace-main and window
+  window.addEventListener('scroll', () => wake(120), { capture: true, passive: true });
+  window.addEventListener('resize', () => {
+    bgDirty = true;
+    wake(220);
+  });
+  window.addEventListener('pointerdown', () => wake(280), { passive: true });
+  window.addEventListener('pointerup', () => wake(280), { passive: true });
+  window.addEventListener('transitionrun', () => wake(320), { capture: true, passive: true });
+
+  if (appRoot && typeof MutationObserver !== 'undefined') {
+    new MutationObserver(() => {
+      surfacesDirty = true;
+      wake(260);
+    }).observe(appRoot, { childList: true, subtree: true });
+  }
+
+  if (typeof MutationObserver !== 'undefined') {
+    new MutationObserver(() => syncThemeFromDom()).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme']
+    });
+  }
+
+  // Initial draw
+  syncThemeFromDom();
+
+  return {
+    notifyLayout() {
+      surfacesDirty = true;
+      wake(340);
+    },
+    setTheme(theme) {
+      syncThemeFromDom(theme);
+    }
+  };
+}
+
+export function initLiquidGlassStage() {
+  if (!stageController) {
+    stageController = createLiquidGlassStageController();
+  }
+  return stageController;
+}
+
+export function notifyLiquidGlassLayout(theme) {
+  if (!stageController) {
+    stageController = createLiquidGlassStageController();
+  }
+  if (theme) {
+    stageController.setTheme(theme);
+  }
+  stageController.notifyLayout();
+}
+
+/* ============================================================================
+ * 2. FLOATING LIQUID GLASS BOTTOM NAVIGATION DOCK (.mobile-bottom-nav-wrap)
+ *    Dedicated high-z WebGL layer (z-index: 32) so the floating capsule and
+ *    sliding 1.32x magnifying lens bubble glide seamlessly ABOVE scrolled cards.
+ * ============================================================================ */
 
 let singleton = null;
 
 function createLiquidGlassNavController(tabs) {
-  const isBudget =
-    (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
-    (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-    (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  const budget = isBudgetDevice();
   const reduceMotion =
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -236,78 +740,22 @@ function createLiquidGlassNavController(tabs) {
   wrapper.appendChild(dock);
 
   const surfaces = [dock, bubble];
+  const glBundle = !reduceMotion ? createGlContext(glCanvas) : null;
+  let gl = glBundle ? glBundle.gl : null;
+  let prog = glBundle ? glBundle.prog : null;
+  let tex = glBundle ? glBundle.tex : null;
+  let U = glBundle ? glBundle.U : {};
 
-  // Setup WebGL shader pipeline (falls back to CSS liquid glass automatically if unavailable)
-  const glOpts = {
-    alpha: true,
-    premultipliedAlpha: true,
-    antialias: false,
-    depth: false,
-    stencil: false,
-    preserveDrawingBuffer: false,
-    powerPreference: 'low-power'
-  };
-  let gl =
-    !reduceMotion &&
-    (glCanvas.getContext('webgl2', glOpts) || glCanvas.getContext('webgl', glOpts));
-  let prog = null;
-  let tex = null;
-  const U = {};
-
-  if (gl) {
+  if (!gl) {
+    wrapper.classList.add('no-webgl');
+  } else {
     glCanvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       gl = null;
       wrapper.classList.add('no-webgl');
     });
-    const compileShader = (type, src) => {
-      const sh = gl.createShader(type);
-      gl.shaderSource(sh, src);
-      gl.compileShader(sh);
-      return sh;
-    };
-    prog = gl.createProgram();
-    gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VS));
-    gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FS));
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      gl = null;
-      wrapper.classList.add('no-webgl');
-    } else {
-      gl.useProgram(prog);
-      const buf = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.bufferData(
-        gl.ARRAY_BUFFER,
-        new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]),
-        gl.STATIC_DRAW
-      );
-      const pLoc = gl.getAttribLocation(prog, 'p');
-      gl.enableVertexAttribArray(pLoc);
-      gl.vertexAttribPointer(pLoc, 2, gl.FLOAT, false, 0, 0);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-
-      tex = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      [
-        'bg', 'r', 'sz', 'ior', 'thk', 'bev', 'dsp', 'frs', 'cst',
-        'zoom', 'td', 'spc', 'fres', 'lm', 'lightM', 'eb', 'mr', 'va', 'tint', 'ld', 'tp'
-      ].forEach((k) => {
-        U[k] = gl.getUniformLocation(prog, k);
-      });
-    }
-  } else {
-    wrapper.classList.add('no-webgl');
   }
 
-  // Spring & interaction state
   let x = 5;
   let tx = 5;
   let w = 64;
@@ -324,7 +772,7 @@ function createLiquidGlassNavController(tabs) {
   let lastClientX = 0;
   let activePointerId = null;
 
-  let isLightMode = true;
+  let isLightMode = false;
   let scrollPhase = 0;
   let bgDirty = true;
   let texW = 0;
@@ -334,17 +782,9 @@ function createLiquidGlassNavController(tabs) {
   let onSelectCb = null;
   let boundScrollEl = null;
 
-  const az = (CFG.lightAzimuth * Math.PI) / 180;
-  const elRad = (CFG.lightElevation * Math.PI) / 180;
-  const lightDir = [
-    Math.cos(az) * Math.cos(elRad),
-    Math.sin(az) * Math.cos(elRad),
-    Math.max(0.15, Math.sin(elRad))
-  ];
-
-  function drawRefractionBackdrop(cw, ch) {
+  function drawDockBackdrop(cw, ch) {
     if (!bgCtx) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, isBudget ? 1.0 : 1.25);
+    const dpr = Math.min(window.devicePixelRatio || 1, budget ? 1.0 : 1.25);
     const bw = Math.max(16, Math.floor(cw * dpr));
     const bh = Math.max(16, Math.floor(ch * dpr));
     if (bgCanvas.width !== bw || bgCanvas.height !== bh) {
@@ -353,58 +793,47 @@ function createLiquidGlassNavController(tabs) {
     }
     bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Base theme-matched atmospheric glass refraction field
-    const baseGrad = bgCtx.createLinearGradient(0, 0, cw, ch);
-    if (isLightMode) {
-      baseGrad.addColorStop(0, '#F5F0E6');
-      baseGrad.addColorStop(0.5, '#FFFFFF');
-      baseGrad.addColorStop(1, '#E7EEF7');
-    } else {
-      baseGrad.addColorStop(0, '#0D121B');
-      baseGrad.addColorStop(0.5, '#172030');
-      baseGrad.addColorStop(1, '#101520');
-    }
-    bgCtx.fillStyle = baseGrad;
+    bgCtx.fillStyle = isLightMode ? '#F2F2F6' : '#020204';
     bgCtx.fillRect(0, 0, cw, ch);
 
-    // Soft scroll-reactive refractive light caustics matching DueToday's indigo/terracotta/sage palette
     const shiftX = Math.sin(scrollPhase * 0.012) * cw * 0.14;
     const g1 = bgCtx.createRadialGradient(
-      cw * 0.28 + shiftX,
-      ch * 0.25,
+      cw * 0.35 + shiftX,
+      ch * 0.45,
       4,
-      cw * 0.28 + shiftX,
-      ch * 0.25,
-      cw * 0.44
+      cw * 0.35 + shiftX,
+      ch * 0.45,
+      cw * 0.48
     );
-    g1.addColorStop(0, isLightMode ? 'rgba(31, 58, 95, 0.22)' : 'rgba(158, 194, 247, 0.30)');
-    g1.addColorStop(1, 'rgba(0,0,0,0)');
+    g1.addColorStop(0, isLightMode ? 'rgba(158, 27, 59, 0.20)' : 'rgba(158, 27, 59, 0.34)');
+    g1.addColorStop(1, 'rgba(0, 0, 0, 0)');
     bgCtx.fillStyle = g1;
     bgCtx.fillRect(0, 0, cw, ch);
 
     const g2 = bgCtx.createRadialGradient(
-      cw * 0.76 - shiftX * 0.7,
-      ch * 0.72,
+      cw * 0.72 - shiftX * 0.65,
+      ch * 0.62,
       4,
-      cw * 0.76 - shiftX * 0.7,
-      ch * 0.72,
-      cw * 0.38
+      cw * 0.72 - shiftX * 0.65,
+      ch * 0.62,
+      cw * 0.40
     );
-    g2.addColorStop(0, isLightMode ? 'rgba(200, 90, 50, 0.16)' : 'rgba(240, 138, 98, 0.22)');
-    g2.addColorStop(1, 'rgba(0,0,0,0)');
+    g2.addColorStop(0, isLightMode ? 'rgba(200, 43, 82, 0.14)' : 'rgba(200, 43, 82, 0.24)');
+    g2.addColorStop(1, 'rgba(0, 0, 0, 0)');
     bgCtx.fillStyle = g2;
     bgCtx.fillRect(0, 0, cw, ch);
 
-    // Subtle refraction micro-bars so Snell edge bending reads clearly along the capsule rim
-    bgCtx.strokeStyle = isLightMode ? 'rgba(31, 58, 95, 0.09)' : 'rgba(255, 255, 255, 0.09)';
+    bgCtx.strokeStyle = isLightMode ? 'rgba(14, 14, 18, 0.08)' : 'rgba(255, 255, 255, 0.085)';
     bgCtx.lineWidth = 1;
     bgCtx.beginPath();
-    const step = 36;
-    const offset = ((scrollPhase * 0.25) % step + step) % step;
+    const step = 48;
+    const offset = ((scrollPhase * 0.22) % step + step) % step;
     for (let lx = offset; lx < cw; lx += step) {
       bgCtx.moveTo(lx, 0);
       bgCtx.lineTo(lx, ch);
     }
+    bgCtx.moveTo(0, ch * 0.5);
+    bgCtx.lineTo(cw, ch * 0.5);
     bgCtx.stroke();
   }
 
@@ -491,7 +920,7 @@ function createLiquidGlassNavController(tabs) {
     const wrapRect = wrapper.getBoundingClientRect();
     if (wrapRect.width < 10 || wrapRect.height < 10) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, isBudget ? 1.25 : 1.75);
+    const dpr = Math.min(window.devicePixelRatio || 1, budget ? 1.25 : 1.75);
     const targetW = Math.max(1, Math.floor(wrapRect.width * dpr));
     const targetH = Math.max(1, Math.floor(wrapRect.height * dpr));
     if (glCanvas.width !== targetW || glCanvas.height !== targetH) {
@@ -502,7 +931,7 @@ function createLiquidGlassNavController(tabs) {
     gl.viewport(0, 0, glCanvas.width, glCanvas.height);
 
     if (bgDirty) {
-      drawRefractionBackdrop(wrapRect.width, wrapRect.height);
+      drawDockBackdrop(wrapRect.width, wrapRect.height);
       gl.bindTexture(gl.TEXTURE_2D, tex);
       if (texW !== bgCanvas.width || texH !== bgCanvas.height) {
         texW = bgCanvas.width;
@@ -514,40 +943,28 @@ function createLiquidGlassNavController(tabs) {
       bgDirty = false;
     }
 
-    const tintRgb = parseHexRgb(isLightMode ? CFG.tintLight : CFG.tintDark);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(prog);
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.uniform1i(U.bg, 0);
-    gl.uniform1f(U.ior, CFG.ior);
-    gl.uniform1f(U.thk, CFG.thickness);
-    gl.uniform1f(U.bev, CFG.bevel);
-    gl.uniform1f(U.dsp, CFG.dispersion);
-    gl.uniform1f(U.frs, CFG.frost);
-    gl.uniform1f(U.cst, CFG.caustic);
-    gl.uniform1f(U.td, CFG.tintDensity);
-    gl.uniform1f(U.spc, CFG.specular);
-    gl.uniform1f(U.fres, CFG.fresnel);
-    gl.uniform1f(U.lm, CFG.liquidMotion);
-    gl.uniform1f(U.lightM, isLightMode ? 1 : 0);
-    gl.uniform1f(U.eb, CFG.edgeBorder);
-    gl.uniform3f(U.tint, tintRgb[0], tintRgb[1], tintRgb[2]);
-    gl.uniform3f(U.ld, lightDir[0], lightDir[1], lightDir[2]);
+    bindSharedUniforms(gl, U, isLightMode);
 
     surfaces.forEach((surf) => {
       const r = surf.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) return;
+      const isBub = surf === bubble;
       const rx = (r.left - wrapRect.left) / wrapRect.width;
       const ry = (r.top - wrapRect.top) / wrapRect.height;
       const rw = r.width / wrapRect.width;
       const rh = r.height / wrapRect.height;
       gl.uniform4f(U.r, rx, ry, rw, rh);
       gl.uniform2f(U.sz, r.width, r.height);
-      gl.uniform1f(U.tp, Number(surf.dataset.lgSurface || 0));
-      gl.uniform1f(U.zoom, Number(surf.dataset.lgZoom || 1));
-      gl.uniform1f(U.mr, Number(surf.dataset.lgRim || 0));
-      gl.uniform1f(U.va, Number(surf.dataset.lgVeil || 0) * CFG.cardVeil);
+      gl.uniform1f(U.tp, isBub ? 1 : 0);
+      gl.uniform1f(U.zoom, isBub ? CFG.lensZoom : 1.0);
+      gl.uniform1f(U.mr, isBub ? 0.28 : 0.20);
+      gl.uniform1f(U.va, (isBub ? 0.28 : 0.78) * CFG.cardVeil);
+      gl.uniform1f(U.radPx, -1.0);
+      gl.uniform1f(U.am, isBub ? (isLightMode ? 0.12 : 0.16) : 0.0);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     });
   }
@@ -588,7 +1005,6 @@ function createLiquidGlassNavController(tabs) {
     }
   }
 
-  // Pointer tap + drag-to-scrub physics
   dock.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     dragging = true;
@@ -649,7 +1065,6 @@ function createLiquidGlassNavController(tabs) {
     wake();
   });
 
-  // Keyboard accessibility for tab buttons
   tabButtons.forEach((btn, idx) => {
     btn.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {

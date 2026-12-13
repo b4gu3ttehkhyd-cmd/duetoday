@@ -375,9 +375,9 @@ fun FreeGeminiLiteStatusRow(
     val upgradeGradient = remember {
         Brush.linearGradient(
             colors = listOf(
-                Color(0xFF2563EB),
-                Color(0xFF4F46E5),
-                Color(0xFF7C3AED)
+                Color(0xFF9E1B3B),
+                Color(0xFFC82B52),
+                Color(0xFFE84C72)
             )
         )
     }
@@ -700,9 +700,9 @@ fun AiModelSelectorRow(
             val addGradient = remember {
                 Brush.linearGradient(
                     colors = listOf(
-                        Color(0xFF2563EB),
-                        Color(0xFF4F46E5),
-                        Color(0xFF7C3AED)
+                        Color(0xFF9E1B3B),
+                        Color(0xFFC82B52),
+                        Color(0xFFE84C72)
                     )
                 )
             }

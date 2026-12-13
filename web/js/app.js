@@ -144,9 +144,13 @@ import {
   saveFocusState,
   updateFocusClockDom
 } from './focus-tab.js?v=55';
-import { getLiquidGlassBottomNav } from './liquid-glass-nav.js?v=96';
+import {
+  getLiquidGlassBottomNav,
+  initLiquidGlassStage,
+  notifyLiquidGlassLayout
+} from './liquid-glass-nav.js?v=98';
 
-const WEB_APP_VERSION = 'v96';
+const WEB_APP_VERSION = 'v98';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -633,7 +637,7 @@ function loadSavedTheme() {
   } catch {
     // Ignore storage errors
   }
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return 'dark';
 }
 
 function applyTheme(theme) {
@@ -644,6 +648,7 @@ function applyTheme(theme) {
   } catch {
     // Ignore storage errors
   }
+  notifyLiquidGlassLayout(theme);
 }
 
 function toggleTheme() {
@@ -2812,6 +2817,7 @@ function render() {
         onOpenIosGuide: () => openModal({ type: 'ios' })
       })
     );
+    notifyLiquidGlassLayout(state.theme);
     return;
   }
 
@@ -2852,6 +2858,7 @@ function render() {
       });
     }
   }
+  notifyLiquidGlassLayout(state.theme);
 }
 
 function staggerNode(node, idx, enabled) {
@@ -5606,4 +5613,5 @@ async function bootstrap() {
   });
 }
 
+initLiquidGlassStage();
 bootstrap();
