@@ -118,7 +118,7 @@ import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=89';
+} from './gemini-tab.js?v=90';
 import { createScreenAssistController } from './screen-assist.js?v=87';
 import {
   applySubmissionDtoToItem,
@@ -148,7 +148,7 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=103';
+} from './liquid-glass-nav.js?v=104';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -156,9 +156,9 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=103';
+} from './theme-studio.js?v=104';
 
-const WEB_APP_VERSION = 'v104';
+const WEB_APP_VERSION = 'v105';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },

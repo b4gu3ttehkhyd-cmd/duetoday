@@ -685,9 +685,34 @@ function renderAiPaywallView({
     )
   );
 
+  const planIconSvg = (name, size = 16) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'currentColor');
+    svg.setAttribute('aria-hidden', 'true');
+    const pathsByIcon = {
+      checkCircle: ['M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm4.59-12.42L10 14.17l-2.59-2.58L6 13l4 4 8-8z'],
+      sparkle: ['M12 2l2.12 6.88L21 11l-6.88 2.12L12 20l-2.12-6.88L3 11l6.88-2.12L12 2zm7 14l.94 3.06L23 20l-3.06.94L19 24l-.94-3.06L15 20l3.06-.94L19 16z'],
+      psychology: ['M13 8.57c-.79 0-1.43.64-1.43 1.43s.64 1.43 1.43 1.43 1.43-.64 1.43-1.43-.64-1.43-1.43-1.43z', 'M13 3C9.25 3 6.2 5.94 6.02 9.64L4.1 12.2c-.25.33-.01.8.4.8H6v3c0 1.1.9 2 2 2h1v3h7v-4.68c2.36-1.12 4-3.53 4-6.32 0-3.87-3.13-7-7-7zm1 13.73V19h-3v-3H8v-4H6.74l1.28-1.71C8.01 9.86 8 9.44 8 9c0-2.76 2.24-5 5-5s5 2.24 5 5c0 2.09-1.29 3.95-3.22 4.67L14 14.96v1.77z'],
+      functions: ['M18 4H6v2l6.5 6L6 18v2h12v-3h-7l5-5-5-5h7z'],
+      bolt: ['M11 21h-1l1-7H7.5c-.88 0-.33-.75-.31-.78C8.48 10.94 10.42 7.54 13.01 3h1l-1 7h3.51c.4 0 .62.19.4.66C12.97 17.55 11 21 11 21z'],
+      plus: ['M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z']
+    };
+    const paths = pathsByIcon[name] || pathsByIcon.sparkle;
+    for (const d of paths) {
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', d);
+      svg.appendChild(p);
+    }
+    return svg;
+  };
+
   const plans = [
     {
       id: 'BUNDLE_ALL',
+      icon: 'sparkle',
       name: 'All-in-One Bundle',
       shortName: 'Bundle (All 3)',
       quotaTag: '280 req · 3 models',
@@ -706,6 +731,7 @@ function renderAiPaywallView({
     },
     {
       id: 'NEON',
+      icon: 'psychology',
       name: 'Neon 4',
       shortName: 'Neon 4',
       quotaTag: '50 req · Flagship',
@@ -724,6 +750,7 @@ function renderAiPaywallView({
     },
     {
       id: 'HYDROGEN',
+      icon: 'functions',
       name: 'Hydrogen 4',
       shortName: 'Hydrogen 4',
       quotaTag: '100 req · STEM',
@@ -742,6 +769,7 @@ function renderAiPaywallView({
     },
     {
       id: 'FLASH_38',
+      icon: 'bolt',
       name: 'Flash 3.8',
       shortName: 'Flash 3.8',
       quotaTag: '100 req · Everyday',
@@ -762,6 +790,7 @@ function renderAiPaywallView({
   const topUpPlan = canTopUp
     ? {
         id: 'TOPUP_100',
+        icon: 'plus',
         name: '+100 Requests Top-Up',
         shortName: '+100 Top-Up',
         quotaTag: '+100 req · Flash / Hydrogen',
@@ -1118,10 +1147,17 @@ function renderAiPaywallView({
     );
   };
 
+  const planIconHosts = new Map();
+
   const syncSelectionUi = () => {
     for (const [planId, cardEl] of planCards.entries()) {
-      cardEl.classList.toggle('is-selected', planId === selectedPlan);
-      cardEl.setAttribute('aria-pressed', String(planId === selectedPlan));
+      const isSelected = planId === selectedPlan;
+      cardEl.classList.toggle('is-selected', isSelected);
+      cardEl.setAttribute('aria-pressed', String(isSelected));
+      const iconEntry = planIconHosts.get(planId);
+      if (iconEntry) {
+        iconEntry.host.replaceChildren(planIconSvg(isSelected ? 'checkCircle' : iconEntry.iconName, iconEntry.size));
+      }
     }
     renderSelectedPackDetail();
     const hasName = noteInput.value.trim().length > 0;
@@ -1162,58 +1198,94 @@ function renderAiPaywallView({
 
   const buildPlanTile = (p, isStrip = false) => {
     const ownedInfo = ownedStatusForPlan(p.id);
+    const isSelected = p.id === selectedPlan;
+    const iconSize = isStrip ? 18 : 16;
+    const iconHost = el(
+      'span',
+      { className: 'ai-plan-tile-icon', 'aria-hidden': 'true' },
+      planIconSvg(isSelected ? 'checkCircle' : p.icon, iconSize)
+    );
+    planIconHosts.set(p.id, { host: iconHost, iconName: p.icon, size: iconSize });
+
+    const onSelectCard = () => {
+      selectedPlan = p.id;
+      receiptScanError = '';
+      lastFailedVerification = null;
+      renderReceiptErrorBox();
+      syncSelectionUi();
+    };
+
+    if (isStrip) {
+      const stripCard = el(
+        'button',
+        {
+          type: 'button',
+          className: `ai-plan-card is-topup-strip${ownedInfo ? ' is-owned' : ''}${isSelected ? ' is-selected' : ''}`,
+          'aria-pressed': String(isSelected),
+          onClick: onSelectCard
+        },
+        iconHost,
+        el(
+          'div',
+          { className: 'ai-plan-topup-copy' },
+          el('strong', { className: 'ai-plan-tile-name' }, p.name),
+          el('span', { className: 'ai-plan-quota-tag' }, `${p.quotaTag}${p.savingsTag ? ` · ${p.savingsTag}` : ''}`)
+        ),
+        el('span', { className: 'ai-plan-topup-price' }, p.price)
+      );
+      planCards.set(p.id, stripCard);
+      return stripCard;
+    }
+
+    const badgeClass = ownedInfo
+      ? ownedInfo.depleted
+        ? 'badge badge-error ai-plan-tile-badge'
+        : 'badge badge-tertiary ai-plan-tile-badge'
+      : p.featured
+        ? 'badge ai-plan-tile-badge is-featured-pill'
+        : p.id === 'NEON'
+          ? 'badge badge-primary ai-plan-tile-badge'
+          : 'badge badge-neutral ai-plan-tile-badge';
+
     const card = el(
       'button',
       {
         type: 'button',
-        className: `ai-plan-card${isStrip ? ' is-topup-strip' : ''}${p.featured ? ' is-featured' : ''}${ownedInfo ? ' is-owned' : ''}${p.id === selectedPlan ? ' is-selected' : ''}`,
-        'aria-pressed': String(p.id === selectedPlan),
-        onClick: () => {
-          selectedPlan = p.id;
-          receiptScanError = '';
-          lastFailedVerification = null;
-          renderReceiptErrorBox();
-          syncSelectionUi();
-        }
+        className: `ai-plan-card${p.featured ? ' is-featured' : ''}${ownedInfo ? ' is-owned' : ''}${isSelected ? ' is-selected' : ''}`,
+        'aria-pressed': String(isSelected),
+        onClick: onSelectCard
       },
       el(
         'div',
-        { className: 'row-between', style: { width: '100%', gap: '6px', alignItems: 'flex-start' } },
-        el(
-          'div',
-          { className: 'stack-sm', style: { gap: '2px', minWidth: '0' } },
-          el('strong', { className: 'ai-plan-tile-name' }, isStrip ? p.name : p.shortName),
-          el('span', { className: 'ai-plan-quota-tag' }, p.quotaTag)
-        ),
-        el(
-          'span',
-          {
-            className: ownedInfo
-              ? ownedInfo.depleted
-                ? 'badge badge-error'
-                : 'badge badge-tertiary'
-              : p.id === 'BUNDLE_ALL' || p.id === 'NEON'
-                ? 'badge badge-primary'
-                : 'badge badge-neutral'
-          },
-          ownedInfo ? (ownedInfo.depleted ? '0 Left' : 'Owned') : p.badge
-        )
+        { className: 'ai-plan-tile-top' },
+        iconHost,
+        el('span', { className: badgeClass }, ownedInfo ? (ownedInfo.depleted ? '0 Left' : 'Owned') : p.badge)
       ),
       el(
         'div',
-        { className: 'ai-plan-price-row' },
-        el('span', { className: 'ai-plan-price' }, p.price),
-        p.originalPrice ? el('span', { className: 'ai-plan-strike' }, p.originalPrice) : null,
-        p.savingsTag ? el('span', { className: 'ai-plan-savings-tag' }, p.savingsTag) : null
+        { className: 'ai-plan-tile-heading' },
+        el('strong', { className: 'ai-plan-tile-name' }, p.shortName),
+        el('span', { className: 'ai-plan-quota-tag' }, p.quotaTag)
       ),
-      ownedInfo
-        ? el(
-            'div',
-            { className: `ai-plan-owned-strip${ownedInfo.depleted ? ' is-depleted' : ''}` },
-            icon('check', 12),
-            el('span', {}, ownedInfo.label)
-          )
-        : null
+      el(
+        'div',
+        { className: 'ai-plan-tile-footer' },
+        el(
+          'div',
+          { className: 'ai-plan-price-row' },
+          el('span', { className: 'ai-plan-price' }, p.price),
+          p.originalPrice ? el('span', { className: 'ai-plan-strike' }, p.originalPrice) : null
+        ),
+        p.savingsTag ? el('span', { className: 'ai-plan-savings-tag' }, p.savingsTag) : null,
+        ownedInfo
+          ? el(
+              'div',
+              { className: `ai-plan-owned-strip${ownedInfo.depleted ? ' is-depleted' : ''}` },
+              icon('check', 12),
+              el('span', {}, ownedInfo.label)
+            )
+          : null
+      )
     );
     planCards.set(p.id, card);
     return card;
@@ -1843,7 +1915,7 @@ export function renderGeminiTab(container, {
             },
             el('span', { className: 'ai-upgrade-cta-sparkle' }, icon('sparkle', 14)),
             el('span', {}, 'Upgrade'),
-            el('span', { className: 'ai-upgrade-cta-tag' }, 'From HK$8')
+            el('span', { className: 'ai-upgrade-cta-tag' }, 'HK$8+')
           )
         : null
     );
