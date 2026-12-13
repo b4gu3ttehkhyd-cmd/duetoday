@@ -143,6 +143,7 @@ import com.example.ui.components.AssignmentDetailSheet
 import com.example.ui.components.CourseVisibilitySheet
 import com.example.ui.components.LiquidGlassBottomNav
 import com.example.ui.components.LiquidGlassNavItem
+import com.example.ui.components.LiquidGlassNavRail
 import com.example.ui.components.ScheduleImportSheet
 import com.example.ui.screens.AccountCoursesScreen
 import com.example.ui.screens.AuthScreen
@@ -790,6 +791,19 @@ fun DueTodayApp(
                         else -> FabMode.NONE
                     }
 
+                    val navItems = remember(isFocusRunning) {
+                        appDestinations.map { dest ->
+                            LiquidGlassNavItem(
+                                id = dest.tab,
+                                labelRes = dest.labelRes,
+                                selectedIcon = dest.selectedIcon,
+                                unselectedIcon = dest.unselectedIcon,
+                                testTag = dest.testTag,
+                                showBadge = dest.tab == AppTab.FOCUS && isFocusRunning
+                            )
+                        }
+                    }
+
                     Scaffold(
                         modifier = Modifier.fillMaxSize(),
                         containerColor = Color.Transparent,
@@ -816,18 +830,6 @@ fun DueTodayApp(
                         },
                     bottomBar = {
                         if (!useNavigationRail) {
-                            val navItems = remember(isFocusRunning) {
-                                appDestinations.map { dest ->
-                                    LiquidGlassNavItem(
-                                        id = dest.tab,
-                                        labelRes = dest.labelRes,
-                                        selectedIcon = dest.selectedIcon,
-                                        unselectedIcon = dest.unselectedIcon,
-                                        testTag = dest.testTag,
-                                        showBadge = dest.tab == AppTab.FOCUS && isFocusRunning
-                                    )
-                                }
-                            }
                             LiquidGlassBottomNav(
                                 items = navItems,
                                 selectedId = uiState.selectedTab,
@@ -896,69 +898,10 @@ fun DueTodayApp(
                             .consumeWindowInsets(innerPadding)
                     ) {
                         if (useNavigationRail) {
-                            val railColors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            NavigationRail(
-                                containerColor = Color.Transparent,
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .padding(vertical = 12.dp, horizontal = 8.dp)
-                                    .liquidGlassSurface(
-                                        shape = RoundedCornerShape(28.dp),
-                                        style = GlassSurfaceStyle.RAIL,
-                                        cornerRadiusDp = 28.dp,
-                                        elevation = 10.dp
-                                    )
-                            ) {
-                                appDestinations.forEach { dest ->
-                                    val selected = uiState.selectedTab == dest.tab
-                                    val iconScale by animateFloatAsState(
-                                        targetValue = if (selected) 1.07f else 1f,
-                                        animationSpec = DueTodayMotion.elegantNavSpring(),
-                                        label = "nav_rail_icon_scale_${dest.tab.name}"
-                                    )
-                                    NavigationRailItem(
-                                        selected = selected,
-                                        onClick = { viewModel.selectTab(dest.tab) },
-                                        colors = railColors,
-                                        icon = {
-                                            BadgedBox(
-                                                badge = {
-                                                    if (dest.tab == AppTab.FOCUS && isFocusRunning) {
-                                                        Badge(containerColor = MaterialTheme.colorScheme.tertiary)
-                                                    }
-                                                }
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                    contentDescription = stringResource(dest.labelRes),
-                                                    modifier = Modifier.graphicsLayer {
-                                                        scaleX = iconScale
-                                                        scaleY = iconScale
-                                                    }
-                                                )
-                                            }
-                                        },
-                                        label = {
-                                            Text(
-                                                text = stringResource(dest.labelRes),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        },
-                                        modifier = Modifier.testTag(dest.testTag)
-                                    )
-                                }
-                            }
-                            VerticalDivider(
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                            LiquidGlassNavRail(
+                                items = navItems,
+                                selectedId = uiState.selectedTab,
+                                onSelect = { tab -> viewModel.selectTab(tab) }
                             )
                         }
 

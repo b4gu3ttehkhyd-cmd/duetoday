@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,10 +20,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Badge
@@ -454,6 +457,368 @@ fun <T> LiquidGlassBottomNav(
     }
 }
 
+/**
+ * Floating vertical Liquid Glass navigation rail for tablets & foldables.
+ *
+ * Mirrors [LiquidGlassBottomNav] with a vertically centered capsule pill,
+ * tap & vertical drag-to-scrub gesture physics, area-preserving liquid stretch/squash,
+ * base-track punch-out masking, and a live magnifying optical glass lens bubble.
+ */
+@Composable
+fun <T> LiquidGlassNavRail(
+    items: List<LiquidGlassNavItem<T>>,
+    selectedId: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (items.isEmpty()) return
+
+    val colorScheme = MaterialTheme.colorScheme
+    val themeConfig = LocalAppThemeConfig.current
+    val isLightMode = themeConfig.isLightSurface
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
+    val selectedIndex = remember(items, selectedId) {
+        items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
+    }
+
+    val latestItems by rememberUpdatedState(items)
+    val latestSelectedIndex by rememberUpdatedState(selectedIndex)
+    val latestOnSelect by rememberUpdatedState(onSelect)
+
+    val bubbleIndexAnim = remember { Animatable(selectedIndex.toFloat()) }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragVelocityPx by remember { mutableFloatStateOf(0f) }
+    var lastHapticIndex by remember { mutableIntStateOf(selectedIndex) }
+
+    val lensSpring = remember {
+        spring<Float>(
+            dampingRatio = 0.72f,
+            stiffness = 340f
+        )
+    }
+
+    LaunchedEffect(selectedIndex) {
+        if (!isDragging) {
+            lastHapticIndex = selectedIndex
+            bubbleIndexAnim.animateTo(
+                targetValue = selectedIndex.toFloat(),
+                animationSpec = lensSpring
+            )
+        }
+    }
+
+    val config = LocalConfiguration.current
+    val vwPx = with(density) { config.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
+    val vhPx = with(density) { config.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
+    val gridPx = with(density) { 48.dp.toPx() }
+    var railWinX by remember { mutableFloatStateOf(0f) }
+    var railWinY by remember { mutableFloatStateOf(0f) }
+
+    val railShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(LIQUID_OPTICS_AGSL) }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val bubbleShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(LIQUID_OPTICS_AGSL) }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    val dockTint = themeConfig.glassTintColor
+    val bubbleTint = themeConfig.glassTintColor
+    val accentTint = themeConfig.accentColor
+    val inactiveInk = themeConfig.onBackgroundColor.copy(alpha = 0.62f)
+    val activeInk = themeConfig.readableAccentOnSurface
+
+    val railWidth = 76.dp
+    val innerPad = 6.dp
+    val innerPadPx = with(density) { innerPad.toPx() }
+    val bubbleBaseWidthPx = with(density) { (railWidth - innerPad * 2).toPx() }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxHeight()
+            .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val preferredHeight = (items.size * 68).dp + innerPad * 2
+        val railHeight = preferredHeight.coerceAtMost(maxHeight.coerceAtLeast(240.dp))
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .width(railWidth)
+                .height(railHeight)
+                .onGloballyPositioned { coords ->
+                    val pos = coords.positionInWindow()
+                    railWinX = pos.x
+                    railWinY = pos.y
+                }
+                .shadow(
+                    elevation = if (isLightMode) 14.dp else 20.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = if (isLightMode) 0.16f else 0.55f),
+                    spotColor = Color.Black.copy(alpha = if (isLightMode) 0.22f else 0.65f)
+                )
+                .clip(CircleShape)
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        val currentItems = latestItems
+                        if (currentItems.isEmpty()) return@detectTapGestures
+                        val trackHeight = (size.height - innerPadPx * 2f).coerceAtLeast(1f)
+                        val tabHeight = trackHeight / currentItems.size
+                        val idx = ((offset.y - innerPadPx) / tabHeight)
+                            .toInt()
+                            .coerceIn(0, currentItems.lastIndex)
+                        if (idx != latestSelectedIndex) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnSelect(currentItems[idx].id)
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = { startOffset ->
+                            val currentItems = latestItems
+                            if (currentItems.isEmpty()) return@detectVerticalDragGestures
+                            isDragging = true
+                            dragVelocityPx = 0f
+                            val trackHeight = (size.height - innerPadPx * 2f).coerceAtLeast(1f)
+                            val tabHeight = trackHeight / currentItems.size
+                            val targetIdx = ((startOffset.y - innerPadPx) / tabHeight - 0.5f)
+                                .coerceIn(0f, currentItems.lastIndex.toFloat())
+                            val nearest = targetIdx.roundToInt().coerceIn(0, currentItems.lastIndex)
+                            if (nearest != lastHapticIndex) {
+                                lastHapticIndex = nearest
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            scope.launch {
+                                bubbleIndexAnim.snapTo(targetIdx)
+                            }
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            val currentItems = latestItems
+                            if (currentItems.isEmpty()) return@detectVerticalDragGestures
+                            change.consume()
+                            val trackHeight = (size.height - innerPadPx * 2f).coerceAtLeast(1f)
+                            val tabHeight = trackHeight / currentItems.size
+                            dragVelocityPx = dragAmount * 48f
+                            val nextVal = (bubbleIndexAnim.value + dragAmount / tabHeight)
+                                .coerceIn(0f, currentItems.lastIndex.toFloat())
+                            val nearest = nextVal.roundToInt().coerceIn(0, currentItems.lastIndex)
+                            if (nearest != lastHapticIndex) {
+                                lastHapticIndex = nearest
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            scope.launch {
+                                bubbleIndexAnim.snapTo(nextVal)
+                            }
+                        },
+                        onDragEnd = {
+                            val currentItems = latestItems
+                            isDragging = false
+                            dragVelocityPx = 0f
+                            if (currentItems.isEmpty()) return@detectVerticalDragGestures
+                            val snapped = bubbleIndexAnim.value
+                                .roundToInt()
+                                .coerceIn(0, currentItems.lastIndex)
+                            latestOnSelect(currentItems[snapped].id)
+                            scope.launch {
+                                bubbleIndexAnim.animateTo(
+                                    targetValue = snapped.toFloat(),
+                                    animationSpec = lensSpring
+                                )
+                            }
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            dragVelocityPx = 0f
+                            scope.launch {
+                                bubbleIndexAnim.animateTo(
+                                    targetValue = latestSelectedIndex.toFloat(),
+                                    animationSpec = lensSpring
+                                )
+                            }
+                        }
+                    )
+                }
+        ) {
+            val railHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+            val trackHeightPx = (railHeightPx - innerPadPx * 2f).coerceAtLeast(1f)
+            val tabHeightPx = trackHeightPx / items.size
+            val tabHeightDp = with(density) { tabHeightPx.toDp() }
+            val trackHeightDp = with(density) { trackHeightPx.toDp() }
+
+            // Live vertical liquid velocity & area-preserving stretch/squash
+            val effectiveVelocityPx = if (isDragging) {
+                dragVelocityPx
+            } else {
+                bubbleIndexAnim.velocity * tabHeightPx
+            }
+            val stretchGain = (abs(effectiveVelocityPx) * 0.00028f).coerceIn(0f, 0.24f)
+            val scaleYStretch = 1f + stretchGain
+            val scaleXSquash = 1f / sqrt(scaleYStretch)
+
+            val bubbleCurrentHeightPx = (tabHeightPx * scaleYStretch).coerceAtMost(trackHeightPx)
+            val bubbleCurrentWidthPx = bubbleBaseWidthPx * scaleXSquash
+
+            val rawBubbleTopPx = innerPadPx + bubbleIndexAnim.value * tabHeightPx +
+                (tabHeightPx - bubbleCurrentHeightPx) * 0.5f
+            val bubbleTopPx = rawBubbleTopPx.coerceIn(
+                innerPadPx,
+                (railHeightPx - innerPadPx - bubbleCurrentHeightPx).coerceAtLeast(innerPadPx)
+            )
+            val bubbleLeftPx = innerPadPx + (bubbleBaseWidthPx - bubbleCurrentWidthPx) * 0.5f
+            val bubbleTrackTopPx = bubbleTopPx - innerPadPx
+
+            // Layer 1: Outer Liquid Glass Vertical Capsule Surface
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawLiquidGlassSurface(
+                    shader = railShader,
+                    winX = railWinX,
+                    winY = railWinY,
+                    vwPx = vwPx,
+                    vhPx = vhPx,
+                    gridPx = gridPx,
+                    isLightMode = isLightMode,
+                    isBubble = false,
+                    tint = dockTint,
+                    accent = accentTint,
+                    themeConfig = themeConfig
+                )
+            }
+
+            // Layer 2: Base Vertical Tab Column (punched out cleanly underneath the sliding lens)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPad)
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        val maskStart = (bubbleTrackTopPx - 2f).coerceAtLeast(0f)
+                        val maskHeight = (bubbleCurrentHeightPx + 4f).coerceAtLeast(1f)
+                        val maskRadius = minOf(size.width, maskHeight) * 0.5f
+                        drawRoundRect(
+                            color = Color.Transparent,
+                            topLeft = Offset(0f, maskStart),
+                            size = Size(size.width, maskHeight),
+                            cornerRadius = CornerRadius(maskRadius, maskRadius),
+                            blendMode = BlendMode.Clear
+                        )
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                items.forEachIndexed { index, item ->
+                    val label = stringResource(item.labelRes)
+                    val isSelected = index == selectedIndex
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .testTag(item.testTag)
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Tab
+                                selected = isSelected
+                                contentDescription = label
+                                onClick(label = label) {
+                                    latestOnSelect(item.id)
+                                    true
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        LiquidGlassTabVisual(
+                            label = label,
+                            icon = item.unselectedIcon,
+                            tint = inactiveInk,
+                            fontWeight = FontWeight.Medium,
+                            showBadge = item.showBadge,
+                            badgeColor = colorScheme.tertiary
+                        )
+                    }
+                }
+            }
+
+            // Layer 3: Sliding Magnifying Refractive Glass Lens Bubble + Magnified Inner Column
+            val bubbleWidthDp = with(density) { bubbleCurrentWidthPx.toDp() }
+            val bubbleHeightDp = with(density) { bubbleCurrentHeightPx.toDp() }
+            val lensScale = if (isDragging) 1.16f else 1.13f
+
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            x = bubbleLeftPx.roundToInt(),
+                            y = bubbleTopPx.roundToInt()
+                        )
+                    }
+                    .size(width = bubbleWidthDp, height = bubbleHeightDp)
+                    .clip(CircleShape)
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawLiquidGlassSurface(
+                        shader = bubbleShader,
+                        winX = railWinX + bubbleLeftPx,
+                        winY = railWinY + bubbleTopPx,
+                        vwPx = vwPx,
+                        vhPx = vhPx,
+                        gridPx = gridPx,
+                        isLightMode = isLightMode,
+                        isBubble = true,
+                        tint = bubbleTint,
+                        accent = accentTint,
+                        themeConfig = themeConfig
+                    )
+                }
+
+                val pivotFractionY = ((bubbleTrackTopPx + bubbleCurrentHeightPx * 0.5f) / trackHeightPx)
+                    .coerceIn(0f, 1f)
+
+                Column(
+                    modifier = Modifier
+                        .wrapContentHeight(align = Alignment.Top, unbounded = true)
+                        .requiredHeight(trackHeightDp)
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            translationY = -bubbleTrackTopPx
+                            transformOrigin = TransformOrigin(0.5f, pivotFractionY)
+                            scaleX = lensScale
+                            scaleY = lensScale
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    items.forEach { item ->
+                        val label = stringResource(item.labelRes)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(tabHeightDp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            LiquidGlassTabVisual(
+                                label = label,
+                                icon = item.selectedIcon,
+                                tint = activeInk,
+                                fontWeight = FontWeight.Bold,
+                                showBadge = item.showBadge,
+                                badgeColor = colorScheme.tertiary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun LiquidGlassTabVisual(
     label: String,
@@ -515,11 +880,12 @@ private fun DrawScope.drawLiquidGlassSurface(
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
         val w = size.width.coerceAtLeast(1f)
         val h = size.height.coerceAtLeast(1f)
+        val pillRadiusPx = minOf(w, h) * 0.5f
         shader.setFloatUniform("uSize", w, h)
         shader.setFloatUniform("uRect", winX / vwPx, winY / vhPx, w / vwPx, h / vhPx)
         shader.setFloatUniform("uViewport", vwPx, vhPx)
         shader.setFloatUniform("uGridPx", gridPx)
-        shader.setFloatUniform("uRadiusPx", h * 0.5f)
+        shader.setFloatUniform("uRadiusPx", pillRadiusPx)
         shader.setFloatUniform("uLightMode", if (isLightMode) 1f else 0f)
         shader.setFloatUniform("uSurfaceType", if (isBubble) 1f else 0f)
         shader.setFloatUniform("uZoom", if (isBubble) 1.24f else 1.0f)
@@ -542,7 +908,8 @@ private fun DrawScope.drawLiquidGlassSurface(
     }
 
     // Multi-layer optical glass fallback for API 24–32
-    val radius = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+    val pillR = minOf(size.width, size.height) * 0.5f
+    val radius = CornerRadius(pillR, pillR)
     val baseFill = if (isBubble) {
         Brush.verticalGradient(
             colors = if (isLightMode) {
@@ -588,7 +955,7 @@ private fun DrawScope.drawLiquidGlassSurface(
                 Color.Transparent
             ),
             center = Offset(size.width * 0.25f, size.height * 0.12f),
-            radius = size.width * 0.65f
+            radius = maxOf(size.width, size.height) * 0.65f
         ),
         cornerRadius = radius
     )
@@ -614,14 +981,12 @@ private fun DrawScope.drawLiquidGlassSurface(
         start = Offset(0f, 0f),
         end = Offset(size.width, size.height)
     )
+    val strokeRadius = ((minOf(size.width, size.height) - strokeWidth) * 0.5f).coerceAtLeast(0f)
     drawRoundRect(
         brush = borderBrush,
         topLeft = Offset(strokeWidth * 0.5f, strokeWidth * 0.5f),
         size = Size(size.width - strokeWidth, size.height - strokeWidth),
-        cornerRadius = CornerRadius(
-            (size.height - strokeWidth) * 0.5f,
-            (size.height - strokeWidth) * 0.5f
-        ),
+        cornerRadius = CornerRadius(strokeRadius, strokeRadius),
         style = Stroke(width = strokeWidth)
     )
 }

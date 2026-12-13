@@ -189,13 +189,13 @@ half4 main(float2 fragCoord) {
     float a = sz.x / sz.y;
     float2 p = (v - 0.5) * float2(a, 1.0);
     float2 h = float2(a * 0.5, 0.5);
-    float maxRd = min(0.46, a * 0.46);
-    float rd = min(maxRd, uRadiusPx / sz.y);
-
     float isD = step(0.5, uSurfaceType);
     float lm = 0.74;
-    float ins = isD > 0.5 ? mix(0.01, 0.03, clamp(lm * 0.45, 0.0, 1.0)) : 0.01;
+    float rawIns = isD > 0.5 ? mix(0.01, 0.03, clamp(lm * 0.45, 0.0, 1.0)) : 0.01;
+    float ins = min(rawIns, min(h.x, h.y) * 0.08);
     float2 hb = h - ins;
+    float maxRd = min(hb.x, hb.y) * 0.96;
+    float rd = min(maxRd, uRadiusPx / sz.y);
     float d = sd(p, hb, rd);
     float al = 1.0 - smoothstep(-0.009, 0.009, d);
     if (al <= 0.001) return half4(0.0);
