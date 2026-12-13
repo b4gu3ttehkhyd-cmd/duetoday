@@ -56,7 +56,7 @@ object StudyContextBuilder {
             prompts.add("Plan my study routine for today")
         }
         val lowestCourse = uiState.courses
-            .filter { it.currentScore != null }
+            .filter { !uiState.excludedGradeCourseIds.contains(it.id) && it.currentScore != null }
             .minByOrNull { it.currentScore ?: Double.MAX_VALUE }
         if (lowestCourse != null) {
             prompts.add("How can I raise my grade in ${lowestCourse.courseCode.ifBlank { lowestCourse.name }.take(24)}?")
@@ -72,7 +72,8 @@ object StudyContextBuilder {
     fun buildAssignmentHelpPrompt(
         item: AcademicItemEntity,
         course: CourseEntity?,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        isGradeExcluded: Boolean = false
     ): String {
         val dueText = item.dueAtMillis?.let {
             DueDateFormatter.formatFullDueDateTime(it, item.isAllDay)
@@ -86,7 +87,7 @@ object StudyContextBuilder {
             else -> "To Do"
         }
         val pointsText = DueDateFormatter.formatPoints(item.pointsPossible) ?: "Not specified"
-        val gradeText = course?.let { GradeFormatter.formatCourseGrade(it)?.label }
+        val gradeText = if (isGradeExcluded) null else course?.let { GradeFormatter.formatCourseGrade(it)?.label }
         val descSnippet = item.descriptionPlain.trim().take(1800)
 
         return buildString {
@@ -157,7 +158,11 @@ object StudyContextBuilder {
                     .groupingBy { it.courseId }
                     .eachCount()
                 uiState.courses.forEach { course ->
-                    val grade = GradeFormatter.formatCourseGrade(course)?.label ?: "No grade posted"
+                    val grade = if (uiState.excludedGradeCourseIds.contains(course.id)) {
+                        "Grades turned off (non-graded class)"
+                    } else {
+                        GradeFormatter.formatCourseGrade(course)?.label ?: "No grade posted"
+                    }
                     val pendingCount = pendingCountByCourse[course.id] ?: 0
                     val code = course.courseCode.takeIf { it.isNotBlank() && it != course.name }
                         ?.let { " [$it]" }.orEmpty()

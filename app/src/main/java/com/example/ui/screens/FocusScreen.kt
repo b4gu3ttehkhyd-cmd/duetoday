@@ -80,9 +80,13 @@ import com.example.ui.MainUiState
 import com.example.ui.focus.FocusMode
 import com.example.ui.focus.FocusSessionEntry
 import com.example.ui.focus.FocusTimerUiState
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassCluster
+import com.example.ui.theme.LiquidGlassToggle
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoStatStyle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.util.DueDateFormatter
 import java.util.Locale
 
@@ -238,58 +242,55 @@ private fun FocusModeSwitcher(
     onSelectMode: (FocusMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+    LiquidGlassCluster(
         modifier = modifier
             .fillMaxWidth()
             .testTag("focus_mode_switcher")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            FocusMode.entries.forEach { mode ->
-                val selected = mode == selectedMode
-                val label = when (mode) {
-                    FocusMode.FOCUS -> stringResource(R.string.focus_mode_focus)
-                    FocusMode.SHORT_BREAK -> stringResource(R.string.focus_mode_short_break)
-                    FocusMode.LONG_BREAK -> stringResource(R.string.focus_mode_long_break)
-                }
-                val tag = when (mode) {
-                    FocusMode.FOCUS -> "focus_mode_focus"
-                    FocusMode.SHORT_BREAK -> "focus_mode_short_break"
-                    FocusMode.LONG_BREAK -> "focus_mode_long_break"
-                }
-                val bgColor by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
-                    animationSpec = tween(180),
-                    label = "mode_pill_bg_${mode.name}"
+        FocusMode.entries.forEach { mode ->
+            val selected = mode == selectedMode
+            val label = when (mode) {
+                FocusMode.FOCUS -> stringResource(R.string.focus_mode_focus)
+                FocusMode.SHORT_BREAK -> stringResource(R.string.focus_mode_short_break)
+                FocusMode.LONG_BREAK -> stringResource(R.string.focus_mode_long_break)
+            }
+            val tag = when (mode) {
+                FocusMode.FOCUS -> "focus_mode_focus"
+                FocusMode.SHORT_BREAK -> "focus_mode_short_break"
+                FocusMode.LONG_BREAK -> "focus_mode_long_break"
+            }
+            val pillMod = if (selected) {
+                Modifier.liquidGlassSurface(
+                    shape = CircleShape,
+                    style = GlassSurfaceStyle.BUTTON,
+                    cornerRadiusDp = 22.dp,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    elevation = 4.dp
                 )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(bgColor)
-                        .clickable { onSelectMode(mode) }
-                        .testTag(tag),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            } else {
+                Modifier.clip(CircleShape)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .then(pillMod)
+                    .clickable { onSelectMode(mode) }
+                    .testTag(tag),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -336,12 +337,16 @@ private fun FocusDialCard(
         else -> stringResource(R.string.focus_start)
     }
 
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(28.dp),
+                style = GlassSurfaceStyle.CARD,
+                cornerRadiusDp = 28.dp,
+                accentColor = accentColor,
+                elevation = 10.dp
+            )
             .testTag("focus_dial_card")
     ) {
         Column(
@@ -557,12 +562,15 @@ private fun FocusTaskLinkerCard(
     var customDraft by rememberSaveable { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
 
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(24.dp),
+                style = GlassSurfaceStyle.CARD,
+                cornerRadiusDp = 24.dp,
+                elevation = 6.dp
+            )
             .testTag("focus_task_card")
     ) {
         Column(
@@ -764,12 +772,16 @@ private fun FocusStatsCard(
     onToggleAutoBreak: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(24.dp),
+                style = GlassSurfaceStyle.CARD,
+                cornerRadiusDp = 24.dp,
+                accentColor = accentColor,
+                elevation = 6.dp
+            )
             .testTag("focus_stats_card")
     ) {
         Column(
@@ -867,9 +879,10 @@ private fun FocusStatsCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                Switch(
+                LiquidGlassToggle(
                     checked = focusState.soundEnabled,
                     onCheckedChange = onToggleSound,
+                    accentColor = accentColor,
                     modifier = Modifier.testTag("focus_sound_switch")
                 )
             }
@@ -885,9 +898,10 @@ private fun FocusStatsCard(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                Switch(
+                LiquidGlassToggle(
                     checked = focusState.autoStartBreak,
                     onCheckedChange = onToggleAutoBreak,
+                    accentColor = accentColor,
                     modifier = Modifier.testTag("focus_autobreak_switch")
                 )
             }
@@ -900,11 +914,15 @@ private fun FocusHistoryRow(entry: FocusSessionEntry) {
     val timeText = remember(entry.completedAtMillis) {
         DueDateFormatter.formatTime(entry.completedAtMillis, isAllDay = false)
     }
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(20.dp),
+                style = GlassSurfaceStyle.CARD,
+                cornerRadiusDp = 20.dp,
+                elevation = 4.dp
+            )
     ) {
         Row(
             modifier = Modifier

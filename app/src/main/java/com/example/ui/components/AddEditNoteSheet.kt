@@ -63,6 +63,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassToggle
+import com.example.ui.theme.liquidGlassSurface
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.PersonalNoteEntity
@@ -213,7 +216,7 @@ fun AddEditNoteSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                Switch(
+                LiquidGlassToggle(
                     checked = isPinned,
                     onCheckedChange = { isPinned = it },
                     modifier = Modifier.testTag("note_pin_switch")
@@ -221,10 +224,14 @@ fun AddEditNoteSheet(
             }
 
             // Reminder card with 1-tap presets + custom Date/Time
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.fillMaxWidth()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+                        style = GlassSurfaceStyle.SUBTLE_CARD,
+                        cornerRadiusDp = 22.dp
+                    )
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -259,7 +266,7 @@ fun AddEditNoteSheet(
                                 )
                             }
                         }
-                        Switch(
+                        LiquidGlassToggle(
                             checked = reminderEnabled,
                             onCheckedChange = { wantOn ->
                                 if (wantOn) {
@@ -268,6 +275,7 @@ fun AddEditNoteSheet(
                                     reminderEnabled = false
                                 }
                             },
+                            accentColor = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.testTag("note_reminder_switch")
                         )
                     }

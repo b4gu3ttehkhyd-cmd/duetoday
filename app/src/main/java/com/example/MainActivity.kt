@@ -70,9 +70,6 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -95,8 +92,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Snackbar
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -140,6 +140,8 @@ import com.example.ui.components.AllAnnouncementsSheet
 import com.example.ui.components.AnnouncementDetailSheet
 import com.example.ui.components.AssignmentDetailSheet
 import com.example.ui.components.CourseVisibilitySheet
+import com.example.ui.components.LiquidGlassBottomNav
+import com.example.ui.components.LiquidGlassNavItem
 import com.example.ui.components.ScheduleImportSheet
 import com.example.ui.screens.AccountCoursesScreen
 import com.example.ui.screens.AuthScreen
@@ -152,7 +154,11 @@ import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.DueTodayTheme
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassBackdrop
+import com.example.ui.theme.LiquidGlassFab
 import com.example.ui.theme.elegantTabTransition
+import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.tickerContentTransform
 import com.example.ui.widgets.WidgetStudioScreen
@@ -755,89 +761,59 @@ fun DueTodayApp(
                 }
             }
 
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val useNavigationRail = maxWidth >= 600.dp
-                val fabMode = when (uiState.selectedTab) {
-                    AppTab.TODAY, AppTab.DUE_DATES -> FabMode.GEMINI
-                    AppTab.CLASSES -> FabMode.ADD_CLASS
-                    AppTab.NOTES -> FabMode.ADD_NOTE
-                    else -> FabMode.NONE
-                }
+            LiquidGlassBackdrop {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val useNavigationRail = maxWidth >= 600.dp
+                    val fabMode = when (uiState.selectedTab) {
+                        AppTab.TODAY, AppTab.DUE_DATES -> FabMode.GEMINI
+                        AppTab.CLASSES -> FabMode.ADD_CLASS
+                        AppTab.NOTES -> FabMode.ADD_NOTE
+                        else -> FabMode.NONE
+                    }
 
-                Scaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentWindowInsets = WindowInsets.safeDrawing,
-                    topBar = {
-                        Spacer(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .windowInsetsTopHeight(
-                                    WindowInsets.statusBars.union(WindowInsets.displayCutout)
+                    Scaffold(
+                        modifier = Modifier.fillMaxSize(),
+                        containerColor = Color.Transparent,
+                        contentWindowInsets = WindowInsets.safeDrawing,
+                        topBar = {
+                            Spacer(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .windowInsetsTopHeight(
+                                        WindowInsets.statusBars.union(WindowInsets.displayCutout)
+                                    )
+                            )
+                        },
+                        snackbarHost = {
+                            SnackbarHost(hostState = snackbarHostState) { data ->
+                                Snackbar(
+                                    snackbarData = data,
+                                    shape = RoundedCornerShape(24.dp),
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    actionColor = MaterialTheme.colorScheme.primary
                                 )
-                        )
-                    },
-                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                            }
+                        },
                     bottomBar = {
                         if (!useNavigationRail) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                                )
-                                NavigationBar(
-                                    containerColor = MaterialTheme.colorScheme.surface,
-                                    tonalElevation = 0.dp
-                                ) {
-                                    val navItemColors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            val navItems = remember(isFocusRunning) {
+                                appDestinations.map { dest ->
+                                    LiquidGlassNavItem(
+                                        id = dest.tab,
+                                        labelRes = dest.labelRes,
+                                        selectedIcon = dest.selectedIcon,
+                                        unselectedIcon = dest.unselectedIcon,
+                                        testTag = dest.testTag,
+                                        showBadge = dest.tab == AppTab.FOCUS && isFocusRunning
                                     )
-                                    appDestinations.forEach { dest ->
-                                        val selected = uiState.selectedTab == dest.tab
-                                        val iconScale by animateFloatAsState(
-                                            targetValue = if (selected) 1.07f else 1f,
-                                            animationSpec = DueTodayMotion.elegantNavSpring(),
-                                            label = "nav_bar_icon_scale_${dest.tab.name}"
-                                        )
-                                        NavigationBarItem(
-                                            selected = selected,
-                                            onClick = { viewModel.selectTab(dest.tab) },
-                                            colors = navItemColors,
-                                            icon = {
-                                                BadgedBox(
-                                                    badge = {
-                                                        if (dest.tab == AppTab.FOCUS && isFocusRunning) {
-                                                            Badge(containerColor = MaterialTheme.colorScheme.tertiary)
-                                                        }
-                                                    }
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                        contentDescription = stringResource(dest.labelRes),
-                                                        modifier = Modifier.graphicsLayer {
-                                                            scaleX = iconScale
-                                                            scaleY = iconScale
-                                                        }
-                                                    )
-                                                }
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = stringResource(dest.labelRes),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            },
-                                            modifier = Modifier.testTag(dest.testTag)
-                                        )
-                                    }
                                 }
                             }
+                            LiquidGlassBottomNav(
+                                items = navItems,
+                                selectedId = uiState.selectedTab,
+                                onSelect = { tab -> viewModel.selectTab(tab) }
+                            )
                         }
                     },
                     floatingActionButton = {
@@ -848,62 +824,44 @@ fun DueTodayApp(
                         ) { mode ->
                             when (mode) {
                                 FabMode.GEMINI -> {
-                                    val fabInteraction = remember { MutableInteractionSource() }
-                                    ExtendedFloatingActionButton(
+                                    LiquidGlassFab(
                                         onClick = { viewModel.openGeminiHelper() },
-                                        interactionSource = fabInteraction,
                                         icon = {
                                             Icon(
                                                 imageVector = Icons.Outlined.AutoAwesome,
                                                 contentDescription = null
                                             )
                                         },
-                                        text = { Text(stringResource(R.string.gemini_fab_label)) },
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier
-                                            .pressScale(fabInteraction, pressedScale = 0.95f)
-                                            .testTag("ask_gemini_fab")
+                                        label = stringResource(R.string.gemini_fab_label),
+                                        modifier = Modifier.testTag("ask_gemini_fab")
                                     )
                                 }
 
                                 FabMode.ADD_CLASS -> {
-                                    val fabInteraction = remember { MutableInteractionSource() }
-                                    ExtendedFloatingActionButton(
+                                    LiquidGlassFab(
                                         onClick = { viewModel.openAddClassSheet() },
-                                        interactionSource = fabInteraction,
                                         icon = {
                                             Icon(
                                                 imageVector = Icons.Outlined.Add,
                                                 contentDescription = null
                                             )
                                         },
-                                        text = { Text(stringResource(R.string.classes_add_fab)) },
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier
-                                            .pressScale(fabInteraction, pressedScale = 0.95f)
-                                            .testTag("classes_add_fab")
+                                        label = stringResource(R.string.classes_add_fab),
+                                        modifier = Modifier.testTag("classes_add_fab")
                                     )
                                 }
 
                                 FabMode.ADD_NOTE -> {
-                                    val fabInteraction = remember { MutableInteractionSource() }
-                                    ExtendedFloatingActionButton(
+                                    LiquidGlassFab(
                                         onClick = { viewModel.openAddNoteSheet() },
-                                        interactionSource = fabInteraction,
                                         icon = {
                                             Icon(
                                                 imageVector = Icons.Outlined.Add,
                                                 contentDescription = null
                                             )
                                         },
-                                        text = { Text(stringResource(R.string.notes_add_fab)) },
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier
-                                            .pressScale(fabInteraction, pressedScale = 0.95f)
-                                            .testTag("notes_add_fab")
+                                        label = stringResource(R.string.notes_add_fab),
+                                        modifier = Modifier.testTag("notes_add_fab")
                                     )
                                 }
 
@@ -927,8 +885,16 @@ fun DueTodayApp(
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             NavigationRail(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.fillMaxHeight()
+                                containerColor = Color.Transparent,
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(vertical = 12.dp, horizontal = 8.dp)
+                                    .liquidGlassSurface(
+                                        shape = RoundedCornerShape(28.dp),
+                                        style = GlassSurfaceStyle.RAIL,
+                                        cornerRadiusDp = 28.dp,
+                                        elevation = 10.dp
+                                    )
                             ) {
                                 appDestinations.forEach { dest ->
                                     val selected = uiState.selectedTab == dest.tab
@@ -1002,6 +968,7 @@ fun DueTodayApp(
                         }
                     }
                 }
+            }
             }
         }
     }

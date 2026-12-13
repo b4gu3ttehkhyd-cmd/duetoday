@@ -75,10 +75,18 @@ import com.example.reminders.ClassReminderScheduler
 import com.example.ui.MainUiState
 import com.example.ui.components.ClassTimePickerDialog
 import com.example.ui.components.GradeBadge
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
 import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassCluster
+import com.example.ui.theme.LiquidGlassToggle
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.directionalSlideTransition
+import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.pressScale
 import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.ClassLiveStatus
 import com.example.ui.util.CourseGradeDisplay
@@ -223,41 +231,38 @@ fun ClassScheduleScreen(
 
         // 7-Day Selector Strip (immediately under header, matching iOS)
         item(key = "weekday_strip", contentType = "weekday_strip") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            LiquidGlassCluster(modifier = Modifier.fillMaxWidth()) {
                 for (isoDay in 1..7) {
                     val isSelected = uiState.selectedClassDayIso == isoDay
                     val isToday = isoDay == todayIso
                     val count = countsByDay[isoDay] ?: 0
-                    val pillBg = if (isSelected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    }
-                    val pillBorder = when {
-                        isSelected -> MaterialTheme.colorScheme.primary
-                        isToday -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-                    }
                     val pillTextColor = when {
                         isSelected -> MaterialTheme.colorScheme.onPrimary
                         isToday -> MaterialTheme.colorScheme.primary
                         else -> MaterialTheme.colorScheme.onSurface
                     }
+                    val pillModifier = if (isSelected) {
+                        Modifier.liquidGlassSurface(
+                            shape = CircleShape,
+                            style = GlassSurfaceStyle.ACCENT_BUTTON,
+                            cornerRadiusDp = 18.dp,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            elevation = 4.dp
+                        )
+                    } else {
+                        Modifier.clip(CircleShape)
+                    }
 
-                    Surface(
-                        onClick = { onSelectDay(isoDay) },
+                    Box(
                         modifier = Modifier
                             .weight(1f)
+                            .then(pillModifier)
+                            .clickable { onSelectDay(isoDay) }
                             .testTag("schedule_day_tab_$isoDay"),
-                        shape = RoundedCornerShape(12.dp),
-                        color = pillBg,
-                        border = BorderStroke(width = 1.dp, color = pillBorder)
+                        contentAlignment = Alignment.Center
                     ) {
                         Column(
-                            modifier = Modifier.padding(vertical = 10.dp),
+                            modifier = Modifier.padding(vertical = 9.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -503,11 +508,16 @@ fun ClassScheduleScreen(
             } else {
                 MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
             }
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(width = 1.dp, color = reminderBorderColor),
-                modifier = Modifier.fillMaxWidth()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(24.dp),
+                        style = GlassSurfaceStyle.CARD,
+                        cornerRadiusDp = 24.dp,
+                        accentColor = if (uiState.account.classRemindersEnabled) MaterialTheme.colorScheme.tertiary else null,
+                        elevation = 6.dp
+                    )
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -563,11 +573,12 @@ fun ClassScheduleScreen(
                             }
                         }
 
-                        Switch(
+                        LiquidGlassToggle(
                             checked = uiState.account.classRemindersEnabled,
                             onCheckedChange = { wantEnabled ->
                                 if (wantEnabled) requestEnableReminders() else onToggleReminders(false)
                             },
+                            accentColor = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.testTag("master_class_reminders_switch")
                         )
                     }
@@ -639,7 +650,7 @@ fun ClassScheduleScreen(
                                     }
                                 }
 
-                                Switch(
+                                LiquidGlassToggle(
                                     checked = uiState.account.morningSummaryEnabled,
                                     onCheckedChange = { enabled ->
                                         onUpdateMorningSummary(
@@ -648,6 +659,7 @@ fun ClassScheduleScreen(
                                             uiState.account.morningSummaryMinute
                                         )
                                     },
+                                    accentColor = MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.testTag("morning_summary_switch")
                                 )
                             }
@@ -732,13 +744,23 @@ fun IosStyleClassCard(
         MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
     }
 
-    Surface(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(width = 1.dp, color = borderColor),
-        tonalElevation = 1.dp
+    val classInteraction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .pressScale(classInteraction, pressedScale = 0.985f)
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(22.dp),
+                style = GlassSurfaceStyle.CARD,
+                cornerRadiusDp = 22.dp,
+                accentColor = if (liveStatus?.first == ClassLiveStatus.HAPPENING_NOW) MaterialTheme.colorScheme.tertiary else accent,
+                elevation = 7.dp
+            )
+            .clickable(
+                interactionSource = classInteraction,
+                indication = ripple(),
+                onClick = onClick
+            )
     ) {
         Column(
             modifier = Modifier

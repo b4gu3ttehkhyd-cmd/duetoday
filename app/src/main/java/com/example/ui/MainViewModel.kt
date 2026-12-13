@@ -1897,7 +1897,12 @@ class MainViewModel(
             return
         }
         val matchingCourse = uiState.value.courses.firstOrNull { it.id == item.courseId }
-        val prompt = StudyContextBuilder.buildAssignmentHelpPrompt(item, matchingCourse)
+        val isGradeExcluded = uiState.value.excludedGradeCourseIds.contains(item.courseId)
+        val prompt = StudyContextBuilder.buildAssignmentHelpPrompt(
+            item = item,
+            course = matchingCourse,
+            isGradeExcluded = isGradeExcluded
+        )
         geminiStreamJob?.cancel()
         _geminiState.update {
             it.copy(

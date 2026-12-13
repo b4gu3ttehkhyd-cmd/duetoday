@@ -94,8 +94,15 @@ import com.example.ui.MainUiState
 import com.example.ui.WorkspaceSyncStatus
 import com.example.ui.components.AccountAiSubscriptionCard
 import com.example.ui.components.GradeBadge
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
 import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassToggle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.pressScale
 import com.example.ui.util.DueDateFormatter
 import com.example.ui.util.GradeFormatter
 import com.example.widgets.DueTodayWidgetUpdater
@@ -189,12 +196,16 @@ fun AccountCoursesScreen(
                 ?: uiState.signedInEmail.firstOrNull()
                 ?: 'G').uppercaseChar().toString()
 
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(26.dp),
+                        style = GlassSurfaceStyle.CARD,
+                        cornerRadiusDp = 26.dp,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        elevation = 8.dp
+                    )
                     .testTag("google_account_sync_card")
             ) {
                 Column(
@@ -435,12 +446,16 @@ fun AccountCoursesScreen(
             val placedCount = remember(uiState.allItems.size, uiState.todayClasses.size) {
                 DueTodayWidgetUpdater.getPlacedWidgets(context).size
             }
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(26.dp),
+                        style = GlassSurfaceStyle.ACCENT_CARD,
+                        cornerRadiusDp = 26.dp,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        elevation = 8.dp
+                    )
                     .testTag("account_widgets_studio_card")
             ) {
                 Column(
@@ -524,12 +539,16 @@ fun AccountCoursesScreen(
             } else {
                 MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
             }
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, updateBorderColor),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(26.dp),
+                        style = GlassSurfaceStyle.CARD,
+                        cornerRadiusDp = 26.dp,
+                        accentColor = if (availableUpdate != null) MaterialTheme.colorScheme.secondary else null,
+                        elevation = 7.dp
+                    )
                     .testTag("account_app_updates_card")
             ) {
                 Column(
@@ -704,12 +723,16 @@ fun AccountCoursesScreen(
                 MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
             }
 
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, wsBorderColor),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(26.dp),
+                        style = GlassSurfaceStyle.CARD,
+                        cornerRadiusDp = 26.dp,
+                        accentColor = if (isWsConnected) MaterialTheme.colorScheme.tertiary else null,
+                        elevation = 7.dp
+                    )
                     .testTag("workspace_connector_sync_card")
             ) {
                 Column(
@@ -899,11 +922,15 @@ fun AccountCoursesScreen(
 
         // School Canvas Connection Card
         item(key = "canvas_account_card", contentType = "settings_card") {
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                modifier = Modifier.fillMaxWidth()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(26.dp),
+                        style = GlassSurfaceStyle.CARD,
+                        cornerRadiusDp = 26.dp,
+                        elevation = 7.dp
+                    )
             ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
@@ -1116,11 +1143,16 @@ fun AccountCoursesScreen(
         }
 
         item(key = "assignment_reminders_card", contentType = "settings_card") {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                modifier = Modifier.fillMaxWidth()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(24.dp),
+                        style = GlassSurfaceStyle.CARD,
+                        cornerRadiusDp = 24.dp,
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        elevation = 6.dp
+                    )
             ) {
                 Column(
                     modifier = Modifier
@@ -1157,7 +1189,7 @@ fun AccountCoursesScreen(
                                 )
                             }
                         }
-                        Switch(
+                        LiquidGlassToggle(
                             checked = uiState.account.assignmentRemindersEnabled,
                             onCheckedChange = { enabled ->
                                 if (enabled &&
@@ -1170,6 +1202,7 @@ fun AccountCoursesScreen(
                                     onUpdateAssignmentReminders(enabled, uiState.account.assignmentReminderLeadHours)
                                 }
                             },
+                            accentColor = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.testTag("pref_assignment_reminders_switch")
                         )
                     }
@@ -1238,11 +1271,15 @@ fun AccountCoursesScreen(
         }
 
         item(key = "preferences_card") {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                modifier = Modifier.fillMaxWidth()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(24.dp),
+                        style = GlassSurfaceStyle.CARD,
+                        cornerRadiusDp = 24.dp,
+                        elevation = 6.dp
+                    )
             ) {
                 Row(
                     modifier = Modifier
@@ -1263,7 +1300,7 @@ fun AccountCoursesScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(
+                    LiquidGlassToggle(
                         checked = uiState.account.showCompletedInToday,
                         onCheckedChange = onToggleShowCompleted,
                         modifier = Modifier.testTag("pref_show_completed_switch")
@@ -1334,14 +1371,24 @@ fun AccountCoursesScreen(
                     ?: Triple(0, 0, null)
                 val accent = courseAccentColor(course.colorIndex)
 
-                Surface(
-                    onClick = { onCourseClick(course.id) },
+                val courseInteraction = remember { MutableInteractionSource() }
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("course_card_${course.id}"),
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                        .pressScale(courseInteraction, pressedScale = 0.985f)
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(22.dp),
+                            style = GlassSurfaceStyle.CARD,
+                            cornerRadiusDp = 22.dp,
+                            accentColor = accent,
+                            elevation = 6.dp
+                        )
+                        .clickable(
+                            interactionSource = courseInteraction,
+                            indication = ripple(),
+                            onClick = { onCourseClick(course.id) }
+                        )
+                        .testTag("course_card_${course.id}")
                 ) {
                     Row(
                         modifier = Modifier

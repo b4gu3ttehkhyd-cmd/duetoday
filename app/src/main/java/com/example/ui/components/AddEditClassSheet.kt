@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.ClassSessionEntity
 import com.example.data.local.CourseEntity
+import com.example.ui.theme.LiquidGlassToggle
 import com.example.ui.theme.CourseAccentPalette
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.util.DueDateFormatter
@@ -390,7 +391,7 @@ fun AddEditClassSheet(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Switch(
+                        LiquidGlassToggle(
                             checked = reminderEnabled,
                             onCheckedChange = { reminderEnabled = it },
                             modifier = Modifier.testTag("class_reminder_switch")

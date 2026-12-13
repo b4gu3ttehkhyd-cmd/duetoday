@@ -67,10 +67,17 @@ import com.example.ui.MainUiState
 import com.example.ui.components.AnnouncementRowCard
 import com.example.ui.components.AssignmentCard
 import com.example.ui.components.GradeBadge
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
 import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoStatStyle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.pressScale
 import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.CourseGradeDisplay
 import com.example.ui.util.DueDateFormatter
@@ -213,11 +220,16 @@ fun TodayScreen(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-                    modifier = Modifier.size(40.dp)
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .liquidGlassSurface(
+                            shape = CircleShape,
+                            style = GlassSurfaceStyle.BUTTON,
+                            cornerRadiusDp = 22.dp,
+                            elevation = 4.dp
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
                     IconButton(
                         onClick = onOpenWidgetStudio,
@@ -311,12 +323,16 @@ fun TodayScreen(
                         }
                     }
                 }
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(24.dp),
+                            style = GlassSurfaceStyle.ACCENT_CARD,
+                            cornerRadiusDp = 24.dp,
+                            accentColor = MaterialTheme.colorScheme.secondary,
+                            elevation = 8.dp
+                        )
                         .testTag("today_update_banner")
                 ) {
                     Column(
@@ -509,13 +525,23 @@ fun TodayScreen(
 
         // 3. Ask Gemini Promo Card (matches iOS .ai-promo-card with Open pill badge)
         item(key = "today_gemini_sync_card", contentType = "promo") {
-            Surface(
-                onClick = onOpenGemini,
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            val promoInteraction = remember { MutableInteractionSource() }
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pressScale(promoInteraction, pressedScale = 0.985f)
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(26.dp),
+                        style = GlassSurfaceStyle.ACCENT_CARD,
+                        cornerRadiusDp = 26.dp,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        elevation = 8.dp
+                    )
+                    .clickable(
+                        interactionSource = promoInteraction,
+                        indication = ripple(),
+                        onClick = onOpenGemini
+                    )
                     .testTag("today_gemini_sync_card")
             ) {
                 Row(
@@ -588,10 +614,15 @@ fun TodayScreen(
 
         if (uiState.todayClasses.isEmpty()) {
             item(key = "today_no_classes_card", contentType = "empty_card") {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(22.dp),
+                            style = GlassSurfaceStyle.SUBTLE_CARD,
+                            cornerRadiusDp = 22.dp,
+                            elevation = 3.dp
+                        )
                 ) {
                     Row(
                         modifier = Modifier
@@ -730,10 +761,15 @@ fun TodayScreen(
 
         if (uiState.dueTodayPendingItems.isEmpty()) {
             item(key = "all_caught_up_card", contentType = "empty_card") {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(24.dp),
+                            style = GlassSurfaceStyle.SUBTLE_CARD,
+                            cornerRadiusDp = 24.dp,
+                            elevation = 4.dp
+                        )
                 ) {
                     Column(
                         modifier = Modifier
@@ -868,12 +904,22 @@ fun TodayScreen(
 
         if (uiState.todayPreviewNotes.isEmpty()) {
             item(key = "today_no_notes_card", contentType = "empty_card") {
-                Surface(
-                    onClick = onAddNoteClick,
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                val notesEmptyInteraction = remember { MutableInteractionSource() }
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .pressScale(notesEmptyInteraction, pressedScale = 0.985f)
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(22.dp),
+                            style = GlassSurfaceStyle.SUBTLE_CARD,
+                            cornerRadiusDp = 22.dp,
+                            elevation = 3.dp
+                        )
+                        .clickable(
+                            interactionSource = notesEmptyInteraction,
+                            indication = ripple(),
+                            onClick = onAddNoteClick
+                        )
                         .testTag("today_empty_notes_card")
                 ) {
                     Row(
@@ -979,12 +1025,22 @@ private fun IosGradeGridCard(
     modifier: Modifier = Modifier
 ) {
     val accent = courseAccentColor(course.colorIndex)
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.52f)),
+    val gradeInteraction = remember { MutableInteractionSource() }
+    Box(
         modifier = modifier
+            .pressScale(gradeInteraction, pressedScale = 0.975f)
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(22.dp),
+                style = GlassSurfaceStyle.CARD,
+                cornerRadiusDp = 22.dp,
+                accentColor = accent,
+                elevation = 6.dp
+            )
+            .clickable(
+                interactionSource = gradeInteraction,
+                indication = ripple(),
+                onClick = onClick
+            )
     ) {
         Column(
             modifier = Modifier.padding(14.dp),

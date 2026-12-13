@@ -66,7 +66,13 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.AnnouncementEntity
 import com.example.data.security.UrlSecurityValidator
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
+import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.pressScale
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -94,13 +100,23 @@ fun AnnouncementRowCard(
         MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
     }
 
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
+    val cardInteraction = remember { MutableInteractionSource() }
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .pressScale(cardInteraction, pressedScale = 0.985f)
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(22.dp),
+                style = if (!announcement.isRead) GlassSurfaceStyle.CARD else GlassSurfaceStyle.SUBTLE_CARD,
+                cornerRadiusDp = 22.dp,
+                accentColor = accent,
+                elevation = if (!announcement.isRead) 7.dp else 3.dp
+            )
+            .clickable(
+                interactionSource = cardInteraction,
+                indication = ripple(),
+                onClick = onClick
+            )
             .testTag("announcement_card_${announcement.id}")
     ) {
         Column(

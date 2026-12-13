@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -66,8 +67,11 @@ import com.example.ui.MainUiState
 import com.example.ui.ScheduleStatusFilter
 import com.example.ui.components.AssignmentCard
 import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.util.DueBucket
 
 @Composable
@@ -178,11 +182,15 @@ fun ScheduleScreen(
 
         if (!uiState.account.isConnected && uiState.allItems.isEmpty()) {
             item(key = "schedule_not_linked", contentType = "empty_card") {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(26.dp),
+                            style = GlassSurfaceStyle.CARD,
+                            cornerRadiusDp = 26.dp,
+                            elevation = 8.dp
+                        )
                 ) {
                     Column(
                         modifier = Modifier
@@ -207,7 +215,7 @@ fun ScheduleScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Button(
+                        LiquidGlassButton(
                             onClick = onOpenConnect,
                             modifier = Modifier.testTag("schedule_link_canvas_button")
                         ) {
@@ -216,7 +224,6 @@ fun ScheduleScreen(
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
                             Text(stringResource(R.string.today_link_canvas_cta))
                         }
                     }

@@ -15,7 +15,7 @@ import {
   recommendCircleToSearchModel,
   renderFormattedAiText,
   verifyAlipayReceiptScreenshot
-} from './ai.js?v=86';
+} from './ai.js?v=87';
 import { clearAppCheckThrottleStorage } from './firebase.js?v=87';
 
 function isAppCheckRecoveryErrorText(text) {

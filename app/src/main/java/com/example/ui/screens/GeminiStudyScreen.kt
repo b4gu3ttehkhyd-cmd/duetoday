@@ -158,6 +158,9 @@ import com.example.ai.MathTextFormatter
 import com.example.ai.ScreenAssistUiState
 import com.example.ai.StudyContextBuilder
 import com.example.ai.StudySyncDigest
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassBackdrop
+import com.example.ui.theme.liquidGlassSurface
 import com.example.ai.recommendCircleToSearchModel
 import com.example.data.cloud.AiModelChoice
 import com.example.data.cloud.AiPaymentOption
@@ -340,8 +343,9 @@ fun GeminiStudyScreen(
         }
     }
 
+    LiquidGlassBackdrop(modifier = modifier.fillMaxSize()) {
     Scaffold(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .dragAndDropTarget(
                 shouldStartDragAndDrop = { event ->
@@ -368,11 +372,11 @@ fun GeminiStudyScreen(
                 },
                 target = dragAndDropTarget
             ),
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                 tonalElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -749,7 +753,7 @@ fun GeminiStudyScreen(
                 color = if (isDropTargetActive) {
                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                 } else {
-                    MaterialTheme.colorScheme.background
+                    Color.Transparent
                 },
                 border = if (isDropTargetActive) {
                     BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
@@ -966,17 +970,15 @@ fun GeminiStudyScreen(
                         label = "send_btn_scale"
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(26.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = composerElevation,
-                        border = BorderStroke(
-                            width = if (isInputFocused) 1.4.dp else 1.dp,
-                            color = composerBorderColor
-                        ),
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateContentSize(animationSpec = DueTodayMotion.spatialSpring())
+                            .liquidGlassSurface(
+                                shape = RoundedCornerShape(26.dp),
+                                style = GlassSurfaceStyle.INPUT,
+                                accentColor = if (isInputFocused) MaterialTheme.colorScheme.primary else null
+                            )
                     ) {
                         Row(
                             modifier = Modifier
@@ -1275,6 +1277,7 @@ fun GeminiStudyScreen(
             }
         }
     }
+    }
 
     if (showChatsHistorySheet) {
         GeminiChatsHistorySheet(
@@ -1421,10 +1424,16 @@ private fun UserChatBubble(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End
     ) {
-        Surface(
-            shape = RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.widthIn(max = 310.dp)
+        Box(
+            modifier = Modifier
+                .widthIn(max = 310.dp)
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp),
+                    style = GlassSurfaceStyle.ACCENT_CARD,
+                    cornerRadiusDp = 22.dp,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    elevation = 5.dp
+                )
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1557,14 +1566,16 @@ private fun AssistantChatBubble(
             return
         }
 
-        Surface(
-            shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 6.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)),
+        Box(
             modifier = Modifier
                 .fillMaxWidth(0.96f)
                 .animateContentSize(animationSpec = DueTodayMotion.spatialSpring())
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 6.dp),
+                    style = GlassSurfaceStyle.CARD,
+                    cornerRadiusDp = 22.dp,
+                    elevation = 6.dp
+                )
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),

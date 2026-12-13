@@ -89,7 +89,10 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.security.UrlSecurityValidator
 import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.ui.theme.directionalSlideTransition
+import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.staggeredEntrance
 
@@ -128,22 +131,22 @@ fun ConnectScreen(
     var icsUrl by remember { mutableStateOf("") }
     var showHelpSteps by remember { mutableStateOf(true) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(
-                WindowInsets.statusBars
-                    .union(WindowInsets.displayCutout)
-                    .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
-            )
-            .windowInsetsPadding(
-                WindowInsets.navigationBars
-                    .union(WindowInsets.ime)
-                    .only(WindowInsetsSides.Bottom)
-            ),
-        contentAlignment = Alignment.TopCenter
-    ) {
+    LiquidGlassBackdrop {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(
+                    WindowInsets.statusBars
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                )
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars
+                        .union(WindowInsets.ime)
+                        .only(WindowInsetsSides.Bottom)
+                ),
+            contentAlignment = Alignment.TopCenter
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -280,13 +283,16 @@ fun ConnectScreen(
             }
 
             // Form Surface
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .staggeredEntrance(index = 3)
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(26.dp),
+                        style = GlassSurfaceStyle.CARD,
+                        cornerRadiusDp = 26.dp,
+                        elevation = 8.dp
+                    )
             ) {
                 Column(
                     modifier = Modifier
@@ -546,5 +552,6 @@ fun ConnectScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
     }
 }

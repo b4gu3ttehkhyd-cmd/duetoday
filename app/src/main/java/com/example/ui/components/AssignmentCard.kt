@@ -49,8 +49,15 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.SubmissionCommentCodec
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
+import androidx.compose.ui.graphics.Color
+import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.pressScale
 import com.example.ui.util.DueDateFormatter
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -140,15 +147,30 @@ fun AssignmentCard(
         else -> Icons.Outlined.Assignment
     }
 
-    Surface(
-        onClick = onClick,
+    val cardInteraction = remember { MutableInteractionSource() }
+    val cardAccent = when {
+        isMissing -> MaterialTheme.colorScheme.error
+        isUnsubmittedLate -> MaterialTheme.colorScheme.secondary
+        else -> accent
+    }
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("assignment_card_${item.id}"),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(width = 1.dp, color = borderColor),
-        tonalElevation = if (item.isDone) 0.dp else 1.dp
+            .pressScale(cardInteraction, pressedScale = 0.985f)
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(22.dp),
+                style = if (item.isDone) GlassSurfaceStyle.SUBTLE_CARD else GlassSurfaceStyle.CARD,
+                cornerRadiusDp = 22.dp,
+                accentColor = cardAccent,
+                elevation = if (item.isDone) 2.dp else 7.dp
+            )
+            .clickable(
+                interactionSource = cardInteraction,
+                indication = ripple(),
+                onClick = onClick
+            )
+            .testTag("assignment_card_${item.id}")
     ) {
         Row(
             modifier = Modifier
@@ -221,8 +243,8 @@ fun AssignmentCard(
                     Spacer(modifier = Modifier.width(8.dp))
 
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = badgeContainer
+                        shape = CircleShape,
+                        color = badgeContainer.copy(alpha = 0.86f)
                     ) {
                         Text(
                             text = when {
@@ -321,7 +343,7 @@ fun AssignmentCard(
                             modifier = Modifier
                                 .align(Alignment.CenterVertically)
                                 .testTag("assignment_grade_pill_${item.id}"),
-                            shape = RoundedCornerShape(6.dp),
+                            shape = CircleShape,
                             color = gradeBg
                         ) {
                             Row(

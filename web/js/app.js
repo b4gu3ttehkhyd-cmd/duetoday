@@ -102,7 +102,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=91';
+} from './modals.js?v=92';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -112,14 +112,14 @@ import {
   normalizeAiModelChoice,
   normalizeAiSourceMode,
   streamStudyReply
-} from './ai.js?v=86';
+} from './ai.js?v=87';
 import {
   renderAutoRoutingGuideModal,
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=88';
-import { createScreenAssistController } from './screen-assist.js?v=86';
+} from './gemini-tab.js?v=89';
+import { createScreenAssistController } from './screen-assist.js?v=87';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -144,8 +144,9 @@ import {
   saveFocusState,
   updateFocusClockDom
 } from './focus-tab.js?v=55';
+import { getLiquidGlassBottomNav } from './liquid-glass-nav.js?v=96';
 
-const WEB_APP_VERSION = 'v93';
+const WEB_APP_VERSION = 'v96';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -188,6 +189,7 @@ const state = {
   dueSearch: '',
   dueCourseId: null,
   hiddenDueCourseIds: new Set(),
+  excludedGradeCourseIds: new Set(),
   dueFilter: 'todo', // 'todo' | 'all' | 'done'
   dueAttentionFilter: 'all', // 'all' | 'missing' | 'graded_missing' | 'late'
   noteFilter: 'todo', // 'todo' | 'reminders' | 'pinned' | 'done'
@@ -508,6 +510,60 @@ function showAllCoursesInDueAll() {
   }
 }
 
+function excludedGradeCoursesStorageKey(uid) {
+  return uid ? `duetoday_excluded_grade_courses_${uid}` : '';
+}
+
+function loadExcludedGradeCourseIds(uid) {
+  const key = excludedGradeCoursesStorageKey(uid);
+  if (!key) return new Set();
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.map((id) => String(id).trim()).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveExcludedGradeCourseIds(uid, nextSet) {
+  const clean = new Set(Array.from(nextSet || []).map((id) => String(id).trim()).filter(Boolean));
+  state.excludedGradeCourseIds = clean;
+  const key = excludedGradeCoursesStorageKey(uid);
+  if (key) {
+    try {
+      if (clean.size) {
+        localStorage.setItem(key, JSON.stringify(Array.from(clean)));
+      } else {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return clean;
+}
+
+function toggleCourseGradeExcluded(courseId) {
+  const cid = String(courseId ?? '').trim();
+  if (!cid) return;
+  const next = new Set(state.excludedGradeCourseIds);
+  if (next.has(cid)) {
+    next.delete(cid);
+  } else {
+    next.add(cid);
+  }
+  saveExcludedGradeCourseIds(state.user?.uid, next);
+  render();
+}
+
+function includeAllCoursesInGrades() {
+  saveExcludedGradeCourseIds(state.user?.uid, new Set());
+  render();
+}
+
 function getCourseVisibilityOptions() {
   const counts = new Map();
   for (const it of state.items) {
@@ -524,7 +580,8 @@ function getCourseVisibilityOptions() {
       name: c.name || c.courseCode || 'Course',
       courseCode: c.courseCode || '',
       colorIndex: c.colorIndex ?? 0,
-      itemCount: counts.get(cid) || 0
+      itemCount: counts.get(cid) || 0,
+      gradeLabel: formatCourseGrade(c)
     });
   }
   for (const it of state.items) {
@@ -535,7 +592,8 @@ function getCourseVisibilityOptions() {
       name: it.courseName || 'Other',
       courseCode: '',
       colorIndex: it.courseColorIndex ?? 0,
-      itemCount: counts.get(cid) || 0
+      itemCount: counts.get(cid) || 0,
+      gradeLabel: null
     });
   }
   return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
@@ -1006,6 +1064,7 @@ function resetWorkspaceStateForAccountSwitch() {
   state.dueSearch = '';
   state.dueCourseId = null;
   state.hiddenDueCourseIds = new Set();
+  state.excludedGradeCourseIds = new Set();
   state.dueAttentionFilter = 'all';
   state.geminiOpen = false;
   state.geminiMessages = [];
@@ -2334,7 +2393,10 @@ async function handleSaveGeminiAsNote(msg) {
 
 function handleAskGeminiAboutItem(item, course) {
   if (state.geminiStreaming) return;
-  const prompt = buildAssignmentHelpPrompt(item, course);
+  const cid = String(course?.courseId ?? course?.docId ?? item?.courseId ?? '').trim();
+  const prompt = buildAssignmentHelpPrompt(item, course, Date.now(), {
+    isGradeExcluded: Boolean(cid && state.excludedGradeCourseIds.has(cid))
+  });
   state.activeGeminiChatId = null;
   state.activeGeminiChatTitle = item?.title ? String(item.title).trim().slice(0, 80) : '';
   state.geminiMessages = [];
@@ -2972,29 +3034,14 @@ function renderWorkspaceShell(navAnim) {
 
   const fab = renderMobileFab();
 
-  const mobileNav = el(
-    'nav',
-    { className: 'mobile-bottom-nav', 'aria-label': 'Main tabs' },
-    ...TABS.map((tab) =>
-      el(
-        'button',
-        {
-          type: 'button',
-          className: `nav-tab-btn${state.activeTab === tab.id ? ' active' : ''}`,
-          onClick: () => navigateToTab(tab.id)
-        },
-        el(
-          'span',
-          { className: 'nav-pill' },
-          icon(tab.icon, 20),
-          tab.id === 'focus' && state.focus?.isRunning
-            ? el('span', { className: 'nav-tab-dot', 'aria-label': 'Timer running' })
-            : null
-        ),
-        el('span', { className: 'nav-tab-label' }, tab.label)
-      )
-    )
-  );
+  const mobileNav = getLiquidGlassBottomNav({
+    tabs: TABS,
+    activeTab: state.activeTab,
+    focusRunning: Boolean(state.focus?.isRunning),
+    theme: state.theme,
+    onSelectTab: navigateToTab,
+    scrollContainer: main
+  });
 
   let geminiOverlay = null;
   if (state.geminiOpen) {
@@ -3512,10 +3559,21 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     );
   }
 
-  // Grades Strip
-  const gradedCourses = state.courses.filter((c) => formatCourseGrade(c) !== null);
+  // Grades Strip (excluding non-graded classes turned off by the student)
+  const gradedCourses = state.courses.filter((c) => {
+    const cid = String(c.courseId ?? c.docId ?? '').trim();
+    return !state.excludedGradeCourseIds.has(cid) && formatCourseGrade(c) !== null;
+  });
   if (gradedCourses.length) {
-    container.appendChild(staggerNode(sectionHeader('Class Grades'), sIdx++, shouldStagger));
+    container.appendChild(
+      staggerNode(
+        sectionHeader('Class Grades', 'Grades & Avg', () => {
+          openModal({ type: 'courseVisibility', initialTab: 'grades' });
+        }),
+        sIdx++,
+        shouldStagger
+      )
+    );
     container.appendChild(
       staggerNode(
         el(
@@ -4686,13 +4744,26 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
           el('h2', { className: 'heading-md' }, `Synced Courses (${state.courses.length})`),
           getCourseVisibilityOptions().length
             ? el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'btn btn-ghost btn-sm',
-                  onClick: () => openModal({ type: 'courseVisibility' })
-                },
-                'Show / Hide in All'
+                'div',
+                { className: 'row-wrap', style: { gap: '4px' } },
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-ghost btn-sm',
+                    onClick: () => openModal({ type: 'courseVisibility', initialTab: 'due' })
+                  },
+                  'Show / Hide in All'
+                ),
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-ghost btn-sm',
+                    onClick: () => openModal({ type: 'courseVisibility', initialTab: 'grades' })
+                  },
+                  'Grades & Avg'
+                )
               )
             : el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Synced with Canvas')
         ),
@@ -4702,7 +4773,8 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
               { className: 'stack-sm' },
               ...state.courses.map((c) => {
                 const cid = String(c.courseId ?? c.docId ?? '');
-                const grade = formatCourseGrade(c);
+                const isGradeExcluded = state.excludedGradeCourseIds.has(cid);
+                const grade = isGradeExcluded ? null : formatCourseGrade(c);
                 const isHiddenInAll = state.hiddenDueCourseIds.has(cid);
                 return el(
                   'button',
@@ -4723,7 +4795,11 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
                     c.courseCode ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, c.courseCode) : null,
                     isHiddenInAll ? el('span', { className: 'muted', style: { fontSize: '11.5px' } }, 'Hidden in All') : null
                   ),
-                  grade ? el('span', { className: 'badge badge-primary' }, grade) : null
+                  isGradeExcluded
+                    ? el('span', { className: 'badge badge-neutral' }, 'Grades off')
+                    : grade
+                      ? el('span', { className: 'badge badge-primary' }, grade)
+                      : null
                 );
               })
             )
@@ -4876,9 +4952,13 @@ function renderModal() {
     modalRoot.appendChild(
       renderCourseVisibilityModal({
         options: getCourseVisibilityOptions(),
+        initialTab: state.modal.initialTab || 'due',
         hiddenIds: state.hiddenDueCourseIds,
+        excludedGradeIds: state.excludedGradeCourseIds,
         onToggleCourse: toggleCourseHiddenInDueAll,
         onShowAll: showAllCoursesInDueAll,
+        onToggleCourseGrade: toggleCourseGradeExcluded,
+        onIncludeAllGrades: includeAllCoursesInGrades,
         onClose: closeModal
       })
     );
@@ -5496,6 +5576,7 @@ async function bootstrap() {
           }
           state.canvasConn = loadSavedCanvasConnection(user.uid);
           state.hiddenDueCourseIds = loadHiddenDueCourseIds(user.uid);
+          state.excludedGradeCourseIds = loadExcludedGradeCourseIds(user.uid);
           const cachedData = loadCachedCanvasData(user.uid);
           if (cachedData) {
             if (cachedData.courses.length) state.courses = cachedData.courses;

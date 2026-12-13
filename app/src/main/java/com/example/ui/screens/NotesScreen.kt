@@ -51,8 +51,15 @@ import com.example.R
 import com.example.data.local.PersonalNoteEntity
 import com.example.ui.MainUiState
 import com.example.ui.NotesFilter
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.pressScale
 import com.example.ui.util.DueDateFormatter
 
 @Composable
@@ -137,11 +144,15 @@ fun NotesScreen(
 
         if (uiState.filteredNotes.isEmpty()) {
             item(key = "notes_empty_card", contentType = "empty_card") {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(26.dp),
+                            style = GlassSurfaceStyle.CARD,
+                            cornerRadiusDp = 26.dp,
+                            elevation = 8.dp
+                        )
                 ) {
                     Column(
                         modifier = Modifier
@@ -179,7 +190,7 @@ fun NotesScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Button(
+                        LiquidGlassButton(
                             onClick = onAddNoteClick,
                             modifier = Modifier.testTag("notes_empty_add_button")
                         ) {
@@ -188,7 +199,6 @@ fun NotesScreen(
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
                             Text(stringResource(R.string.notes_add_fab))
                         }
                     }
@@ -254,15 +264,24 @@ fun PersonalNoteCard(
         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
     }
 
-    Surface(
-        onClick = onClick,
+    val cardInteraction = remember { MutableInteractionSource() }
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("personal_note_card_${note.id}"),
-        shape = MaterialTheme.shapes.medium,
-        color = containerColor,
-        border = BorderStroke(width = 1.dp, color = borderColor),
-        tonalElevation = if (note.isCompleted) 0.dp else 1.dp
+            .pressScale(cardInteraction, pressedScale = 0.985f)
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(22.dp),
+                style = if (note.isCompleted) GlassSurfaceStyle.SUBTLE_CARD else GlassSurfaceStyle.CARD,
+                cornerRadiusDp = 22.dp,
+                accentColor = if (isReminderPast) MaterialTheme.colorScheme.error else accent,
+                elevation = if (note.isCompleted) 2.dp else 7.dp
+            )
+            .clickable(
+                interactionSource = cardInteraction,
+                indication = ripple(),
+                onClick = onClick
+            )
+            .testTag("personal_note_card_${note.id}")
     ) {
         Row(
             modifier = Modifier

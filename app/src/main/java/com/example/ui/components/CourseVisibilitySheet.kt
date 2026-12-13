@@ -47,7 +47,11 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.CourseVisibilityOption
 import com.example.ui.CourseVisibilityTab
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassButton
+import com.example.ui.theme.LiquidGlassToggle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.liquidGlassSurface
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -203,24 +207,16 @@ fun CourseVisibilitySheet(
                     ) { option ->
                         val isActive = if (isGradesTab) option.isCountedInGrades else option.isShownInAll
                         val accent = courseAccentColor(option.colorIndex)
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isActive) {
-                                MaterialTheme.colorScheme.surface
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                            },
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isActive) {
-                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-                                } else {
-                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                                }
-                            ),
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .liquidGlassSurface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    style = if (isActive) GlassSurfaceStyle.CARD else GlassSurfaceStyle.SUBTLE_CARD,
+                                    cornerRadiusDp = 18.dp,
+                                    accentColor = accent,
+                                    elevation = if (isActive) 4.dp else 0.dp
+                                )
                                 .clickable {
                                     if (isGradesTab) {
                                         onToggleCourseGrade(option.courseId)
@@ -302,9 +298,10 @@ fun CourseVisibilitySheet(
                                 }
 
                                 if (isGradesTab) {
-                                    Switch(
+                                    LiquidGlassToggle(
                                         checked = option.isCountedInGrades,
                                         onCheckedChange = { onToggleCourseGrade(option.courseId) },
+                                        accentColor = accent,
                                         modifier = Modifier.testTag("course_grade_switch_${option.courseId}")
                                     )
                                 } else {
@@ -322,7 +319,7 @@ fun CourseVisibilitySheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            Button(
+            LiquidGlassButton(
                 onClick = onDismiss,
                 modifier = Modifier
                     .fillMaxWidth()

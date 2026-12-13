@@ -18,7 +18,7 @@ import {
   parseTeacherComments,
   shortDayLabel
 } from './formatters.js?v=30';
-import { resizeImageFileToAttachment } from './ai.js?v=86';
+import { resizeImageFileToAttachment } from './ai.js?v=87';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -2578,38 +2578,105 @@ export function renderAdminAiModal({
 
 export function renderCourseVisibilityModal({
   options = [],
+  initialTab = 'due',
   hiddenIds = new Set(),
+  excludedGradeIds = new Set(),
   onToggleCourse,
   onShowAll,
+  onToggleCourseGrade,
+  onIncludeAllGrades,
   onClose
 }) {
+  let activeTab = initialTab === 'grades' ? 'grades' : 'due';
   const localHidden = new Set(Array.from(hiddenIds || []).map((id) => String(id)));
+  const localExcludedGrades = new Set(Array.from(excludedGradeIds || []).map((id) => String(id)));
+
+  const subtitleEl = el('p', {
+    className: 'muted',
+    style: { margin: '0', fontSize: '13.5px', lineHeight: '1.45' }
+  });
   const summaryHost = el('div', { className: 'row-between', style: { gap: '8px' } });
   const listHost = el('div', { className: 'course-visibility-list' });
 
+  const dueTabBtn = el(
+    'button',
+    {
+      type: 'button',
+      role: 'tab',
+      className: `admin-seg-btn${activeTab === 'due' ? ' active' : ''}`,
+      onClick: () => {
+        if (activeTab === 'due') return;
+        activeTab = 'due';
+        renderContent();
+      }
+    },
+    'Due Dates'
+  );
+
+  const gradesTabBtn = el(
+    'button',
+    {
+      type: 'button',
+      role: 'tab',
+      className: `admin-seg-btn${activeTab === 'grades' ? ' active' : ''}`,
+      onClick: () => {
+        if (activeTab === 'grades') return;
+        activeTab = 'grades';
+        renderContent();
+      }
+    },
+    'Grades & Avg'
+  );
+
+  const segmentedBar = el('div', { className: 'admin-seg-tabs', role: 'tablist' }, dueTabBtn, gradesTabBtn);
+  let modalHeadingEl = null;
+
   function renderContent() {
+    const isGrades = activeTab === 'grades';
+    dueTabBtn.classList.toggle('active', !isGrades);
+    dueTabBtn.setAttribute('aria-selected', String(!isGrades));
+    gradesTabBtn.classList.toggle('active', isGrades);
+    gradesTabBtn.setAttribute('aria-selected', String(isGrades));
+
+    if (modalHeadingEl) {
+      modalHeadingEl.textContent = isGrades ? 'Counted Class Grades' : 'Classes in All';
+    }
+
+    subtitleEl.textContent = isGrades
+      ? "Turn off non-graded classes (like Chapel or Homeroom) so they aren't counted as 0% or shown in your Class Grades."
+      : 'Uncheck a class (like a duplicate 9B section) to hide its assignments when viewing All Courses.';
+
     const shownCount = options.filter((opt) => !localHidden.has(String(opt.courseId))).length;
-    const hasHidden = shownCount < options.length;
+    const countedGradesCount = options.filter((opt) => !localExcludedGrades.has(String(opt.courseId))).length;
+    const hasHiddenDue = shownCount < options.length;
+    const hasExcludedGrades = countedGradesCount < options.length;
 
     summaryHost.replaceChildren(
       el(
         'span',
         { className: 'muted', style: { fontSize: '13px', fontWeight: '600' } },
-        `${shownCount} of ${options.length} classes shown in All`
+        isGrades
+          ? `${countedGradesCount} of ${options.length} classes counted in grades`
+          : `${shownCount} of ${options.length} classes shown in All`
       ),
       el(
         'button',
         {
           type: 'button',
           className: 'btn btn-ghost btn-sm',
-          disabled: !hasHidden,
+          disabled: isGrades ? !hasExcludedGrades : !hasHiddenDue,
           onClick: () => {
-            localHidden.clear();
-            onShowAll?.();
+            if (isGrades) {
+              localExcludedGrades.clear();
+              onIncludeAllGrades?.();
+            } else {
+              localHidden.clear();
+              onShowAll?.();
+            }
             renderContent();
           }
         },
-        'Show All'
+        isGrades ? 'Include All' : 'Show All'
       )
     );
 
@@ -2619,7 +2686,13 @@ export function renderCourseVisibilityModal({
           'div',
           { className: 'empty-state' },
           el('strong', { className: 'heading-sm' }, 'No classes synced yet'),
-          el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'Connect Canvas to choose which classes show up in All.')
+          el(
+            'span',
+            { className: 'muted', style: { fontSize: '13.5px' } },
+            isGrades
+              ? 'Connect Canvas to choose which classes count toward your grades.'
+              : 'Connect Canvas to choose which classes show up in All.'
+          )
         )
       );
       return;
@@ -2628,7 +2701,65 @@ export function renderCourseVisibilityModal({
     listHost.replaceChildren(
       ...options.map((opt) => {
         const cid = String(opt.courseId);
-        const shown = !localHidden.has(cid);
+        const isActive = isGrades ? !localExcludedGrades.has(cid) : !localHidden.has(cid);
+
+        if (isGrades) {
+          const gradeSub = !isActive
+            ? 'Grades turned off • excluded from avg'
+            : opt.gradeLabel || 'No grade posted';
+
+          const toggleGrade = () => {
+            if (localExcludedGrades.has(cid)) {
+              localExcludedGrades.delete(cid);
+            } else {
+              localExcludedGrades.add(cid);
+            }
+            onToggleCourseGrade?.(cid);
+            renderContent();
+          };
+
+          return el(
+            'div',
+            {
+              className: `course-visibility-row${isActive ? '' : ' is-hidden'}`,
+              role: 'button',
+              tabIndex: 0,
+              onClick: toggleGrade,
+              onKeyDown: (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  toggleGrade();
+                }
+              }
+            },
+            el(
+              'div',
+              { className: 'course-visibility-info' },
+              el('span', {
+                className: 'course-dot',
+                style: { backgroundColor: courseColor(opt.colorIndex), width: '12px', height: '12px' }
+              }),
+              el(
+                'div',
+                { className: 'course-visibility-text' },
+                el('span', { className: 'course-visibility-name' }, opt.name),
+                el('span', { className: 'course-visibility-sub' }, gradeSub)
+              )
+            ),
+            el('button', {
+              type: 'button',
+              role: 'switch',
+              'aria-checked': String(isActive),
+              'aria-label': `Count ${opt.name} in grades`,
+              className: `switch${isActive ? ' on' : ''}`,
+              onClick: (e) => {
+                e.stopPropagation();
+                toggleGrade();
+              }
+            })
+          );
+        }
+
         const subParts = [];
         if (opt.courseCode && opt.courseCode !== opt.name) subParts.push(opt.courseCode);
         if (opt.itemCount > 0) subParts.push(`${opt.itemCount} ${opt.itemCount === 1 ? 'item' : 'items'}`);
@@ -2636,7 +2767,7 @@ export function renderCourseVisibilityModal({
         const checkbox = el('input', {
           type: 'checkbox',
           className: 'course-visibility-checkbox',
-          checked: shown,
+          checked: isActive,
           'aria-label': `Show ${opt.name} in All Courses`,
           onChange: () => {
             if (localHidden.has(cid)) {
@@ -2651,7 +2782,7 @@ export function renderCourseVisibilityModal({
 
         return el(
           'label',
-          { className: `course-visibility-row${shown ? '' : ' is-hidden'}` },
+          { className: `course-visibility-row${isActive ? '' : ' is-hidden'}` },
           el(
             'div',
             { className: 'course-visibility-info' },
@@ -2674,21 +2805,20 @@ export function renderCourseVisibilityModal({
     );
   }
 
-  renderContent();
-
-  return createModalShell(
-    'Classes in All',
+  const shell = createModalShell(
+    activeTab === 'grades' ? 'Counted Class Grades' : 'Classes in All',
     onClose,
     [
-      el(
-        'p',
-        { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.45' } },
-        'Uncheck a class (like a duplicate 9B section) to hide its assignments when viewing All Courses.'
-      ),
+      segmentedBar,
+      subtitleEl,
       options.length ? summaryHost : null,
       listHost
     ],
     [el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onClose }, 'Done')]
   );
+  modalHeadingEl = shell.querySelector('h2.heading-md');
+  renderContent();
+  return shell;
 }
+
 

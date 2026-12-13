@@ -32,8 +32,12 @@ fun GradeBadge(
     }
 
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = containerColor,
+        shape = androidx.compose.foundation.shape.CircleShape,
+        color = containerColor.copy(alpha = 0.88f),
+        border = androidx.compose.foundation.BorderStroke(
+            width = 0.8.dp,
+            color = contentColor.copy(alpha = 0.18f)
+        ),
         modifier = modifier
     ) {
         Text(
@@ -41,8 +45,8 @@ fun GradeBadge(
             style = MonoBadgeStyle,
             color = contentColor,
             modifier = Modifier.padding(
-                horizontal = if (compact) 7.dp else 9.dp,
-                vertical = if (compact) 2.dp else 4.dp
+                horizontal = if (compact) 8.dp else 10.dp,
+                vertical = if (compact) 2.5.dp else 4.dp
             )
         )
     }

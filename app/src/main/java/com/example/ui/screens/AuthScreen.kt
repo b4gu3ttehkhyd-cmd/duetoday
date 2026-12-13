@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -72,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -93,6 +95,9 @@ import com.example.auth.onGoogleSignInClicked
 import com.example.auth.sendPasswordSetupEmail
 import com.example.auth.signInWithEmailCredential
 import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassBackdrop
+import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.staggeredEntrance
 import com.example.ui.theme.tickerContentTransform
@@ -198,9 +203,10 @@ fun AuthScreen(
         )
     }
 
+    LiquidGlassBackdrop(modifier = modifier.fillMaxSize()) {
     Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             Spacer(
@@ -307,13 +313,14 @@ fun AuthScreen(
                 }
 
                 // Cross-device sync highlights
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .staggeredEntrance(index = 2)
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(26.dp),
+                            style = GlassSurfaceStyle.CARD
+                        )
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
@@ -556,11 +563,13 @@ fun AuthScreen(
                     enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
                     exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
                 ) {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                        modifier = Modifier.fillMaxWidth()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlassSurface(
+                                shape = RoundedCornerShape(26.dp),
+                                style = GlassSurfaceStyle.CARD
+                            )
                     ) {
                         Column(
                             modifier = Modifier.padding(18.dp),
@@ -802,6 +811,7 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
         }
+    }
     }
 }
 

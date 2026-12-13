@@ -746,8 +746,12 @@ export function buildSuggestedPrompts(state, nowMs = Date.now()) {
     prompts.push('Plan my study routine for today');
   }
 
+  const excludedGrades = state.excludedGradeCourseIds instanceof Set ? state.excludedGradeCourseIds : new Set();
   const graded = state.courses
-    .filter((c) => typeof c.currentScore === 'number' && !Number.isNaN(c.currentScore))
+    .filter((c) => {
+      const cid = String(c.courseId ?? c.docId ?? '').trim();
+      return !excludedGrades.has(cid) && typeof c.currentScore === 'number' && !Number.isNaN(c.currentScore);
+    })
     .sort((a, b) => a.currentScore - b.currentScore);
   if (graded.length) {
     const label = (graded[0].courseCode || graded[0].name || 'my lowest class').slice(0, 24);
@@ -762,7 +766,7 @@ export function buildSuggestedPrompts(state, nowMs = Date.now()) {
   return Array.from(new Set(prompts)).slice(0, 4);
 }
 
-export function buildAssignmentHelpPrompt(item, course, nowMs = Date.now()) {
+export function buildAssignmentHelpPrompt(item, course, nowMs = Date.now(), { isGradeExcluded = false } = {}) {
   const isAllDay = Boolean(item.allDay ?? item.isAllDay);
   const dueText = formatFullDueDateTime(item.dueAtMillis, isAllDay);
   const status = isItemGradedMissing(item)
@@ -781,7 +785,7 @@ export function buildAssignmentHelpPrompt(item, course, nowMs = Date.now()) {
                 ? 'Late'
                 : 'To Do';
   const pointsText = formatPoints(item.pointsPossible) || 'Not specified';
-  const gradeText = course ? formatCourseGrade(course) : null;
+  const gradeText = isGradeExcluded ? null : (course ? formatCourseGrade(course) : null);
   const courseName = course?.name || item.courseName || 'Course';
   const desc = (item.descriptionPlain || '').trim().slice(0, 1800);
 
@@ -846,9 +850,12 @@ export function buildWorkspaceSnapshot(state, nowMs = Date.now()) {
   if (!state.courses.length) {
     lines.push('No Canvas courses synced yet.');
   } else {
+    const excludedGrades = state.excludedGradeCourseIds instanceof Set ? state.excludedGradeCourseIds : new Set();
     for (const c of state.courses) {
       const cid = String(c.courseId ?? c.docId ?? '');
-      const grade = formatCourseGrade(c) || 'No grade posted';
+      const grade = excludedGrades.has(cid)
+        ? 'Grades turned off (non-graded class)'
+        : (formatCourseGrade(c) || 'No grade posted');
       const pending = state.items.filter((it) => !isItemDone(it) && String(it.courseId ?? '') === cid).length;
       const code = c.courseCode && c.courseCode !== c.name ? ` [${c.courseCode}]` : '';
       lines.push(`- ${c.name}${code} | Grade: ${grade} | Pending items: ${pending}`);

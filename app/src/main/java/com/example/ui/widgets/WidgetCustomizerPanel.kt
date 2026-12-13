@@ -40,7 +40,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.CourseEntity
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassSlider
+import com.example.ui.theme.LiquidGlassToggle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.util.GradeFormatter
 import com.example.widgets.DeadlinesWidgetFilter
 import com.example.widgets.DueTodayWidgetKind
@@ -216,10 +220,11 @@ fun WidgetCustomizerPanel(
                     fontWeight = FontWeight.Bold
                 )
             }
-            Slider(
+            LiquidGlassSlider(
                 value = config.backgroundOpacity.toFloat(),
                 onValueChange = { onConfigChange(config.copy(backgroundOpacity = it.roundToInt().coerceIn(0, 100))) },
                 valueRange = 0f..100f,
+                valueLabel = "${config.backgroundOpacity}%",
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("widget_opacity_slider")
@@ -630,7 +635,7 @@ fun WidgetCustomizerPanel(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        Switch(
+                                        LiquidGlassToggle(
                                             checked = isCounted,
                                             onCheckedChange = toggleCourse,
                                             modifier = Modifier.testTag("widget_grade_course_switch_${course.id}")
@@ -654,11 +659,15 @@ private fun CustomizerSectionCard(
     title: String,
     content: @Composable () -> Unit
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-        modifier = Modifier.fillMaxWidth()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(24.dp),
+                style = GlassSurfaceStyle.CARD,
+                cornerRadiusDp = 24.dp,
+                elevation = 6.dp
+            )
     ) {
         Column(
             modifier = Modifier
@@ -713,7 +722,7 @@ private fun CustomizerToggleRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Switch(
+        LiquidGlassToggle(
             checked = checked,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag)

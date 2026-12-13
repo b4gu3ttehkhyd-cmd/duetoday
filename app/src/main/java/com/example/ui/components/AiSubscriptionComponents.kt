@@ -137,6 +137,8 @@ import com.example.data.cloud.CloudUserPresence
 import com.example.data.cloud.evaluateAiAccess
 import com.example.data.cloud.formatShortExpiryDate
 import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.staggeredEntrance
 
@@ -759,14 +761,14 @@ fun AiAutoRoutingGuideDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+        Box(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
                 .widthIn(max = 540.dp)
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(28.dp),
+                    style = GlassSurfaceStyle.SHEET
+                )
                 .testTag("ai_auto_routing_guide_dialog")
         ) {
             Column(
@@ -873,15 +875,14 @@ fun AiAutoRoutingGuideCard(
     val neonAllowed = AiModelChoice.NEON.isAllowedFor(accessStatus)
     val flashAllowed = AiModelChoice.FLASH_38.isAllowedFor(accessStatus)
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
-        ),
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(22.dp),
+                style = GlassSurfaceStyle.SUBTLE_CARD,
+                accentColor = MaterialTheme.colorScheme.primary
+            )
             .testTag("ai_auto_routing_guide_card")
     ) {
         Column(
@@ -3095,19 +3096,22 @@ fun AccountAiSubscriptionCard(
     onOpenAdminDialog: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.dp,
-            if (accessStatus.isAdmin || accessStatus.allowed) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-            } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-            }
-        ),
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(26.dp),
+                style = if (accessStatus.isAdmin || accessStatus.allowed) {
+                    GlassSurfaceStyle.ACCENT_CARD
+                } else {
+                    GlassSurfaceStyle.CARD
+                },
+                accentColor = if (accessStatus.isAdmin || accessStatus.allowed) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    null
+                }
+            )
             .testTag("account_ai_subscription_card")
     ) {
         Column(
