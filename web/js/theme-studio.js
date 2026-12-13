@@ -1,5 +1,5 @@
 import { el, icon } from './dom.js?v=84';
-import { setLiquidGlassPalette } from './liquid-glass-nav.js?v=101';
+import { setLiquidGlassPalette } from './liquid-glass-nav.js?v=102';
 
 const STORAGE_KEY = 'duetoday_color_studio_v1';
 

@@ -675,6 +675,7 @@ function createLiquidGlassStageController() {
 
   if (appRoot && typeof MutationObserver !== 'undefined') {
     new MutationObserver(() => {
+      enhanceLiquidGlassSliders(appRoot);
       surfacesDirty = true;
       wake(260);
     }).observe(appRoot, { childList: true, subtree: true });
@@ -687,13 +688,18 @@ function createLiquidGlassStageController() {
     });
   }
 
-  // Initial draw
+  // Initial draw + enhance any already-rendered sliders
+  enhanceLiquidGlassSliders(appRoot);
   syncThemeFromDom();
 
   return {
     notifyLayout() {
+      enhanceLiquidGlassSliders(appRoot);
       surfacesDirty = true;
       wake(340);
+    },
+    wake(durationMs = 160) {
+      wake(durationMs);
     },
     setTheme(theme) {
       syncThemeFromDom(theme);
@@ -1303,4 +1309,432 @@ export function getLiquidGlassBottomNav({
     onSelectTab,
     scrollContainer
   });
+}
+
+/* ============================================================================
+ * 3. DRAGGABLE LIQUID GLASS SEGMENTED SLIDERS
+ *    Upgrades Due ("To Do | All | Done"), Classes ("Mon..Sun"), and Focus
+ *    ("Focus | Short Break | Long Break") bars into spring-animated,
+ *    horizontally draggable optical Liquid Glass pill sliders.
+ * ============================================================================ */
+
+const sliderMemory = new Map();
+
+function attachLiquidGlassSlider(track) {
+  if (!track || track.dataset.lgSliderBound === '1') return;
+  const sliderId = track.dataset.lgSliderId;
+  if (!sliderId) return;
+
+  const buttons = Array.from(track.querySelectorAll(':scope > button'));
+  if (buttons.length < 2) return;
+
+  track.dataset.lgSliderBound = '1';
+  track.classList.add('lg-slider-ready');
+
+  const reduceMotion =
+    window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const thumb = document.createElement('div');
+  thumb.className = 'lg-seg-thumb';
+  thumb.setAttribute('aria-hidden', 'true');
+  thumb.dataset.lgSurface = '1';
+  thumb.dataset.lgZoom = '1.22';
+  thumb.dataset.lgRim = '0.46';
+  thumb.dataset.lgVeil = '0.16';
+  thumb.dataset.lgAccent = '0.12';
+  track.insertBefore(thumb, track.firstChild);
+
+  let activeIdx = buttons.findIndex(
+    (b) =>
+      b.classList.contains('selected') ||
+      b.classList.contains('active') ||
+      b.getAttribute('aria-selected') === 'true'
+  );
+  if (activeIdx < 0) activeIdx = 0;
+
+  let x = 4;
+  let w = 60;
+  let tx = 4;
+  let tw = 60;
+  let vx = 0;
+  let vw = 0;
+  let initialized = false;
+  let raf = 0;
+  let lastTs = performance.now();
+
+  let pointerDown = false;
+  let dragging = false;
+  let pointerId = null;
+  let startClientX = 0;
+  let startClientY = 0;
+  let startThumbX = 0;
+  let lastClientX = 0;
+  let dragVelocity = 0;
+  let hoverIdx = activeIdx;
+  let suppressClickUntil = 0;
+
+  function getButtonGeom(idx) {
+    const btn = buttons[idx];
+    if (!btn) return null;
+    const left = btn.offsetLeft;
+    const width = btn.offsetWidth;
+    if (width < 4) return null;
+    return { left, width };
+  }
+
+  function getTrackBounds() {
+    const first = getButtonGeom(0);
+    const last = getButtonGeom(buttons.length - 1);
+    if (!first || !last) return null;
+    return {
+      minX: first.left,
+      maxX: last.left + last.width
+    };
+  }
+
+  function findClosestButtonIndex(centerX) {
+    let bestIdx = activeIdx;
+    let bestDist = Infinity;
+    for (let i = 0; i < buttons.length; i++) {
+      const g = getButtonGeom(i);
+      if (!g) continue;
+      const dist = Math.abs(g.left + g.width * 0.5 - centerX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  function setHoverHighlight(idx) {
+    hoverIdx = idx;
+    buttons.forEach((btn, i) => {
+      btn.classList.toggle('is-drag-target', dragging && i === idx);
+      btn.classList.toggle('is-drag-muted', dragging && i !== idx);
+    });
+  }
+
+  function saveState(idxOverride) {
+    const trackW = track.clientWidth || 0;
+    if (trackW < 10) return;
+    sliderMemory.set(sliderId, {
+      x,
+      w,
+      vx,
+      vw,
+      idx: idxOverride !== undefined ? idxOverride : activeIdx,
+      trackW
+    });
+  }
+
+  function applyThumbTransform() {
+    const speed = dragging ? Math.abs(dragVelocity) : Math.abs(vx);
+    const stretch = reduceMotion
+      ? 0
+      : Math.min(0.11, (speed / 2400) * 0.11 * CFG.liquidMotion);
+    const scaleX = 1 + stretch;
+    const scaleY = 1 / Math.sqrt(scaleX);
+
+    thumb.style.width = `${Math.max(24, w).toFixed(2)}px`;
+    thumb.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0) scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)})`;
+
+    if (stageController && typeof stageController.wake === 'function') {
+      stageController.wake(120);
+    }
+  }
+
+  function measureTarget(useMemory = false) {
+    const trackW = track.clientWidth;
+    if (trackW < 20) return false;
+    const g = getButtonGeom(activeIdx);
+    if (!g) return false;
+
+    tx = g.left;
+    tw = g.width;
+
+    if (!initialized) {
+      const prev = useMemory ? sliderMemory.get(sliderId) : null;
+      if (!reduceMotion && prev && Math.abs(prev.trackW - trackW) < 48) {
+        x = prev.x;
+        w = prev.w;
+        vx = prev.vx * 0.65;
+        vw = prev.vw * 0.65;
+      } else {
+        x = tx;
+        w = tw;
+        vx = 0;
+        vw = 0;
+      }
+      initialized = true;
+      thumb.classList.add('is-ready');
+      applyThumbTransform();
+      saveState(activeIdx);
+    }
+    return true;
+  }
+
+  function tick(now) {
+    raf = 0;
+    if (!track.isConnected) return;
+
+    const dt = Math.min(0.032, Math.max(0.004, (now - lastTs) / 1000));
+    lastTs = now;
+
+    if (!dragging) {
+      if (reduceMotion) {
+        x = tx;
+        w = tw;
+        vx = 0;
+        vw = 0;
+      } else {
+        const ax = (tx - x) * CFG.stiffness - vx * CFG.damping;
+        vx += ax * dt;
+        x += vx * dt;
+        const aw = (tw - w) * CFG.stiffness - vw * CFG.damping;
+        vw += aw * dt;
+        w += vw * dt;
+      }
+    } else {
+      dragVelocity *= 0.78;
+    }
+
+    applyThumbTransform();
+    saveState(dragging ? hoverIdx : activeIdx);
+
+    const moving =
+      dragging ||
+      Math.abs(tx - x) > 0.25 ||
+      Math.abs(tw - w) > 0.25 ||
+      Math.abs(vx) > 0.8 ||
+      Math.abs(vw) > 0.8;
+
+    if (moving) {
+      raf = requestAnimationFrame(tick);
+    } else {
+      x = tx;
+      w = tw;
+      vx = 0;
+      vw = 0;
+      applyThumbTransform();
+      saveState(activeIdx);
+    }
+  }
+
+  function startLoop() {
+    if (raf) return;
+    lastTs = performance.now();
+    raf = requestAnimationFrame(tick);
+  }
+
+  // Capture-phase click filter prevents a drag-release from triggering the wrong segment
+  track.addEventListener(
+    'click',
+    (e) => {
+      if (performance.now() < suppressClickUntil && e.isTrusted) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    },
+    true
+  );
+
+  track.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (!initialized && !measureTarget(false)) return;
+
+    pointerDown = true;
+    dragging = false;
+    pointerId = e.pointerId;
+    startClientX = e.clientX;
+    startClientY = e.clientY;
+    lastClientX = e.clientX;
+    dragVelocity = 0;
+
+    // If user starts pressing away from the current thumb, anchor drag around press point
+    const trackRect = track.getBoundingClientRect();
+    const localX = e.clientX - trackRect.left;
+    if (localX >= x && localX <= x + w) {
+      startThumbX = x;
+    } else {
+      const bounds = getTrackBounds();
+      const targetCenter = localX - w * 0.5;
+      startThumbX = bounds
+        ? Math.max(bounds.minX, Math.min(bounds.maxX - w, targetCenter))
+        : x;
+    }
+  });
+
+  track.addEventListener('pointermove', (e) => {
+    if (!pointerDown || e.pointerId !== pointerId) return;
+    const dx = e.clientX - startClientX;
+    const dy = e.clientY - startClientY;
+
+    if (!dragging) {
+      // Allow vertical scrolling if gesture is mostly vertical
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+        pointerDown = false;
+        pointerId = null;
+        return;
+      }
+      if (Math.abs(dx) < 5) return;
+
+      dragging = true;
+      track.classList.add('is-dragging');
+      try {
+        track.setPointerCapture(e.pointerId);
+      } catch (_) {
+        // Ignore capture errors on synthetic pointers
+      }
+      vx = 0;
+      vw = 0;
+      x = startThumbX;
+    }
+
+    const bounds = getTrackBounds();
+    if (!bounds) return;
+
+    const frameDx = e.clientX - lastClientX;
+    lastClientX = e.clientX;
+    dragVelocity = frameDx * 56;
+
+    const nextX = Math.max(bounds.minX, Math.min(bounds.maxX - w, startThumbX + dx));
+    x = nextX;
+
+    const nearest = findClosestButtonIndex(x + w * 0.5);
+    const nearestGeom = getButtonGeom(nearest);
+    if (nearestGeom) {
+      w += (nearestGeom.width - w) * 0.35;
+      x = Math.max(bounds.minX, Math.min(bounds.maxX - w, x));
+    }
+    setHoverHighlight(nearest);
+    applyThumbTransform();
+    saveState(nearest);
+    startLoop();
+  });
+
+  function finishDrag(cancelled) {
+    if (!pointerDown) return;
+    const wasDragging = dragging;
+    const releasedPointer = pointerId;
+
+    pointerDown = false;
+    dragging = false;
+    pointerId = null;
+    track.classList.remove('is-dragging');
+
+    if (releasedPointer !== null) {
+      try {
+        if (track.hasPointerCapture && track.hasPointerCapture(releasedPointer)) {
+          track.releasePointerCapture(releasedPointer);
+        }
+      } catch (_) {
+        // Ignore
+      }
+    }
+
+    buttons.forEach((btn) => {
+      btn.classList.remove('is-drag-target', 'is-drag-muted');
+    });
+
+    if (!wasDragging) return;
+
+    // Prevent browser from dispatching a stray trusted click on whichever button pointerup landed on
+    suppressClickUntil = performance.now() + 260;
+
+    if (cancelled) {
+      const g = getButtonGeom(activeIdx);
+      if (g) {
+        tx = g.left;
+        tw = g.width;
+      }
+      startLoop();
+      return;
+    }
+
+    const snappedIdx = findClosestButtonIndex(x + w * 0.5);
+    const g = getButtonGeom(snappedIdx);
+    if (g) {
+      tx = g.left;
+      tw = g.width;
+    }
+    vx = dragVelocity * 0.32;
+    saveState(snappedIdx);
+
+    if (snappedIdx !== activeIdx && buttons[snappedIdx]) {
+      activeIdx = snappedIdx;
+      buttons[snappedIdx].click();
+    } else {
+      startLoop();
+    }
+  }
+
+  track.addEventListener('pointerup', (e) => {
+    if (e.pointerId === pointerId) finishDrag(false);
+  });
+  track.addEventListener('pointercancel', (e) => {
+    if (e.pointerId === pointerId) finishDrag(true);
+  });
+
+  // Keyboard arrow sliding support
+  track.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') {
+      return;
+    }
+    e.preventDefault();
+    let nextIdx = activeIdx;
+    if (e.key === 'ArrowRight') nextIdx = Math.min(buttons.length - 1, activeIdx + 1);
+    else if (e.key === 'ArrowLeft') nextIdx = Math.max(0, activeIdx - 1);
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = buttons.length - 1;
+
+    if (nextIdx !== activeIdx && buttons[nextIdx]) {
+      saveState(activeIdx);
+      buttons[nextIdx].focus();
+      buttons[nextIdx].click();
+    }
+  });
+
+  // Re-measure cleanly on viewport/layout resizes
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      if (!track.isConnected) {
+        ro.disconnect();
+        return;
+      }
+      if (!dragging) {
+        const g = getButtonGeom(activeIdx);
+        if (g) {
+          tx = g.left;
+          tw = g.width;
+          if (!initialized) {
+            measureTarget(true);
+            startLoop();
+          } else {
+            x = tx;
+            w = tw;
+            applyThumbTransform();
+            saveState(activeIdx);
+          }
+        }
+      }
+    });
+    ro.observe(track);
+  }
+
+  // Initial measurement + smooth spring from previous selection if re-rendered
+  requestAnimationFrame(() => {
+    if (!track.isConnected) return;
+    if (measureTarget(true)) {
+      startLoop();
+    }
+  });
+}
+
+export function enhanceLiquidGlassSliders(root = document) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  const tracks = root.querySelectorAll('[data-lg-slider-id]');
+  for (let i = 0; i < tracks.length; i++) {
+    attachLiquidGlassSlider(tracks[i]);
+  }
 }

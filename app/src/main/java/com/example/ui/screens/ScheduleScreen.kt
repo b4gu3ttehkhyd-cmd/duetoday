@@ -46,9 +46,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -66,9 +64,11 @@ import com.example.ui.DueAttentionFilter
 import com.example.ui.MainUiState
 import com.example.ui.ScheduleStatusFilter
 import com.example.ui.components.AssignmentCard
+import com.example.ui.components.LiquidGlassSegmentedSlider
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassButton
+import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.liquidGlassSurface
@@ -269,24 +269,36 @@ fun ScheduleScreen(
             )
         }
 
-        // Status filter segmented control
+        // Status filter draggable Liquid Glass slider
         item(key = "schedule_status_filter", contentType = "status_filter") {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                val options = listOf(
-                    ScheduleStatusFilter.PENDING to stringResource(R.string.schedule_filter_pending),
-                    ScheduleStatusFilter.ALL to stringResource(R.string.schedule_filter_all),
-                    ScheduleStatusFilter.DONE to stringResource(R.string.schedule_filter_done)
+            val options = listOf(
+                ScheduleStatusFilter.PENDING to stringResource(R.string.schedule_filter_pending),
+                ScheduleStatusFilter.ALL to stringResource(R.string.schedule_filter_all),
+                ScheduleStatusFilter.DONE to stringResource(R.string.schedule_filter_done)
+            )
+            val selectedIndex = options.indexOfFirst { it.first == uiState.statusFilter }.coerceAtLeast(0)
+            val themeConfig = LocalAppThemeConfig.current
+
+            LiquidGlassSegmentedSlider(
+                items = options,
+                selectedIndex = selectedIndex,
+                onSelectIndex = { idx -> onSelectStatus(options[idx].first) },
+                height = 48.dp,
+                itemTestTag = { _, (filter, _) -> "schedule_filter_${filter.name.lowercase()}" }
+            ) { (_, label), _, isHighlighted ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isHighlighted) {
+                        themeConfig.readableAccentOnSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
-                options.forEachIndexed { index, (filter, label) ->
-                    SegmentedButton(
-                        selected = uiState.statusFilter == filter,
-                        onClick = { onSelectStatus(filter) },
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                        modifier = Modifier.testTag("schedule_filter_${filter.name.lowercase()}")
-                    ) {
-                        Text(label, maxLines = 1, softWrap = false)
-                    }
-                }
             }
         }
 

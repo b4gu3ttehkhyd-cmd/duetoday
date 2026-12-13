@@ -77,12 +77,14 @@ import com.example.R
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.PersonalNoteEntity
 import com.example.ui.MainUiState
+import com.example.ui.components.LiquidGlassSegmentedSlider
 import com.example.ui.focus.FocusMode
 import com.example.ui.focus.FocusSessionEntry
 import com.example.ui.focus.FocusTimerUiState
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassCluster
 import com.example.ui.theme.LiquidGlassToggle
+import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoStatStyle
 import com.example.ui.theme.courseAccentColor
@@ -242,57 +244,42 @@ private fun FocusModeSwitcher(
     onSelectMode: (FocusMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LiquidGlassCluster(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("focus_mode_switcher")
-    ) {
-        FocusMode.entries.forEach { mode ->
-            val selected = mode == selectedMode
-            val label = when (mode) {
-                FocusMode.FOCUS -> stringResource(R.string.focus_mode_focus)
-                FocusMode.SHORT_BREAK -> stringResource(R.string.focus_mode_short_break)
-                FocusMode.LONG_BREAK -> stringResource(R.string.focus_mode_long_break)
-            }
-            val tag = when (mode) {
+    val modes = FocusMode.entries
+    val selectedIndex = modes.indexOf(selectedMode).coerceAtLeast(0)
+    val themeConfig = LocalAppThemeConfig.current
+
+    LiquidGlassSegmentedSlider(
+        items = modes,
+        selectedIndex = selectedIndex,
+        onSelectIndex = { idx -> onSelectMode(modes[idx]) },
+        modifier = modifier.testTag("focus_mode_switcher"),
+        height = 48.dp,
+        itemTestTag = { _, mode ->
+            when (mode) {
                 FocusMode.FOCUS -> "focus_mode_focus"
                 FocusMode.SHORT_BREAK -> "focus_mode_short_break"
                 FocusMode.LONG_BREAK -> "focus_mode_long_break"
             }
-            val pillMod = if (selected) {
-                Modifier.liquidGlassSurface(
-                    shape = CircleShape,
-                    style = GlassSurfaceStyle.BUTTON,
-                    cornerRadiusDp = 22.dp,
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    elevation = 4.dp
-                )
-            } else {
-                Modifier.clip(CircleShape)
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .then(pillMod)
-                    .clickable { onSelectMode(mode) }
-                    .testTag(tag),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
+    ) { mode, _, isHighlighted ->
+        val label = when (mode) {
+            FocusMode.FOCUS -> stringResource(R.string.focus_mode_focus)
+            FocusMode.SHORT_BREAK -> stringResource(R.string.focus_mode_short_break)
+            FocusMode.LONG_BREAK -> stringResource(R.string.focus_mode_long_break)
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium,
+            color = if (isHighlighted) {
+                themeConfig.readableAccentOnSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

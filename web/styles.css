@@ -1987,10 +1987,11 @@ a:hover {
 }
 
 .segmented-control {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   flex-shrink: 0;
-  min-height: 40px;
+  min-height: 44px;
   width: 100%;
   border-radius: 999px;
   border: 1px solid var(--outline);
@@ -2003,33 +2004,32 @@ a:hover {
 }
 
 .segment-btn {
+  position: relative;
+  z-index: 1;
   min-height: 40px;
-  padding: 0 8px;
+  padding: 0 10px;
   border: none;
-  border-right: 1px solid var(--outline);
+  border-radius: 999px;
   background: transparent;
-  color: var(--ink);
+  color: color-mix(in srgb, var(--ink) 64%, transparent);
   font-family: var(--font-display);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: background-color 0.18s ease, color 0.18s ease, transform 0.14s var(--ease-spring);
+  transition: color 0.18s ease, transform 0.14s var(--ease-spring);
 }
 
 .segment-btn:active {
   transform: scale(0.97);
 }
 
-.segment-btn:last-child {
-  border-right: none;
-}
-
 .segment-btn.selected {
   background: var(--primary-container);
   color: var(--on-primary-container);
+  font-weight: 700;
 }
 
 /* --- Item, Class, Grade & Note Cards --- */
@@ -6824,10 +6824,12 @@ body {
 }
 
 .day-pill {
-  border-radius: 20px;
+  position: relative;
+  z-index: 1;
+  border-radius: 999px;
   background: transparent;
   border: 1px solid transparent;
-  transition: transform 0.22s var(--ease-spring), background 0.2s var(--ease-standard), box-shadow 0.2s var(--ease-standard);
+  transition: transform 0.22s var(--ease-spring), background 0.2s var(--ease-standard), box-shadow 0.2s var(--ease-standard), color 0.18s ease;
 }
 
 .day-pill.selected {
@@ -6840,6 +6842,123 @@ body {
   box-shadow:
     0 8px 20px -6px color-mix(in srgb, var(--primary) 45%, transparent),
     inset 0 1px 1px rgba(255, 255, 255, 0.48);
+}
+
+/* --- Draggable Liquid Glass Segmented Sliders (Due, Classes, Focus) --- */
+.lg-slider-ready {
+  position: relative;
+  border-radius: 999px !important;
+  padding: 4px !important;
+  gap: 2px;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+  overflow: hidden;
+}
+
+.lg-slider-ready.is-dragging {
+  cursor: grabbing;
+}
+
+.lg-slider-ready > .lg-seg-thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  z-index: 0;
+  border-radius: 999px;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, width;
+  transform-origin: center center;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--primary) 16%, rgba(255, 255, 255, 0.18)) 0%,
+    color-mix(in srgb, var(--primary) 8%, rgba(255, 255, 255, 0.05)) 54%,
+    color-mix(in srgb, var(--primary) 14%, rgba(255, 255, 255, 0.12)) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--primary) 36%, rgba(255, 255, 255, 0.48));
+  box-shadow:
+    0 8px 22px -8px rgba(0, 0, 0, 0.52),
+    inset 0 1.25px 1px rgba(255, 255, 255, 0.56),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.16);
+  transition: opacity 0.16s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.lg-slider-ready > .lg-seg-thumb.is-ready {
+  opacity: 1;
+}
+
+.lg-slider-ready.is-dragging > .lg-seg-thumb {
+  border-color: color-mix(in srgb, var(--primary) 54%, rgba(255, 255, 255, 0.68));
+  box-shadow:
+    0 10px 26px -6px rgba(0, 0, 0, 0.6),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.72),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.22);
+}
+
+:root[data-theme="light"] .lg-slider-ready > .lg-seg-thumb {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(255, 255, 255, 0.62) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--primary) 26%, rgba(255, 255, 255, 0.92));
+  box-shadow:
+    0 6px 18px -6px rgba(14, 14, 18, 0.16),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.95),
+    inset 0 -1px 1px rgba(14, 14, 18, 0.06);
+}
+
+body.no-webgl .lg-slider-ready > .lg-seg-thumb {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.10) 100%
+  );
+  backdrop-filter: blur(12px) saturate(180%);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+}
+
+:root[data-theme="light"] body.no-webgl .lg-slider-ready > .lg-seg-thumb {
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.lg-slider-ready > button {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  color: color-mix(in srgb, var(--ink) 62%, transparent);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.lg-slider-ready > button:hover {
+  color: color-mix(in srgb, var(--ink) 86%, transparent);
+}
+
+.lg-slider-ready > button.selected:not(.is-drag-muted),
+.lg-slider-ready > button.active:not(.is-drag-muted),
+.lg-slider-ready > button[aria-selected="true"]:not(.is-drag-muted),
+.lg-slider-ready > button.is-drag-target {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.lg-slider-ready > .day-pill.today:not(.selected):not(.is-drag-target) {
+  color: color-mix(in srgb, var(--primary) 82%, var(--ink) 18%);
+}
+
+.lg-slider-ready > .day-pill .day-dot {
+  background: color-mix(in srgb, var(--ink) 45%, transparent);
+}
+
+.lg-slider-ready > .day-pill.selected:not(.is-drag-muted) .day-dot,
+.lg-slider-ready > .day-pill.is-drag-target .day-dot {
+  background: var(--primary);
+  transform: scale(1.25);
 }
 
 /* --- Liquid Glass Switches & Sliders --- */
@@ -7115,7 +7234,7 @@ body:not(.no-webgl) #app-root :where(
   .sync-status-pill,
   .switch,
   .input
-):where(:not(.pulse-card):not(.hero-card):not(.lg-dock):not(.lg-dock-bubble)) {
+):where(:not(.pulse-card):not(.hero-card):not(.lg-dock):not(.lg-dock-bubble):not(.lg-seg-thumb)) {
   background: transparent;
   border-color: transparent;
   backdrop-filter: none;

@@ -143,12 +143,12 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=55';
+} from './focus-tab.js?v=56';
 import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=101';
+} from './liquid-glass-nav.js?v=102';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -156,9 +156,9 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=101';
+} from './theme-studio.js?v=102';
 
-const WEB_APP_VERSION = 'v101';
+const WEB_APP_VERSION = 'v102';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -3822,7 +3822,12 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
     staggerNode(
       el(
         'div',
-        { className: 'day-strip', role: 'tablist', 'aria-label': 'Select day of the week' },
+        {
+          className: 'day-strip',
+          role: 'tablist',
+          'aria-label': 'Select day of the week',
+          dataset: { lgSliderId: 'class-day-strip' }
+        },
         ...[1, 2, 3, 4, 5, 6, 7].map((d) => {
           const count = countByDay.get(d) || 0;
           const selected = state.selectedClassDay === d;
@@ -3986,7 +3991,12 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
 
   const filterChips = el(
     'div',
-    { className: 'segmented-control', role: 'tablist', 'aria-label': 'Filter assignments by status' },
+    {
+      className: 'segmented-control',
+      role: 'tablist',
+      'aria-label': 'Filter assignments by status',
+      dataset: { lgSliderId: 'due-status-filter' }
+    },
     ...[
       { id: 'todo', label: 'To Do' },
       { id: 'all', label: 'All' },

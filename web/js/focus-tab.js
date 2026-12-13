@@ -394,7 +394,12 @@ export function renderFocusTab(
     stagger(
       el(
         'div',
-        { className: 'segmented-control', role: 'tablist', 'aria-label': 'Timer mode' },
+        {
+          className: 'segmented-control',
+          role: 'tablist',
+          'aria-label': 'Timer mode',
+          dataset: { lgSliderId: 'focus-mode-slider' }
+        },
         ...Object.values(FOCUS_MODES).map((m) =>
           el(
             'button',

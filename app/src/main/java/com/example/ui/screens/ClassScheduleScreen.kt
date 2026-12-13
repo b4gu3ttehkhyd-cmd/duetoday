@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -75,6 +76,7 @@ import com.example.reminders.ClassReminderScheduler
 import com.example.ui.MainUiState
 import com.example.ui.components.ClassTimePickerDialog
 import com.example.ui.components.GradeBadge
+import com.example.ui.components.LiquidGlassSegmentedSlider
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
@@ -82,6 +84,7 @@ import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassCluster
 import com.example.ui.theme.LiquidGlassToggle
+import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.directionalSlideTransition
@@ -229,64 +232,50 @@ fun ClassScheduleScreen(
             }
         }
 
-        // 7-Day Selector Strip (immediately under header, matching iOS)
+        // 7-Day Draggable Liquid Glass Slider Strip
         item(key = "weekday_strip", contentType = "weekday_strip") {
-            LiquidGlassCluster(modifier = Modifier.fillMaxWidth()) {
-                for (isoDay in 1..7) {
-                    val isSelected = uiState.selectedClassDayIso == isoDay
-                    val isToday = isoDay == todayIso
-                    val count = countsByDay[isoDay] ?: 0
-                    val pillTextColor = when {
-                        isSelected -> MaterialTheme.colorScheme.onPrimary
-                        isToday -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurface
-                    }
-                    val pillModifier = if (isSelected) {
-                        Modifier.liquidGlassSurface(
-                            shape = CircleShape,
-                            style = GlassSurfaceStyle.ACCENT_BUTTON,
-                            cornerRadiusDp = 18.dp,
-                            accentColor = MaterialTheme.colorScheme.primary,
-                            elevation = 4.dp
-                        )
-                    } else {
-                        Modifier.clip(CircleShape)
-                    }
+            val isoDays = remember { (1..7).toList() }
+            val selectedDayIdx = (uiState.selectedClassDayIso - 1).coerceIn(0, 6)
+            val themeConfig = LocalAppThemeConfig.current
 
+            LiquidGlassSegmentedSlider(
+                items = isoDays,
+                selectedIndex = selectedDayIdx,
+                onSelectIndex = { idx -> onSelectDay(isoDays[idx]) },
+                height = 54.dp,
+                itemTestTag = { _, isoDay -> "schedule_day_tab_$isoDay" }
+            ) { isoDay, _, isHighlighted ->
+                val isToday = isoDay == todayIso
+                val count = countsByDay[isoDay] ?: 0
+                val pillTextColor = when {
+                    isHighlighted -> themeConfig.readableAccentOnSurface
+                    isToday -> themeConfig.readableAccentOnSurface.copy(alpha = 0.82f)
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = DueDateFormatter.shortDayLabel(isoDay),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium,
+                        color = pillTextColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .then(pillModifier)
-                            .clickable { onSelectDay(isoDay) }
-                            .testTag("schedule_day_tab_$isoDay"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = 9.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = DueDateFormatter.shortDayLabel(isoDay),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = pillTextColor,
-                                maxLines = 1,
-                                softWrap = false
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    count > 0 && isHighlighted -> themeConfig.readableAccentOnSurface
+                                    count > 0 -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                    else -> Color.Transparent
+                                }
                             )
-                            Box(
-                                modifier = Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            count > 0 && isSelected -> MaterialTheme.colorScheme.onPrimary
-                                            count > 0 -> MaterialTheme.colorScheme.secondary
-                                            else -> Color.Transparent
-                                        }
-                                    )
-                            )
-                        }
-                    }
+                    )
                 }
             }
         }
