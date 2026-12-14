@@ -369,7 +369,31 @@ export function createScreenAssistController({
     syncMiniPopup();
   }
 
-  function captureFromSourceElement(sourceEl, { cropRect = null, maxWidth = MAX_CAPTURE_WIDTH } = {}) {
+  function isCanvasBlankBlack(ctx, width, height) {
+    if (!ctx || width < 4 || height < 4) return false;
+    try {
+      const cols = 6;
+      const rows = 6;
+      for (let r = 0; r < rows; r += 1) {
+        const y = Math.min(height - 1, Math.floor(((r + 0.5) / rows) * height));
+        for (let c = 0; c < cols; c += 1) {
+          const x = Math.min(width - 1, Math.floor(((c + 0.5) / cols) * width));
+          const px = ctx.getImageData(x, y, 1, 1).data;
+          if (px[0] > 4 || px[1] > 4 || px[2] > 4) {
+            return false;
+          }
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function captureFromSourceElement(
+    sourceEl,
+    { cropRect = null, maxWidth = MAX_CAPTURE_WIDTH, rejectBlack = false } = {}
+  ) {
     if (!sourceEl) return null;
     const isVideo = typeof HTMLVideoElement !== 'undefined' && sourceEl instanceof HTMLVideoElement;
     if (isVideo && (sourceEl.readyState < 2 || !sourceEl.videoWidth || !sourceEl.videoHeight)) {
@@ -391,12 +415,16 @@ export function createScreenAssistController({
 
     if (!captureCanvas) {
       captureCanvas = document.createElement('canvas');
-      captureCtx = captureCanvas.getContext('2d');
+      captureCtx = captureCanvas.getContext('2d', { willReadFrequently: true });
     }
     if (!captureCtx) return null;
     captureCanvas.width = targetW;
     captureCanvas.height = targetH;
     captureCtx.drawImage(sourceEl, sx, sy, sw, sh, 0, 0, targetW, targetH);
+
+    if (rejectBlack && isCanvasBlankBlack(captureCtx, targetW, targetH)) {
+      return null;
+    }
 
     const dataUrl = captureCanvas.toDataURL('image/jpeg', 0.9);
     const commaIdx = dataUrl.indexOf(',');
@@ -412,8 +440,45 @@ export function createScreenAssistController({
     };
   }
 
-  function captureJpegFrame({ cropRect = null, maxWidth = MAX_CAPTURE_WIDTH } = {}) {
-    return captureFromSourceElement(videoEl, { cropRect, maxWidth });
+  function captureJpegFrame({
+    cropRect = null,
+    maxWidth = MAX_CAPTURE_WIDTH,
+    preferredVideo = null,
+    rejectBlack = !cropRect
+  } = {}) {
+    const candidates = [preferredVideo, pipVideoEl, videoEl].filter(Boolean);
+    for (const src of candidates) {
+      const frame = captureFromSourceElement(src, { cropRect, maxWidth, rejectBlack });
+      if (frame) return frame;
+    }
+    return null;
+  }
+
+  async function grabTrackFrameAsync({
+    cropRect = null,
+    maxWidth = MAX_CAPTURE_WIDTH,
+    preferredVideo = null
+  } = {}) {
+    const track = stream?.getVideoTracks?.()[0];
+    if (track && track.readyState === 'live' && typeof window.ImageCapture === 'function') {
+      try {
+        const ic = new window.ImageCapture(track);
+        const bitmap = await ic.grabFrame();
+        try {
+          const frame = captureFromSourceElement(bitmap, {
+            cropRect,
+            maxWidth,
+            rejectBlack: !cropRect
+          });
+          if (frame) return frame;
+        } finally {
+          bitmap?.close?.();
+        }
+      } catch {
+        // Fall through to video element capture
+      }
+    }
+    return captureJpegFrame({ cropRect, maxWidth, preferredVideo, rejectBlack: !cropRect });
   }
 
   function waitForVideoReady(video, timeoutMs = 1800) {
@@ -1307,11 +1372,23 @@ export function createScreenAssistController({
   }
 
   function waitForCleanVideoFrame(delayMs = 140) {
+    if (delayMs <= 0) return Promise.resolve();
+    // Never block on window.requestAnimationFrame when the tab is backgrounded,
+    // because browsers pause rAF in hidden tabs!
+    if (typeof document !== 'undefined' && document.hidden) {
+      return new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
     return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        setTimeout(resolve, delayMs);
+      };
+      const safety = setTimeout(done, 45);
       requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          setTimeout(resolve, delayMs);
-        });
+        clearTimeout(safety);
+        done();
       });
     });
   }
@@ -1357,30 +1434,36 @@ export function createScreenAssistController({
       return;
     }
 
-    // Hide the floating pop-up BEFORE snapshotting so the pop-up is NEVER
-    // photographed inside the Circle to Search screenshot.
     const hadDocPip = Boolean(pipWindow && !pipWindow.closed);
     const hadMiniPopup = Boolean(miniPopupRoot && miniPopupRoot.isConnected);
+    const isMonitor = current.displaySurface === 'monitor';
     capturingCleanFrame = true;
 
     try {
+      // Hide the floating pop-up BEFORE snapshotting so the pop-up is NEVER
+      // photographed inside the Circle to Search screenshot.
       if (hadDocPip) {
         restorePipAfterCircle = true;
         closeDocumentPipWindow();
         destroyMiniPopup();
-        // Wait for the OS compositor + screen-capture track to deliver a clean frame without the PiP window
-        await waitForCleanVideoFrame(170);
       } else if (hadMiniPopup) {
         destroyMiniPopup();
-        await waitForCleanVideoFrame(85);
       }
 
-      const instantSnap = captureJpegFrame({ cropRect: null, maxWidth: 1920 });
-      if (instantSnap?.dataUrl) {
-        if (current.displaySurface === 'monitor') {
-          lastExternalScreenFrame = instantSnap;
+      let instantSnap = null;
+      if (isMonitor) {
+        // Wait briefly for the monitor compositor to deliver a clean frame without the pop-up,
+        // then grab directly from the live MediaStreamTrack (works even when backgrounded!).
+        if (hadDocPip) {
+          await waitForCleanVideoFrame(165);
+        } else if (hadMiniPopup) {
+          await waitForCleanVideoFrame(80);
         }
-        current.fullFrameDataUrl = instantSnap.dataUrl;
+        instantSnap = await grabTrackFrameAsync({ cropRect: null, maxWidth: 1920 });
+        if (instantSnap?.dataUrl) {
+          lastExternalScreenFrame = instantSnap;
+          current.fullFrameDataUrl = instantSnap.dataUrl;
+        }
       }
 
       capturingCleanFrame = false;
@@ -1393,10 +1476,12 @@ export function createScreenAssistController({
         }
       }
 
+      // For shared tabs/windows, keep forceFrozenFrame null so the live <video> renders
+      // immediately with zero chance of a black snapshot. For monitor shares, use the verified
+      // non-black frozen frame (or fall back to live video if unavailable).
       openCircleOverlay({
         tryFullscreen: true,
-        forceFrozenFrame:
-          instantSnap || (current.displaySurface === 'monitor' ? lastExternalScreenFrame : null)
+        forceFrozenFrame: isMonitor ? instantSnap || lastExternalScreenFrame || null : null
       });
     } catch {
       capturingCleanFrame = false;
@@ -1673,12 +1758,28 @@ export function createScreenAssistController({
       if (frameObj?.dataUrl) {
         frozenFrameObj = frameObj;
         isFrozen = true;
-        stageImg.src = frameObj.dataUrl;
         stageImg.style.display = 'block';
-        stageVideo.style.visibility = 'hidden';
+        stageImg.onload = () => {
+          if (isFrozen && stageImg.naturalWidth > 0) {
+            stageVideo.style.visibility = 'hidden';
+          }
+          redrawCurrentOverlay();
+        };
+        stageImg.onerror = () => {
+          frozenFrameObj = null;
+          isFrozen = false;
+          stageImg.style.display = 'none';
+          stageVideo.style.visibility = 'visible';
+        };
+        stageImg.src = frameObj.dataUrl;
+        if (stageImg.complete && stageImg.naturalWidth > 0) {
+          stageVideo.style.visibility = 'hidden';
+        }
       } else {
         frozenFrameObj = null;
         isFrozen = false;
+        stageImg.onload = null;
+        stageImg.onerror = null;
         stageImg.removeAttribute('src');
         stageImg.style.display = 'none';
         stageVideo.style.visibility = 'visible';
@@ -1910,9 +2011,15 @@ export function createScreenAssistController({
       if (e.button && e.button !== 0) return;
       if (!current.active) return;
 
-      // Freeze live video at the exact moment circling starts so nothing shifts under the lasso
+      // Freeze live video at the exact moment circling starts using the visible stageVideo
+      // so nothing shifts under the lasso (and never replace with a blank black frame).
       if (!isFrozen) {
-        const snap = captureJpegFrame({ cropRect: null, maxWidth: 1920 });
+        const snap = captureJpegFrame({
+          cropRect: null,
+          maxWidth: 1920,
+          preferredVideo: stageVideo,
+          rejectBlack: true
+        });
         if (snap?.dataUrl) {
           setFrozenFrame(snap);
         }
@@ -1987,11 +2094,13 @@ export function createScreenAssistController({
         return;
       }
 
-      // Crop pixel-accurately from the exact frozen frame displayed on screen
+      // Crop pixel-accurately from the exact frozen frame or visible stageVideo on screen
       const croppedFrame =
         (isFrozen && stageImg.complete && stageImg.naturalWidth > 0
-          ? captureFromSourceElement(stageImg, { cropRect: norm })
-          : null) || captureJpegFrame({ cropRect: norm });
+          ? captureFromSourceElement(stageImg, { cropRect: norm, rejectBlack: false })
+          : null) ||
+        captureFromSourceElement(stageVideo, { cropRect: norm, rejectBlack: false }) ||
+        captureJpegFrame({ cropRect: norm, preferredVideo: stageVideo, rejectBlack: false });
 
       if (!croppedFrame?.dataUrl) {
         clearStagedSelection({ unfreezeIfLiveCapable: true });
@@ -2014,7 +2123,7 @@ export function createScreenAssistController({
       askDock.style.display = 'flex';
       bottomTip.style.display = 'none';
       topHint.textContent = '✦ Area circled — ask a question below, press Enter, or click Ask (Esc exits)';
-      syncOverlayModelChip();
+      syncModelChip();
       emit();
 
       requestAnimationFrame(() => {
@@ -2049,7 +2158,12 @@ export function createScreenAssistController({
           refreshBtn.textContent = '❄ Freeze';
           topHint.textContent = 'Live monitor feed (great for dual monitors) — circle anytime';
         } else {
-          const snap = captureJpegFrame({ cropRect: null, maxWidth: 1920 });
+          const snap = captureJpegFrame({
+            cropRect: null,
+            maxWidth: 1920,
+            preferredVideo: stageVideo,
+            rejectBlack: true
+          });
           if (snap?.dataUrl) {
             setFrozenFrame(snap);
             refreshBtn.textContent = '↻ Live';
@@ -2080,10 +2194,10 @@ export function createScreenAssistController({
     solveFullBtn.addEventListener('click', () => {
       const fullFrame =
         (isFrozen && stageImg.complete && stageImg.naturalWidth > 0
-          ? captureFromSourceElement(stageImg, { cropRect: null })
+          ? captureFromSourceElement(stageImg, { cropRect: null, rejectBlack: false })
           : null) ||
         frozenFrameObj ||
-        captureJpegFrame({ cropRect: null });
+        captureJpegFrame({ cropRect: null, preferredVideo: stageVideo, rejectBlack: false });
       closeCircleOverlay();
       if (restorePipAfterCircle && isDocumentPipSupported() && (!pipWindow || pipWindow.closed)) {
         restorePipAfterCircle = false;
@@ -2206,6 +2320,7 @@ export function createScreenAssistController({
     }
     if (videoEl) {
       videoEl.srcObject = null;
+      if (videoEl.parentNode) videoEl.remove();
       videoEl = null;
     }
     if (pipVideoEl) {
@@ -2279,10 +2394,23 @@ export function createScreenAssistController({
     teardownStreamOnly();
     stream = nextStream;
 
+    // Attach hidden 1px <video> to document.body so browsers keep decoding live frames
+    // (detached <video> elements frequently produce solid-black canvas draws in Chrome/Edge).
     videoEl = document.createElement('video');
     videoEl.muted = true;
     videoEl.playsInline = true;
+    videoEl.autoplay = true;
+    videoEl.setAttribute('aria-hidden', 'true');
+    videoEl.style.position = 'fixed';
+    videoEl.style.width = '1px';
+    videoEl.style.height = '1px';
+    videoEl.style.opacity = '0.001';
+    videoEl.style.pointerEvents = 'none';
+    videoEl.style.bottom = '0';
+    videoEl.style.right = '0';
+    videoEl.style.zIndex = '-1';
     videoEl.srcObject = stream;
+    document.body.appendChild(videoEl);
 
     if (nextVideoTrack) {
       nextVideoTrack.addEventListener('ended', () => {

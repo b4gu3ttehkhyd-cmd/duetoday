@@ -119,7 +119,7 @@ import {
   updateScreenAssistDom,
   updateStreamingMessageDom
 } from './gemini-tab.js?v=95';
-import { createScreenAssistController } from './screen-assist.js?v=94';
+import { createScreenAssistController } from './screen-assist.js?v=95';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
