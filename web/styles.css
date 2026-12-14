@@ -1450,7 +1450,7 @@ a:hover {
   box-shadow: var(--shadow-lg);
   cursor: pointer;
   transition: transform 0.18s var(--ease-spring), filter 0.15s ease, box-shadow 0.2s ease;
-  animation: fabPopIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fabPopIn 0.34s var(--ease-elegant) both;
   will-change: transform, opacity;
 }
 
@@ -1609,6 +1609,7 @@ a:hover {
   .desktop-rail {
     position: sticky;
     top: 0;
+    z-index: 41;
     height: 100dvh;
     width: var(--rail-width);
     flex-shrink: 0;
@@ -1675,7 +1676,7 @@ a:hover {
   }
 
   .rail-btn.rail-btn-ai {
-    margin-top: 2px;
+    margin-top: 0;
   }
 
   .rail-footer {
@@ -3409,17 +3410,17 @@ a:hover {
 /* --- Cohesive Motion & Keyframes --- */
 
 .workspace-stack.anim-tab-next {
-  animation: tabSlideNext 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: tabSlideNext 0.42s var(--ease-elegant) both;
   will-change: transform, opacity;
 }
 
 .workspace-stack.anim-tab-prev {
-  animation: tabSlidePrev 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: tabSlidePrev 0.42s var(--ease-elegant) both;
   will-change: transform, opacity;
 }
 
 .workspace-stack.anim-tab-fade {
-  animation: tabFadeSlideIn 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: tabFadeSlideIn 0.38s var(--ease-elegant) both;
   will-change: transform, opacity;
 }
 
@@ -3432,8 +3433,8 @@ a:hover {
 }
 
 .anim-stagger {
-  animation: staggerFadeUp 0.54s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  animation-delay: calc(var(--stagger-i, 0) * 36ms);
+  animation: staggerFadeUp 0.42s var(--ease-elegant) backwards;
+  animation-delay: calc(var(--stagger-i, 0) * 34ms);
   will-change: transform, opacity;
 }
 
@@ -3508,26 +3509,18 @@ a:hover {
 }
 
 @keyframes tabSlideNext {
-  0% { opacity: 0; transform: translate3d(34px, 0, 0) scale(0.968); }
-  32% { opacity: 1; }
-  62% { opacity: 1; transform: translate3d(-3.5px, 0, 0) scale(1.005); }
-  82% { transform: translate3d(0.8px, 0, 0) scale(0.999); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  from { opacity: 0; transform: translate3d(28px, 0, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 @keyframes tabSlidePrev {
-  0% { opacity: 0; transform: translate3d(-34px, 0, 0) scale(0.968); }
-  32% { opacity: 1; }
-  62% { opacity: 1; transform: translate3d(3.5px, 0, 0) scale(1.005); }
-  82% { transform: translate3d(-0.8px, 0, 0) scale(0.999); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  from { opacity: 0; transform: translate3d(-28px, 0, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 @keyframes tabFadeSlideIn {
-  0% { opacity: 0; transform: translate3d(0, 20px, 0) scale(0.97); }
-  35% { opacity: 1; }
-  64% { opacity: 1; transform: translate3d(0, -2.5px, 0) scale(1.005); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  from { opacity: 0; transform: translate3d(0, 16px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 @keyframes daySlideNext {
@@ -3541,11 +3534,8 @@ a:hover {
 }
 
 @keyframes staggerFadeUp {
-  0% { opacity: 0; transform: translate3d(0, 24px, 0) scale(0.94); }
-  34% { opacity: 1; }
-  60% { opacity: 1; transform: translate3d(0, -3.2px, 0) scale(1.012); }
-  80% { transform: translate3d(0, 0.9px, 0) scale(0.998); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  from { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.97); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 @keyframes backdropFadeIn {
@@ -3605,10 +3595,8 @@ a:hover {
 }
 
 @keyframes fabPopIn {
-  0% { opacity: 0; transform: scale(0.78) translate3d(0, 16px, 0); }
-  58% { opacity: 1; transform: scale(1.05) translate3d(0, -2.5px, 0); }
-  80% { transform: scale(0.99) translate3d(0, 0.8px, 0); }
-  100% { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
+  from { opacity: 0; transform: scale(0.86) translate3d(0, 14px, 0); }
+  to { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
 }
 
 @keyframes spinRotate {

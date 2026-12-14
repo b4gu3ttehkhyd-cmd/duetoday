@@ -158,7 +158,7 @@ import {
   saveCustomThemePalette
 } from './theme-studio.js?v=106';
 
-const WEB_APP_VERSION = 'v113';
+const WEB_APP_VERSION = 'v115';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -1006,7 +1006,7 @@ function selectClassDay(dayIso) {
 
 let geminiHistoryToggledByUser = false;
 
-function openGeminiOverlay({ topUp = false, preselect = null } = {}) {
+function openGeminiOverlay({ topUp = false, preselect = null, autoFocus = true } = {}) {
   if (pendingGeminiCloseTimer) {
     clearTimeout(pendingGeminiCloseTimer);
     pendingGeminiCloseTimer = null;
@@ -1020,7 +1020,7 @@ function openGeminiOverlay({ topUp = false, preselect = null } = {}) {
   state.geminiOpen = true;
   state.geminiTopUpOpen = Boolean(topUp);
   state.geminiPaywallPreselect = preselect || null;
-  if (!topUp) {
+  if (!topUp && autoFocus) {
     pendingFocusGeminiInput = true;
   }
   render();
@@ -2917,6 +2917,7 @@ function getDesktopRailSliderTrack() {
   if (!persistentDesktopRailSlider) {
     const btnMap = new Map();
     let focusDot = null;
+    let geminiDot = null;
     const track = el(
       'div',
       {
@@ -2950,22 +2951,54 @@ function getDesktopRailSliderTrack() {
         );
         btnMap.set(tab.id, btn);
         return btn;
-      })
+      }),
+      (() => {
+        geminiDot = el('span', {
+          className: 'rail-dot',
+          'aria-label': 'Gemini Live active',
+          style: { display: 'none' }
+        });
+        const geminiBtn = el(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            'aria-selected': 'false',
+            className: 'rail-btn rail-btn-ai',
+            onClick: () => openGeminiOverlay({ autoFocus: !track.classList.contains('is-dragging') })
+          },
+          icon('sparkle', 19),
+          el('span', { className: 'rail-btn-label' }, 'Ask Gemini'),
+          geminiDot
+        );
+        btnMap.set('gemini', geminiBtn);
+        return geminiBtn;
+      })()
     );
-    persistentDesktopRailSlider = { track, btnMap, focusDot };
+    persistentDesktopRailSlider = { track, btnMap, focusDot, geminiDot };
   }
 
-  const { track, btnMap, focusDot } = persistentDesktopRailSlider;
-  track.classList.toggle('is-inactive', Boolean(state.geminiOpen));
+  const { track, btnMap, focusDot, geminiDot } = persistentDesktopRailSlider;
+  track.classList.remove('is-inactive');
   for (const tab of TABS) {
     const btn = btnMap.get(tab.id);
     if (!btn) continue;
     const isActive = !state.geminiOpen && state.activeTab === tab.id;
     btn.classList.toggle('active', isActive);
-    btn.setAttribute('aria-selected', state.activeTab === tab.id ? 'true' : 'false');
+    btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+  }
+  const geminiBtn = btnMap.get('gemini');
+  if (geminiBtn) {
+    const isGeminiActive = Boolean(state.geminiOpen);
+    geminiBtn.classList.toggle('active', isGeminiActive);
+    geminiBtn.setAttribute('aria-selected', isGeminiActive ? 'true' : 'false');
   }
   if (focusDot) {
     focusDot.style.display = state.focus?.isRunning ? '' : 'none';
+  }
+  if (geminiDot) {
+    geminiDot.style.display =
+      screenAssistState.active || screenAssistState.pipOpen ? '' : 'none';
   }
   return track;
 }
@@ -2996,21 +3029,7 @@ function renderWorkspaceShell(navAnim) {
         'nav',
         { className: 'rail-nav-list' },
         el('span', { className: 'rail-section-label' }, 'Workspace'),
-        getDesktopRailSliderTrack(),
-        el('span', { className: 'rail-section-label', style: { marginTop: '8px' } }, 'Study AI'),
-        el(
-          'button',
-          {
-            type: 'button',
-            className: `rail-btn rail-btn-ai${state.geminiOpen ? ' active' : ''}`,
-            onClick: openGeminiOverlay
-          },
-          icon('sparkle', 19),
-          el('span', { style: { flex: '1' } }, 'Ask Gemini'),
-          screenAssistState.active || screenAssistState.pipOpen
-            ? el('span', { className: 'rail-dot', 'aria-label': 'Gemini Live active' })
-            : null
-        )
+        getDesktopRailSliderTrack()
       )
     ),
     el(
