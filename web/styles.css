@@ -4186,14 +4186,13 @@ a:hover {
 
 .cts-bottom-tip {
   position: absolute;
-  left: 50%;
+  left: max(20px, env(safe-area-inset-left));
   bottom: max(18px, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
   z-index: 5;
   pointer-events: none;
   display: inline-flex;
   align-items: center;
-  max-width: calc(100vw - 28px);
+  max-width: min(540px, calc(100vw - 300px));
   padding: 7px 15px;
   border-radius: 999px;
   background: var(--cts-glass-bg, rgba(16, 16, 22, 0.72));
@@ -4217,7 +4216,7 @@ a:hover {
 .cts-ask-dock {
   position: absolute;
   left: 50%;
-  bottom: max(20px, env(safe-area-inset-bottom));
+  top: max(68px, calc(env(safe-area-inset-top) + 62px));
   transform: translateX(-50%);
   z-index: 6;
   display: flex;
@@ -4233,7 +4232,18 @@ a:hover {
   box-shadow:
     inset 0 1px 0 var(--cts-caustic, rgba(255, 255, 255, 0.18)),
     0 18px 44px var(--cts-shadow, rgba(0, 0, 0, 0.62));
-  animation: ctsDockUp 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: ctsDockDown 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes ctsDockDown {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
 }
 
 .cts-ask-dock:focus-within {

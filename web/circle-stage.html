@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Circle to Search — DueToday</title>
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./styles.css?v=112" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #030305;
+      color: #F5F5F7;
+      font-family: "Plus Jakarta Sans", "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .cts-stage-boot {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 600;
+      color: rgba(245, 245, 247, 0.72);
+      background: #030305;
+    }
+  </style>
+</head>
+<body>
+  <div id="cts-stage-boot" class="cts-stage-boot">Preparing Circle to Search…</div>
+  <script>
+    (function () {
+      function notifyOpener() {
+        try {
+          if (window.opener && !window.opener.closed && typeof window.opener.__duetodayCircleStageReady === 'function') {
+            window.opener.__duetodayCircleStageReady(window);
+            var boot = document.getElementById('cts-stage-boot');
+            if (boot) boot.remove();
+            return true;
+          }
+        } catch (_err) {
+          // Ignore opener errors
+        }
+        return false;
+      }
+
+      if (!notifyOpener()) {
+        var boot = document.getElementById('cts-stage-boot');
+        if (boot) {
+          boot.textContent = 'Circle to Search session ended. You can close this window.';
+        }
+      }
+    })();
+  </script>
+</body>
+</html>
