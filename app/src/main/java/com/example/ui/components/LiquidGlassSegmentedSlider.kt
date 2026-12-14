@@ -173,6 +173,9 @@ fun <T> LiquidGlassSegmentedSlider(
                         if (nearest != lastHapticIndex) {
                             lastHapticIndex = nearest
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (nearest != latestSelectedIndex && latestCanSelectIndex(nearest)) {
+                                latestOnSelectIndex(nearest)
+                            }
                         }
                         scope.launch {
                             thumbIndexAnim.snapTo(targetIdx)
@@ -192,6 +195,9 @@ fun <T> LiquidGlassSegmentedSlider(
                         if (nearest != lastHapticIndex) {
                             lastHapticIndex = nearest
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (nearest != latestSelectedIndex && latestCanSelectIndex(nearest)) {
+                                latestOnSelectIndex(nearest)
+                            }
                         }
                         scope.launch {
                             thumbIndexAnim.snapTo(nextVal)

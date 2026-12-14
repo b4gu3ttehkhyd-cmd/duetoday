@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -402,6 +403,13 @@ internal class LiquidGlassViewDrawable(
         invalidateSelf()
     }
 
+    override fun getOutline(outline: Outline) {
+        val b = bounds
+        if (b.width() <= 0 || b.height() <= 0) return
+        val r = cornerRadiusPx.coerceAtMost(minOf(b.width(), b.height()) * 0.5f)
+        outline.setRoundRect(b, r)
+    }
+
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
@@ -585,6 +593,12 @@ internal class LiquidGlassModelSliderView(
                     if (nearest != lastHapticIdx) {
                         lastHapticIdx = nearest
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        val seg = segments[nearest]
+                        if (seg.allowed && nearest != selectedIndex) {
+                            selectedIndex = nearest
+                            targetPos = nearest.toFloat()
+                            onSelect(seg.choice)
+                        }
                     }
                     invalidate()
                 }

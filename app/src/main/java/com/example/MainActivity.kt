@@ -47,6 +47,9 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.EventNote
@@ -91,8 +94,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Snackbar
 import androidx.compose.ui.Alignment
@@ -791,6 +796,57 @@ fun DueTodayApp(
                         else -> FabMode.NONE
                     }
 
+                    val tabOrder = remember { appDestinations.map { it.tab } }
+                    val pagerState = rememberPagerState(
+                        initialPage = tabOrder.indexOf(uiState.selectedTab).coerceAtLeast(0),
+                        pageCount = { tabOrder.size }
+                    )
+                    var isNavSliderDragging by remember { mutableStateOf(false) }
+                    var isProgrammaticTabScroll by remember { mutableStateOf(false) }
+                    val latestSelectedTab by rememberUpdatedState(uiState.selectedTab)
+
+                    // Sync ViewModel when user swipes horizontally between main tabs on screen
+                    LaunchedEffect(pagerState) {
+                        snapshotFlow { pagerState.settledPage }.collect { page ->
+                            val targetTab = tabOrder.getOrNull(page)
+                            if (
+                                targetTab != null &&
+                                !isNavSliderDragging &&
+                                !isProgrammaticTabScroll &&
+                                targetTab != latestSelectedTab
+                            ) {
+                                viewModel.selectTab(targetTab)
+                            }
+                        }
+                    }
+
+                    // Sync pager when selectedTab changes via bottom nav slider, tap, or deep links
+                    LaunchedEffect(uiState.selectedTab) {
+                        val targetIndex = tabOrder.indexOf(uiState.selectedTab).coerceAtLeast(0)
+                        if (pagerState.currentPage != targetIndex || pagerState.settledPage != targetIndex) {
+                            isProgrammaticTabScroll = true
+                            try {
+                                if (isNavSliderDragging) {
+                                    pagerState.scrollToPage(targetIndex)
+                                } else {
+                                    pagerState.animateScrollToPage(targetIndex)
+                                }
+                            } finally {
+                                isProgrammaticTabScroll = false
+                            }
+                        }
+                    }
+
+                    val liveSwipeFraction = if (
+                        !isNavSliderDragging &&
+                        !isProgrammaticTabScroll &&
+                        pagerState.isScrollInProgress
+                    ) {
+                        pagerState.currentPage + pagerState.currentPageOffsetFraction
+                    } else {
+                        null
+                    }
+
                     val navItems = remember(isFocusRunning) {
                         appDestinations.map { dest ->
                             LiquidGlassNavItem(
@@ -833,7 +889,9 @@ fun DueTodayApp(
                             LiquidGlassBottomNav(
                                 items = navItems,
                                 selectedId = uiState.selectedTab,
-                                onSelect = { tab -> viewModel.selectTab(tab) }
+                                onSelect = { tab -> viewModel.selectTab(tab) },
+                                externalPageFraction = liveSwipeFraction,
+                                onDraggingChange = { isNavSliderDragging = it }
                             )
                         }
                     },
@@ -901,7 +959,9 @@ fun DueTodayApp(
                             LiquidGlassNavRail(
                                 items = navItems,
                                 selectedId = uiState.selectedTab,
-                                onSelect = { tab -> viewModel.selectTab(tab) }
+                                onSelect = { tab -> viewModel.selectTab(tab) },
+                                externalPageFraction = liveSwipeFraction,
+                                onDraggingChange = { isNavSliderDragging = it }
                             )
                         }
 
@@ -912,6 +972,8 @@ fun DueTodayApp(
                             contentAlignment = Alignment.TopCenter
                         ) {
                             MainTabContent(
+                                pagerState = pagerState,
+                                tabOrder = tabOrder,
                                 uiState = uiState,
                                 geminiState = geminiState,
                                 appUpdateState = appUpdateState,
@@ -1267,6 +1329,8 @@ fun DueTodayApp(
 
 @Composable
 private fun MainTabContent(
+    pagerState: PagerState,
+    tabOrder: List<AppTab>,
     uiState: MainUiState,
     geminiState: GeminiStudyUiState,
     appUpdateState: AppUpdateUiState,
@@ -1287,15 +1351,12 @@ private fun MainTabContent(
     val notesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val accountListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
 
-    AnimatedContent(
-        targetState = uiState.selectedTab,
-        transitionSpec = {
-            elegantTabTransition(isForward = targetState.ordinal >= initialState.ordinal)
-        },
-        label = "main_tab_transition",
+    HorizontalPager(
+        state = pagerState,
+        beyondViewportPageCount = 1,
         modifier = modifier
-    ) { tab ->
-        when (tab) {
+    ) { page ->
+        when (tabOrder[page]) {
             AppTab.TODAY -> TodayScreen(
                 uiState = uiState,
                 appUpdateState = appUpdateState,

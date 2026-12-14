@@ -119,7 +119,7 @@ import {
   updateScreenAssistDom,
   updateStreamingMessageDom
 } from './gemini-tab.js?v=93';
-import { createScreenAssistController } from './screen-assist.js?v=89';
+import { createScreenAssistController } from './screen-assist.js?v=90';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -148,7 +148,7 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=106';
+} from './liquid-glass-nav.js?v=107';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -158,7 +158,7 @@ import {
   saveCustomThemePalette
 } from './theme-studio.js?v=105';
 
-const WEB_APP_VERSION = 'v108';
+const WEB_APP_VERSION = 'v109';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -5675,5 +5675,117 @@ async function bootstrap() {
   });
 }
 
+function initMainTabSwipeGesture() {
+  if (!appRoot) return;
+  let swipe = null;
+
+  function hasHorizontalScrollableAncestor(target) {
+    let node = target instanceof Element ? target : null;
+    while (node && node !== appRoot) {
+      if (
+        node.matches(
+          '.lg-nav-wrapper, .lg-slider-ready, [data-lg-slider-id], input, textarea, select, [contenteditable="true"], .theme-preset-strip, .chip-row'
+        )
+      ) {
+        return true;
+      }
+      if (node.scrollWidth > node.clientWidth + 8) {
+        const ox = window.getComputedStyle(node).overflowX;
+        if (ox === 'auto' || ox === 'scroll') return true;
+      }
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  appRoot.addEventListener(
+    'touchstart',
+    (e) => {
+      if (!e.touches || e.touches.length !== 1) {
+        swipe = null;
+        return;
+      }
+      if (
+        state.booting ||
+        state.showLanding ||
+        !state.user ||
+        state.geminiOpen ||
+        state.modal ||
+        (modalRoot && modalRoot.children.length > 0)
+      ) {
+        swipe = null;
+        return;
+      }
+      if (hasHorizontalScrollableAncestor(e.target)) {
+        swipe = null;
+        return;
+      }
+      const touch = e.touches[0];
+      swipe = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        lastX: touch.clientX,
+        startTime: performance.now(),
+        axis: null
+      };
+    },
+    { passive: true }
+  );
+
+  appRoot.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!swipe || !e.touches || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const dx = touch.clientX - swipe.startX;
+      const dy = touch.clientY - swipe.startY;
+      swipe.lastX = touch.clientX;
+      if (!swipe.axis) {
+        if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) {
+          swipe = null;
+          return;
+        }
+        if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+          swipe.axis = 'x';
+        }
+      }
+    },
+    { passive: true }
+  );
+
+  appRoot.addEventListener(
+    'touchend',
+    () => {
+      if (!swipe || swipe.axis !== 'x') {
+        swipe = null;
+        return;
+      }
+      const dx = swipe.lastX - swipe.startX;
+      const dt = Math.max(1, performance.now() - swipe.startTime);
+      swipe = null;
+
+      const passedThreshold = Math.abs(dx) >= 56 || (Math.abs(dx) >= 36 && dt < 280);
+      if (!passedThreshold) return;
+
+      const curIdx = TABS.findIndex((t) => t.id === state.activeTab);
+      if (curIdx === -1) return;
+      const nextIdx = dx < 0 ? curIdx + 1 : curIdx - 1;
+      if (nextIdx >= 0 && nextIdx < TABS.length) {
+        navigateToTab(TABS[nextIdx].id);
+      }
+    },
+    { passive: true }
+  );
+
+  appRoot.addEventListener(
+    'touchcancel',
+    () => {
+      swipe = null;
+    },
+    { passive: true }
+  );
+}
+
 initLiquidGlassStage();
+initMainTabSwipeGesture();
 bootstrap();

@@ -106,7 +106,9 @@ fun <T> LiquidGlassBottomNav(
     items: List<LiquidGlassNavItem<T>>,
     selectedId: T,
     onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    externalPageFraction: Float? = null,
+    onDraggingChange: (Boolean) -> Unit = {}
 ) {
     if (items.isEmpty()) return
 
@@ -124,6 +126,7 @@ fun <T> LiquidGlassBottomNav(
     val latestItems by rememberUpdatedState(items)
     val latestSelectedIndex by rememberUpdatedState(selectedIndex)
     val latestOnSelect by rememberUpdatedState(onSelect)
+    val latestOnDraggingChange by rememberUpdatedState(onDraggingChange)
 
     // Spring-animated floating bubble position in fractional tab units [0 .. items.lastIndex]
     val bubbleIndexAnim = remember { Animatable(selectedIndex.toFloat()) }
@@ -139,8 +142,16 @@ fun <T> LiquidGlassBottomNav(
         )
     }
 
-    LaunchedEffect(selectedIndex) {
-        if (!isDragging) {
+    LaunchedEffect(externalPageFraction, isDragging) {
+        if (!isDragging && externalPageFraction != null) {
+            val clamped = externalPageFraction.coerceIn(0f, items.lastIndex.toFloat())
+            bubbleIndexAnim.snapTo(clamped)
+            lastHapticIndex = clamped.roundToInt().coerceIn(0, items.lastIndex)
+        }
+    }
+
+    LaunchedEffect(selectedIndex, externalPageFraction == null) {
+        if (!isDragging && externalPageFraction == null) {
             lastHapticIndex = selectedIndex
             bubbleIndexAnim.animateTo(
                 targetValue = selectedIndex.toFloat(),
@@ -228,11 +239,20 @@ fun <T> LiquidGlassBottomNav(
                             val currentItems = latestItems
                             if (currentItems.isEmpty()) return@detectHorizontalDragGestures
                             isDragging = true
+                            latestOnDraggingChange(true)
                             dragVelocityPx = 0f
                             val trackWidth = (size.width - innerPadPx * 2f).coerceAtLeast(1f)
                             val tabWidth = trackWidth / currentItems.size
                             val targetIdx = ((startOffset.x - innerPadPx) / tabWidth - 0.5f)
                                 .coerceIn(0f, currentItems.lastIndex.toFloat())
+                            val nearest = targetIdx.roundToInt().coerceIn(0, currentItems.lastIndex)
+                            if (nearest != lastHapticIndex) {
+                                lastHapticIndex = nearest
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (nearest != latestSelectedIndex) {
+                                    latestOnSelect(currentItems[nearest].id)
+                                }
+                            }
                             scope.launch {
                                 bubbleIndexAnim.snapTo(targetIdx)
                             }
@@ -250,6 +270,9 @@ fun <T> LiquidGlassBottomNav(
                             if (nearest != lastHapticIndex) {
                                 lastHapticIndex = nearest
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (nearest != latestSelectedIndex) {
+                                    latestOnSelect(currentItems[nearest].id)
+                                }
                             }
                             scope.launch {
                                 bubbleIndexAnim.snapTo(nextVal)
@@ -258,12 +281,15 @@ fun <T> LiquidGlassBottomNav(
                         onDragEnd = {
                             val currentItems = latestItems
                             isDragging = false
+                            latestOnDraggingChange(false)
                             dragVelocityPx = 0f
                             if (currentItems.isEmpty()) return@detectHorizontalDragGestures
                             val snapped = bubbleIndexAnim.value
                                 .roundToInt()
                                 .coerceIn(0, currentItems.lastIndex)
-                            latestOnSelect(currentItems[snapped].id)
+                            if (snapped != latestSelectedIndex) {
+                                latestOnSelect(currentItems[snapped].id)
+                            }
                             scope.launch {
                                 bubbleIndexAnim.animateTo(
                                     targetValue = snapped.toFloat(),
@@ -273,6 +299,7 @@ fun <T> LiquidGlassBottomNav(
                         },
                         onDragCancel = {
                             isDragging = false
+                            latestOnDraggingChange(false)
                             dragVelocityPx = 0f
                             scope.launch {
                                 bubbleIndexAnim.animateTo(
@@ -469,7 +496,9 @@ fun <T> LiquidGlassNavRail(
     items: List<LiquidGlassNavItem<T>>,
     selectedId: T,
     onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    externalPageFraction: Float? = null,
+    onDraggingChange: (Boolean) -> Unit = {}
 ) {
     if (items.isEmpty()) return
 
@@ -487,6 +516,7 @@ fun <T> LiquidGlassNavRail(
     val latestItems by rememberUpdatedState(items)
     val latestSelectedIndex by rememberUpdatedState(selectedIndex)
     val latestOnSelect by rememberUpdatedState(onSelect)
+    val latestOnDraggingChange by rememberUpdatedState(onDraggingChange)
 
     val bubbleIndexAnim = remember { Animatable(selectedIndex.toFloat()) }
     var isDragging by remember { mutableStateOf(false) }
@@ -500,8 +530,16 @@ fun <T> LiquidGlassNavRail(
         )
     }
 
-    LaunchedEffect(selectedIndex) {
-        if (!isDragging) {
+    LaunchedEffect(externalPageFraction, isDragging) {
+        if (!isDragging && externalPageFraction != null) {
+            val clamped = externalPageFraction.coerceIn(0f, items.lastIndex.toFloat())
+            bubbleIndexAnim.snapTo(clamped)
+            lastHapticIndex = clamped.roundToInt().coerceIn(0, items.lastIndex)
+        }
+    }
+
+    LaunchedEffect(selectedIndex, externalPageFraction == null) {
+        if (!isDragging && externalPageFraction == null) {
             lastHapticIndex = selectedIndex
             bubbleIndexAnim.animateTo(
                 targetValue = selectedIndex.toFloat(),
@@ -589,6 +627,7 @@ fun <T> LiquidGlassNavRail(
                             val currentItems = latestItems
                             if (currentItems.isEmpty()) return@detectVerticalDragGestures
                             isDragging = true
+                            latestOnDraggingChange(true)
                             dragVelocityPx = 0f
                             val trackHeight = (size.height - innerPadPx * 2f).coerceAtLeast(1f)
                             val tabHeight = trackHeight / currentItems.size
@@ -598,6 +637,9 @@ fun <T> LiquidGlassNavRail(
                             if (nearest != lastHapticIndex) {
                                 lastHapticIndex = nearest
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (nearest != latestSelectedIndex) {
+                                    latestOnSelect(currentItems[nearest].id)
+                                }
                             }
                             scope.launch {
                                 bubbleIndexAnim.snapTo(targetIdx)
@@ -616,6 +658,9 @@ fun <T> LiquidGlassNavRail(
                             if (nearest != lastHapticIndex) {
                                 lastHapticIndex = nearest
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (nearest != latestSelectedIndex) {
+                                    latestOnSelect(currentItems[nearest].id)
+                                }
                             }
                             scope.launch {
                                 bubbleIndexAnim.snapTo(nextVal)
@@ -624,12 +669,15 @@ fun <T> LiquidGlassNavRail(
                         onDragEnd = {
                             val currentItems = latestItems
                             isDragging = false
+                            latestOnDraggingChange(false)
                             dragVelocityPx = 0f
                             if (currentItems.isEmpty()) return@detectVerticalDragGestures
                             val snapped = bubbleIndexAnim.value
                                 .roundToInt()
                                 .coerceIn(0, currentItems.lastIndex)
-                            latestOnSelect(currentItems[snapped].id)
+                            if (snapped != latestSelectedIndex) {
+                                latestOnSelect(currentItems[snapped].id)
+                            }
                             scope.launch {
                                 bubbleIndexAnim.animateTo(
                                     targetValue = snapped.toFloat(),
@@ -639,6 +687,7 @@ fun <T> LiquidGlassNavRail(
                         },
                         onDragCancel = {
                             isDragging = false
+                            latestOnDraggingChange(false)
                             dragVelocityPx = 0f
                             scope.launch {
                                 bubbleIndexAnim.animateTo(

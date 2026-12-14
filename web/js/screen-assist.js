@@ -739,6 +739,14 @@ export function createScreenAssistController({
       }
       applyTransform();
       startLoop();
+
+      // Switch model live as soon as the sliding lens crosses into another unlocked segment
+      const btns = getButtons();
+      const targetBtn = btns[nearest];
+      if (nearest !== activeIdx && targetBtn && targetBtn.dataset.locked !== '1') {
+        activeIdx = nearest;
+        targetBtn.click();
+      }
     });
 
     function finishDrag(cancelled) {
@@ -842,9 +850,18 @@ export function createScreenAssistController({
       existingThumb.appendChild(lensViewport);
     }
 
-    const oldButtons = Array.from(sliderRow.querySelectorAll(':scope > button.gem-model-seg'));
-    oldButtons.forEach((b) => b.remove());
-    lensTrack.replaceChildren();
+    const existingButtons = Array.from(sliderRow.querySelectorAll(':scope > button.gem-model-seg'));
+    const existingLensItems = Array.from(lensTrack.querySelectorAll(':scope > .gem-model-lens-item'));
+    const isActivelyDragging = sliderRow.classList.contains('is-dragging');
+    const canUpdateInPlace =
+      isActivelyDragging &&
+      existingButtons.length === AI_MODEL_OPTIONS.length &&
+      existingLensItems.length === AI_MODEL_OPTIONS.length;
+
+    if (!canUpdateInPlace) {
+      existingButtons.forEach((b) => b.remove());
+      lensTrack.replaceChildren();
+    }
 
     let activeIdx = 0;
     AI_MODEL_OPTIONS.forEach((opt, idx) => {
@@ -858,35 +875,51 @@ export function createScreenAssistController({
       const quotaSuffix = bucket ? ` · ${bucket.remaining}` : '';
       const text = `${prefix}${shortName}${quotaSuffix}`;
 
-      const btn = doc.createElement('button');
-      btn.type = 'button';
-      btn.setAttribute('role', 'tab');
-      btn.setAttribute('aria-selected', String(isSelected));
-      btn.dataset.locked = allowed ? '0' : '1';
-      btn.className = `gem-model-seg${isSelected ? ' is-selected' : ''}${!allowed ? ' is-locked' : ''}${isRecommended ? ' is-recommended' : ''}`;
-      btn.textContent = text;
-      btn.title = allowed
-        ? `${opt.fullLabel} — ${opt.description}`
-        : `Add ${opt.fullLabel} (HK$${opt.priceHkd}/30d) in DueToday`;
-      btn.addEventListener('click', () => {
-        onSelectModel?.(opt.id);
-        syncPipModelStrip(doc);
-      });
-      sliderRow.insertBefore(btn, existingThumb.parentNode === sliderRow ? existingThumb : null);
+      if (canUpdateInPlace) {
+        const btn = existingButtons[idx];
+        btn.setAttribute('aria-selected', String(isSelected));
+        btn.dataset.locked = allowed ? '0' : '1';
+        btn.className = `gem-model-seg${isSelected ? ' is-selected' : ''}${!allowed ? ' is-locked' : ''}${isRecommended ? ' is-recommended' : ''}`;
+        btn.textContent = text;
+        btn.title = allowed
+          ? `${opt.fullLabel} — ${opt.description}`
+          : `Add ${opt.fullLabel} (HK$${opt.priceHkd}/30d) in DueToday`;
+        const lensItem = existingLensItems[idx];
+        lensItem.className = `gem-model-lens-item${!allowed ? ' is-locked' : ''}`;
+        lensItem.textContent = text;
+      } else {
+        const btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(isSelected));
+        btn.dataset.locked = allowed ? '0' : '1';
+        btn.className = `gem-model-seg${isSelected ? ' is-selected' : ''}${!allowed ? ' is-locked' : ''}${isRecommended ? ' is-recommended' : ''}`;
+        btn.textContent = text;
+        btn.title = allowed
+          ? `${opt.fullLabel} — ${opt.description}`
+          : `Add ${opt.fullLabel} (HK$${opt.priceHkd}/30d) in DueToday`;
+        btn.addEventListener('click', () => {
+          onSelectModel?.(opt.id);
+          syncPipModelStrip(doc);
+        });
+        sliderRow.insertBefore(btn, existingThumb.parentNode === sliderRow ? existingThumb : null);
 
-      const lensItem = doc.createElement('div');
-      lensItem.className = `gem-model-lens-item${!allowed ? ' is-locked' : ''}`;
-      lensItem.textContent = text;
-      lensTrack.appendChild(lensItem);
+        const lensItem = doc.createElement('div');
+        lensItem.className = `gem-model-lens-item${!allowed ? ' is-locked' : ''}`;
+        lensItem.textContent = text;
+        lensTrack.appendChild(lensItem);
+      }
     });
 
     if (existingThumb.parentNode !== sliderRow) {
       sliderRow.appendChild(existingThumb);
     }
 
-    doc.defaultView?.requestAnimationFrame(() => {
-      sliderRow._syncSliderTarget?.(activeIdx, true);
-    });
+    if (!isActivelyDragging) {
+      doc.defaultView?.requestAnimationFrame(() => {
+        sliderRow._syncSliderTarget?.(activeIdx, true);
+      });
+    }
 
     if (tipRow && tipText) {
       tipRow.classList.toggle('is-upgrade', Boolean(rec.isUpgradeTip));
@@ -1672,11 +1705,13 @@ export function createScreenAssistController({
         height: 3px;
         background: linear-gradient(90deg, var(--gem-aura-0, #FFFFFF), var(--gem-aura-1, #D4D4DF), var(--gem-aura-2, #FFFFFF), var(--gem-aura-0, #FFFFFF));
         background-size: 220% 100%;
-        opacity: 0.92;
+        opacity: 0;
+        transition: opacity 0.2s ease;
         z-index: 4;
       }
       .gem-shell.is-solving::before {
         height: 3.5px;
+        opacity: 0.92;
         animation: gemAuraSlide 1.6s linear infinite;
       }
       @keyframes gemAuraSlide {

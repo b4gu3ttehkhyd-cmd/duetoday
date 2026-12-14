@@ -1145,6 +1145,30 @@ function createLiquidGlassNavController(tabs) {
     tx = Math.max(5, Math.min(dock.clientWidth - w - 5, startBubbleX + deltaTotal));
     vx = (e.clientX - lastClientX) * 45;
     lastClientX = e.clientX;
+
+    // Live-switch tabs as soon as the sliding glass lens crosses into the next slot
+    const bubbleCenter = tx + w * 0.5;
+    let best = activeIdx;
+    let bestDist = Infinity;
+    tabButtons.forEach((btn, i) => {
+      const center = btn.offsetLeft + btn.offsetWidth * 0.5 + 5;
+      const dist = Math.abs(bubbleCenter - center);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    });
+    if (best !== activeIdx && tabs[best]) {
+      activeIdx = best;
+      tabButtons.forEach((btn, i) => {
+        btn.setAttribute('aria-selected', i === activeIdx ? 'true' : 'false');
+        btn.classList.toggle('is-active', i === activeIdx);
+      });
+      if (typeof onSelectCb === 'function') {
+        onSelectCb(tabs[best].id);
+      }
+    }
+
     wake();
   });
 
@@ -1157,7 +1181,7 @@ function createLiquidGlassNavController(tabs) {
     activePointerId = null;
 
     const dockRect = dock.getBoundingClientRect();
-    const relX = (pointerMoved ? lastClientX : e.clientX) - dockRect.left;
+    const relX = pointerMoved ? tx + w * 0.5 : e.clientX - dockRect.left;
     let best = activeIdx;
     let bestDist = Infinity;
     tabButtons.forEach((btn, i) => {
@@ -1168,7 +1192,12 @@ function createLiquidGlassNavController(tabs) {
         best = i;
       }
     });
-    selectByIndex(best, true);
+    if (!pointerMoved || best !== activeIdx) {
+      selectByIndex(best, true);
+    } else {
+      measureTabGeometry(false);
+      wake();
+    }
   };
 
   dock.addEventListener('pointerup', finishPointer);
@@ -1265,7 +1294,9 @@ function createLiquidGlassNavController(tabs) {
 
     requestAnimationFrame(() => {
       if (!wrapper.isConnected) return;
-      measureTabGeometry(!initializedGeom);
+      if (!dragging) {
+        measureTabGeometry(!initializedGeom);
+      }
       wake();
     });
 
@@ -1313,6 +1344,41 @@ export function getLiquidGlassBottomNav({
  * ============================================================================ */
 
 const sliderMemory = new Map();
+let activeSliderDrag = null;
+let globalSliderListenersBound = false;
+
+function ensureGlobalSliderDragListeners() {
+  if (globalSliderListenersBound || typeof window === 'undefined') return;
+  globalSliderListenersBound = true;
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      if (!activeSliderDrag || e.pointerId !== activeSliderDrag.pointerId) return;
+      if (typeof activeSliderDrag.handleMove === 'function') {
+        activeSliderDrag.handleMove(e);
+      }
+    },
+    { passive: true }
+  );
+  window.addEventListener('pointerup', (e) => {
+    if (!activeSliderDrag || e.pointerId !== activeSliderDrag.pointerId) return;
+    const endFn = activeSliderDrag.handleEnd;
+    if (typeof endFn === 'function') {
+      endFn(false);
+    } else {
+      activeSliderDrag = null;
+    }
+  });
+  window.addEventListener('pointercancel', (e) => {
+    if (!activeSliderDrag || e.pointerId !== activeSliderDrag.pointerId) return;
+    const endFn = activeSliderDrag.handleEnd;
+    if (typeof endFn === 'function') {
+      endFn(true);
+    } else {
+      activeSliderDrag = null;
+    }
+  });
+}
 
 function attachLiquidGlassSlider(track) {
   if (!track || track.dataset.lgSliderBound === '1') return;
@@ -1633,6 +1699,51 @@ function attachLiquidGlassSlider(track) {
     }
   });
 
+  function handleLiveDragMove(e) {
+    if (!track.isConnected) return;
+    const bounds = getTrackBounds();
+    if (!bounds) return;
+
+    const dx = e.clientX - startClientX;
+    const frameDx = e.clientX - lastClientX;
+    lastClientX = e.clientX;
+    dragVelocity = frameDx * 56;
+    if (activeSliderDrag && activeSliderDrag.sliderId === sliderId) {
+      activeSliderDrag.lastClientX = lastClientX;
+      activeSliderDrag.dragVelocity = dragVelocity;
+    }
+
+    const nextX = Math.max(bounds.minX, Math.min(bounds.maxX - w, startThumbX + dx));
+    x = nextX;
+
+    const nearest = findClosestButtonIndex(x + w * 0.5);
+    const nearestGeom = getButtonGeom(nearest);
+    if (nearestGeom) {
+      w += (nearestGeom.width - w) * 0.35;
+      x = Math.max(bounds.minX, Math.min(bounds.maxX - w, x));
+    }
+    setHoverHighlight(nearest);
+    applyThumbTransform();
+    saveState(nearest);
+    startLoop();
+
+    // Live-switch as soon as the glass lens enters another unlocked segment
+    if (
+      activeSliderDrag &&
+      activeSliderDrag.sliderId === sliderId &&
+      nearest !== activeSliderDrag.lastTriggeredIdx
+    ) {
+      const targetBtn = buttons[nearest];
+      const isLockedTarget = Boolean(targetBtn && targetBtn.dataset.locked === '1');
+      if (targetBtn && !isLockedTarget) {
+        activeSliderDrag.lastTriggeredIdx = nearest;
+        activeIdx = nearest;
+        saveState(nearest);
+        targetBtn.click();
+      }
+    }
+  }
+
   track.addEventListener('pointermove', (e) => {
     if (!pointerDown || e.pointerId !== pointerId) return;
     const dx = e.clientX - startClientX;
@@ -1649,57 +1760,36 @@ function attachLiquidGlassSlider(track) {
 
       dragging = true;
       track.classList.add('is-dragging');
-      try {
-        track.setPointerCapture(e.pointerId);
-      } catch (_) {
-        // Ignore capture errors on synthetic pointers
-      }
       vx = 0;
       vw = 0;
       x = startThumbX;
+      ensureGlobalSliderDragListeners();
+      activeSliderDrag = {
+        sliderId,
+        pointerId,
+        startClientX,
+        startThumbX,
+        lastClientX,
+        dragVelocity: 0,
+        lastTriggeredIdx: activeIdx,
+        handleMove: handleLiveDragMove,
+        handleEnd: finishDrag
+      };
+      handleLiveDragMove(e);
     }
-
-    const bounds = getTrackBounds();
-    if (!bounds) return;
-
-    const frameDx = e.clientX - lastClientX;
-    lastClientX = e.clientX;
-    dragVelocity = frameDx * 56;
-
-    const nextX = Math.max(bounds.minX, Math.min(bounds.maxX - w, startThumbX + dx));
-    x = nextX;
-
-    const nearest = findClosestButtonIndex(x + w * 0.5);
-    const nearestGeom = getButtonGeom(nearest);
-    if (nearestGeom) {
-      w += (nearestGeom.width - w) * 0.35;
-      x = Math.max(bounds.minX, Math.min(bounds.maxX - w, x));
-    }
-    setHoverHighlight(nearest);
-    applyThumbTransform();
-    saveState(nearest);
-    startLoop();
   });
 
   function finishDrag(cancelled) {
+    if (activeSliderDrag && activeSliderDrag.sliderId === sliderId) {
+      activeSliderDrag = null;
+    }
     if (!pointerDown) return;
     const wasDragging = dragging;
-    const releasedPointer = pointerId;
 
     pointerDown = false;
     dragging = false;
     pointerId = null;
     track.classList.remove('is-dragging');
-
-    if (releasedPointer !== null) {
-      try {
-        if (track.hasPointerCapture && track.hasPointerCapture(releasedPointer)) {
-          track.releasePointerCapture(releasedPointer);
-        }
-      } catch (_) {
-        // Ignore
-      }
-    }
 
     buttons.forEach((btn) => {
       btn.classList.remove('is-drag-target', 'is-drag-muted');
@@ -1744,10 +1834,16 @@ function attachLiquidGlassSlider(track) {
   }
 
   track.addEventListener('pointerup', (e) => {
-    if (e.pointerId === pointerId) finishDrag(false);
+    if (e.pointerId === pointerId && !dragging) {
+      pointerDown = false;
+      pointerId = null;
+    }
   });
   track.addEventListener('pointercancel', (e) => {
-    if (e.pointerId === pointerId) finishDrag(true);
+    if (e.pointerId === pointerId && !dragging) {
+      pointerDown = false;
+      pointerId = null;
+    }
   });
 
   // Keyboard arrow sliding support
@@ -1833,13 +1929,53 @@ function attachLiquidGlassSlider(track) {
     ro.observe(track);
   }
 
-  // Initial measurement + smooth spring from previous selection if re-rendered
-  requestAnimationFrame(() => {
+  // Initial measurement + resume active live drag seamlessly if DOM was re-rendered mid-drag
+  const resumeLiveDragIfActive = () => {
     if (!track.isConnected) return;
+    if (activeSliderDrag && activeSliderDrag.sliderId === sliderId) {
+      measureTarget(true);
+      pointerDown = true;
+      dragging = true;
+      pointerId = activeSliderDrag.pointerId;
+      startClientX = activeSliderDrag.startClientX;
+      startThumbX = activeSliderDrag.startThumbX;
+      lastClientX = activeSliderDrag.lastClientX;
+      dragVelocity = activeSliderDrag.dragVelocity;
+      track.classList.add('is-dragging');
+      setHoverHighlight(activeSliderDrag.lastTriggeredIdx);
+      activeSliderDrag.handleMove = handleLiveDragMove;
+      activeSliderDrag.handleEnd = finishDrag;
+      applyThumbTransform();
+      startLoop();
+      return;
+    }
     if (measureTarget(true)) {
       startLoop();
     }
-  });
+  };
+
+  if (activeSliderDrag && activeSliderDrag.sliderId === sliderId) {
+    // Rebind immediately so fast pointermove events are never dropped during a re-render
+    pointerDown = true;
+    dragging = true;
+    pointerId = activeSliderDrag.pointerId;
+    startClientX = activeSliderDrag.startClientX;
+    startThumbX = activeSliderDrag.startThumbX;
+    lastClientX = activeSliderDrag.lastClientX;
+    dragVelocity = activeSliderDrag.dragVelocity;
+    track.classList.add('is-dragging');
+    activeSliderDrag.handleMove = handleLiveDragMove;
+    activeSliderDrag.handleEnd = finishDrag;
+    if (measureTarget(true)) {
+      setHoverHighlight(activeSliderDrag.lastTriggeredIdx);
+      applyThumbTransform();
+      startLoop();
+    } else {
+      requestAnimationFrame(resumeLiveDragIfActive);
+    }
+  } else {
+    requestAnimationFrame(resumeLiveDragIfActive);
+  }
 }
 
 export function enhanceLiquidGlassSliders(root = document) {

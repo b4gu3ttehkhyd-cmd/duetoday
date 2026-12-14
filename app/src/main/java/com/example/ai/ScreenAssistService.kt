@@ -115,7 +115,7 @@ class ScreenAssistService : Service() {
     private var currentPalette: OverlayGlassPalette = OverlayGlassPalette.from(currentThemeConfig)
     private var overlayRoot: View? = null
     private var overlayParams: WindowManager.LayoutParams? = null
-    private var auraStripView: View? = null
+    private var activeModelToast: Toast? = null
     private var sparkleBadgeView: TextView? = null
     private var titleView: TextView? = null
     private var statusView: TextView? = null
@@ -817,20 +817,6 @@ class ScreenAssistService : Service() {
             elevation = dp(16).toFloat()
         }
 
-        // Theme-matched Liquid Optics top prism bar
-        val auraStrip = View(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                p.auraGradient
-            )
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(3)
-            )
-        }
-        auraStripView = auraStrip
-        card.addView(auraStrip)
-
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -1380,10 +1366,6 @@ class ScreenAssistService : Service() {
             drawOpticalGrid = true,
             gridStepPx = dp(48).toFloat()
         )
-        auraStripView?.background = GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            p.auraGradient
-        )
         sparkleBadgeView?.apply {
             setTextColor(p.readableAccent)
             background = LiquidGlassViewDrawable(
@@ -1623,17 +1605,20 @@ class ScreenAssistService : Service() {
         val access = ScreenAssistStateHolder.latestAiAccessStatus
         if (!choice.isAllowedFor(access)) {
             val reqOpt = choice.requiredPaymentOption()
-            Toast.makeText(
+            activeModelToast?.cancel()
+            activeModelToast = Toast.makeText(
                 this,
                 "${choice.fullLabel} requires ${reqOpt.displayName} (HK$${reqOpt.priceHkd}). Open DueToday to add it.",
                 Toast.LENGTH_SHORT
-            ).show()
+            ).also { it.show() }
             return
         }
         saveSelectedAiModel(this, choice)
         ScreenAssistStateHolder.setSelectedModel(choice)
         refreshModelSelectorUi()
-        Toast.makeText(this, "Circle to Search model: ${choice.shortLabel}", Toast.LENGTH_SHORT).show()
+        activeModelToast?.cancel()
+        activeModelToast = Toast.makeText(this, "Circle to Search model: ${choice.shortLabel}", Toast.LENGTH_SHORT)
+            .also { it.show() }
     }
 
     private fun refreshModelSelectorUi() {
@@ -1771,7 +1756,8 @@ class ScreenAssistService : Service() {
         runCatching { windowManager.removeView(view) }
         overlayRoot = null
         overlayParams = null
-        auraStripView = null
+        activeModelToast?.cancel()
+        activeModelToast = null
         sparkleBadgeView = null
         titleView = null
         statusView = null
