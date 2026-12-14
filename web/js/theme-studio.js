@@ -1,5 +1,5 @@
 import { el, icon } from './dom.js?v=84';
-import { notifyLiquidGlassLayout, setLiquidGlassPalette } from './liquid-glass-nav.js?v=105';
+import { notifyLiquidGlassLayout, setLiquidGlassPalette } from './liquid-glass-nav.js?v=110';
 
 const STORAGE_KEY = 'duetoday_color_studio_v1';
 const COLLAPSE_STORAGE_KEY = 'duetoday_color_studio_collapsed_v1';

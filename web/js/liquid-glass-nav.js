@@ -30,7 +30,7 @@ const CFG = {
   lightElevation: 10,
   liquidMotion: 0.74,
   stiffness: 340,
-  damping: 26,
+  damping: 23.5,
   dragStretch: 1
 };
 
@@ -457,6 +457,7 @@ function createLiquidGlassStageController() {
   let bgDirty = true;
   let surfacesDirty = true;
   let cachedSurfaces = [];
+  let cachedClipEls = [];
   const metaCache = new WeakMap();
   let texW = 0;
   let texH = 0;
@@ -467,10 +468,27 @@ function createLiquidGlassStageController() {
     surfacesDirty = false;
     if (!appRoot) {
       cachedSurfaces = [];
+      cachedClipEls = [];
       return;
     }
     const found = appRoot.querySelectorAll(GLASS_SURFACE_SELECTOR);
     const list = [];
+    const clipInfoByEl = new Map();
+    const uniqueClipEls = new Set();
+
+    const inspectClipEl = (el) => {
+      if (clipInfoByEl.has(el)) return clipInfoByEl.get(el);
+      const cs = window.getComputedStyle(el);
+      const ox = cs.overflowX;
+      const oy = cs.overflowY;
+      const clipX = ox === 'hidden' || ox === 'auto' || ox === 'scroll' || ox === 'clip';
+      const clipY = oy === 'hidden' || oy === 'auto' || oy === 'scroll' || oy === 'clip';
+      const info = clipX || clipY ? { el, clipX, clipY } : null;
+      clipInfoByEl.set(el, info);
+      if (info) uniqueClipEls.add(el);
+      return info;
+    };
+
     for (let i = 0; i < found.length; i++) {
       const node = found[i];
       if (
@@ -484,9 +502,31 @@ function createLiquidGlassStageController() {
       if (node.classList.contains('pulse-card') || node.classList.contains('hero-card')) {
         continue;
       }
-      list.push(node);
+
+      const clipAncestors = [];
+      let p = node.parentElement;
+      while (p && p !== document.body && p !== document.documentElement) {
+        const info = inspectClipEl(p);
+        if (info) clipAncestors.push(info);
+        p = p.parentElement;
+      }
+
+      const clsKey = node.className || '';
+      let cached = metaCache.get(node);
+      if (!cached || cached.clsKey !== clsKey) {
+        cached = { clsKey, meta: classifySurface(node) };
+        metaCache.set(node, cached);
+      }
+
+      list.push({
+        node,
+        isSegThumb: node.classList.contains('lg-seg-thumb'),
+        clipAncestors,
+        meta: cached.meta
+      });
     }
     cachedSurfaces = list;
+    cachedClipEls = Array.from(uniqueClipEls);
   }
 
   function resizeAndDrawBg() {
@@ -553,26 +593,21 @@ function createLiquidGlassStageController() {
 
     const scaleX = glCanvas.width / vw;
     const scaleY = glCanvas.height / vh;
-    const clipInfoCache = new Map();
-
-    const getAncestorClipInfo = (el) => {
-      if (clipInfoCache.has(el)) return clipInfoCache.get(el);
-      const cs = window.getComputedStyle(el);
-      const ox = cs.overflowX;
-      const oy = cs.overflowY;
-      const clipX = ox === 'hidden' || ox === 'auto' || ox === 'scroll' || ox === 'clip';
-      const clipY = oy === 'hidden' || oy === 'auto' || oy === 'scroll' || oy === 'clip';
-      const info = clipX || clipY ? { clipX, clipY, rect: el.getBoundingClientRect() } : null;
-      clipInfoCache.set(el, info);
-      return info;
-    };
+    const clipRects = new Map();
+    for (let c = 0; c < cachedClipEls.length; c++) {
+      const el = cachedClipEls[c];
+      if (el.isConnected) {
+        clipRects.set(el, el.getBoundingClientRect());
+      }
+    }
 
     gl.enable(gl.SCISSOR_TEST);
 
     for (let i = 0; i < cachedSurfaces.length; i++) {
-      const node = cachedSurfaces[i];
+      const entry = cachedSurfaces[i];
+      const node = entry.node;
       if (!node.isConnected) continue;
-      if (node.classList.contains('lg-seg-thumb') && node.parentElement?.classList.contains('is-inactive')) {
+      if (entry.isSegThumb && node.parentElement?.classList.contains('is-inactive')) {
         continue;
       }
       const r = node.getBoundingClientRect();
@@ -582,20 +617,19 @@ function createLiquidGlassStageController() {
       let clipT = 0;
       let clipR = vw;
       let clipB = vh;
-      let p = node.parentElement;
-      while (p && p !== document.body && p !== document.documentElement) {
-        const info = getAncestorClipInfo(p);
-        if (info) {
-          if (info.clipX) {
-            if (info.rect.left > clipL) clipL = info.rect.left;
-            if (info.rect.right < clipR) clipR = info.rect.right;
-          }
-          if (info.clipY) {
-            if (info.rect.top > clipT) clipT = info.rect.top;
-            if (info.rect.bottom < clipB) clipB = info.rect.bottom;
-          }
+      const ancestors = entry.clipAncestors;
+      for (let a = 0; a < ancestors.length; a++) {
+        const info = ancestors[a];
+        const rect = clipRects.get(info.el);
+        if (!rect) continue;
+        if (info.clipX) {
+          if (rect.left > clipL) clipL = rect.left;
+          if (rect.right < clipR) clipR = rect.right;
         }
-        p = p.parentElement;
+        if (info.clipY) {
+          if (rect.top > clipT) clipT = rect.top;
+          if (rect.bottom < clipB) clipB = rect.bottom;
+        }
       }
 
       const visL = Math.max(r.left, clipL);
@@ -616,14 +650,7 @@ function createLiquidGlassStageController() {
         continue;
       }
 
-      const clsKey = node.className || '';
-      let cached = metaCache.get(node);
-      if (!cached || cached.clsKey !== clsKey) {
-        cached = { clsKey, meta: classifySurface(node) };
-        metaCache.set(node, cached);
-      }
-      const meta = cached.meta;
-
+      const meta = entry.meta;
       gl.scissor(scX, scY, scW, scH);
       gl.uniform4f(U.r, r.left / vw, r.top / vh, r.width / vw, r.height / vh);
       gl.uniform2f(U.sz, r.width, r.height);
@@ -670,15 +697,16 @@ function createLiquidGlassStageController() {
     bgDirty = true;
     wake(220);
   });
-  window.addEventListener('pointerdown', () => wake(280), { passive: true });
-  window.addEventListener('pointerup', () => wake(280), { passive: true });
-  window.addEventListener('transitionrun', () => wake(320), { capture: true, passive: true });
+  window.addEventListener('pointerdown', () => wake(320), { passive: true });
+  window.addEventListener('pointerup', () => wake(360), { passive: true });
+  window.addEventListener('transitionrun', () => wake(420), { capture: true, passive: true });
+  window.addEventListener('animationstart', () => wake(900), { capture: true, passive: true });
 
   if (appRoot && typeof MutationObserver !== 'undefined') {
     new MutationObserver(() => {
       enhanceLiquidGlassSliders(appRoot);
       surfacesDirty = true;
-      wake(260);
+      wake(520);
     }).observe(appRoot, { childList: true, subtree: true });
   }
 
@@ -697,9 +725,9 @@ function createLiquidGlassStageController() {
     notifyLayout() {
       enhanceLiquidGlassSliders(appRoot);
       surfacesDirty = true;
-      wake(340);
+      wake(920);
     },
-    wake(durationMs = 160) {
+    wake(durationMs = 180) {
       wake(durationMs);
     },
     setTheme(theme) {
@@ -708,7 +736,7 @@ function createLiquidGlassStageController() {
     forceRepaint() {
       bgDirty = true;
       surfacesDirty = true;
-      wake(340);
+      wake(920);
     }
   };
 }
@@ -1388,7 +1416,13 @@ function ensureGlobalSliderDragListeners() {
 }
 
 function attachLiquidGlassSlider(track) {
-  if (!track || track.dataset.lgSliderBound === '1') return;
+  if (!track) return;
+  if (track.dataset.lgSliderBound === '1') {
+    if (typeof track._lgSync === 'function') {
+      track._lgSync();
+    }
+    return;
+  }
   const sliderId = track.dataset.lgSliderId;
   if (!sliderId) return;
 
@@ -1433,11 +1467,6 @@ function attachLiquidGlassSlider(track) {
   const thumb = document.createElement('div');
   thumb.className = 'lg-seg-thumb';
   thumb.setAttribute('aria-hidden', 'true');
-  thumb.dataset.lgSurface = '1';
-  thumb.dataset.lgZoom = String(CFG.lensZoom);
-  thumb.dataset.lgRim = '0.46';
-  thumb.dataset.lgVeil = '0.12';
-  thumb.dataset.lgAccent = '0.08';
   thumb.appendChild(lensViewport);
   track.appendChild(thumb);
 
@@ -1500,15 +1529,30 @@ function attachLiquidGlassSlider(track) {
     };
   }
 
+  let cachedCrossPad = isVertical ? 5 : 4;
+  let cachedCrossBase = isVertical ? 180 : 40;
+
   function syncLensLayout() {
     const bounds = getTrackBounds();
     if (!bounds) return false;
     const innerSpan = Math.max(20, bounds.maxPos - bounds.minPos);
+    const firstBtn = buttons[0];
     if (isVertical) {
+      cachedCrossPad = firstBtn ? firstBtn.offsetLeft : 5;
+      cachedCrossBase = Math.max(
+        40,
+        firstBtn ? firstBtn.offsetWidth : (track.clientWidth || 200) - cachedCrossPad * 2
+      );
       lensTrack.style.height = `${innerSpan.toFixed(2)}px`;
-      lensTrack.style.width = '100%';
+      lensTrack.style.width = `${cachedCrossBase.toFixed(2)}px`;
     } else {
+      cachedCrossPad = firstBtn ? firstBtn.offsetTop : 4;
+      cachedCrossBase = Math.max(
+        28,
+        firstBtn ? firstBtn.offsetHeight : (track.clientHeight || 48) - cachedCrossPad * 2
+      );
       lensTrack.style.width = `${innerSpan.toFixed(2)}px`;
+      lensTrack.style.height = `${cachedCrossBase.toFixed(2)}px`;
     }
     for (let i = 0; i < buttons.length; i++) {
       const g = getButtonGeom(i);
@@ -1519,12 +1563,14 @@ function attachLiquidGlassSlider(track) {
         if (li) {
           li.style.top = `${(g.start - bounds.minPos).toFixed(2)}px`;
           li.style.height = `${g.size.toFixed(2)}px`;
+          li.style.width = `${cachedCrossBase.toFixed(2)}px`;
         }
       } else {
         buttons[i].style.setProperty('--btn-l', `${g.start.toFixed(2)}px`);
         if (li) {
           li.style.left = `${(g.start - bounds.minPos).toFixed(2)}px`;
           li.style.width = `${g.size.toFixed(2)}px`;
+          li.style.height = `${cachedCrossBase.toFixed(2)}px`;
         }
       }
     }
@@ -1572,20 +1618,18 @@ function attachLiquidGlassSlider(track) {
     const speed = dragging ? Math.abs(dragVelocity) : Math.abs(vx);
     const stretchGain = reduceMotion
       ? 0
-      : Math.min(speed * 0.00032 * CFG.dragStretch, 0.22);
+      : Math.min(speed * 0.00028 * CFG.dragStretch, 0.16);
 
     const maxSpan = bounds ? Math.max(24, bounds.maxPos - bounds.minPos) : Math.max(24, w);
     const minPos = bounds ? bounds.minPos : 4;
     const maxPos = bounds ? bounds.maxPos : minPos + maxSpan;
 
     if (isVertical) {
-      const trackW = track.clientWidth || 200;
-      const firstBtn = buttons[0];
-      const padX = firstBtn ? firstBtn.offsetLeft : 5;
-      const baseW = Math.max(40, firstBtn ? firstBtn.offsetWidth : trackW - padX * 2);
+      const padX = cachedCrossPad;
+      const baseW = cachedCrossBase;
 
-      const syF = 1 + stretchGain;
-      const sxF = 1 / Math.sqrt(syF);
+      const syF = 1 + stretchGain * 0.72;
+      const sxF = 1 / Math.sqrt(1 + stretchGain * 0.34);
 
       const ch = Math.min(maxSpan, Math.max(28, w * syF));
       const by = Math.max(minPos, Math.min(maxPos - ch, x + (w - ch) * 0.5));
@@ -1597,50 +1641,50 @@ function attachLiquidGlassSlider(track) {
       thumb.style.transform = `translate3d(${dx.toFixed(2)}px, ${by.toFixed(2)}px, 0)`;
 
       // Vertical feathered mask coordinates so base rail items never double beneath the lens
-      track.style.setProperty('--lg-lens-t0', `${(by - 3).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-t0', `${(by - 2).toFixed(2)}px`);
       track.style.setProperty('--lg-lens-t1', `${(by + 2).toFixed(2)}px`);
       track.style.setProperty('--lg-lens-b1', `${(by + ch - 2).toFixed(2)}px`);
-      track.style.setProperty('--lg-lens-b0', `${(by + ch + 3).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-b0', `${(by + ch + 2).toFixed(2)}px`);
 
-      // Align and subtly magnify cloned vertical rail track around the center of the sliding lens
+      // Pixel-lock cloned rail labels directly over the real buttons (compensate 1px border & squash)
       const localTop = by - minPos;
-      const zoomScale = dragging
-        ? Math.min(1.1, 1 + (CFG.lensZoom - 1) * 0.26)
-        : Math.min(1.06, 1 + (CFG.lensZoom - 1) * 0.16);
-      lensTrack.style.transformOrigin = `center ${(localTop + ch * 0.5).toFixed(2)}px`;
-      lensTrack.style.transform = `translate3d(0, ${(-localTop).toFixed(2)}px, 0) scale(${zoomScale.toFixed(3)})`;
+      const lensOffsetX = padX - dx - 1;
+      const lensOffsetY = -localTop - 1;
+      const zoomScale = reduceMotion ? 1 : dragging ? 1.032 : 1.018;
+      lensTrack.style.transformOrigin = `22px ${(localTop + ch * 0.5).toFixed(2)}px`;
+      lensTrack.style.transform = `translate3d(${lensOffsetX.toFixed(2)}px, ${lensOffsetY.toFixed(2)}px, 0) scale(${zoomScale.toFixed(3)})`;
     } else {
-      const trackH = track.clientHeight || 48;
-      const baseH = Math.max(28, trackH - 8);
+      const padY = cachedCrossPad;
+      const baseH = cachedCrossBase;
       const sxF = 1 + stretchGain;
       const syF = 1 / Math.sqrt(sxF);
 
       const cw = Math.min(maxSpan, Math.max(24, w * sxF));
       const bx = Math.max(minPos, Math.min(maxPos - cw, x + (w - cw) * 0.5));
       const ch = baseH * syF;
-      const dy = (baseH - ch) * 0.5;
+      const by = padY + (baseH - ch) * 0.5;
 
       thumb.style.width = `${cw.toFixed(2)}px`;
       thumb.style.height = `${ch.toFixed(2)}px`;
-      thumb.style.transform = `translate3d(${bx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`;
+      thumb.style.transform = `translate3d(${bx.toFixed(2)}px, ${by.toFixed(2)}px, 0)`;
 
       // Update base-track feathered mask coordinates so base text never doubles beneath the lens
-      track.style.setProperty('--lg-lens-l0', `${(bx - 3).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-l0', `${(bx - 2).toFixed(2)}px`);
       track.style.setProperty('--lg-lens-l1', `${(bx + 2).toFixed(2)}px`);
       track.style.setProperty('--lg-lens-r1', `${(bx + cw - 2).toFixed(2)}px`);
-      track.style.setProperty('--lg-lens-r0', `${(bx + cw + 3).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-r0', `${(bx + cw + 2).toFixed(2)}px`);
 
-      // Align and magnify cloned inner track around the exact center of the sliding lens bubble
+      // Pixel-lock cloned inner labels directly over the real buttons (compensate 1px border & squash)
       const localLeft = bx - minPos;
-      const zoomScale = dragging
-        ? Math.min(1.2, 1 + (CFG.lensZoom - 1) * 0.56)
-        : Math.min(1.16, 1 + (CFG.lensZoom - 1) * 0.46);
-      lensTrack.style.transformOrigin = `${(localLeft + cw * 0.5).toFixed(2)}px center`;
-      lensTrack.style.transform = `translate3d(${(-localLeft).toFixed(2)}px, 0, 0) scale(${zoomScale.toFixed(3)})`;
-    }
-
-    if (stageController && typeof stageController.wake === 'function') {
-      stageController.wake(120);
+      const lensOffsetX = -localLeft - 1;
+      const lensOffsetY = padY - by - 1;
+      const zoomScale = reduceMotion
+        ? 1
+        : dragging
+          ? Math.min(1.1, 1 + (CFG.lensZoom - 1) * 0.34)
+          : Math.min(1.07, 1 + (CFG.lensZoom - 1) * 0.24);
+      lensTrack.style.transformOrigin = `${(localLeft + cw * 0.5).toFixed(2)}px ${(baseH * 0.5).toFixed(2)}px`;
+      lensTrack.style.transform = `translate3d(${lensOffsetX.toFixed(2)}px, ${lensOffsetY.toFixed(2)}px, 0) scale(${zoomScale.toFixed(3)})`;
     }
   }
 
@@ -2032,6 +2076,26 @@ function attachLiquidGlassSlider(track) {
     }
   };
 
+  track._lgSync = () => {
+    if (!track.isConnected) return;
+    if (dragging) {
+      applyThumbTransform();
+      return;
+    }
+    syncLensLayout();
+    const nextIdx = resolveActiveIdx();
+    activeIdx = nextIdx;
+    const g = getButtonGeom(activeIdx);
+    if (g) {
+      tx = g.start;
+      tw = g.size;
+      if (!initialized) {
+        measureTarget(true);
+      }
+      startLoop();
+    }
+  };
+
   if (activeSliderDrag && activeSliderDrag.sliderId === sliderId) {
     // Rebind immediately so fast pointermove events are never dropped during a re-render
     pointerDown = true;
@@ -2052,6 +2116,8 @@ function attachLiquidGlassSlider(track) {
     } else {
       requestAnimationFrame(resumeLiveDragIfActive);
     }
+  } else if (measureTarget(true)) {
+    startLoop();
   } else {
     requestAnimationFrame(resumeLiveDragIfActive);
   }

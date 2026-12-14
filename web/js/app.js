@@ -148,7 +148,7 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=109';
+} from './liquid-glass-nav.js?v=110';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -156,9 +156,9 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=105';
+} from './theme-studio.js?v=106';
 
-const WEB_APP_VERSION = 'v112';
+const WEB_APP_VERSION = 'v113';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -2911,6 +2911,65 @@ function staggerNode(node, idx, enabled) {
   return node;
 }
 
+let persistentDesktopRailSlider = null;
+
+function getDesktopRailSliderTrack() {
+  if (!persistentDesktopRailSlider) {
+    const btnMap = new Map();
+    let focusDot = null;
+    const track = el(
+      'div',
+      {
+        className: 'rail-slider-track',
+        role: 'tablist',
+        'aria-orientation': 'vertical',
+        'aria-label': 'Workspace navigation',
+        dataset: {
+          lgSliderId: 'desktop-rail-nav',
+          lgSliderAxis: 'y'
+        }
+      },
+      ...TABS.map((tab) => {
+        const dot =
+          tab.id === 'focus'
+            ? el('span', { className: 'rail-dot', 'aria-label': 'Timer running', style: { display: 'none' } })
+            : null;
+        if (dot) focusDot = dot;
+        const btn = el(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            'aria-selected': 'false',
+            className: 'rail-btn',
+            onClick: () => navigateToTab(tab.id)
+          },
+          icon(tab.icon, 19),
+          el('span', { className: 'rail-btn-label' }, tab.label),
+          dot
+        );
+        btnMap.set(tab.id, btn);
+        return btn;
+      })
+    );
+    persistentDesktopRailSlider = { track, btnMap, focusDot };
+  }
+
+  const { track, btnMap, focusDot } = persistentDesktopRailSlider;
+  track.classList.toggle('is-inactive', Boolean(state.geminiOpen));
+  for (const tab of TABS) {
+    const btn = btnMap.get(tab.id);
+    if (!btn) continue;
+    const isActive = !state.geminiOpen && state.activeTab === tab.id;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-selected', state.activeTab === tab.id ? 'true' : 'false');
+  }
+  if (focusDot) {
+    focusDot.style.display = state.focus?.isRunning ? '' : 'none';
+  }
+  return track;
+}
+
 function renderWorkspaceShell(navAnim) {
   const railName = state.profile?.displayName || state.user?.displayName || 'DueToday Student';
   const railEmail = state.profile?.email || state.user?.email || '';
@@ -2937,36 +2996,7 @@ function renderWorkspaceShell(navAnim) {
         'nav',
         { className: 'rail-nav-list' },
         el('span', { className: 'rail-section-label' }, 'Workspace'),
-        el(
-          'div',
-          {
-            className: `rail-slider-track${state.geminiOpen ? ' is-inactive' : ''}`,
-            role: 'tablist',
-            'aria-orientation': 'vertical',
-            'aria-label': 'Workspace navigation',
-            dataset: {
-              lgSliderId: 'desktop-rail-nav',
-              lgSliderAxis: 'y'
-            }
-          },
-          ...TABS.map((tab) =>
-            el(
-              'button',
-              {
-                type: 'button',
-                role: 'tab',
-                'aria-selected': state.activeTab === tab.id ? 'true' : 'false',
-                className: `rail-btn${!state.geminiOpen && state.activeTab === tab.id ? ' active' : ''}`,
-                onClick: () => navigateToTab(tab.id)
-              },
-              icon(tab.icon, 19),
-              el('span', { className: 'rail-btn-label' }, tab.label),
-              tab.id === 'focus' && state.focus?.isRunning
-                ? el('span', { className: 'rail-dot', 'aria-label': 'Timer running' })
-                : null
-            )
-          )
-        ),
+        getDesktopRailSliderTrack(),
         el('span', { className: 'rail-section-label', style: { marginTop: '8px' } }, 'Study AI'),
         el(
           'button',
