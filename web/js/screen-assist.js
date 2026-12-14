@@ -1699,19 +1699,28 @@ export function createScreenAssistController({
       restorePipAfterCircle = true;
       pipCircleMode = false;
 
-      // Fallback popup-window mode: drop popup behind active window first if sharing Entire Screen,
-      // then expand right into full-screen Circle to Search inside the same window.
+      // Fallback popup-window mode: hide pill completely before capturing Entire Screen,
+      // then expand right into full-screen Circle to Search with the top bar.
       if (pipWindowIsPopupFallback) {
         const stageWin = pipWindow;
         let instantSnap = null;
         if (isMonitor) {
           try {
-            stageWin.resizeTo(160, 48);
+            if (stageWin.document?.documentElement) {
+              stageWin.document.documentElement.style.opacity = '0';
+            }
+            const scr = stageWin.screen || window.screen || {};
+            const availLeft = Number.isFinite(scr.availLeft) ? scr.availLeft : 0;
+            const availTop = Number.isFinite(scr.availTop) ? scr.availTop : 0;
+            const availW = Number(scr.availWidth || scr.width || 1280);
+            const availH = Number(scr.availHeight || scr.height || 800);
+            stageWin.resizeTo(100, 32);
+            stageWin.moveTo(Math.round(availLeft + availW), Math.round(availTop + availH));
             stageWin.blur();
           } catch {
             // Ignore resize/blur limits
           }
-          await waitForCleanVideoFrame(180);
+          await waitForCleanVideoFrame(220);
           instantSnap = await grabTrackFrameAsync({ cropRect: null, maxWidth: 1920 });
           if (instantSnap?.dataUrl) {
             lastExternalScreenFrame = instantSnap;
@@ -1734,6 +1743,9 @@ export function createScreenAssistController({
 
         try {
           const doc = stageWin.document;
+          if (doc.documentElement) {
+            doc.documentElement.style.opacity = '';
+          }
           doc.body.replaceChildren();
           if (!doc.querySelector('link[rel="stylesheet"]')) {
             const links = document.querySelectorAll('link[rel="stylesheet"]');
@@ -1765,8 +1777,8 @@ export function createScreenAssistController({
         return;
       }
 
-      // Close the mini Document PiP pop-up FIRST so the screen is 100% clean before capturing
-      // and opening the full-screen Circle to Search overlay!
+      // Close ONLY the small mini pill pop-up FIRST so it disappears before full screen appears
+      // and is never captured in the screen image; the top Circle to Search bar stays inside the overlay.
       closeDocumentPipWindow();
       if (isMonitor) {
         lastExternalScreenFrame = null;
@@ -1774,11 +1786,9 @@ export function createScreenAssistController({
       current.overlayOpen = true;
       emit();
 
-      // Wait briefly so Chrome/OS finishes removing the floating pop-up from the screen
-      await waitForCleanVideoFrame(200);
-
       let instantSnap = null;
       if (isMonitor) {
+        await waitForCleanVideoFrame(250);
         instantSnap = await grabTrackFrameAsync({ cropRect: null, maxWidth: 1920 });
         if (instantSnap?.dataUrl) {
           lastExternalScreenFrame = instantSnap;

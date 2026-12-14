@@ -4099,9 +4099,8 @@ a:hover {
 }
 
 .cts-overlay.is-drawing .cts-topbar {
-  opacity: 0.12;
+  opacity: 0.52;
   pointer-events: none;
-  transform: translateX(-50%) translateY(-8px);
 }
 
 .cts-topbar-meta {
@@ -4340,6 +4339,7 @@ a:hover {
     justify-content: center;
   }
   .cts-ask-dock {
+    top: max(106px, calc(env(safe-area-inset-top) + 100px));
     border-radius: 24px;
     flex-wrap: wrap;
     padding: 10px;
