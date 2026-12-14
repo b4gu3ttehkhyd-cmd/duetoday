@@ -117,11 +117,15 @@ export function updateScreenAssistDom(screenState) {
   const scanBtn = document.querySelector('[data-screen-assist-scan]');
   const sendBtn = document.querySelector('[data-screen-assist-send]');
   const thumbEl = document.querySelector('[data-screen-assist-thumb]');
-  const circleImg = document.querySelector('[data-screen-circle-img]');
+  const snapBtn = document.querySelector('[data-screen-assist-snap]');
   if (!bodyEl) return false;
 
   if (statusEl) {
-    statusEl.textContent = screenState.status || 'Circle an area or tap Solve Screen';
+    statusEl.textContent = screenState.status || 'Circle directly on screen or tap Solve Screen';
+  }
+  if (snapBtn) {
+    snapBtn.textContent =
+      screenState.countdownSec > 0 ? `Snapping in ${screenState.countdownSec}s…` : '3s Snap';
   }
   if (scanBtn) {
     scanBtn.disabled = false;
@@ -141,9 +145,6 @@ export function updateScreenAssistDom(screenState) {
     } else {
       thumbEl.style.display = 'none';
     }
-  }
-  if (circleImg && screenState.fullFrameDataUrl) {
-    circleImg.src = screenState.fullFrameDataUrl;
   }
   fillScreenAssistAnswerBody(bodyEl, screenState);
   return true;
@@ -1695,6 +1696,8 @@ export function renderGeminiTab(container, {
   onAddAttachments,
   onRemoveAttachment,
   onToggleScreenAssist,
+  onOpenCircleOverlay,
+  onDelayedScreenSnap,
   onScanScreenNow,
   onCancelScreenSolve,
   onSelectScreenRegion,
@@ -1835,15 +1838,15 @@ export function renderGeminiTab(container, {
             'button',
             {
               type: 'button',
-              className: `btn btn-sm ${screenActive || screenAssist?.pipOpen ? 'btn-primary' : 'btn-tonal'}`,
+              className: `btn btn-sm ${screenActive ? 'btn-primary' : 'btn-tonal'}`,
               disabled: !aiAvailable,
               title: screenAssistSupported
-                ? 'Open an always-on-top floating Gemini Live window that watches any screen or tab'
+                ? 'Share a screen, window, or tab and circle any question directly on screen'
                 : 'Live screen sharing requires a desktop browser or the Android app',
               onClick: onToggleScreenAssist
             },
-            screenActive || screenAssist?.pipOpen ? el('span', { className: 'ai-screen-dot' }) : icon('screen', 15),
-            screenActive ? 'Stop Screen' : screenAssist?.pipOpen ? 'Pick Screen' : 'Live Screen'
+            screenActive ? el('span', { className: 'ai-screen-dot' }) : icon('screen', 15),
+            screenActive ? 'Stop Screen' : 'Circle Screen'
           )
         : null,
       canChat && messages.length
@@ -2301,29 +2304,6 @@ export function renderGeminiTab(container, {
       dataset: { screenAssistThumb: '1' }
     });
 
-    // Interactive in-tab Circle-to-Search picker (for Safari/Firefox or when PiP is closed)
-    let pickerOpen = false;
-    let stagedRegion = null;
-    const circleImg = el('img', {
-      className: 'ai-circle-img',
-      alt: 'Shared screen snapshot for Circle to Search',
-      src: screenAssist.fullFrameDataUrl || screenAssist.previewDataUrl || '',
-      dataset: { screenCircleImg: '1' }
-    });
-    const circleCanvas = el('canvas', { className: 'ai-circle-canvas' });
-    const circleHint = el(
-      'div',
-      { className: 'ai-circle-hint' },
-      '✦ Circle or drag over any part of the screen, then press Ask'
-    );
-    const circleStage = el(
-      'div',
-      { className: 'ai-circle-stage' },
-      circleImg,
-      circleCanvas,
-      circleHint
-    );
-
     const circleRecBar = el('div', { className: 'ai-circle-rec-bar' });
     const renderCircleRecBar = (questionText = '') => {
       const rec = recommendCircleToSearchModel(activeModelChoice, aiAccess, questionText);
@@ -2344,254 +2324,7 @@ export function renderGeminiTab(container, {
           : null
       );
     };
-
-    const circleAskInput = el('input', {
-      type: 'text',
-      className: 'input',
-      style: { flex: '1', minWidth: '0', padding: '8px 12px', fontSize: '13px' },
-      placeholder: 'Add a question for this circled area (optional), or press Ask…',
-      'aria-label': 'Optional question for circled screen area',
-      onInput: (e) => renderCircleRecBar(e.target.value)
-    });
     renderCircleRecBar('');
-    const circleAskForm = el(
-      'form',
-      {
-        className: 'row-gap',
-        style: { display: 'none', gap: '8px', alignItems: 'center' },
-        onSubmit: (e) => {
-          e.preventDefault();
-          if (!stagedRegion) return;
-          const regionToSolve = stagedRegion;
-          const question = (circleAskInput.value || '').trim();
-          stagedRegion = null;
-          circleAskInput.value = '';
-          circleAskForm.style.display = 'none';
-          circleHint.textContent = '✦ Circle or drag over any part of the screen, then press Ask';
-          drawInTabTrail([]);
-          pickerOpen = false;
-          circlePickerWrap.style.display = 'none';
-          onSolveScreenRegion?.(regionToSolve, question);
-        }
-      },
-      circleAskInput,
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-ghost btn-sm',
-          onClick: () => {
-            stagedRegion = null;
-            circleAskInput.value = '';
-            circleAskForm.style.display = 'none';
-            circleHint.textContent = '✦ Circle or drag over any part of the screen, then press Ask';
-            drawInTabTrail([]);
-          }
-        },
-        'Clear'
-      ),
-      el(
-        'button',
-        {
-          type: 'submit',
-          className: 'btn btn-primary btn-sm'
-        },
-        icon('sparkle', 14),
-        'Ask'
-      )
-    );
-
-    const circlePickerWrap = el(
-      'div',
-      { className: 'ai-circle-picker', style: { display: 'none' } },
-      circleStage,
-      circleAskForm,
-      el(
-        'div',
-        { className: 'row-between', style: { gap: '8px' } },
-        el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-ghost btn-sm',
-            onClick: () => {
-              const fresh = onRefreshScreenSnapshot?.();
-              if (fresh) circleImg.src = fresh;
-              stagedRegion = null;
-              circleAskForm.style.display = 'none';
-              circleHint.textContent = '✦ Circle or drag over any part of the screen, then press Ask';
-              drawInTabTrail([]);
-            }
-          },
-          icon('refresh', 14),
-          'Refresh Frame'
-        ),
-        el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-ghost btn-sm',
-            onClick: () => {
-              pickerOpen = false;
-              stagedRegion = null;
-              circleAskForm.style.display = 'none';
-              drawInTabTrail([]);
-              circlePickerWrap.style.display = 'none';
-            }
-          },
-          'Close'
-        )
-      )
-    );
-
-    let inTabDrawing = false;
-    let inTabPts = [];
-    const syncInTabCanvasSize = () => {
-      const r = circleStage.getBoundingClientRect();
-      if (!r.width || !r.height) return;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      circleCanvas.width = Math.round(r.width * dpr);
-      circleCanvas.height = Math.round(r.height * dpr);
-      const ctx = circleCanvas.getContext('2d');
-      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-    const drawInTabTrail = (pts, finalBox = null) => {
-      const r = circleStage.getBoundingClientRect();
-      const ctx = circleCanvas.getContext('2d');
-      if (!ctx || !r.width || !r.height) return;
-      const rootStyle = getComputedStyle(document.documentElement);
-      const isLight = document.documentElement.dataset.theme === 'light';
-      const primaryColor = rootStyle.getPropertyValue('--primary').trim() || (isLight ? '#111116' : '#FFFFFF');
-      const secondaryColor = rootStyle.getPropertyValue('--secondary').trim() || (isLight ? '#3A3A46' : '#D4D4DF');
-      const scrimFill = isLight ? 'rgba(14, 14, 18, 0.34)' : 'rgba(3, 3, 5, 0.56)';
-      ctx.clearRect(0, 0, r.width, r.height);
-      if (finalBox) {
-        ctx.fillStyle = scrimFill;
-        ctx.fillRect(0, 0, r.width, r.height);
-        ctx.clearRect(finalBox.x, finalBox.y, finalBox.w, finalBox.h);
-        const grad = ctx.createLinearGradient(
-          finalBox.x,
-          finalBox.y,
-          finalBox.x + finalBox.w,
-          finalBox.y + finalBox.h
-        );
-        grad.addColorStop(0, primaryColor);
-        grad.addColorStop(0.5, secondaryColor);
-        grad.addColorStop(1, primaryColor);
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = 3;
-        ctx.shadowColor = primaryColor;
-        ctx.shadowBlur = 10;
-        ctx.beginPath();
-        ctx.roundRect(finalBox.x, finalBox.y, finalBox.w, finalBox.h, 12);
-        ctx.stroke();
-        ctx.shadowBlur = 0;
-        return;
-      }
-      if (pts.length < 2) return;
-      const grad = ctx.createLinearGradient(0, 0, r.width, r.height);
-      grad.addColorStop(0, primaryColor);
-      grad.addColorStop(0.5, secondaryColor);
-      grad.addColorStop(1, primaryColor);
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 6;
-      ctx.shadowColor = primaryColor;
-      ctx.shadowBlur = 12;
-      ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i].x, pts[i].y);
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = isLight ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 255, 255, 0.92)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.restore();
-    };
-    circleStage.addEventListener('pointerdown', (e) => {
-      syncInTabCanvasSize();
-      const r = circleStage.getBoundingClientRect();
-      inTabDrawing = true;
-      inTabPts = [{ x: e.clientX - r.left, y: e.clientY - r.top }];
-      try {
-        circleStage.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore
-      }
-    });
-    circleStage.addEventListener('pointermove', (e) => {
-      if (!inTabDrawing) return;
-      const r = circleStage.getBoundingClientRect();
-      inTabPts.push({
-        x: Math.max(0, Math.min(r.width, e.clientX - r.left)),
-        y: Math.max(0, Math.min(r.height, e.clientY - r.top))
-      });
-      drawInTabTrail(inTabPts);
-    });
-    const finishInTabLasso = () => {
-      if (!inTabDrawing) return;
-      inTabDrawing = false;
-      const r = circleStage.getBoundingClientRect();
-      if (inTabPts.length < 3 || !r.width || !r.height) {
-        drawInTabTrail([]);
-        return;
-      }
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const p of inTabPts) {
-        if (p.x < minX) minX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y > maxY) maxY = p.y;
-      }
-      const nw = circleImg.naturalWidth || r.width;
-      const nh = circleImg.naturalHeight || r.height;
-      const cr = r.width / r.height;
-      const mr = nw / nh;
-      let fw = r.width;
-      let fh = r.height;
-      let fx = 0;
-      let fy = 0;
-      if (mr > cr) {
-        fh = r.width / mr;
-        fy = (r.height - fh) / 2;
-      } else {
-        fw = r.height * mr;
-        fx = (r.width - fw) / 2;
-      }
-      const padX = fw * 0.02;
-      const padY = fh * 0.02;
-      const bx1 = Math.max(fx, minX - padX);
-      const by1 = Math.max(fy, minY - padY);
-      const bx2 = Math.min(fx + fw, maxX + padX);
-      const by2 = Math.min(fy + fh, maxY + padY);
-      const wNorm = (bx2 - bx1) / fw;
-      const hNorm = (by2 - by1) / fh;
-      if (wNorm < 0.02 || hNorm < 0.02) {
-        drawInTabTrail([]);
-        return;
-      }
-      stagedRegion = {
-        x: (bx1 - fx) / fw,
-        y: (by1 - fy) / fh,
-        w: wNorm,
-        h: hNorm
-      };
-      drawInTabTrail([], { x: bx1, y: by1, w: bx2 - bx1, h: by2 - by1 });
-      circleHint.textContent = '✦ Area circled — type a question below (optional) & press Ask';
-      circleAskForm.style.display = 'flex';
-      onSelectScreenRegion?.(stagedRegion);
-      requestAnimationFrame(() => circleAskInput.focus());
-    };
-    circleStage.addEventListener('pointerup', finishInTabLasso);
-    circleStage.addEventListener('pointercancel', () => {
-      inTabDrawing = false;
-      drawInTabTrail([]);
-    });
 
     const animateScreenPanel = !screenPanelAnimated;
     screenPanelAnimated = true;
@@ -2616,7 +2349,7 @@ export function renderGeminiTab(container, {
                 style: { fontSize: '12px' },
                 dataset: { screenAssistStatus: '1' }
               },
-              screenAssist.status || 'Circle an area or tap Solve Screen'
+              screenAssist.status || 'Circle directly on screen or tap Solve Screen'
             )
           )
         ),
@@ -2629,20 +2362,26 @@ export function renderGeminiTab(container, {
           'button',
           {
             type: 'button',
-            className: 'btn btn-tonal btn-sm',
-            onClick: () => {
-              pickerOpen = !pickerOpen;
-              if (pickerOpen) {
-                const fresh = onRefreshScreenSnapshot?.();
-                if (fresh) circleImg.src = fresh;
-              }
-              circlePickerWrap.style.display = pickerOpen ? 'flex' : 'none';
-              if (pickerOpen) requestAnimationFrame(syncInTabCanvasSize);
-            }
+            className: 'btn btn-primary btn-sm',
+            title: 'Open full-screen Circle to Search directly on your screen',
+            onClick: () => onOpenCircleOverlay?.()
           },
           icon('sparkle', 14),
-          'Circle Area'
+          'Circle Screen'
         ),
+        screenAssist.displaySurface === 'monitor' && onDelayedScreenSnap
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-tonal btn-sm',
+                dataset: { screenAssistSnap: '1' },
+                title: 'Switch to another app or window — captures your full screen after 3 seconds',
+                onClick: () => onDelayedScreenSnap()
+              },
+              screenAssist.countdownSec > 0 ? `Snapping in ${screenAssist.countdownSec}s…` : '3s Snap'
+            )
+          : null,
         el(
           'button',
           {
@@ -2660,18 +2399,6 @@ export function renderGeminiTab(container, {
           icon(screenAssist.analyzing ? 'close' : 'sparkle', 14),
           screenAssist.analyzing ? 'Stop Solving' : 'Solve Screen'
         ),
-        screenPipSupported
-          ? el(
-              'button',
-              {
-                type: 'button',
-                className: `btn btn-sm ${screenAssist.pipOpen ? 'btn-outline' : 'btn-primary'}`,
-                onClick: onOpenScreenPip
-              },
-              icon('popout', 14),
-              screenAssist.pipOpen ? 'Floating on Top' : 'Float on Top'
-            )
-          : null,
         onSwitchScreen
           ? el(
               'button',
@@ -2682,6 +2409,19 @@ export function renderGeminiTab(container, {
               },
               icon('screen', 14),
               'Switch Screen'
+            )
+          : null,
+        screenPipSupported
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-outline btn-sm',
+                title: 'Optional: keep solved answers floating on top while working in another tab',
+                onClick: onOpenScreenPip
+              },
+              icon('popout', 14),
+              screenAssist.pipOpen ? 'Floating Answers' : 'Float Answers'
             )
           : null,
         el(
@@ -2698,7 +2438,6 @@ export function renderGeminiTab(container, {
         )
       ),
       circleRecBar,
-      circlePickerWrap,
       answerBody
     );
   } else {

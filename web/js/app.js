@@ -118,8 +118,8 @@ import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=93';
-import { createScreenAssistController } from './screen-assist.js?v=90';
+} from './gemini-tab.js?v=94';
+import { createScreenAssistController } from './screen-assist.js?v=91';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -271,6 +271,9 @@ let lastLocalQuotaCommitAtMs = 0;
 let screenAssistState = {
   active: false,
   analyzing: false,
+  overlayOpen: false,
+  displaySurface: '',
+  countdownSec: 0,
   pipOpen: false,
   pipMode: 'none',
   cropRect: null,
@@ -319,14 +322,19 @@ function updateScreenAssistDockDom(nextState) {
   if (dockFloatBtn) {
     dockFloatBtn.replaceChildren(
       icon('popout', 14),
-      nextState.pipOpen ? 'Floating on Top' : 'Float on Top'
+      nextState.pipOpen ? 'Floating Answers' : 'Float Answers'
     );
-    dockFloatBtn.className = `btn btn-sm ${nextState.pipOpen ? 'btn-tonal' : 'btn-primary'}`;
+    dockFloatBtn.className = 'btn btn-sm btn-outline';
   }
   return true;
 }
 
 const screenAssist = createScreenAssistController({
+  onBeforeShowAnswer: () => {
+    if (!state.geminiOpen) {
+      openGeminiOverlay();
+    }
+  },
   onStateChange: (nextState) => {
     const wasActive = screenAssistState.active;
     const wasPip = screenAssistState.pipOpen;
@@ -3216,6 +3224,8 @@ function renderWorkspaceShell(navAnim) {
           screenAssist.start();
         }
       },
+      onOpenCircleOverlay: () => screenAssist.openCircleOverlay({ tryFullscreen: true }),
+      onDelayedScreenSnap: () => screenAssist.startDelayedSnap(3),
       onScanScreenNow: () => screenAssist.scanNow({ fullScreen: true }),
       onCancelScreenSolve: () => screenAssist.cancelSolving(),
       onSelectScreenRegion: (cropRect) => screenAssist.selectCropRegion(cropRect),
@@ -3293,17 +3303,27 @@ function renderWorkspaceShell(navAnim) {
               'Stop Solving'
             )
           : null,
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            onClick: () => screenAssist.openCircleOverlay({ tryFullscreen: true })
+          },
+          icon('sparkle', 14),
+          'Circle Screen'
+        ),
         screenAssist.isPipSupported()
           ? el(
               'button',
               {
                 type: 'button',
-                className: `btn btn-sm ${screenAssistState.pipOpen ? 'btn-tonal' : 'btn-primary'}`,
+                className: 'btn btn-sm btn-outline',
                 dataset: { screenDockFloat: '1' },
                 onClick: () => screenAssist.openFloatingWindow()
               },
               icon('popout', 14),
-              screenAssistState.pipOpen ? 'Floating on Top' : 'Float on Top'
+              screenAssistState.pipOpen ? 'Floating Answers' : 'Float Answers'
             )
           : null,
         el(
