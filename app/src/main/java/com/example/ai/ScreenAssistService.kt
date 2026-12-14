@@ -374,7 +374,7 @@ class ScreenAssistService : Service() {
         }
     }
 
-    private fun solveCircledRegionImmediately(selectedNormalizedRect: RectF) {
+    private fun stageCircledRegion(selectedNormalizedRect: RectF) {
         activeAnalyzeJob?.cancel()
         activeAnalyzeJob = null
         clearStagedSelection(refreshUi = false)
@@ -408,12 +408,15 @@ class ScreenAssistService : Service() {
                 return@launch
             }
 
-            triggerSolveNow(
-                cropRegion = selectedNormalizedRect,
-                customQuestion = "",
-                useStagedBitmap = true,
-                keepStagedPreview = true
-            )
+            ScreenAssistStateHolder.update {
+                it.copy(
+                    isAnalyzing = false,
+                    hasCustomRegion = true,
+                    errorMessage = null,
+                    statusText = "Area circled — ask a question (optional), press Enter or Ask"
+                )
+            }
+            refreshOverlayUi()
         }
     }
 
@@ -504,9 +507,22 @@ class ScreenAssistService : Service() {
             var bitmap: Bitmap? = stagedToUse
             try {
                 if (bitmap == null) {
-                    delay(120L)
-                    bitmap = withContext(Dispatchers.Default) {
-                        grabMaskedFrameBitmap(cropRegion)
+                    val wasVisible = overlayRoot?.visibility == View.VISIBLE
+                    if (wasVisible) {
+                        overlayRoot?.visibility = View.INVISIBLE
+                    }
+                    try {
+                        delay(120L)
+                        bitmap = withContext(Dispatchers.Default) {
+                            grabMaskedFrameBitmap(cropRegion)
+                        }
+                    } finally {
+                        if (wasVisible &&
+                            ScreenAssistStateHolder.state.value.isRunning &&
+                            selectorOverlayRoot == null
+                        ) {
+                            overlayRoot?.visibility = View.VISIBLE
+                        }
                     }
                 }
                 if (bitmap == null) {
@@ -750,7 +766,7 @@ class ScreenAssistService : Service() {
         val lassoView = CircleLassoOverlayView(this, p) { selectedNormalizedRect ->
             removeSelectorOverlay()
             if (selectedNormalizedRect != null) {
-                solveCircledRegionImmediately(selectedNormalizedRect)
+                stageCircledRegion(selectedNormalizedRect)
             } else {
                 exitCircleToSearchOnly()
             }
@@ -1245,8 +1261,23 @@ class ScreenAssistService : Service() {
                 }
                 false
             }
-            setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
+            setOnEditorActionListener { _, actionId, event ->
+                val isEnterKey = event != null &&
+                    event.keyCode == KeyEvent.KEYCODE_ENTER &&
+                    event.action == KeyEvent.ACTION_DOWN
+                if (actionId == EditorInfo.IME_ACTION_SEND ||
+                    actionId == EditorInfo.IME_ACTION_DONE ||
+                    actionId == EditorInfo.IME_NULL ||
+                    isEnterKey
+                ) {
+                    submitAskAction()
+                    true
+                } else {
+                    false
+                }
+            }
+            setOnKeyListener { _, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_UP) {
                     submitAskAction()
                     true
                 } else {
@@ -1793,8 +1824,12 @@ class ScreenAssistService : Service() {
         answerScroll?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
         askBarRow?.visibility = if (isOverlayCollapsed) View.GONE else View.VISIBLE
 
-        stagedPreviewTitleView?.text = if (state.isAnalyzing) "Solving circled area…" else "Circled area"
-        stagedPreviewSubtitleView?.text = "Ask a follow-up below or tap ◯ Circle again"
+        stagedPreviewTitleView?.text = when {
+            state.isAnalyzing -> "Solving circled area…"
+            state.latestAnswer.isBlank() -> "Circled area ready"
+            else -> "Circled area"
+        }
+        stagedPreviewSubtitleView?.text = "Type a question (optional) & press Enter or Ask"
 
         if (isPendingCircle && stagedCroppedBitmap != null && !stagedCroppedBitmap!!.isRecycled) {
             stagedPreviewImage?.setImageBitmap(stagedCroppedBitmap)
@@ -1803,7 +1838,7 @@ class ScreenAssistService : Service() {
         }
 
         askInputView?.hint = if (isPendingCircle) {
-            "Ask a follow-up about circled area…"
+            "Ask about circled area (or press Ask)…"
         } else {
             "Ask about this screen…"
         }
