@@ -137,7 +137,7 @@ fun <T> LiquidGlassBottomNav(
     // Matches the snippet's stiffness = 340, damping = 26 (dampingRatio ≈ 0.705)
     val lensSpring = remember {
         spring<Float>(
-            dampingRatio = 0.72f,
+            dampingRatio = 0.64f,
             stiffness = 340f
         )
     }
@@ -525,7 +525,7 @@ fun <T> LiquidGlassNavRail(
 
     val lensSpring = remember {
         spring<Float>(
-            dampingRatio = 0.72f,
+            dampingRatio = 0.64f,
             stiffness = 340f
         )
     }

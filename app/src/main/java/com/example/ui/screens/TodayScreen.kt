@@ -832,17 +832,19 @@ fun TodayScreen(
                 }
             }
         } else {
-            items(
+            itemsIndexed(
                 items = uiState.dueTodayPendingItems,
-                key = { "today_${it.id}" },
-                contentType = { "assignment_card" }
-            ) { item ->
-                AssignmentCard(
-                    item = item,
-                    onClick = { onItemClick(item) },
-                    onToggleComplete = { onToggleComplete(item) },
-                    nowMillis = nowMillis
-                )
+                key = { _, it -> "today_${it.id}" },
+                contentType = { _, _ -> "assignment_card" }
+            ) { idx, item ->
+                Box(modifier = Modifier.tabStaggeredEntrance(7 + idx)) {
+                    AssignmentCard(
+                        item = item,
+                        onClick = { onItemClick(item) },
+                        onToggleComplete = { onToggleComplete(item) },
+                        nowMillis = nowMillis
+                    )
+                }
             }
         }
 

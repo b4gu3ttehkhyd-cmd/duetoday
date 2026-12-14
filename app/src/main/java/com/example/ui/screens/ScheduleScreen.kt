@@ -612,7 +612,9 @@ fun ScheduleScreen(
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tabStaggeredEntrance(5)
                 ) {
                     Column(
                         modifier = Modifier

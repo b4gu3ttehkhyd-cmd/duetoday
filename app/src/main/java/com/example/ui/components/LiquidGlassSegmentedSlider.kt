@@ -113,7 +113,7 @@ fun <T> LiquidGlassSegmentedSlider(
 
     val slideSpring = remember {
         spring<Float>(
-            dampingRatio = 0.72f,
+            dampingRatio = 0.64f,
             stiffness = 340f
         )
     }
