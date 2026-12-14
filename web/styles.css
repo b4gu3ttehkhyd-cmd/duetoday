@@ -7246,6 +7246,122 @@ body.no-webgl .lg-slider-ready > .lg-seg-thumb,
   background: color-mix(in srgb, var(--ink) 45%, transparent);
 }
 
+/* --- Vertical Draggable Liquid Glass Navigation Rail Slider (Desktop / Tablet Web) --- */
+.rail-slider-track {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--surface-alt) 58%, transparent);
+  border: 1px solid color-mix(in srgb, var(--lg-rim-border, var(--outline)) 80%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--lg-rim-top, rgba(255, 255, 255, 0.2)) 70%, transparent),
+    0 10px 26px -14px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(18px) saturate(185%);
+  -webkit-backdrop-filter: blur(18px) saturate(185%);
+}
+
+:root[data-theme="light"] .rail-slider-track {
+  background: color-mix(in srgb, var(--surface-alt) 72%, rgba(255, 255, 255, 0.45));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 8px 22px -12px rgba(17, 24, 39, 0.14);
+}
+
+.lg-slider-ready.is-vertical {
+  border-radius: 20px !important;
+  padding: 5px !important;
+  gap: 3px;
+  touch-action: none;
+}
+
+.lg-slider-ready.is-vertical > .lg-seg-thumb {
+  top: 0;
+  left: 0;
+  border-radius: 15px;
+}
+
+.lg-slider-ready.is-vertical.is-inactive > .lg-seg-thumb {
+  opacity: 0;
+}
+
+.lg-slider-ready.is-vertical > .rail-btn {
+  border-radius: 15px;
+  min-height: 44px;
+  padding: 0 13px;
+  transition: color 0.16s ease;
+}
+
+.lg-slider-ready.is-vertical > .rail-btn:hover {
+  background: transparent !important;
+  color: color-mix(in srgb, var(--ink) 88%, transparent);
+}
+
+.lg-slider-ready.is-vertical > .rail-btn:active {
+  transform: none;
+}
+
+.rail-btn-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Vertical feathered punch-out mask so base rail labels never double under the glass lens */
+.lg-slider-ready.is-vertical.has-lens:not(.is-inactive) > button {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0px,
+    #000 calc(var(--lg-lens-t0, -100px) - var(--btn-t, 0px)),
+    transparent calc(var(--lg-lens-t1, -100px) - var(--btn-t, 0px)),
+    transparent calc(var(--lg-lens-b1, -100px) - var(--btn-t, 0px)),
+    #000 calc(var(--lg-lens-b0, -100px) - var(--btn-t, 0px)),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0px,
+    #000 calc(var(--lg-lens-t0, -100px) - var(--btn-t, 0px)),
+    transparent calc(var(--lg-lens-t1, -100px) - var(--btn-t, 0px)),
+    transparent calc(var(--lg-lens-b1, -100px) - var(--btn-t, 0px)),
+    #000 calc(var(--lg-lens-b0, -100px) - var(--btn-t, 0px)),
+    #000 100%
+  );
+}
+
+.lg-slider-ready.is-vertical.is-inactive.has-lens > button {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.lg-slider-ready.is-vertical .lg-seg-lens-track {
+  width: 100%;
+  height: auto;
+}
+
+.lg-seg-lens-item.is-rail {
+  left: 0;
+  right: 0;
+  bottom: auto;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 0 13px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.lg-seg-lens-item.is-rail svg {
+  flex-shrink: 0;
+}
+
+.lg-seg-lens-item.is-rail .rail-dot {
+  flex-shrink: 0;
+}
+
 /* --- Liquid Glass Switches & Sliders --- */
 .switch {
   background: var(--lg-cluster-bg);
@@ -7496,6 +7612,7 @@ body:not(.no-webgl) #app-root :where(
   .info-callout,
   .hero-preview-window,
   .desktop-rail,
+  .rail-slider-track,
   .segmented-control,
   .admin-seg-tabs,
   .day-strip,

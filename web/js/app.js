@@ -148,7 +148,7 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=107';
+} from './liquid-glass-nav.js?v=108';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -158,7 +158,7 @@ import {
   saveCustomThemePalette
 } from './theme-studio.js?v=105';
 
-const WEB_APP_VERSION = 'v109';
+const WEB_APP_VERSION = 'v110';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -2937,22 +2937,37 @@ function renderWorkspaceShell(navAnim) {
         'nav',
         { className: 'rail-nav-list' },
         el('span', { className: 'rail-section-label' }, 'Workspace'),
-        ...TABS.map((tab) =>
-          el(
-            'button',
-            {
-              type: 'button',
-              className: `rail-btn${!state.geminiOpen && state.activeTab === tab.id ? ' active' : ''}`,
-              onClick: () => navigateToTab(tab.id)
-            },
-            icon(tab.icon, 19),
-            el('span', { style: { flex: '1' } }, tab.label),
-            tab.id === 'focus' && state.focus?.isRunning
-              ? el('span', { className: 'rail-dot', 'aria-label': 'Timer running' })
-              : null
+        el(
+          'div',
+          {
+            className: `rail-slider-track${state.geminiOpen ? ' is-inactive' : ''}`,
+            role: 'tablist',
+            'aria-orientation': 'vertical',
+            'aria-label': 'Workspace navigation',
+            dataset: {
+              lgSliderId: 'desktop-rail-nav',
+              lgSliderAxis: 'y'
+            }
+          },
+          ...TABS.map((tab) =>
+            el(
+              'button',
+              {
+                type: 'button',
+                role: 'tab',
+                'aria-selected': state.activeTab === tab.id ? 'true' : 'false',
+                className: `rail-btn${!state.geminiOpen && state.activeTab === tab.id ? ' active' : ''}`,
+                onClick: () => navigateToTab(tab.id)
+              },
+              icon(tab.icon, 19),
+              el('span', { className: 'rail-btn-label' }, tab.label),
+              tab.id === 'focus' && state.focus?.isRunning
+                ? el('span', { className: 'rail-dot', 'aria-label': 'Timer running' })
+                : null
+            )
           )
         ),
-        el('span', { className: 'rail-section-label', style: { marginTop: '6px' } }, 'Study AI'),
+        el('span', { className: 'rail-section-label', style: { marginTop: '8px' } }, 'Study AI'),
         el(
           'button',
           {

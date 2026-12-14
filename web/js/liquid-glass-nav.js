@@ -327,6 +327,7 @@ const GLASS_SURFACE_SELECTOR = [
   '.info-callout',
   '.hero-preview-window',
   '.desktop-rail',
+  '.rail-slider-track',
   '.segmented-control',
   '.admin-seg-tabs',
   '.day-strip',
@@ -401,7 +402,12 @@ function classifySurface(node) {
   ) {
     return { tp: 1, zoom: 1.08, mr: 0.4, va: 0.42 * CFG.cardVeil, am: 0.0, radPx: 999 };
   }
-  if (cl.contains('segmented-control') || cl.contains('admin-seg-tabs') || cl.contains('day-strip')) {
+  if (
+    cl.contains('segmented-control') ||
+    cl.contains('admin-seg-tabs') ||
+    cl.contains('day-strip') ||
+    cl.contains('rail-slider-track')
+  ) {
     return { tp: 0, zoom: 1.0, mr: 0.24, va: 0.85 * CFG.cardVeil, am: 0.0, radPx };
   }
   if (cl.contains('desktop-rail')) {
@@ -568,6 +574,9 @@ function createLiquidGlassStageController() {
     for (let i = 0; i < cachedSurfaces.length; i++) {
       const node = cachedSurfaces[i];
       if (!node.isConnected) continue;
+      if (node.classList.contains('lg-seg-thumb') && node.parentElement?.classList.contains('is-inactive')) {
+        continue;
+      }
       const r = node.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) continue;
 
@@ -1388,8 +1397,13 @@ function attachLiquidGlassSlider(track) {
   const buttons = Array.from(track.querySelectorAll(':scope > button'));
   if (buttons.length < 2) return;
 
+  const isVertical = track.dataset.lgSliderAxis === 'y';
+
   track.dataset.lgSliderBound = '1';
   track.classList.add('lg-slider-ready');
+  if (isVertical) {
+    track.classList.add('is-vertical');
+  }
 
   const reduceMotion =
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1401,7 +1415,11 @@ function attachLiquidGlassSlider(track) {
   lensTrack.className = 'lg-seg-lens-track';
   const lensItems = buttons.map((btn) => {
     const item = document.createElement('div');
-    item.className = isDayStrip ? 'lg-seg-lens-item is-day' : 'lg-seg-lens-item';
+    item.className = isVertical
+      ? 'lg-seg-lens-item is-rail'
+      : isDayStrip
+        ? 'lg-seg-lens-item is-day'
+        : 'lg-seg-lens-item';
     item.setAttribute('aria-hidden', 'true');
     for (let i = 0; i < btn.childNodes.length; i++) {
       item.appendChild(btn.childNodes[i].cloneNode(true));
@@ -1438,10 +1456,11 @@ function attachLiquidGlassSlider(track) {
 
   let activeIdx = resolveActiveIdx();
 
+  // Primary-axis position (x/left or y/top) and extent (width or height)
   let x = 4;
-  let w = 60;
+  let w = isVertical ? 44 : 60;
   let tx = 4;
-  let tw = 60;
+  let tw = isVertical ? 44 : 60;
   let vx = 0;
   let vw = 0;
   let initialized = false;
@@ -1453,19 +1472,24 @@ function attachLiquidGlassSlider(track) {
   let pointerId = null;
   let startClientX = 0;
   let startClientY = 0;
-  let startThumbX = 0;
-  let lastClientX = 0;
+  let startClientPos = 0;
+  let startThumbPos = 0;
+  let lastClientPos = 0;
   let dragVelocity = 0;
   let hoverIdx = activeIdx;
   let suppressClickUntil = 0;
 
+  function primaryClient(e) {
+    return isVertical ? e.clientY : e.clientX;
+  }
+
   function getButtonGeom(idx) {
     const btn = buttons[idx];
     if (!btn) return null;
-    const left = btn.offsetLeft;
-    const width = btn.offsetWidth;
-    if (width < 4) return null;
-    return { left, width };
+    const start = isVertical ? btn.offsetTop : btn.offsetLeft;
+    const size = isVertical ? btn.offsetHeight : btn.offsetWidth;
+    if (size < 4) return null;
+    return { start, size };
   }
 
   function getTrackBounds() {
@@ -1473,36 +1497,49 @@ function attachLiquidGlassSlider(track) {
     const last = getButtonGeom(buttons.length - 1);
     if (!first || !last) return null;
     return {
-      minX: first.left,
-      maxX: last.left + last.width
+      minPos: first.start,
+      maxPos: last.start + last.size
     };
   }
 
   function syncLensLayout() {
     const bounds = getTrackBounds();
     if (!bounds) return false;
-    const innerSpan = Math.max(20, bounds.maxX - bounds.minX);
-    lensTrack.style.width = `${innerSpan.toFixed(2)}px`;
+    const innerSpan = Math.max(20, bounds.maxPos - bounds.minPos);
+    if (isVertical) {
+      lensTrack.style.height = `${innerSpan.toFixed(2)}px`;
+      lensTrack.style.width = '100%';
+    } else {
+      lensTrack.style.width = `${innerSpan.toFixed(2)}px`;
+    }
     for (let i = 0; i < buttons.length; i++) {
       const g = getButtonGeom(i);
       if (!g) continue;
-      buttons[i].style.setProperty('--btn-l', `${g.left.toFixed(2)}px`);
       const li = lensItems[i];
-      if (li) {
-        li.style.left = `${(g.left - bounds.minX).toFixed(2)}px`;
-        li.style.width = `${g.width.toFixed(2)}px`;
+      if (isVertical) {
+        buttons[i].style.setProperty('--btn-t', `${g.start.toFixed(2)}px`);
+        if (li) {
+          li.style.top = `${(g.start - bounds.minPos).toFixed(2)}px`;
+          li.style.height = `${g.size.toFixed(2)}px`;
+        }
+      } else {
+        buttons[i].style.setProperty('--btn-l', `${g.start.toFixed(2)}px`);
+        if (li) {
+          li.style.left = `${(g.start - bounds.minPos).toFixed(2)}px`;
+          li.style.width = `${g.size.toFixed(2)}px`;
+        }
       }
     }
     return true;
   }
 
-  function findClosestButtonIndex(centerX) {
+  function findClosestButtonIndex(centerPos) {
     let bestIdx = activeIdx;
     let bestDist = Infinity;
     for (let i = 0; i < buttons.length; i++) {
       const g = getButtonGeom(i);
       if (!g) continue;
-      const dist = Math.abs(g.left + g.width * 0.5 - centerX);
+      const dist = Math.abs(g.start + g.size * 0.5 - centerPos);
       if (dist < bestDist) {
         bestDist = dist;
         bestIdx = i;
@@ -1520,55 +1557,89 @@ function attachLiquidGlassSlider(track) {
   }
 
   function saveState(idxOverride) {
-    const trackW = track.clientWidth || 0;
-    if (trackW < 10) return;
+    const trackSize = isVertical ? track.clientHeight || 0 : track.clientWidth || 0;
+    if (trackSize < 10) return;
     sliderMemory.set(sliderId, {
       x,
       w,
       vx,
       vw,
       idx: idxOverride !== undefined ? idxOverride : activeIdx,
-      trackW
+      trackSize
     });
   }
 
   function applyThumbTransform() {
     const bounds = getTrackBounds();
-    const trackH = track.clientHeight || 48;
-    const baseH = Math.max(28, trackH - 8);
     const speed = dragging ? Math.abs(dragVelocity) : Math.abs(vx);
     const stretchGain = reduceMotion
       ? 0
       : Math.min(speed * 0.00032 * CFG.dragStretch, 0.22);
-    const sxF = 1 + stretchGain;
-    const syF = 1 / Math.sqrt(sxF);
 
-    const maxSpan = bounds ? Math.max(24, bounds.maxX - bounds.minX) : Math.max(24, w);
-    const minX = bounds ? bounds.minX : 4;
-    const maxX = bounds ? bounds.maxX : minX + maxSpan;
+    const maxSpan = bounds ? Math.max(24, bounds.maxPos - bounds.minPos) : Math.max(24, w);
+    const minPos = bounds ? bounds.minPos : 4;
+    const maxPos = bounds ? bounds.maxPos : minPos + maxSpan;
 
-    const cw = Math.min(maxSpan, Math.max(24, w * sxF));
-    const bx = Math.max(minX, Math.min(maxX - cw, x + (w - cw) * 0.5));
-    const ch = baseH * syF;
-    const dy = (baseH - ch) * 0.5;
+    if (isVertical) {
+      const trackW = track.clientWidth || 200;
+      const firstBtn = buttons[0];
+      const padX = firstBtn ? firstBtn.offsetLeft : 5;
+      const baseW = Math.max(40, firstBtn ? firstBtn.offsetWidth : trackW - padX * 2);
 
-    thumb.style.width = `${cw.toFixed(2)}px`;
-    thumb.style.height = `${ch.toFixed(2)}px`;
-    thumb.style.transform = `translate3d(${bx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`;
+      const syF = 1 + stretchGain;
+      const sxF = 1 / Math.sqrt(syF);
 
-    // Update base-track feathered mask coordinates so base text never doubles beneath the lens
-    track.style.setProperty('--lg-lens-l0', `${(bx - 3).toFixed(2)}px`);
-    track.style.setProperty('--lg-lens-l1', `${(bx + 2).toFixed(2)}px`);
-    track.style.setProperty('--lg-lens-r1', `${(bx + cw - 2).toFixed(2)}px`);
-    track.style.setProperty('--lg-lens-r0', `${(bx + cw + 3).toFixed(2)}px`);
+      const ch = Math.min(maxSpan, Math.max(28, w * syF));
+      const by = Math.max(minPos, Math.min(maxPos - ch, x + (w - ch) * 0.5));
+      const cw = baseW * sxF;
+      const dx = padX + (baseW - cw) * 0.5;
 
-    // Align and magnify cloned inner track around the exact center of the sliding lens bubble
-    const localLeft = bx - minX;
-    const zoomScale = dragging
-      ? Math.min(1.2, 1 + (CFG.lensZoom - 1) * 0.56)
-      : Math.min(1.16, 1 + (CFG.lensZoom - 1) * 0.46);
-    lensTrack.style.transformOrigin = `${(localLeft + cw * 0.5).toFixed(2)}px center`;
-    lensTrack.style.transform = `translate3d(${(-localLeft).toFixed(2)}px, 0, 0) scale(${zoomScale.toFixed(3)})`;
+      thumb.style.width = `${cw.toFixed(2)}px`;
+      thumb.style.height = `${ch.toFixed(2)}px`;
+      thumb.style.transform = `translate3d(${dx.toFixed(2)}px, ${by.toFixed(2)}px, 0)`;
+
+      // Vertical feathered mask coordinates so base rail items never double beneath the lens
+      track.style.setProperty('--lg-lens-t0', `${(by - 3).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-t1', `${(by + 2).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-b1', `${(by + ch - 2).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-b0', `${(by + ch + 3).toFixed(2)}px`);
+
+      // Align and subtly magnify cloned vertical rail track around the center of the sliding lens
+      const localTop = by - minPos;
+      const zoomScale = dragging
+        ? Math.min(1.1, 1 + (CFG.lensZoom - 1) * 0.26)
+        : Math.min(1.06, 1 + (CFG.lensZoom - 1) * 0.16);
+      lensTrack.style.transformOrigin = `center ${(localTop + ch * 0.5).toFixed(2)}px`;
+      lensTrack.style.transform = `translate3d(0, ${(-localTop).toFixed(2)}px, 0) scale(${zoomScale.toFixed(3)})`;
+    } else {
+      const trackH = track.clientHeight || 48;
+      const baseH = Math.max(28, trackH - 8);
+      const sxF = 1 + stretchGain;
+      const syF = 1 / Math.sqrt(sxF);
+
+      const cw = Math.min(maxSpan, Math.max(24, w * sxF));
+      const bx = Math.max(minPos, Math.min(maxPos - cw, x + (w - cw) * 0.5));
+      const ch = baseH * syF;
+      const dy = (baseH - ch) * 0.5;
+
+      thumb.style.width = `${cw.toFixed(2)}px`;
+      thumb.style.height = `${ch.toFixed(2)}px`;
+      thumb.style.transform = `translate3d(${bx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`;
+
+      // Update base-track feathered mask coordinates so base text never doubles beneath the lens
+      track.style.setProperty('--lg-lens-l0', `${(bx - 3).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-l1', `${(bx + 2).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-r1', `${(bx + cw - 2).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-r0', `${(bx + cw + 3).toFixed(2)}px`);
+
+      // Align and magnify cloned inner track around the exact center of the sliding lens bubble
+      const localLeft = bx - minPos;
+      const zoomScale = dragging
+        ? Math.min(1.2, 1 + (CFG.lensZoom - 1) * 0.56)
+        : Math.min(1.16, 1 + (CFG.lensZoom - 1) * 0.46);
+      lensTrack.style.transformOrigin = `${(localLeft + cw * 0.5).toFixed(2)}px center`;
+      lensTrack.style.transform = `translate3d(${(-localLeft).toFixed(2)}px, 0, 0) scale(${zoomScale.toFixed(3)})`;
+    }
 
     if (stageController && typeof stageController.wake === 'function') {
       stageController.wake(120);
@@ -1576,18 +1647,18 @@ function attachLiquidGlassSlider(track) {
   }
 
   function measureTarget(useMemory = false) {
-    const trackW = track.clientWidth;
-    if (trackW < 20) return false;
+    const trackSize = isVertical ? track.clientHeight : track.clientWidth;
+    if (trackSize < 20) return false;
     const g = getButtonGeom(activeIdx);
     if (!g) return false;
 
     syncLensLayout();
-    tx = g.left;
-    tw = g.width;
+    tx = g.start;
+    tw = g.size;
 
     if (!initialized) {
       const prev = useMemory ? sliderMemory.get(sliderId) : null;
-      if (!reduceMotion && prev && Math.abs(prev.trackW - trackW) < 48) {
+      if (!reduceMotion && prev && Math.abs(prev.trackSize - trackSize) < 48) {
         x = prev.x;
         w = prev.w;
         vx = prev.vx * 0.65;
@@ -1682,19 +1753,20 @@ function attachLiquidGlassSlider(track) {
     pointerId = e.pointerId;
     startClientX = e.clientX;
     startClientY = e.clientY;
-    lastClientX = e.clientX;
+    startClientPos = primaryClient(e);
+    lastClientPos = startClientPos;
     dragVelocity = 0;
 
     // If user starts pressing away from the current thumb, anchor drag around press point
     const trackRect = track.getBoundingClientRect();
-    const localX = e.clientX - trackRect.left;
-    if (localX >= x && localX <= x + w) {
-      startThumbX = x;
+    const localPos = isVertical ? e.clientY - trackRect.top : e.clientX - trackRect.left;
+    if (localPos >= x && localPos <= x + w) {
+      startThumbPos = x;
     } else {
       const bounds = getTrackBounds();
-      const targetCenter = localX - w * 0.5;
-      startThumbX = bounds
-        ? Math.max(bounds.minX, Math.min(bounds.maxX - w, targetCenter))
+      const targetCenter = localPos - w * 0.5;
+      startThumbPos = bounds
+        ? Math.max(bounds.minPos, Math.min(bounds.maxPos - w, targetCenter))
         : x;
     }
   });
@@ -1704,23 +1776,24 @@ function attachLiquidGlassSlider(track) {
     const bounds = getTrackBounds();
     if (!bounds) return;
 
-    const dx = e.clientX - startClientX;
-    const frameDx = e.clientX - lastClientX;
-    lastClientX = e.clientX;
-    dragVelocity = frameDx * 56;
+    const curClientPos = primaryClient(e);
+    const deltaPos = curClientPos - startClientPos;
+    const frameDelta = curClientPos - lastClientPos;
+    lastClientPos = curClientPos;
+    dragVelocity = frameDelta * 56;
     if (activeSliderDrag && activeSliderDrag.sliderId === sliderId) {
-      activeSliderDrag.lastClientX = lastClientX;
+      activeSliderDrag.lastClientPos = lastClientPos;
       activeSliderDrag.dragVelocity = dragVelocity;
     }
 
-    const nextX = Math.max(bounds.minX, Math.min(bounds.maxX - w, startThumbX + dx));
-    x = nextX;
+    const nextPos = Math.max(bounds.minPos, Math.min(bounds.maxPos - w, startThumbPos + deltaPos));
+    x = nextPos;
 
     const nearest = findClosestButtonIndex(x + w * 0.5);
     const nearestGeom = getButtonGeom(nearest);
     if (nearestGeom) {
-      w += (nearestGeom.width - w) * 0.35;
-      x = Math.max(bounds.minX, Math.min(bounds.maxX - w, x));
+      w += (nearestGeom.size - w) * 0.35;
+      x = Math.max(bounds.minPos, Math.min(bounds.maxPos - w, x));
     }
     setHoverHighlight(nearest);
     applyThumbTransform();
@@ -1750,28 +1823,32 @@ function attachLiquidGlassSlider(track) {
     const dy = e.clientY - startClientY;
 
     if (!dragging) {
-      // Allow vertical scrolling if gesture is mostly vertical
-      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+      const primaryDelta = isVertical ? dy : dx;
+      const crossDelta = isVertical ? dx : dy;
+      // Allow perpendicular scrolling if gesture is mostly perpendicular
+      if (Math.abs(crossDelta) > 10 && Math.abs(crossDelta) > Math.abs(primaryDelta) * 1.2) {
         pointerDown = false;
         pointerId = null;
         return;
       }
-      if (Math.abs(dx) < 5) return;
+      if (Math.abs(primaryDelta) < 5) return;
 
+      const wasInactive = track.classList.contains('is-inactive');
       dragging = true;
+      track.classList.remove('is-inactive');
       track.classList.add('is-dragging');
       vx = 0;
       vw = 0;
-      x = startThumbX;
+      x = startThumbPos;
       ensureGlobalSliderDragListeners();
       activeSliderDrag = {
         sliderId,
         pointerId,
-        startClientX,
-        startThumbX,
-        lastClientX,
+        startClientPos,
+        startThumbPos,
+        lastClientPos,
         dragVelocity: 0,
-        lastTriggeredIdx: activeIdx,
+        lastTriggeredIdx: wasInactive ? -1 : activeIdx,
         handleMove: handleLiveDragMove,
         handleEnd: finishDrag
       };
@@ -1803,8 +1880,8 @@ function attachLiquidGlassSlider(track) {
     if (cancelled) {
       const g = getButtonGeom(activeIdx);
       if (g) {
-        tx = g.left;
-        tw = g.width;
+        tx = g.start;
+        tw = g.size;
       }
       startLoop();
       return;
@@ -1816,8 +1893,8 @@ function attachLiquidGlassSlider(track) {
     const settleIdx = isLockedTarget ? activeIdx : snappedIdx;
     const g = getButtonGeom(settleIdx);
     if (g) {
-      tx = g.left;
-      tw = g.width;
+      tx = g.start;
+      tw = g.size;
     }
     vx = dragVelocity * 0.32;
     saveState(settleIdx);
@@ -1848,13 +1925,15 @@ function attachLiquidGlassSlider(track) {
 
   // Keyboard arrow sliding support
   track.addEventListener('keydown', (e) => {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') {
+    const nextKey = isVertical ? 'ArrowDown' : 'ArrowRight';
+    const prevKey = isVertical ? 'ArrowUp' : 'ArrowLeft';
+    if (e.key !== nextKey && e.key !== prevKey && e.key !== 'Home' && e.key !== 'End') {
       return;
     }
     e.preventDefault();
     let nextIdx = activeIdx;
-    if (e.key === 'ArrowRight') nextIdx = Math.min(buttons.length - 1, activeIdx + 1);
-    else if (e.key === 'ArrowLeft') nextIdx = Math.max(0, activeIdx - 1);
+    if (e.key === nextKey) nextIdx = Math.min(buttons.length - 1, activeIdx + 1);
+    else if (e.key === prevKey) nextIdx = Math.max(0, activeIdx - 1);
     else if (e.key === 'Home') nextIdx = 0;
     else if (e.key === 'End') nextIdx = buttons.length - 1;
 
@@ -1875,8 +1954,8 @@ function attachLiquidGlassSlider(track) {
     syncLensLayout();
     const g = getButtonGeom(activeIdx);
     if (g) {
-      tx = g.left;
-      tw = g.width;
+      tx = g.start;
+      tw = g.size;
       if (!initialized) {
         measureTarget(false);
       }
@@ -1912,8 +1991,8 @@ function attachLiquidGlassSlider(track) {
         syncLensLayout();
         const g = getButtonGeom(activeIdx);
         if (g) {
-          tx = g.left;
-          tw = g.width;
+          tx = g.start;
+          tw = g.size;
           if (!initialized) {
             measureTarget(true);
             startLoop();
@@ -1937,10 +2016,11 @@ function attachLiquidGlassSlider(track) {
       pointerDown = true;
       dragging = true;
       pointerId = activeSliderDrag.pointerId;
-      startClientX = activeSliderDrag.startClientX;
-      startThumbX = activeSliderDrag.startThumbX;
-      lastClientX = activeSliderDrag.lastClientX;
+      startClientPos = activeSliderDrag.startClientPos;
+      startThumbPos = activeSliderDrag.startThumbPos;
+      lastClientPos = activeSliderDrag.lastClientPos;
       dragVelocity = activeSliderDrag.dragVelocity;
+      track.classList.remove('is-inactive');
       track.classList.add('is-dragging');
       setHoverHighlight(activeSliderDrag.lastTriggeredIdx);
       activeSliderDrag.handleMove = handleLiveDragMove;
@@ -1959,10 +2039,11 @@ function attachLiquidGlassSlider(track) {
     pointerDown = true;
     dragging = true;
     pointerId = activeSliderDrag.pointerId;
-    startClientX = activeSliderDrag.startClientX;
-    startThumbX = activeSliderDrag.startThumbX;
-    lastClientX = activeSliderDrag.lastClientX;
+    startClientPos = activeSliderDrag.startClientPos;
+    startThumbPos = activeSliderDrag.startThumbPos;
+    lastClientPos = activeSliderDrag.lastClientPos;
     dragVelocity = activeSliderDrag.dragVelocity;
+    track.classList.remove('is-inactive');
     track.classList.add('is-dragging');
     activeSliderDrag.handleMove = handleLiveDragMove;
     activeSliderDrag.handleEnd = finishDrag;
