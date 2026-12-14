@@ -49,8 +49,8 @@
     />
   </noscript>
 
-  <link rel="stylesheet" href="./styles.css?v=116" />
-  <link rel="modulepreload" href="./js/app.js?v=133" />
+  <link rel="stylesheet" href="./styles.css?v=117" />
+  <link rel="modulepreload" href="./js/app.js?v=134" />
   <link rel="modulepreload" href="./js/liquid-glass-nav.js?v=110" />
   <link rel="modulepreload" href="./js/theme-studio.js?v=106" />
   <link rel="modulepreload" href="./js/firebase.js?v=87" />
@@ -65,8 +65,46 @@
   <div id="app-root" class="app-root">
     <div class="boot-screen" aria-live="polite">
       <div class="boot-brand">
-        <img src="./icons/icon.svg" alt="DueToday" class="boot-logo" width="60" height="60" />
-        <div class="boot-spinner" aria-hidden="true"></div>
+        <div class="boot-aura" aria-hidden="true"></div>
+        <div class="boot-orbit" aria-hidden="true"></div>
+        <div class="boot-logo-stage">
+          <svg class="boot-logo-svg" viewBox="0 0 512 512" role="img" aria-label="DueToday">
+            <defs>
+              <linearGradient id="bootGlassCore" x1="15%" y1="10%" x2="85%" y2="95%">
+                <stop offset="0%" stop-color="#4A4A58" stop-opacity="0.92" />
+                <stop offset="42%" stop-color="#14141C" stop-opacity="0.96" />
+                <stop offset="82%" stop-color="#282834" stop-opacity="0.94" />
+                <stop offset="100%" stop-color="#EAEAF4" stop-opacity="0.95" />
+              </linearGradient>
+              <linearGradient id="bootCrystalRim" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95" />
+                <stop offset="40%" stop-color="#B8B8C8" stop-opacity="0.72" />
+                <stop offset="72%" stop-color="#FFFFFF" stop-opacity="0.96" />
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="1" />
+              </linearGradient>
+              <linearGradient id="bootTopSpec" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88" />
+                <stop offset="65%" stop-color="#FFFFFF" stop-opacity="0.12" />
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+              </linearGradient>
+              <radialGradient id="bootCausticGlow" cx="43%" cy="76%" r="36%">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.85" />
+                <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.22" />
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+              </radialGradient>
+              <filter id="bootOpticBloom" x="-24%" y="-24%" width="148%" height="148%">
+                <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#FFFFFF" flood-opacity="0.34" />
+              </filter>
+            </defs>
+            <ellipse class="boot-caustic-ellipse" cx="220" cy="396" rx="112" ry="38" fill="url(#bootCausticGlow)" />
+            <path class="boot-check-shadow" pathLength="100" d="M114 274 L214 374 L402 152" fill="none" stroke="#08080C" stroke-opacity="0.55" stroke-width="112" stroke-linecap="round" stroke-linejoin="round" />
+            <path class="boot-check-rim" pathLength="100" d="M114 274 L214 374 L402 152" fill="none" stroke="url(#bootCrystalRim)" stroke-width="102" stroke-linecap="round" stroke-linejoin="round" filter="url(#bootOpticBloom)" />
+            <path class="boot-check-core" pathLength="100" d="M114 274 L214 374 L402 152" fill="none" stroke="url(#bootGlassCore)" stroke-width="80" stroke-linecap="round" stroke-linejoin="round" />
+            <path class="boot-check-spec" pathLength="100" d="M106 258 L214 358 L392 142" fill="none" stroke="url(#bootTopSpec)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+            <path class="boot-check-bottom" pathLength="100" d="M138 308 L214 384 L388 182" fill="none" stroke="#FFFFFF" stroke-opacity="0.82" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" />
+            <path class="boot-check-shimmer" pathLength="100" d="M114 274 L214 374 L402 152" fill="none" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
       </div>
       <p class="boot-label">Preparing your workspace…</p>
     </div>
@@ -83,6 +121,6 @@
     </div>
   </noscript>
 
-  <script type="module" src="./js/app.js?v=133"></script>
+  <script type="module" src="./js/app.js?v=134"></script>
 </body>
 </html>

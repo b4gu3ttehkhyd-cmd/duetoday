@@ -229,7 +229,7 @@ a:hover {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 16px;
+  gap: 20px;
   padding: 24px;
 }
 
@@ -238,35 +238,223 @@ a:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 82px;
-  height: 82px;
+  width: 104px;
+  height: 104px;
+  isolation: isolate;
 }
 
-.boot-logo {
-  border-radius: 0;
-  box-shadow: none;
-  background: transparent;
-  object-fit: contain;
-  position: relative;
+.boot-aura {
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 46% 62%,
+    color-mix(in srgb, var(--primary) 26%, transparent) 0%,
+    color-mix(in srgb, var(--tertiary) 14%, transparent) 44%,
+    transparent 74%
+  );
+  filter: blur(12px);
+  animation: bootAuraPulse 2.4s var(--ease-standard) infinite;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.boot-orbit {
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 215deg,
+    color-mix(in srgb, var(--primary) 24%, transparent) 275deg,
+    var(--primary) 342deg,
+    transparent 360deg
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.25px), #000 calc(100% - 1.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.25px), #000 calc(100% - 1.5px));
+  animation: bootOrbitSpin 1.85s cubic-bezier(0.55, 0.14, 0.45, 0.86) infinite;
+  pointer-events: none;
   z-index: 1;
 }
 
-.boot-spinner {
+.boot-orbit::after {
+  content: "";
   position: absolute;
   inset: 0;
-  border-radius: 24px;
-  border: 2px solid color-mix(in srgb, var(--primary) 16%, transparent);
-  border-top-color: var(--primary);
-  animation: spinRotate 1.1s linear infinite;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
+  pointer-events: none;
+}
+
+.boot-logo-stage {
+  position: relative;
+  z-index: 2;
+  width: 72px;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation:
+    bootEmblemPop 0.72s var(--ease-spring) both,
+    bootEmblemFloat 3.2s var(--ease-standard) 0.72s infinite;
+}
+
+.boot-logo-svg {
+  width: 68px;
+  height: 68px;
+  overflow: visible;
+  filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--ink) 18%, transparent));
+}
+
+.boot-check-shadow,
+.boot-check-rim,
+.boot-check-core,
+.boot-check-spec,
+.boot-check-bottom {
+  stroke-dasharray: 102;
+  stroke-dashoffset: 102;
+  animation: bootCheckDraw 0.78s var(--ease-expo) 0.08s forwards;
+}
+
+.boot-check-shimmer {
+  stroke-dasharray: 24 88;
+  stroke-dashoffset: 112;
+  opacity: 0;
+  animation: bootLightSweep 2.1s var(--ease-standard) 0.75s infinite;
+}
+
+.boot-caustic-ellipse {
+  transform-origin: 220px 396px;
+  animation: bootCausticPulse 2.4s var(--ease-standard) infinite;
 }
 
 .boot-label {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--muted);
+  animation: bootLabelReveal 0.5s var(--ease-expo) 0.16s both;
+}
+
+@keyframes bootEmblemPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.76) translate3d(0, 8px, 0);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.04) translate3d(0, -1px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes bootEmblemFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -3.5px, 0) scale(1.022);
+  }
+}
+
+@keyframes bootCheckDraw {
+  0% {
+    stroke-dashoffset: 102;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes bootLightSweep {
+  0% {
+    stroke-dashoffset: 112;
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.95;
+  }
+  72% {
+    stroke-dashoffset: -42;
+    opacity: 0.9;
+  }
+  100% {
+    stroke-dashoffset: -42;
+    opacity: 0;
+  }
+}
+
+@keyframes bootOrbitSpin {
+  0% {
+    transform: rotate(0deg) scale(0.985);
+    opacity: 0.75;
+  }
+  50% {
+    transform: rotate(200deg) scale(1.015);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(360deg) scale(0.985);
+    opacity: 0.75;
+  }
+}
+
+@keyframes bootAuraPulse {
+  0%, 100% {
+    transform: scale(0.88);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.95;
+  }
+}
+
+@keyframes bootCausticPulse {
+  0%, 100% {
+    opacity: 0.58;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes bootLabelReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-aura,
+  .boot-orbit,
+  .boot-logo-stage,
+  .boot-check-shimmer,
+  .boot-caustic-ellipse,
+  .boot-label {
+    animation: none !important;
+  }
+  .boot-check-shadow,
+  .boot-check-rim,
+  .boot-check-core,
+  .boot-check-spec,
+  .boot-check-bottom {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+  }
 }
 
 /* --- Shared Buttons & Controls --- */
@@ -549,6 +737,19 @@ a:hover {
   background: transparent;
   object-fit: contain;
   flex-shrink: 0;
+  transition:
+    transform 0.28s var(--ease-spring),
+    filter 0.28s var(--ease-standard);
+  will-change: transform;
+}
+
+.brand-lockup:hover .brand-icon {
+  transform: scale(1.09) rotate(-3deg) translateY(-1px);
+  filter: drop-shadow(0 6px 12px color-mix(in srgb, var(--primary) 26%, transparent));
+}
+
+.brand-lockup:active .brand-icon {
+  transform: scale(0.94);
 }
 
 .brand-text {

@@ -2802,6 +2802,159 @@ function courseMapById() {
   return map;
 }
 
+function createBootScreenNode(labelText = 'Loading DueToday…') {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svgEl = (tag, attrs = {}) => {
+    const node = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      node.setAttribute(k, String(v));
+    }
+    return node;
+  };
+
+  const svg = svgEl('svg', {
+    class: 'boot-logo-svg',
+    viewBox: '0 0 512 512',
+    role: 'img',
+    'aria-label': 'DueToday'
+  });
+
+  const defs = svgEl('defs');
+  const addLinear = (id, x1, y1, x2, y2, stops) => {
+    const g = svgEl('linearGradient', { id, x1, y1, x2, y2 });
+    for (const [offset, color, opacity] of stops) {
+      g.appendChild(svgEl('stop', { offset, 'stop-color': color, 'stop-opacity': opacity }));
+    }
+    defs.appendChild(g);
+  };
+
+  addLinear('bootGlassCore', '15%', '10%', '85%', '95%', [
+    ['0%', '#4A4A58', '0.92'],
+    ['42%', '#14141C', '0.96'],
+    ['82%', '#282834', '0.94'],
+    ['100%', '#EAEAF4', '0.95']
+  ]);
+  addLinear('bootCrystalRim', '0%', '0%', '100%', '100%', [
+    ['0%', '#FFFFFF', '0.95'],
+    ['40%', '#B8B8C8', '0.72'],
+    ['72%', '#FFFFFF', '0.96'],
+    ['100%', '#FFFFFF', '1']
+  ]);
+  addLinear('bootTopSpec', '0%', '0%', '0%', '100%', [
+    ['0%', '#FFFFFF', '0.88'],
+    ['65%', '#FFFFFF', '0.12'],
+    ['100%', '#FFFFFF', '0']
+  ]);
+
+  const caustic = svgEl('radialGradient', { id: 'bootCausticGlow', cx: '43%', cy: '76%', r: '36%' });
+  for (const [offset, color, opacity] of [
+    ['0%', '#FFFFFF', '0.85'],
+    ['45%', '#FFFFFF', '0.22'],
+    ['100%', '#FFFFFF', '0']
+  ]) {
+    caustic.appendChild(svgEl('stop', { offset, 'stop-color': color, 'stop-opacity': opacity }));
+  }
+  defs.appendChild(caustic);
+
+  const filter = svgEl('filter', {
+    id: 'bootOpticBloom',
+    x: '-24%',
+    y: '-24%',
+    width: '148%',
+    height: '148%'
+  });
+  filter.appendChild(
+    svgEl('feDropShadow', {
+      dx: '0',
+      dy: '14',
+      stdDeviation: '16',
+      'flood-color': '#FFFFFF',
+      'flood-opacity': '0.34'
+    })
+  );
+  defs.appendChild(filter);
+  svg.appendChild(defs);
+
+  svg.appendChild(
+    svgEl('ellipse', {
+      class: 'boot-caustic-ellipse',
+      cx: '220',
+      cy: '396',
+      rx: '112',
+      ry: '38',
+      fill: 'url(#bootCausticGlow)'
+    })
+  );
+
+  const paths = [
+    {
+      class: 'boot-check-shadow',
+      d: 'M114 274 L214 374 L402 152',
+      stroke: '#08080C',
+      'stroke-opacity': '0.55',
+      'stroke-width': '112'
+    },
+    {
+      class: 'boot-check-rim',
+      d: 'M114 274 L214 374 L402 152',
+      stroke: 'url(#bootCrystalRim)',
+      'stroke-width': '102',
+      filter: 'url(#bootOpticBloom)'
+    },
+    {
+      class: 'boot-check-core',
+      d: 'M114 274 L214 374 L402 152',
+      stroke: 'url(#bootGlassCore)',
+      'stroke-width': '80'
+    },
+    {
+      class: 'boot-check-spec',
+      d: 'M106 258 L214 358 L392 142',
+      stroke: 'url(#bootTopSpec)',
+      'stroke-width': '18'
+    },
+    {
+      class: 'boot-check-bottom',
+      d: 'M138 308 L214 384 L388 182',
+      stroke: '#FFFFFF',
+      'stroke-opacity': '0.82',
+      'stroke-width': '10'
+    },
+    {
+      class: 'boot-check-shimmer',
+      d: 'M114 274 L214 374 L402 152',
+      stroke: '#FFFFFF',
+      'stroke-opacity': '0.9',
+      'stroke-width': '22'
+    }
+  ];
+
+  for (const p of paths) {
+    svg.appendChild(
+      svgEl('path', {
+        ...p,
+        pathLength: '100',
+        fill: 'none',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round'
+      })
+    );
+  }
+
+  return el(
+    'div',
+    { className: 'boot-screen', 'aria-live': 'polite' },
+    el(
+      'div',
+      { className: 'boot-brand' },
+      el('div', { className: 'boot-aura', 'aria-hidden': 'true' }),
+      el('div', { className: 'boot-orbit', 'aria-hidden': 'true' }),
+      el('div', { className: 'boot-logo-stage' }, svg)
+    ),
+    el('p', { className: 'boot-label' }, labelText)
+  );
+}
+
 function render() {
   if (!appRoot) return;
   const prevMain = appRoot.querySelector('.workspace-main');
@@ -2828,19 +2981,18 @@ function render() {
   dueCourseHost = null;
   dueHiddenBannerHost = null;
   dueResultsHost = null;
-  appRoot.replaceChildren();
-
   if (state.booting) {
-    appRoot.appendChild(
-      el(
-        'div',
-        { className: 'boot-screen' },
-        el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'boot-logo', width: '60', height: '60' }),
-        el('p', { className: 'boot-label' }, 'Loading DueToday…')
-      )
-    );
+    const existingBoot = appRoot.firstElementChild;
+    if (existingBoot && existingBoot.classList?.contains('boot-screen')) {
+      const labelEl = existingBoot.querySelector('.boot-label');
+      if (labelEl) labelEl.textContent = 'Loading DueToday…';
+      return;
+    }
+    appRoot.replaceChildren(createBootScreenNode('Loading DueToday…'));
     return;
   }
+
+  appRoot.replaceChildren();
 
   if (state.showLanding || !state.user) {
     const animateEnter = !landingAnimDone;
