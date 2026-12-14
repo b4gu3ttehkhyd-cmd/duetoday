@@ -36,25 +36,61 @@
   <div id="cts-stage-boot" class="cts-stage-boot">Preparing Circle to Search…</div>
   <script>
     (function () {
-      function notifyOpener() {
+      function findReadyCallback() {
+        var candidates = [];
         try {
-          if (window.opener && !window.opener.closed && typeof window.opener.__duetodayCircleStageReady === 'function') {
-            window.opener.__duetodayCircleStageReady(window);
-            var boot = document.getElementById('cts-stage-boot');
-            if (boot) boot.remove();
-            return true;
+          if (window.opener && !window.opener.closed) {
+            candidates.push(window.opener);
+            if (window.opener.opener && !window.opener.opener.closed) {
+              candidates.push(window.opener.opener);
+            }
           }
         } catch (_err) {
-          // Ignore opener errors
+          // Ignore cross-window access errors
         }
-        return false;
+        for (var i = 0; i < candidates.length; i += 1) {
+          try {
+            if (typeof candidates[i].__duetodayCircleStageReady === 'function') {
+              return candidates[i].__duetodayCircleStageReady;
+            }
+          } catch (_err) {
+            // Ignore access errors
+          }
+        }
+        return null;
+      }
+
+      function notifyOpener() {
+        var cb = findReadyCallback();
+        if (!cb) return false;
+        try {
+          cb(window);
+          var boot = document.getElementById('cts-stage-boot');
+          if (boot) boot.remove();
+          return true;
+        } catch (_err) {
+          return false;
+        }
       }
 
       if (!notifyOpener()) {
-        var boot = document.getElementById('cts-stage-boot');
-        if (boot) {
-          boot.textContent = 'Circle to Search session ended. You can close this window.';
-        }
+        var attempts = 0;
+        var timer = setInterval(function () {
+          attempts += 1;
+          if (notifyOpener() || document.getElementById('cts-fullscreen-overlay')) {
+            clearInterval(timer);
+            var boot = document.getElementById('cts-stage-boot');
+            if (boot) boot.remove();
+            return;
+          }
+          if (attempts >= 12) {
+            clearInterval(timer);
+            var bootEl = document.getElementById('cts-stage-boot');
+            if (bootEl) {
+              bootEl.textContent = 'Circle to Search session ended. You can close this window.';
+            }
+          }
+        }, 30);
       }
     })();
   </script>

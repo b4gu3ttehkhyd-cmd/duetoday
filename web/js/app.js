@@ -119,7 +119,7 @@ import {
   updateScreenAssistDom,
   updateStreamingMessageDom
 } from './gemini-tab.js?v=95';
-import { createScreenAssistController } from './screen-assist.js?v=101';
+import { createScreenAssistController } from './screen-assist.js?v=102';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -1060,6 +1060,9 @@ function closeGeminiOverlay() {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (screenAssistState.overlayOpen) {
+      return;
+    }
     if (state.modal) {
       closeModal();
     } else if (state.geminiOpen && state.geminiHistoryOpen && window.innerWidth < 980) {

@@ -1,11 +1,11 @@
-const CACHE_NAME = 'duetoday-shell-v128';
+const CACHE_NAME = 'duetoday-shell-v129';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './circle-stage.html',
   './privacy.html',
   './styles.css?v=114',
-  './js/app.js?v=126',
+  './js/app.js?v=127',
   './js/liquid-glass-nav.js?v=110',
   './js/theme-studio.js?v=106',
   './js/ai.js?v=87',
@@ -13,7 +13,7 @@ const APP_SHELL_ASSETS = [
   './js/canvas-modal.js?v=55',
   './js/focus-tab.js?v=56',
   './js/gemini-tab.js?v=95',
-  './js/screen-assist.js?v=101',
+  './js/screen-assist.js?v=102',
   './js/landing.js?v=86',
   './js/modals.js?v=92',
   './js/firebase.js?v=87',
@@ -92,17 +92,18 @@ self.addEventListener('fetch', (event) => {
 
   // Network-first for HTML navigations so new deploys appear immediately
   if (request.mode === 'navigate') {
-    const isPrivacyPage = url.pathname.endsWith('privacy.html');
+    const isSubPage =
+      url.pathname.endsWith('privacy.html') || url.pathname.endsWith('circle-stage.html');
     event.respondWith(
       fetch(request, { cache: 'no-cache' })
         .then((response) => {
-          if (response.ok && !isPrivacyPage) {
+          if (response.ok && !isSubPage) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
           }
           return response;
         })
-        .catch(() => (isPrivacyPage ? caches.match(request) : caches.match('./index.html')))
+        .catch(() => (isSubPage ? caches.match(request) : caches.match('./index.html')))
     );
     return;
   }
