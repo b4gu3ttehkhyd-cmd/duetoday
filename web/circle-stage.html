@@ -53,16 +53,11 @@
       if (!notifyOpener()) {
         setTimeout(function () {
           if (notifyOpener()) return;
-          var hasOverlay = Boolean(
-            document.getElementById('cts-fullscreen-overlay') || document.getElementById('gem-shell')
-          );
           var boot = document.getElementById('cts-stage-boot');
-          if (boot && hasOverlay) {
-            boot.remove();
-          } else if (boot) {
+          if (boot && boot.isConnected) {
             boot.textContent = 'Circle to Search session ended. You can close this window.';
           }
-        }, 1500);
+        }, 450);
       }
     })();
   </script>

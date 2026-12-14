@@ -327,7 +327,6 @@ export function createScreenAssistController({
 
   // Optional Document PiP floating pop-up state (Chrome / Edge / Windows / Chromebook / Brave / Arc)
   let pipWindow = null;
-  let pipWindowIsPopupFallback = false;
   let pipVideoEl = null;
   let pipCircleMode = false;
   let pipMinimized = true;
@@ -335,8 +334,10 @@ export function createScreenAssistController({
   let pipResizeLassoFn = null;
   let lastPipBodySignature = '';
   let restorePipAfterCircle = false;
+  let pendingPipRestore = false;
   let capturingCleanFrame = false;
-  let overlayRestorePromise = null;
+  let suppressPipCloseStop = false;
+  let suppressVideoPipCloseStop = false;
 
   // In-page minimized / expandable floating pop-up fallback (when Document PiP is closed or unavailable)
   let miniPopupRoot = null;
@@ -635,14 +636,17 @@ export function createScreenAssistController({
       null;
 
     if (!frame) {
-      // Hide in-page mini pop-up briefly so fresh screenshots never include the pop-up itself
+      // Hide mini pop-up briefly so fresh screenshots never include the pop-up itself
       const hideMiniDuringSnap = Boolean(miniPopupRoot && miniPopupRoot.isConnected);
       if (hideMiniDuringSnap) {
         miniPopupRoot.style.visibility = 'hidden';
-        await waitForCleanVideoFrame(65);
+        await waitForCleanVideoFrame(200);
       }
       try {
-        frame = captureJpegFrame({ cropRect: activeCrop }) || lastCapturedFrame;
+        frame =
+          (await grabTrackFrameAsync({ cropRect: activeCrop })) ||
+          captureJpegFrame({ cropRect: activeCrop }) ||
+          lastCapturedFrame;
       } finally {
         if (hideMiniDuringSnap && miniPopupRoot && miniPopupRoot.isConnected) {
           miniPopupRoot.style.visibility = '';
@@ -1190,8 +1194,8 @@ export function createScreenAssistController({
 
   function shouldCacheExternalMonitorFrame() {
     if (!current.active || current.overlayOpen) return false;
-    // Never cache monitor snapshots while any floating pop-up is visible on the monitor
-    if (current.displaySurface === 'monitor' && pipWindow && !pipWindow.closed) {
+    // Never overwrite the fallback monitor frame while the large expanded PiP card is on screen
+    if (current.displaySurface === 'monitor' && pipWindow && !pipWindow.closed && !pipMinimized) {
       return false;
     }
     return document.hidden || !document.hasFocus();
@@ -1295,7 +1299,7 @@ export function createScreenAssistController({
       durationMs: (remaining + 1) * 1000
     });
 
-    countdownTimer = setInterval(() => {
+    countdownTimer = setInterval(async () => {
       if (!current.active) {
         cancelDelayedSnap();
         return;
@@ -1319,7 +1323,22 @@ export function createScreenAssistController({
       }
       current.countdownSec = 0;
 
-      const snap = captureJpegFrame({ cropRect: null, maxWidth: 1920 });
+      const hadPipPopup = Boolean(pipWindow && !pipWindow.closed);
+      const hadMiniPopup = Boolean(miniPopupRoot && miniPopupRoot.isConnected);
+      if (hadPipPopup || hadMiniPopup) {
+        capturingCleanFrame = true;
+        if (hadPipPopup) {
+          restorePipAfterCircle = true;
+          closeDocumentPipWindow();
+        }
+        if (hadMiniPopup) {
+          destroyMiniPopup();
+        }
+        await waitForCleanVideoFrame(220);
+      }
+
+      const snap = await grabTrackFrameAsync({ cropRect: null, maxWidth: 1920 });
+      capturingCleanFrame = false;
       if (snap?.dataUrl) {
         lastExternalScreenFrame = snap;
         current.fullFrameDataUrl = snap.dataUrl;
@@ -1391,17 +1410,6 @@ export function createScreenAssistController({
     }
     try {
       pipWindow.resizeTo(targetW, targetH);
-      if (pipWindowIsPopupFallback) {
-        const scr = pipWindow.screen || window.screen || {};
-        const availLeft = Number.isFinite(scr.availLeft) ? scr.availLeft : 0;
-        const availTop = Number.isFinite(scr.availTop) ? scr.availTop : 0;
-        const availW = Number(scr.availWidth || scr.width || 1280);
-        const availH = Number(scr.availHeight || scr.height || 800);
-        pipWindow.moveTo(
-          Math.round(availLeft + Math.max(0, availW - targetW - 20)),
-          Math.round(availTop + Math.max(0, availH - targetH - 20))
-        );
-      }
     } catch {
       // Some browsers restrict programmatic PiP resize; CSS layout still adapts cleanly
     }
@@ -1468,118 +1476,48 @@ export function createScreenAssistController({
     });
   }
 
-  async function morphStageWindowIntoPopup(stageWin, { startMinimized = true } = {}) {
-    if (!stageWin || stageWin.closed) return false;
-    const doc = stageWin.document;
-    const activeFs = doc?.fullscreenElement || doc?.webkitFullscreenElement;
-    closeCircleOverlay({ keepWindowOpen: true, skipEmit: true });
-    if (activeFs && doc) {
-      await new Promise((resolve) => {
-        let settled = false;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          doc.removeEventListener('fullscreenchange', finish);
-          doc.removeEventListener('webkitfullscreenchange', finish);
-          resolve();
-        };
-        doc.addEventListener('fullscreenchange', finish, { once: true });
-        doc.addEventListener('webkitfullscreenchange', finish, { once: true });
-        setTimeout(finish, 180);
-      });
-    }
-    if (stageWin.closed) return false;
-
-    const targetW = startMinimized ? PIP_MIN_WIDTH : PIP_WIDTH;
-    const targetH = startMinimized ? PIP_MIN_HEIGHT : PIP_HEIGHT;
-    const applyPopupBounds = () => {
-      if (!stageWin || stageWin.closed) return;
-      try {
-        const scr = stageWin.screen || window.screen || {};
-        const availLeft = Number.isFinite(scr.availLeft) ? scr.availLeft : 0;
-        const availTop = Number.isFinite(scr.availTop) ? scr.availTop : 0;
-        const availW = Number(scr.availWidth || scr.width || 1280);
-        const availH = Number(scr.availHeight || scr.height || 800);
-        stageWin.resizeTo(targetW, targetH);
-        stageWin.moveTo(
-          Math.round(availLeft + Math.max(0, availW - targetW - 20)),
-          Math.round(availTop + Math.max(0, availH - targetH - 20))
-        );
-      } catch {
-        // Ignore popup resize/move restrictions
-      }
-    };
-    applyPopupBounds();
-    mountPipShellIntoWindow(stageWin, { startMinimized, isPopupFallback: true });
-    setTimeout(applyPopupBounds, 120);
-    try {
-      stageWin.focus();
-    } catch {
-      // Ignore focus restriction
-    }
-    return true;
-  }
-
-  async function restoreFloatingPopupAfterOverlay({ startMinimized = true, stageClosing = false } = {}) {
-    if (overlayRestorePromise) {
-      return overlayRestorePromise;
-    }
-    overlayRestorePromise = (async () => {
-      const activeStageWin =
-        !stageClosing && overlayWindow && overlayWindow !== window && !overlayWindow.closed
-          ? overlayWindow
-          : null;
-
-      if (restorePipAfterCircle && current.active && isDocumentPipSupported() && (!pipWindow || pipWindow.closed)) {
-        restorePipAfterCircle = false;
-        const reopened = await openDocumentPipWindow({ startMinimized, silent: true });
-        if (reopened) {
-          closeCircleOverlay({ skipEmit: true });
-          emit();
-          return true;
-        }
-        if (activeStageWin && !activeStageWin.closed) {
-          await morphStageWindowIntoPopup(activeStageWin, { startMinimized });
-          return true;
-        }
-      }
-
-      restorePipAfterCircle = false;
-      closeCircleOverlay({ skipEmit: true });
-      if (pipWindow && !pipWindow.closed) {
-        setPipMinimized(startMinimized, { skipEmit: true });
-        try {
-          pipWindow.focus();
-        } catch {
-          // Ignore focus restriction
-        }
-      } else if (current.active && !current.pipOpen) {
-        miniPopupExpanded = !startMinimized;
-      }
-      emit();
-      return false;
-    })();
-    try {
-      return await overlayRestorePromise;
-    } finally {
-      overlayRestorePromise = null;
-    }
-  }
-
-  async function exitCircleToSearchOnly({ stageClosing = false } = {}) {
+  async function exitCircleToSearchOnly() {
+    capturingCleanFrame = false;
+    closeCircleOverlay();
     pipCircleMode = false;
     current.pendingAsk = false;
     pipClearLassoFn?.();
     if (current.active && !current.analyzing) {
       current.status = 'Circle to Search off — tap ◯ Circle anytime';
     }
-    await restoreFloatingPopupAfterOverlay({ startMinimized: true, stageClosing });
+    const shouldReopenPip =
+      restorePipAfterCircle &&
+      current.active &&
+      isDocumentPipSupported() &&
+      (!pipWindow || pipWindow.closed);
+    restorePipAfterCircle = false;
+
+    if (shouldReopenPip) {
+      const reopened = await openDocumentPipWindow({ startMinimized: true, silent: true });
+      if (!reopened && current.active) {
+        pendingPipRestore = true;
+        miniPopupExpanded = false;
+        emit();
+      }
+      return;
+    }
+    if (pipWindow && !pipWindow.closed) {
+      setPipMinimized(true, { skipEmit: true });
+      try {
+        pipWindow.focus();
+      } catch {
+        // Ignore focus restriction
+      }
+    } else if (current.active) {
+      miniPopupExpanded = false;
+    }
+    emit();
   }
 
   function openCircleStagePopupWindow(
     openerWin = window,
     onStageReady = null,
-    { hiddenCorner = false } = {}
+    { compactCorner = false } = {}
   ) {
     const baseWin = openerWin && !openerWin.closed ? openerWin : window;
     const scr = baseWin.screen || window.screen || {};
@@ -1587,17 +1525,17 @@ export function createScreenAssistController({
     const availTop = Number.isFinite(scr.availTop) ? scr.availTop : 0;
     const availW = Math.max(800, Number(scr.width || scr.availWidth || 1280));
     const availH = Math.max(600, Number(scr.height || scr.availHeight || 800));
-    const initLeft = hiddenCorner ? Math.round(availLeft + availW - 100) : Math.round(availLeft);
-    const initTop = hiddenCorner ? Math.round(availTop + availH - 32) : Math.round(availTop);
-    const initW = hiddenCorner ? 100 : Math.round(availW);
-    const initH = hiddenCorner ? 32 : Math.round(availH);
+    const winLeft = compactCorner ? availLeft + availW - 120 : availLeft;
+    const winTop = compactCorner ? availTop + availH - 120 : availTop;
+    const winW = compactCorner ? 100 : availW;
+    const winH = compactCorner ? 100 : availH;
     const features = [
       'popup=yes',
-      hiddenCorner ? '' : 'fullscreen=yes',
-      `left=${initLeft}`,
-      `top=${initTop}`,
-      `width=${initW}`,
-      `height=${initH}`,
+      compactCorner ? '' : 'fullscreen=yes',
+      `left=${Math.round(winLeft)}`,
+      `top=${Math.round(winTop)}`,
+      `width=${Math.round(winW)}`,
+      `height=${Math.round(winH)}`,
       'resizable=yes',
       'scrollbars=no'
     ]
@@ -1607,22 +1545,40 @@ export function createScreenAssistController({
     let mounted = false;
     const stageUrl = new URL('./circle-stage.html', window.location.href).href;
 
+    const clearStageHooks = () => {
+      if (typeof window !== 'undefined' && window.__duetodayCircleStageReady) {
+        delete window.__duetodayCircleStageReady;
+      }
+      try {
+        if (baseWin && !baseWin.closed && baseWin !== window && baseWin.__duetodayCircleStageReady) {
+          delete baseWin.__duetodayCircleStageReady;
+        }
+      } catch {
+        // Ignore cross-window cleanup
+      }
+    };
+
     const completeMount = (win) => {
       if (mounted || !win || win.closed) return;
       mounted = true;
+      clearStageHooks();
       try {
         win.document?.getElementById('cts-stage-boot')?.remove();
       } catch {
-        // Ignore DOM errors
-      }
-      if (typeof window !== 'undefined' && window.__duetodayCircleStageReady) {
-        delete window.__duetodayCircleStageReady;
+        // Ignore boot element cleanup
       }
       onStageReady?.(win);
     };
 
     if (typeof window !== 'undefined') {
       window.__duetodayCircleStageReady = completeMount;
+    }
+    try {
+      if (baseWin && !baseWin.closed && baseWin !== window) {
+        baseWin.__duetodayCircleStageReady = completeMount;
+      }
+    } catch {
+      // Ignore
     }
 
     let stageWin = null;
@@ -1639,20 +1595,17 @@ export function createScreenAssistController({
       }
     }
     if (!stageWin || stageWin.closed) {
-      if (typeof window !== 'undefined' && window.__duetodayCircleStageReady) {
-        delete window.__duetodayCircleStageReady;
-      }
+      clearStageHooks();
       return null;
     }
 
-    try {
-      stageWin.moveTo(initLeft, initTop);
-      stageWin.resizeTo(initW, initH);
-      if (hiddenCorner) {
-        stageWin.blur();
+    if (!compactCorner) {
+      try {
+        stageWin.moveTo(Math.round(availLeft), Math.round(availTop));
+        stageWin.resizeTo(Math.round(availW), Math.round(availH));
+      } catch {
+        // Ignore browser move/resize limits
       }
-    } catch {
-      // Ignore browser move/resize limits
     }
 
     stageWin.addEventListener(
@@ -1665,7 +1618,7 @@ export function createScreenAssistController({
       },
       { once: true }
     );
-    // Fallback hooks in case PiP opener closed right after opening stageWin
+    // Fallback hook in case the cached stage page finished parsing before opener listener attached
     stageWin.addEventListener(
       'DOMContentLoaded',
       () => {
@@ -1673,23 +1626,20 @@ export function createScreenAssistController({
       },
       { once: true }
     );
-    stageWin.addEventListener(
-      'load',
-      () => {
-        completeMount(stageWin);
-      },
-      { once: true }
-    );
     setTimeout(() => {
-      if (!mounted && stageWin && !stageWin.closed && stageWin.document?.body) {
+      if (!mounted && stageWin && !stageWin.closed && stageWin.document?.readyState === 'complete') {
         completeMount(stageWin);
       }
-    }, 60);
-    setTimeout(() => {
-      if (!mounted && stageWin && !stageWin.closed && stageWin.document?.body) {
-        completeMount(stageWin);
+    }, 120);
+
+    stageWin.__duetodayExpandStage = () => {
+      try {
+        stageWin.moveTo(Math.round(availLeft), Math.round(availTop));
+        stageWin.resizeTo(Math.round(availW), Math.round(availH));
+      } catch {
+        // Ignore browser move/resize limits
       }
-    }, 180);
+    };
 
     return stageWin;
   }
@@ -1704,9 +1654,13 @@ export function createScreenAssistController({
       return;
     }
 
-    if (fromPip && pipWindow && !pipWindow.closed) {
-      const isMonitor = current.displaySurface === 'monitor';
+    pendingPipRestore = false;
+    const isMonitor = current.displaySurface === 'monitor';
+    const isCurrentWindowShare = current.displaySurface === 'window' && !document.hidden;
 
+    // When triggered from the always-on-top Document PiP pop-up, make the mini pop-up
+    // disappear BEFORE capturing the screen so it is never photographed, then restore it on Esc.
+    if (fromPip && pipWindow && !pipWindow.closed) {
       if (overlayRoot && overlayWindow && !overlayWindow.closed) {
         if (isMonitor) {
           const freshSnap = await grabTrackFrameAsync({ cropRect: null, maxWidth: 1920 });
@@ -1724,175 +1678,145 @@ export function createScreenAssistController({
         return;
       }
 
-      restorePipAfterCircle = true;
+      const openerHasActivation = Boolean(window.navigator?.userActivation?.isActive);
+      const canClosePipBeforePopup = openerHasActivation || !document.hidden;
       pipCircleMode = false;
+      restorePipAfterCircle = true;
+      capturingCleanFrame = true;
+      current.overlayOpen = true;
 
-      // Fallback popup-window mode: hide pill completely before capturing Entire Screen,
-      // then expand right into full-screen Circle to Search with the top bar.
-      if (pipWindowIsPopupFallback) {
-        const stageWin = pipWindow;
-        let instantSnap = null;
-        if (isMonitor) {
-          try {
-            if (stageWin.document?.documentElement) {
-              stageWin.document.documentElement.style.opacity = '0';
-            }
-            const scr = stageWin.screen || window.screen || {};
-            const availLeft = Number.isFinite(scr.availLeft) ? scr.availLeft : 0;
-            const availTop = Number.isFinite(scr.availTop) ? scr.availTop : 0;
-            const availW = Number(scr.availWidth || scr.width || 1280);
-            const availH = Number(scr.availHeight || scr.height || 800);
-            stageWin.resizeTo(100, 32);
-            stageWin.moveTo(Math.round(availLeft + availW), Math.round(availTop + availH));
-            stageWin.blur();
-          } catch {
-            // Ignore resize/blur limits
+      if (canClosePipBeforePopup) {
+        try {
+          // Close the PiP mini pop-up BEFORE capturing so it disappears cleanly from screen
+          closeDocumentPipWindow();
+          if (miniPopupRoot) {
+            destroyMiniPopup();
           }
           await waitForCleanVideoFrame(220);
-          instantSnap = await grabTrackFrameAsync({ cropRect: null, maxWidth: 1920 });
-          if (instantSnap?.dataUrl) {
-            lastExternalScreenFrame = instantSnap;
-            current.fullFrameDataUrl = instantSnap.dataUrl;
-          }
-        }
 
-        try {
-          stageWin.__duetodayPipCleanup?.();
-          delete stageWin.__duetodayPipCleanup;
-        } catch {
-          // Ignore cleanup
-        }
-        pipWindow = null;
-        pipWindowIsPopupFallback = false;
-        pipVideoEl = null;
-        lastPipBodySignature = '';
-        current.pipOpen = false;
-        current.pipMode = 'none';
-
-        try {
-          const doc = stageWin.document;
-          if (doc.documentElement) {
-            doc.documentElement.style.opacity = '';
+          let instantSnap = null;
+          if (isMonitor || isCurrentWindowShare) {
+            instantSnap = await grabTrackFrameAsync({ cropRect: null, maxWidth: 1920 });
+            if (instantSnap?.dataUrl) {
+              lastExternalScreenFrame = instantSnap;
+              current.fullFrameDataUrl = instantSnap.dataUrl;
+            }
           }
-          doc.body.replaceChildren();
-          if (!doc.querySelector('link[rel="stylesheet"]')) {
-            const links = document.querySelectorAll('link[rel="stylesheet"]');
-            links.forEach((linkEl) => {
-              if (!linkEl.href) return;
-              const clone = doc.createElement('link');
-              clone.rel = 'stylesheet';
-              clone.href = linkEl.href;
-              doc.head.appendChild(clone);
+
+          capturingCleanFrame = false;
+
+          const stageWin = openCircleStagePopupWindow(window, (readyWin) => {
+            openCircleOverlay({
+              tryFullscreen: true,
+              forceFrozenFrame:
+                isMonitor || isCurrentWindowShare ? instantSnap || lastExternalScreenFrame || null : null,
+              targetWindow: readyWin
             });
-          }
-          const scr = stageWin.screen || window.screen || {};
-          const availLeft = Number.isFinite(scr.availLeft) ? scr.availLeft : 0;
-          const availTop = Number.isFinite(scr.availTop) ? scr.availTop : 0;
-          const availW = Math.max(800, Number(scr.width || scr.availWidth || 1280));
-          const availH = Math.max(600, Number(scr.height || scr.availHeight || 800));
-          stageWin.moveTo(Math.round(availLeft), Math.round(availTop));
-          stageWin.resizeTo(Math.round(availW), Math.round(availH));
-          stageWin.focus();
-        } catch {
-          // Ignore window adjustments
-        }
+          });
 
-        openCircleOverlay({
-          tryFullscreen: true,
-          forceFrozenFrame: isMonitor ? instantSnap : null,
-          targetWindow: stageWin
-        });
-        return;
+          if (stageWin) {
+            emit();
+            return;
+          }
+
+          // Pop-ups blocked on main window -> open full-screen Circle to Search directly in-page
+          openCircleOverlay({
+            tryFullscreen: true,
+            forceFrozenFrame:
+              isMonitor || isCurrentWindowShare ? instantSnap || lastExternalScreenFrame || null : null
+          });
+          return;
+        } catch {
+          capturingCleanFrame = false;
+          current.overlayOpen = false;
+          emit();
+          return;
+        }
       }
 
-      // Open the Circle to Search stage window SYNCHRONOUSLY while pipWindow has fresh user activation
-      // (tucked at a tiny corner if Entire Screen needs a clean frame first), then immediately close pipWindow!
-      const activePip = pipWindow;
+      // Main tab is backgrounded and only pipWindow holds transient user activation:
+      // Open the stage window from pipWindow (compact corner while snapshotting monitor so
+      // it never blocks the screen), close pipWindow immediately BEFORE screen capture, then expand.
       let readyStageWin = null;
-      let snapDonePromise = Promise.resolve(null);
-      let didStartMount = false;
+      let captureFinished = !isMonitor;
+      let deferredInstantSnap = null;
+      let mounted = false;
 
-      const tryFinishStageMount = async () => {
-        if (didStartMount || !readyStageWin || readyStageWin.closed) return;
-        const snap = await snapDonePromise;
-        if (didStartMount || !readyStageWin || readyStageWin.closed) return;
-        didStartMount = true;
-        if (isMonitor) {
-          try {
-            const scr = readyStageWin.screen || window.screen || {};
-            const availLeft = Number.isFinite(scr.availLeft) ? scr.availLeft : 0;
-            const availTop = Number.isFinite(scr.availTop) ? scr.availTop : 0;
-            const availW = Math.max(800, Number(scr.width || scr.availWidth || 1280));
-            const availH = Math.max(600, Number(scr.height || scr.availHeight || 800));
-            readyStageWin.moveTo(Math.round(availLeft), Math.round(availTop));
-            readyStageWin.resizeTo(Math.round(availW), Math.round(availH));
-            readyStageWin.focus();
-          } catch {
-            // Ignore resize/focus limits
-          }
-        }
+      const tryMountStage = () => {
+        if (mounted || !captureFinished || !readyStageWin || readyStageWin.closed) return;
+        mounted = true;
+        readyStageWin.__duetodayExpandStage?.();
         openCircleOverlay({
           tryFullscreen: true,
-          forceFrozenFrame: isMonitor ? snap : null,
+          forceFrozenFrame: isMonitor ? deferredInstantSnap || lastExternalScreenFrame || null : null,
           targetWindow: readyStageWin
         });
       };
 
       const stageWin = openCircleStagePopupWindow(
-        activePip,
-        (readyWin) => {
-          readyStageWin = readyWin;
-          tryFinishStageMount();
+        pipWindow,
+        (win) => {
+          readyStageWin = win;
+          tryMountStage();
         },
-        { hiddenCorner: isMonitor }
+        { compactCorner: isMonitor }
       );
 
-      if (stageWin) {
-        // Close ONLY the small mini pill pop-up immediately so it disappears cleanly
-        closeDocumentPipWindow();
-        if (isMonitor) {
-          lastExternalScreenFrame = null;
-        }
-        current.overlayOpen = true;
-        emit();
-
-        if (isMonitor) {
-          snapDonePromise = (async () => {
-            await waitForCleanVideoFrame(220);
-            const snap = await grabTrackFrameAsync({ cropRect: null, maxWidth: 1920 });
-            if (snap?.dataUrl) {
-              lastExternalScreenFrame = snap;
-              current.fullFrameDataUrl = snap.dataUrl;
-            }
-            return snap;
-          })();
-        }
-        tryFinishStageMount();
+      if (!stageWin) {
+        // Popup blocker prevented the standalone full-screen window -> fall back cleanly inside PiP
+        capturingCleanFrame = false;
+        restorePipAfterCircle = false;
+        current.overlayOpen = false;
+        onToast?.('Allow pop-ups for full-screen Circle to Search — using floating pop-up mode.');
+        enterPipCircleMode();
         return;
       }
 
-      // Popup blocker prevented opening stageWin — keep PiP open and use in-PiP circle mode
-      restorePipAfterCircle = false;
-      onToast?.('Allow pop-ups for full-screen Circle to Search — using floating pop-up mode.');
-      enterPipCircleMode();
-      return;
+      // Disappear the PiP mini pop-up immediately BEFORE capturing the screen
+      closeDocumentPipWindow();
+
+      try {
+        if (isMonitor) {
+          await waitForCleanVideoFrame(220);
+          deferredInstantSnap = await grabTrackFrameAsync({ cropRect: null, maxWidth: 1920 });
+          if (deferredInstantSnap?.dataUrl) {
+            lastExternalScreenFrame = deferredInstantSnap;
+            current.fullFrameDataUrl = deferredInstantSnap.dataUrl;
+          }
+          captureFinished = true;
+        }
+        capturingCleanFrame = false;
+        emit();
+        tryMountStage();
+        return;
+      } catch {
+        capturingCleanFrame = false;
+        current.overlayOpen = false;
+        emit();
+        return;
+      }
     }
 
     const hadMiniPopup = Boolean(miniPopupRoot && miniPopupRoot.isConnected);
-    const isMonitor = current.displaySurface === 'monitor';
+    const hadPipPopup = Boolean(pipWindow && !pipWindow.closed);
     capturingCleanFrame = true;
 
     try {
-      // Hide the in-page pop-up BEFORE snapshotting so it is never photographed
+      // Hide/close any visible mini pop-up BEFORE snapshotting so it is never photographed
+      if (hadPipPopup) {
+        restorePipAfterCircle = true;
+        closeDocumentPipWindow();
+      }
       if (hadMiniPopup) {
         destroyMiniPopup();
       }
 
+      if (hadMiniPopup || hadPipPopup) {
+        await waitForCleanVideoFrame(220);
+      }
+
       let instantSnap = null;
-      if (isMonitor) {
-        if (hadMiniPopup) {
-          await waitForCleanVideoFrame(80);
-        }
+      if (isMonitor || isCurrentWindowShare) {
         instantSnap = await grabTrackFrameAsync({ cropRect: null, maxWidth: 1920 });
         if (instantSnap?.dataUrl) {
           lastExternalScreenFrame = instantSnap;
@@ -1902,11 +1826,12 @@ export function createScreenAssistController({
 
       capturingCleanFrame = false;
 
-      // For shared tabs/windows, keep forceFrozenFrame null so the live <video> renders
+      // For shared external tabs/windows, keep forceFrozenFrame null so the live <video> renders
       // immediately with zero chance of a black snapshot.
       openCircleOverlay({
         tryFullscreen: true,
-        forceFrozenFrame: isMonitor ? instantSnap || lastExternalScreenFrame || null : null
+        forceFrozenFrame:
+          isMonitor || isCurrentWindowShare ? instantSnap || lastExternalScreenFrame || null : null
       });
     } catch {
       capturingCleanFrame = false;
@@ -1914,7 +1839,7 @@ export function createScreenAssistController({
     }
   }
 
-  function closeCircleOverlay({ keepWindowOpen = false, skipEmit = false } = {}) {
+  function closeCircleOverlay() {
     if (overlayLockTimer) {
       clearTimeout(overlayLockTimer);
       overlayLockTimer = null;
@@ -1942,7 +1867,7 @@ export function createScreenAssistController({
 
     if (targetDoc) {
       const fsEl = targetDoc.fullscreenElement || targetDoc.webkitFullscreenElement;
-      if (fsEl && overlayRoot && (fsEl === overlayRoot || fsEl === targetDoc.documentElement || overlayRoot.contains(fsEl))) {
+      if (fsEl && overlayRoot && (fsEl === overlayRoot || overlayRoot.contains(fsEl))) {
         try {
           if (typeof targetDoc.exitFullscreen === 'function') {
             targetDoc.exitFullscreen().catch(() => {});
@@ -1965,7 +1890,7 @@ export function createScreenAssistController({
     }
 
     overlayWindow = null;
-    if (!keepWindowOpen && winToClose && winToClose !== window && !winToClose.closed) {
+    if (winToClose && winToClose !== window && !winToClose.closed) {
       try {
         winToClose.close();
       } catch {
@@ -1975,9 +1900,7 @@ export function createScreenAssistController({
 
     if (current.overlayOpen || wasOpen) {
       current.overlayOpen = false;
-      if (!skipEmit) {
-        emit();
-      }
+      emit();
     }
   }
 
@@ -2683,14 +2606,26 @@ export function createScreenAssistController({
       });
     });
 
-    solveFullBtn.addEventListener('click', async () => {
+    solveFullBtn.addEventListener('click', () => {
       const fullFrame =
         (isFrozen && stageImg.complete && stageImg.naturalWidth > 0
           ? captureFromSourceElement(stageImg, { cropRect: null, rejectBlack: false })
           : null) ||
         frozenFrameObj ||
         captureJpegFrame({ cropRect: null, preferredVideo: stageVideo, rejectBlack: false });
-      await restoreFloatingPopupAfterOverlay({ startMinimized: false });
+      closeCircleOverlay();
+      if (restorePipAfterCircle && isDocumentPipSupported() && (!pipWindow || pipWindow.closed)) {
+        restorePipAfterCircle = false;
+        openDocumentPipWindow({ startMinimized: false, silent: true }).then((opened) => {
+          if (!opened && current.active) {
+            pendingPipRestore = true;
+            miniPopupExpanded = true;
+            emit();
+          }
+        });
+      } else if (!current.pipOpen) {
+        miniPopupExpanded = true;
+      }
       scanNow({ fullScreen: true, preCapturedFrame: fullFrame });
     });
 
@@ -2702,12 +2637,24 @@ export function createScreenAssistController({
       clearStagedSelection({ unfreezeIfLiveCapable: true });
     });
 
-    askDock.addEventListener('submit', async (e) => {
+    askDock.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!stagedSelection) return;
       const { norm, frame } = stagedSelection;
       const q = (askInput.value || '').trim();
-      await restoreFloatingPopupAfterOverlay({ startMinimized: false });
+      closeCircleOverlay();
+      if (restorePipAfterCircle && isDocumentPipSupported() && (!pipWindow || pipWindow.closed)) {
+        restorePipAfterCircle = false;
+        openDocumentPipWindow({ startMinimized: false, silent: true }).then((opened) => {
+          if (!opened && current.active) {
+            pendingPipRestore = true;
+            miniPopupExpanded = true;
+            emit();
+          }
+        });
+      } else if (!current.pipOpen) {
+        miniPopupExpanded = true;
+      }
       scanNow({
         cropRect: norm,
         customQuestion: q,
@@ -2746,7 +2693,7 @@ export function createScreenAssistController({
 
     const onPopupClosed = () => {
       if (overlayWindow === targetWin) {
-        exitCircleToSearchOnly({ stageClosing: true });
+        exitCircleToSearchOnly();
       }
     };
 
@@ -2785,7 +2732,6 @@ export function createScreenAssistController({
 
     overlayWindow = targetWin;
     overlayRoot = root;
-    targetDoc.getElementById('cts-stage-boot')?.remove();
     targetDoc.body.appendChild(root);
     current.overlayOpen = true;
     emit();
@@ -2809,6 +2755,7 @@ export function createScreenAssistController({
 
     if (tryFullscreen) {
       await requestOverlayFullscreen(root, targetDoc);
+      if (overlayRoot !== root) return;
       updateFullscreenBtn();
       scheduleFrame(redrawCurrentOverlay);
     }
@@ -3001,21 +2948,8 @@ export function createScreenAssistController({
   }
 
   function closeDocumentPipWindow() {
-    if (pipWindow && !pipWindow.closed) {
-      try {
-        pipWindow.__duetodayPipCleanup?.();
-        delete pipWindow.__duetodayPipCleanup;
-      } catch {
-        // Ignore cleanup errors
-      }
-      try {
-        pipWindow.close();
-      } catch {
-        // Ignore close errors
-      }
-    }
+    const win = pipWindow;
     pipWindow = null;
-    pipWindowIsPopupFallback = false;
     pipVideoEl = null;
     pipCircleMode = false;
     pipMinimized = true;
@@ -3024,9 +2958,33 @@ export function createScreenAssistController({
       current.pipOpen = false;
       current.pipMode = 'none';
     }
+    if (win && !win.closed) {
+      suppressPipCloseStop = true;
+      try {
+        win.close();
+      } catch {
+        // Ignore close errors
+      }
+      setTimeout(() => {
+        suppressPipCloseStop = false;
+      }, 0);
+    }
   }
 
   function closeVideoPipWindow() {
+    const hadVideoPip =
+      (typeof document !== 'undefined' &&
+        document.pictureInPictureElement &&
+        document.pictureInPictureElement === videoPipEl) ||
+      (videoPipEl &&
+        typeof videoPipEl.webkitPresentationMode === 'string' &&
+        videoPipEl.webkitPresentationMode === 'picture-in-picture');
+    if (hadVideoPip) {
+      suppressVideoPipCloseStop = true;
+      setTimeout(() => {
+        suppressVideoPipCloseStop = false;
+      }, 0);
+    }
     if (typeof document !== 'undefined' && document.pictureInPictureElement && document.pictureInPictureElement === videoPipEl) {
       document.exitPictureInPicture().catch(() => {});
     }
@@ -3304,12 +3262,24 @@ export function createScreenAssistController({
         document.body.appendChild(videoPipEl);
 
         videoPipEl.addEventListener('leavepictureinpicture', () => {
+          const wasProgrammatic = suppressVideoPipCloseStop;
+          suppressVideoPipCloseStop = false;
           closeVideoPipWindow();
+          if (!wasProgrammatic && current.active) {
+            stop();
+            return;
+          }
           emit();
         });
         videoPipEl.addEventListener('webkitpresentationmodechanged', () => {
           if (videoPipEl && videoPipEl.webkitPresentationMode !== 'picture-in-picture') {
+            const wasProgrammatic = suppressVideoPipCloseStop;
+            suppressVideoPipCloseStop = false;
             closeVideoPipWindow();
+            if (!wasProgrammatic && current.active) {
+              stop();
+              return;
+            }
             emit();
           }
         });
@@ -3587,16 +3557,15 @@ export function createScreenAssistController({
 
   async function openDocumentPipWindow({ startMinimized = true, silent = false } = {}) {
     if (!isDocumentPipSupported()) return false;
-    if (pipWindow && !pipWindow.closed && !pipWindowIsPopupFallback) {
+    if (pipWindow && !pipWindow.closed) {
       setPipMinimized(startMinimized);
       pipWindow.focus();
       return true;
     }
     pipMinimized = Boolean(startMinimized);
     current.pipMinimized = pipMinimized;
-    let nextPipWin = null;
     try {
-      nextPipWin = await window.documentPictureInPicture.requestWindow({
+      pipWindow = await window.documentPictureInPicture.requestWindow({
         width: pipMinimized ? PIP_MIN_WIDTH : PIP_WIDTH,
         height: pipMinimized ? PIP_MIN_HEIGHT : PIP_HEIGHT,
         preferInitialWindowPlacement: true
@@ -3610,33 +3579,16 @@ export function createScreenAssistController({
       return false;
     }
 
-    mountPipShellIntoWindow(nextPipWin, { startMinimized, isPopupFallback: false });
-    return true;
-  }
-
-  function mountPipShellIntoWindow(targetWin, { startMinimized = true, isPopupFallback = false } = {}) {
-    if (!targetWin || targetWin.closed) return false;
-    try {
-      targetWin.__duetodayPipCleanup?.();
-    } catch {
-      // Ignore prior cleanup errors
-    }
-
-    pipWindow = targetWin;
-    pipWindowIsPopupFallback = Boolean(isPopupFallback);
-    pipMinimized = Boolean(startMinimized);
-    current.pipMinimized = pipMinimized;
+    const createdPipWin = pipWindow;
+    pendingPipRestore = false;
     pipCircleMode = false;
     lastPipBodySignature = '';
 
     activeTheme = resolveScreenAssistTheme(getThemePalette?.());
-    const doc = targetWin.document;
-    doc.getElementById('duetoday-pip-style')?.remove();
-    doc.body.replaceChildren();
+    const doc = createdPipWin.document;
     doc.title = 'Gemini Live — Circle to Search';
     applyThemeToPipDoc(doc, activeTheme);
     const style = doc.createElement('style');
-    style.id = 'duetoday-pip-style';
     style.textContent = `
       * { box-sizing: border-box; }
       html, body { height: 100%; margin: 0; padding: 0; }
@@ -4528,12 +4480,8 @@ export function createScreenAssistController({
     miniCloseBtn.type = 'button';
     miniCloseBtn.className = 'gem-mini-icon-btn danger';
     miniCloseBtn.textContent = '✕';
-    miniCloseBtn.title = 'Close Circle to Search pop-up';
+    miniCloseBtn.title = 'Close pop-up and stop sharing';
     miniCloseBtn.addEventListener('click', () => {
-      if (current.overlayOpen) {
-        exitCircleToSearchOnly();
-        return;
-      }
       stop();
     });
 
@@ -5069,7 +5017,7 @@ export function createScreenAssistController({
     // Escape inside the floating pop-up NEVER closes or removes the pop-up:
     // it only exits Circle to Search (or collapses back to the minimized pill bar).
     // Enter submits a staged circled region immediately if focus isn't already in the input.
-    const onPipKeyDown = (e) => {
+    doc.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -5095,36 +5043,36 @@ export function createScreenAssistController({
         e.preventDefault();
         askBar.requestSubmit();
       }
-    };
+    });
 
-    const onPipPageHide = () => {
-      if (pipWindow !== targetWin) return;
-      pipWindow = null;
-      pipWindowIsPopupFallback = false;
-      pipVideoEl = null;
-      pipCircleMode = false;
-      pipMinimized = true;
-      current.pipMinimized = true;
-      pipClearLassoFn = null;
-      pipResizeLassoFn = null;
-      lastPipBodySignature = '';
-      if (current.pipOpen && current.pipMode === 'document') {
-        current.pipOpen = false;
-        current.pipMode = 'none';
+    createdPipWin.addEventListener('resize', resizeLassoCanvas);
+    createdPipWin.addEventListener('pagehide', () => {
+      const isSameActivePip = pipWindow === createdPipWin;
+      const wasProgrammatic =
+        !isSameActivePip || suppressPipCloseStop || restorePipAfterCircle || capturingCleanFrame;
+      suppressPipCloseStop = false;
+      if (isSameActivePip) {
+        pipWindow = null;
+        pipVideoEl = null;
+        pipCircleMode = false;
+        pipMinimized = true;
+        current.pipMinimized = true;
+        pipClearLassoFn = null;
+        pipResizeLassoFn = null;
+        lastPipBodySignature = '';
+        if (current.pipOpen && current.pipMode === 'document') {
+          current.pipOpen = false;
+          current.pipMode = 'none';
+        }
+      }
+      if (!wasProgrammatic && current.active) {
+        stop();
+        return;
+      }
+      if (isSameActivePip) {
         emit();
       }
-    };
-
-    doc.addEventListener('keydown', onPipKeyDown);
-    targetWin.addEventListener('resize', resizeLassoCanvas);
-    targetWin.addEventListener('pagehide', onPipPageHide);
-
-    targetWin.__duetodayPipCleanup = () => {
-      doc.removeEventListener('keydown', onPipKeyDown);
-      targetWin.removeEventListener('resize', resizeLassoCanvas);
-      targetWin.removeEventListener('pagehide', onPipPageHide);
-      doc.getElementById('duetoday-pip-style')?.remove();
-    };
+    });
 
     current.pipOpen = true;
     current.pipMode = 'document';
@@ -5277,6 +5225,16 @@ export function createScreenAssistController({
       syncMiniPopup();
     });
 
+    const miniFloatBtn = document.createElement('button');
+    miniFloatBtn.type = 'button';
+    miniFloatBtn.className = 'cts-mini-icon-btn';
+    miniFloatBtn.dataset.role = 'mini-float';
+    miniFloatBtn.textContent = '⤢';
+    miniFloatBtn.title = 'Pop out floating window on top of all tabs';
+    miniFloatBtn.setAttribute('aria-label', 'Pop out floating window on top of all tabs');
+    miniFloatBtn.style.display = isFloatingWindowSupported() ? 'inline-flex' : 'none';
+    miniFloatBtn.addEventListener('click', () => openFloatingWindow());
+
     const miniCloseBtn = document.createElement('button');
     miniCloseBtn.type = 'button';
     miniCloseBtn.className = 'cts-mini-icon-btn is-danger';
@@ -5284,7 +5242,7 @@ export function createScreenAssistController({
     miniCloseBtn.title = 'Close pop-up and stop sharing';
     miniCloseBtn.addEventListener('click', () => stop());
 
-    pillBar.append(dragGrip, miniSparkle, miniCircleBtn, miniForm, miniExpandBtn, miniCloseBtn);
+    pillBar.append(dragGrip, miniSparkle, miniCircleBtn, miniForm, miniExpandBtn, miniFloatBtn, miniCloseBtn);
 
     // 2. Expanded floating answer card
     const card = document.createElement('div');
@@ -5520,6 +5478,8 @@ export function createScreenAssistController({
 
     const miniInput = root.querySelector('[data-role="mini-input"]');
     const miniDot = root.querySelector('[data-role="mini-dot"]');
+    const miniFloatBtn = root.querySelector('[data-role="mini-float"]');
+    const cardFloatBtn = root.querySelector('[data-role="card-float"]');
     const cardStatus = root.querySelector('[data-role="card-status"]');
     const cropThumb = root.querySelector('[data-role="crop-thumb"]');
     const cropLabel = root.querySelector('[data-role="crop-label"]');
@@ -5531,6 +5491,14 @@ export function createScreenAssistController({
     const cardInput = root.querySelector('[data-role="card-input"]');
     const cardSend = root.querySelector('[data-role="card-send"]');
 
+    if (miniFloatBtn) {
+      miniFloatBtn.style.display = isFloatingWindowSupported() ? 'inline-flex' : 'none';
+      miniFloatBtn.classList.toggle('is-float-highlight', Boolean(pendingPipRestore));
+    }
+    if (cardFloatBtn) {
+      cardFloatBtn.style.display = isFloatingWindowSupported() ? 'inline-flex' : 'none';
+      cardFloatBtn.classList.toggle('is-float-highlight', Boolean(pendingPipRestore));
+    }
     if (miniDot) {
       miniDot.style.display =
         current.analyzing || current.answer || current.error ? 'inline-block' : 'none';
@@ -5641,6 +5609,7 @@ export function createScreenAssistController({
     stagedCropFrame = null;
     lastCircledFrame = null;
     restorePipAfterCircle = false;
+    pendingPipRestore = false;
     capturingCleanFrame = false;
     pipMinimized = true;
     current.pipMinimized = true;
