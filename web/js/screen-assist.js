@@ -8,12 +8,12 @@ import {
 } from './ai.js?v=87';
 
 const MAX_CAPTURE_WIDTH = 1600;
-const PIP_WIDTH = 490;
-const PIP_HEIGHT = 640;
+const PIP_WIDTH = 450;
+const PIP_HEIGHT = 600;
 const PIP_CIRCLE_WIDTH = 740;
 const PIP_CIRCLE_HEIGHT = 560;
-const PIP_MIN_WIDTH = 460;
-const PIP_MIN_HEIGHT = 114;
+const PIP_MIN_WIDTH = 380;
+const PIP_MIN_HEIGHT = 82;
 const PIP_CIRCLING_MINI_WIDTH = 240;
 const PIP_CIRCLING_MINI_HEIGHT = 56;
 const MIN_REGION_FRACTION = 0.02;
@@ -328,11 +328,13 @@ export function createScreenAssistController({
   // Optional Document PiP floating pop-up state (Chrome / Edge / Windows / Chromebook / Brave / Arc)
   let pipWindow = null;
   let pipVideoEl = null;
+  let pipLiveVideoEl = null;
   let pipCircleMode = false;
   let pipMinimized = true;
   let pipClearLassoFn = null;
   let pipResizeLassoFn = null;
   let lastPipBodySignature = '';
+  let lastPipTargetSize = { w: 0, h: 0 };
   let restorePipAfterCircle = false;
   let capturingCleanFrame = false;
   let mainTabRecentlyActive = typeof document !== 'undefined' ? !document.hidden : true;
@@ -458,7 +460,7 @@ export function createScreenAssistController({
     preferredVideo = null,
     rejectBlack = !cropRect
   } = {}) {
-    const candidates = [preferredVideo, pipVideoEl, videoEl].filter(Boolean);
+    const candidates = [preferredVideo, pipLiveVideoEl, pipVideoEl, videoEl].filter(Boolean);
     for (const src of candidates) {
       const frame = captureFromSourceElement(src, { cropRect, maxWidth, rejectBlack });
       if (frame) return frame;
@@ -1551,7 +1553,7 @@ export function createScreenAssistController({
     }
   }
 
-  function resizePipForCurrentMode() {
+  function resizePipForCurrentMode({ force = false } = {}) {
     if (!pipWindow || pipWindow.closed) return;
     let targetW = PIP_WIDTH;
     let targetH = PIP_HEIGHT;
@@ -1566,6 +1568,15 @@ export function createScreenAssistController({
       targetW = Math.min(PIP_CIRCLE_WIDTH, Math.max(520, Math.round(availW * 0.62)));
       targetH = Math.min(PIP_CIRCLE_HEIGHT, Math.max(440, Math.round(availH * 0.66)));
     }
+    const alreadyTarget =
+      !force &&
+      lastPipTargetSize.w === targetW &&
+      lastPipTargetSize.h === targetH &&
+      Math.abs((pipWindow.innerWidth || targetW) - targetW) <= 18 &&
+      Math.abs((pipWindow.innerHeight || targetH) - targetH) <= 18;
+    if (alreadyTarget) return;
+
+    lastPipTargetSize = { w: targetW, h: targetH };
     try {
       pipWindow.resizeTo(targetW, targetH);
     } catch {
@@ -1573,7 +1584,7 @@ export function createScreenAssistController({
     }
   }
 
-  function setPipMinimized(nextMinimized, { skipEmit = false } = {}) {
+  function setPipMinimized(nextMinimized, { skipEmit = false, skipResize = false } = {}) {
     pipMinimized = Boolean(nextMinimized);
     current.pipMinimized = pipMinimized;
     if (pipWindow && !pipWindow.closed) {
@@ -1583,7 +1594,9 @@ export function createScreenAssistController({
         shell.classList.toggle('is-overlay-open', Boolean(current.overlayOpen && pipMinimized));
         shell.classList.toggle('is-circling', Boolean(current.active && pipCircleMode && !pipMinimized));
       }
-      resizePipForCurrentMode();
+      if (!skipResize) {
+        resizePipForCurrentMode();
+      }
     }
     if (!skipEmit) {
       emit();
@@ -1746,10 +1759,15 @@ export function createScreenAssistController({
     // in ~15-40ms — works reliably on 100% static webpages AND when DueToday is backgrounded!
     const track = stream?.getVideoTracks?.()[0];
     if (track && track.readyState === 'live' && typeof window.ImageCapture === 'function') {
+      const grabBitmapWithTimeout = (ic, ms = 420) =>
+        Promise.race([
+          ic.grabFrame(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('grabFrame timeout')), ms))
+        ]);
       try {
         const ic = new window.ImageCapture(track);
         let firstGood = null;
-        const bitmap1 = await ic.grabFrame();
+        const bitmap1 = await grabBitmapWithTimeout(ic, 420);
         try {
           firstGood = captureFromSourceElement(bitmap1, {
             cropRect,
@@ -1762,7 +1780,7 @@ export function createScreenAssistController({
         if (hadOsPopup || hadInPagePopup) {
           await new Promise((resolve) => setTimeout(resolve, 45));
           try {
-            const bitmap2 = await ic.grabFrame();
+            const bitmap2 = await grabBitmapWithTimeout(ic, 320);
             try {
               const secondGood = captureFromSourceElement(bitmap2, {
                 cropRect,
@@ -1885,7 +1903,6 @@ export function createScreenAssistController({
     const availH = Math.max(600, Number(scr.availHeight || scr.height || 800));
     const features = [
       'popup=yes',
-      'fullscreen=yes',
       `left=${Math.round(availLeft)}`,
       `top=${Math.round(availTop)}`,
       `width=${Math.round(availW)}`,
@@ -1940,18 +1957,21 @@ export function createScreenAssistController({
       }
     }
 
+    // Prefer opening from the main opener window when it has propagated transient activation
+    // (guarantees a true standalone TYPE_POPUP window in Chrome over any other tab or app),
+    // and fall back immediately to baseWin (pipWindow) if needed.
+    const openerActive = Boolean(window.navigator?.userActivation?.isActive);
+    const openOrder =
+      openerActive && baseWin !== window ? [window, baseWin] : [baseWin, window];
     let stageWin = null;
-    try {
-      stageWin = baseWin.open(stageUrl, 'duetoday_circle_stage', features);
-    } catch {
-      stageWin = null;
-    }
-    if ((!stageWin || stageWin.closed) && baseWin !== window) {
+    for (const candidateWin of openOrder) {
+      if (!candidateWin || candidateWin.closed) continue;
       try {
-        stageWin = window.open(stageUrl, 'duetoday_circle_stage', features);
+        stageWin = candidateWin.open(stageUrl, 'duetoday_circle_stage', features);
       } catch {
         stageWin = null;
       }
+      if (stageWin && !stageWin.closed) break;
     }
     if (!stageWin || stageWin.closed) {
       clearReadyHooks();
@@ -2064,44 +2084,69 @@ export function createScreenAssistController({
 
       const wasPipExpanded = !pipMinimized;
       pipCircleMode = false;
-      // Keep pipWindow alive in minimized bar size so Escape immediately restores it unclipped.
-      setPipMinimized(true, { skipEmit: true });
+      // CRITICAL: Do NOT call pipWindow.resizeTo() or any async await before opening
+      // the full-screen stage window! Synchronously grab the live frame from pipLiveVideoEl
+      // (which continuously decodes inside the always-visible PiP window) and open the
+      // standalone full-screen stage in the exact same click stack frame so Chrome never
+      // drops or blocks the user gesture.
+      const syncSnap =
+        (shouldSnapshotBeforeStage
+          ? captureFromSourceElement(pipLiveVideoEl, {
+              cropRect: null,
+              maxWidth: 1920,
+              rejectBlack: true
+            }) ||
+            captureJpegFrame({
+              cropRect: null,
+              maxWidth: 1920,
+              rejectBlack: true
+            })
+          : null) || null;
+      if (syncSnap?.dataUrl) {
+        syncSnap.cleanNoPopup = true;
+        lastExternalScreenFrame = syncSnap;
+        current.fullFrameDataUrl = syncSnap.dataUrl;
+      }
+
+      setPipMinimized(true, { skipEmit: true, skipResize: true });
       if (hadMiniPopup) {
         destroyMiniPopup();
       }
 
       // If the user is on ANY other browser tab (document.hidden) or another app/window
-      // (!mainTabRecentlyActive), mounting the overlay inside the hidden DueToday tab would
-      // never show on their current tab. Open our standalone full-screen Circle stage window
-      // directly on top of their current tab/app instead!
+      // (!mainTabRecentlyActive), open our standalone full-screen Circle stage window
+      // SYNCHRONOUSLY right on top of their current tab or desktop app!
       const useStandaloneStage = Boolean(
         (typeof document !== 'undefined' && document.hidden) || !mainTabRecentlyActive
       );
 
       if (useStandaloneStage) {
-        // For a specific shared browser tab, opening the standalone stage window doesn't cover
-        // the captured tab stream — open synchronously inside the click gesture for 0ms latency!
-        if (isBrowserTab) {
-          const stageWin = openCircleStagePopupWindow(pipWindow, (win) => {
-            openCircleOverlay({
-              tryFullscreen: true,
-              targetWindow: win,
-              forceFrozenFrame: null
-            });
+        const stageWin = openCircleStagePopupWindow(pipWindow, (win) => {
+          openCircleOverlay({
+            tryFullscreen: true,
+            targetWindow: win,
+            forceFrozenFrame: isBrowserTab ? null : syncSnap || null
           });
-          if (!stageWin) {
-            enterPipCircleMode();
-            onToast?.('Pop-up blocked — circling in floating window. Allow pop-ups for full-screen Circle on other tabs.');
-          }
-          return;
+        });
+        if (!stageWin) {
+          // Only happens if browser/extension explicitly blocks pop-ups for this site
+          current.status = 'Pop-up blocked — allow pop-ups in address bar for full-screen Circle';
+          enterPipCircleMode();
+          onToast?.('Allow pop-ups for DueToday to open full-screen Circle to Search over other tabs.');
+        } else if (wasPipExpanded) {
+          resizePipForCurrentMode();
         }
+        return;
+      }
 
-        // For Entire Screen / Window shares on another tab, capture a fresh frame of what the
-        // user is viewing FIRST (while the other tab is completely unobstructed!), then pop the
-        // standalone full-screen stage right on top of that tab within the 5s user gesture window.
+      // User is actively on the DueToday tab: open edge-to-edge OS fullscreen directly in DueToday.
+      if (wasPipExpanded) {
+        resizePipForCurrentMode();
+      }
+      let instantSnap = syncSnap;
+      if (!instantSnap && (isMonitor || !current.displaySurface)) {
         capturingCleanFrame = true;
         setCapturingCleanUiHidden(true);
-        let instantSnap = null;
         try {
           instantSnap = await captureCleanScreenFrame({
             hadOsPopup: false,
@@ -2117,43 +2162,6 @@ export function createScreenAssistController({
           capturingCleanFrame = false;
           setCapturingCleanUiHidden(false);
         }
-
-        const stageWin = openCircleStagePopupWindow(pipWindow, (win) => {
-          openCircleOverlay({
-            tryFullscreen: true,
-            targetWindow: win,
-            forceFrozenFrame: instantSnap || null
-          });
-        });
-        if (!stageWin) {
-          // Fallback if user explicitly blocked pop-ups in browser settings: circle inside PiP
-          enterPipCircleMode();
-          onToast?.('Pop-up blocked — circling in floating window. Allow pop-ups for full-screen Circle on other tabs.');
-        }
-        return;
-      }
-
-      // User is actively on the DueToday tab: capture cleanly (if needed) and open edge-to-edge
-      // fullscreen directly in the DueToday window while keeping pipWindow alive.
-      capturingCleanFrame = true;
-      setCapturingCleanUiHidden(true);
-      let instantSnap = null;
-      try {
-        if (isMonitor || !current.displaySurface) {
-          instantSnap = await captureCleanScreenFrame({
-            hadOsPopup: false,
-            hadInPagePopup: hadMiniPopup,
-            waitMs: wasPipExpanded ? 110 : 0,
-            maxWidth: 1920
-          });
-          if (instantSnap?.dataUrl) {
-            lastExternalScreenFrame = instantSnap;
-            current.fullFrameDataUrl = instantSnap.dataUrl;
-          }
-        }
-      } finally {
-        capturingCleanFrame = false;
-        setCapturingCleanUiHidden(false);
       }
 
       try {
@@ -2366,40 +2374,46 @@ export function createScreenAssistController({
     const isMonitorShare = current.displaySurface === 'monitor';
     let initialFrozenFrame = forceFrozenFrame || null;
     if (!initialFrozenFrame && isMonitorShare && !preferLive) {
-      const hadPip = Boolean(pipWindow && !pipWindow.closed);
-      const hadMini = Boolean(miniPopupRoot && miniPopupRoot.isConnected);
-      const wasPipExpanded = hadPip && !pipMinimized;
-      if (hadPip || hadMini) {
-        capturingCleanFrame = true;
-        setCapturingCleanUiHidden(true);
-        try {
-          if (hadPip) {
-            setPipMinimized(true, { skipEmit: true });
-          }
-          if (hadMini) {
-            destroyMiniPopup();
-          }
-          initialFrozenFrame = await captureCleanScreenFrame({
-            hadOsPopup: false,
-            hadInPagePopup: hadMini,
-            waitMs: wasPipExpanded ? 110 : 0,
-            maxWidth: 1920
-          });
-          if (initialFrozenFrame?.dataUrl) {
-            lastExternalScreenFrame = initialFrozenFrame;
-            current.fullFrameDataUrl = initialFrozenFrame.dataUrl;
-          }
-        } finally {
-          capturingCleanFrame = false;
-          setCapturingCleanUiHidden(false);
-        }
+      if (isStandalonePopup) {
+        // Standalone full-screen stage is already open on top of the monitor; never snapshot
+        // the monitor now (it would capture the dark stage window itself).
+        initialFrozenFrame = lastExternalScreenFrame?.dataUrl ? lastExternalScreenFrame : null;
       } else {
-        initialFrozenFrame =
-          (lastExternalScreenFrame?.cleanNoPopup ? lastExternalScreenFrame : null) ||
-          captureJpegFrame({ cropRect: null, maxWidth: 1920 }) ||
-          (current.fullFrameDataUrl
-            ? { dataUrl: current.fullFrameDataUrl, width: 0, height: 0 }
-            : null);
+        const hadPip = Boolean(pipWindow && !pipWindow.closed);
+        const hadMini = Boolean(miniPopupRoot && miniPopupRoot.isConnected);
+        const wasPipExpanded = hadPip && !pipMinimized;
+        if (hadPip || hadMini) {
+          capturingCleanFrame = true;
+          setCapturingCleanUiHidden(true);
+          try {
+            if (hadPip) {
+              setPipMinimized(true, { skipEmit: true });
+            }
+            if (hadMini) {
+              destroyMiniPopup();
+            }
+            initialFrozenFrame = await captureCleanScreenFrame({
+              hadOsPopup: false,
+              hadInPagePopup: hadMini,
+              waitMs: wasPipExpanded ? 110 : 0,
+              maxWidth: 1920
+            });
+            if (initialFrozenFrame?.dataUrl) {
+              lastExternalScreenFrame = initialFrozenFrame;
+              current.fullFrameDataUrl = initialFrozenFrame.dataUrl;
+            }
+          } finally {
+            capturingCleanFrame = false;
+            setCapturingCleanUiHidden(false);
+          }
+        } else {
+          initialFrozenFrame =
+            (lastExternalScreenFrame?.cleanNoPopup ? lastExternalScreenFrame : null) ||
+            captureJpegFrame({ cropRect: null, maxWidth: 1920 }) ||
+            (current.fullFrameDataUrl
+              ? { dataUrl: current.fullFrameDataUrl, width: 0, height: 0 }
+              : null);
+        }
       }
     } else if (miniPopupRoot && miniPopupRoot.isConnected) {
       destroyMiniPopup();
@@ -2443,7 +2457,7 @@ export function createScreenAssistController({
 
     stage.append(stageVideo, stageImg, lassoCanvas);
 
-    // Floating Top Liquid Glass Pill Bar
+    // Minimal Floating Top Pill Bar (matches Android Circle to Search 1:1)
     const topBar = targetDoc.createElement('div');
     topBar.className = 'cts-topbar';
 
@@ -2454,92 +2468,23 @@ export function createScreenAssistController({
     sparkleHolder.appendChild(createSparkleSvg(targetDoc, 16, 'cts-top', activeTheme.lassoStops));
     const topHint = targetDoc.createElement('span');
     topHint.className = 'cts-topbar-hint';
-    topHint.textContent = 'Circle anything · Esc exits';
+    topHint.textContent = 'Circle anything to get the answer';
     topMeta.append(sparkleHolder, topHint);
 
     const topActions = targetDoc.createElement('div');
     topActions.className = 'cts-topbar-actions';
 
-    const snap3sBtn = targetDoc.createElement('button');
-    snap3sBtn.type = 'button';
-    snap3sBtn.className = `cts-pill-btn${isMonitorShare ? ' is-accent-soft' : ''}`;
-    snap3sBtn.textContent = '⏱ 3s Snap';
-    snap3sBtn.title = 'Switch to any app or window — captures your full screen after 3 seconds';
-
-    const refreshBtn = targetDoc.createElement('button');
-    refreshBtn.type = 'button';
-    refreshBtn.className = 'cts-pill-btn';
-    refreshBtn.textContent = isMonitorShare ? '↻ Live' : '↻ Refresh';
-    refreshBtn.title = isMonitorShare
-      ? 'Switch between frozen capture and live monitor feed'
-      : 'Resume live screen feed';
-
-    const fsBtn = targetDoc.createElement('button');
-    fsBtn.type = 'button';
-    fsBtn.className = 'cts-pill-btn is-accent-soft';
-    fsBtn.textContent = '⛶ Fullscreen';
-    fsBtn.title = 'Expand edge-to-edge across your entire display';
-
-    const switchBtn = targetDoc.createElement('button');
-    switchBtn.type = 'button';
-    switchBtn.className = 'cts-pill-btn';
-    switchBtn.textContent = 'Switch';
-    switchBtn.title = 'Share a different tab, window, or monitor';
-
-    const solveFullBtn = targetDoc.createElement('button');
-    solveFullBtn.type = 'button';
-    solveFullBtn.className = 'cts-pill-btn is-accent-soft';
-    solveFullBtn.textContent = 'Solve Full';
-    solveFullBtn.title = 'Solve the full screen without cropping';
-
     const cancelBtn = targetDoc.createElement('button');
     cancelBtn.type = 'button';
-    cancelBtn.className = 'cts-pill-btn is-close';
-    cancelBtn.textContent = '✕';
+    cancelBtn.className = 'cts-pill-btn';
+    cancelBtn.textContent = 'Esc';
     cancelBtn.setAttribute('aria-label', 'Close Circle to Search');
-    cancelBtn.title = 'Close (Esc)';
+    cancelBtn.title = 'Exit Circle to Search (Esc)';
 
-    topActions.append(snap3sBtn, refreshBtn, fsBtn, switchBtn, solveFullBtn, cancelBtn);
+    topActions.append(cancelBtn);
     topBar.append(topMeta, topActions);
 
-    // Floating Bottom Liquid Glass Ask Capsule (appears smoothly when an area is circled)
-    const askDock = targetDoc.createElement('form');
-    askDock.className = 'cts-ask-dock';
-    askDock.style.display = 'none';
-
-    const askThumb = targetDoc.createElement('img');
-    askThumb.className = 'cts-ask-thumb';
-    askThumb.alt = 'Circled screen area preview';
-
-    const modelBtn = targetDoc.createElement('button');
-    modelBtn.type = 'button';
-    modelBtn.className = 'cts-model-chip';
-    modelBtn.title = 'Switch Gemini model';
-
-    const askInput = targetDoc.createElement('input');
-    askInput.type = 'text';
-    askInput.className = 'cts-ask-input';
-    askInput.placeholder = 'Ask a question (optional), press Enter or click Ask…';
-    askInput.setAttribute('aria-label', 'Optional question for circled screen area');
-
-    const clearBtn = targetDoc.createElement('button');
-    clearBtn.type = 'button';
-    clearBtn.className = 'cts-pill-btn';
-    clearBtn.textContent = 'Clear';
-
-    const askSubmitBtn = targetDoc.createElement('button');
-    askSubmitBtn.type = 'submit';
-    askSubmitBtn.className = 'cts-ask-submit';
-    askSubmitBtn.textContent = '✦ Ask';
-
-    askDock.append(askThumb, modelBtn, askInput, clearBtn, askSubmitBtn);
-
-    // Bottom subtle status hint pill when nothing is circled yet
-    const bottomTip = targetDoc.createElement('div');
-    bottomTip.className = 'cts-bottom-tip';
-    bottomTip.textContent = 'Circle or drag over anything — then press Enter or Ask';
-
-    root.append(stage, edgeAura, topBar, bottomTip, askDock);
+    root.append(stage, edgeAura, topBar);
 
     // State inside this overlay session
     let isFrozen = false;
@@ -2553,8 +2498,6 @@ export function createScreenAssistController({
       const fsEl = targetDoc.fullscreenElement || targetDoc.webkitFullscreenElement;
       const inFs = Boolean(fsEl && (fsEl === root || fsEl === targetDoc.documentElement || root.contains(fsEl)));
       if (inFs) didEnterFullscreen = true;
-      const canFs = Boolean(root.requestFullscreen || root.webkitRequestFullscreen);
-      fsBtn.style.display = canFs && !inFs ? 'inline-flex' : 'none';
       root.classList.toggle('is-fullscreen', inFs);
     };
 
@@ -2596,25 +2539,7 @@ export function createScreenAssistController({
       setFrozenFrame(null);
     }
 
-    const syncModelChip = () => {
-      if (!getModelState) {
-        modelBtn.style.display = 'none';
-        return;
-      }
-      const modelState = getModelState() || {};
-      const aiAccess = modelState.aiAccess || null;
-      const activeChoice = effectiveAiModelChoice(modelState.selectedModel || 'AUTO', aiAccess);
-      const compactNames = {
-        AUTO: '✦ Auto',
-        NEON: '4 Neon',
-        HYDROGEN: '4 Hydro',
-        FLASH_38: '3.8 Flash'
-      };
-      modelBtn.textContent = compactNames[activeChoice] || aiModelChoiceShortLabel(activeChoice);
-      modelBtn.style.display = 'inline-flex';
-    };
-    syncModelChip();
-    overlaySyncModelFn = syncModelChip;
+    overlaySyncModelFn = null;
     overlaySyncThemeFn = () => {
       applyThemeToOverlayRoot(root, activeTheme);
       const grads = root.querySelectorAll('linearGradient[data-gem-sparkle-grad="1"]');
@@ -2626,21 +2551,6 @@ export function createScreenAssistController({
       });
       redrawCurrentOverlay();
     };
-
-    modelBtn.addEventListener('click', () => {
-      if (!getModelState || !onSelectModel) return;
-      const modelState = getModelState() || {};
-      const aiAccess = modelState.aiAccess || null;
-      const unlocked = AI_MODEL_OPTIONS.filter((opt) => isModelChoiceAllowed(opt.id, aiAccess));
-      if (unlocked.length <= 1) return;
-      const activeChoice = effectiveAiModelChoice(modelState.selectedModel || 'AUTO', aiAccess);
-      const idx = unlocked.findIndex((o) => o.id === activeChoice);
-      const next = unlocked[(idx + 1) % unlocked.length];
-      if (next) {
-        onSelectModel(next.id);
-        syncModelChip();
-      }
-    });
 
     const getSourceMediaDimensions = () => {
       if (isFrozen) {
@@ -2800,10 +2710,7 @@ export function createScreenAssistController({
 
     const clearStagedSelection = ({ unfreezeIfLiveCapable = true } = {}) => {
       stagedSelection = null;
-      askDock.style.display = 'none';
-      bottomTip.style.display = 'inline-flex';
-      askInput.value = '';
-      topHint.textContent = 'Circle anything · Esc exits';
+      topHint.textContent = 'Circle anything to get the answer';
       if (unfreezeIfLiveCapable && !isMonitorShare && !forceFrozenFrame) {
         setFrozenFrame(null);
       }
@@ -2859,8 +2766,6 @@ export function createScreenAssistController({
       resizeCanvas();
       drawing = true;
       stagedSelection = null;
-      askDock.style.display = 'none';
-      bottomTip.style.display = 'none';
       root.classList.add('is-drawing');
       trailPoints = [clientPointToMediaNorm(e.clientX, e.clientY)];
       try {
@@ -2883,8 +2788,10 @@ export function createScreenAssistController({
       }
     };
 
+    let closingForAction = false;
+
     const finishOverlayLasso = () => {
-      if (!drawing) return;
+      if (!drawing || closingForAction) return;
       drawing = false;
       root.classList.remove('is-drawing');
       const rect = stage.getBoundingClientRect();
@@ -2936,31 +2843,51 @@ export function createScreenAssistController({
         return;
       }
 
+      closingForAction = true;
       stagedSelection = { norm, frame: croppedFrame };
       stagedCropFrame = croppedFrame;
       lastCircledFrame = croppedFrame;
       current.cropRect = norm;
       current.previewDataUrl = croppedFrame.dataUrl;
       current.pendingAsk = true;
-      current.status = 'Area circled — type a question (optional), press Enter or Ask';
+      current.error = '';
+      current.status = 'Area circled — ask a question (optional) or tap Ask';
 
-      // Keep the circled region glowing on screen with the Ask bar ready — wait until
-      // the user types a question, presses Enter, or clicks Ask before calling Gemini.
-      drawOverlayCanvas([], norm);
-      askThumb.src = croppedFrame.dataUrl;
-      askDock.style.display = 'flex';
-      bottomTip.style.display = 'none';
-      topHint.textContent = '✦ Area circled — press Enter or Ask';
-      syncModelChip();
-      emit();
-
-      scheduleFrame(() => {
+      // Match Android flow 1:1: immediately expand the floating Circle to Search card
+      // (while pointerup's transient user activation is active so PiP resizes cleanly)
+      // and close the full-screen overlay so the user can type a question or tap Ask!
+      const stageRef = isStandalonePopup ? targetWin : null;
+      if (pipWindow && !pipWindow.closed) {
+        setPipMinimized(false, { skipEmit: true });
         try {
-          askInput.focus();
+          pipWindow.focus();
         } catch {
-          // Ignore focus errors
+          // Ignore focus restriction
         }
-      });
+        closeCircleOverlay();
+        emit();
+        setTimeout(() => {
+          try {
+            pipWindow?.document?.getElementById('gem-ask-input')?.focus();
+          } catch {
+            // Ignore focus restriction
+          }
+        }, 60);
+      } else {
+        restorePopupAfterCircle({ expanded: true, fromStandaloneWindow: stageRef }).finally(() => {
+          setTimeout(() => {
+            try {
+              const inputEl =
+                pipWindow?.document?.getElementById('gem-ask-input') ||
+                miniPopupRoot?.querySelector('[data-role="card-input"]');
+              inputEl?.focus();
+            } catch {
+              // Ignore focus restriction
+            }
+          }, 60);
+        });
+        closeCircleOverlay();
+      }
     };
 
     stage.addEventListener('pointerdown', onPointerDown);
@@ -2973,104 +2900,8 @@ export function createScreenAssistController({
       clearStagedSelection({ unfreezeIfLiveCapable: true });
     });
 
-    // Topbar & Ask Dock button handlers
-    snap3sBtn.addEventListener('click', () => {
-      startDelayedSnap(3);
-    });
-
-    refreshBtn.addEventListener('click', () => {
-      if (isMonitorShare) {
-        if (isFrozen) {
-          clearStagedSelection({ unfreezeIfLiveCapable: false });
-          setFrozenFrame(null);
-          refreshBtn.textContent = '❄ Freeze';
-          topHint.textContent = 'Live monitor feed (great for dual monitors) — circle anytime';
-        } else {
-          const snap = captureJpegFrame({
-            cropRect: null,
-            maxWidth: 1920,
-            preferredVideo: stageVideo,
-            rejectBlack: true
-          });
-          if (snap?.dataUrl) {
-            setFrozenFrame(snap);
-            refreshBtn.textContent = '↻ Live';
-            topHint.textContent = 'Screen frozen — circle or drag over any question';
-          }
-        }
-        scheduleFrame(redrawCurrentOverlay);
-        return;
-      }
-      clearStagedSelection({ unfreezeIfLiveCapable: true });
-      setFrozenFrame(null);
-      scheduleFrame(redrawCurrentOverlay);
-    });
-
-    fsBtn.addEventListener('click', () => {
-      requestOverlayFullscreen(root, targetDoc);
-    });
-
-    switchBtn.addEventListener('click', async () => {
-      closeCircleOverlay();
-      await beginScreenCapture({
-        fromPip: isStandalonePopup || Boolean(pipWindow && !pipWindow.closed),
-        keepFocusOnApp: true,
-        openOverlayAfterStart: !isStandalonePopup
-      });
-    });
-
-    let closingForAction = false;
-
-    solveFullBtn.addEventListener('click', async () => {
-      if (closingForAction) return;
-      closingForAction = true;
-      const fullFrame =
-        (isFrozen && stageImg.complete && stageImg.naturalWidth > 0
-          ? captureFromSourceElement(stageImg, { cropRect: null, rejectBlack: false })
-          : null) ||
-        frozenFrameObj ||
-        captureJpegFrame({ cropRect: null, preferredVideo: stageVideo, rejectBlack: false });
-      const stageRef = isStandalonePopup ? targetWin : null;
-      const restoredPip = await restorePopupAfterCircle({
-        expanded: true,
-        fromStandaloneWindow: stageRef
-      });
-      closeCircleOverlay();
-      if (!restoredPip && !current.pipOpen) {
-        miniPopupExpanded = true;
-      }
-      scanNow({ fullScreen: true, preCapturedFrame: fullFrame });
-    });
-
     cancelBtn.addEventListener('click', () => {
       exitCircleToSearchOnly();
-    });
-
-    clearBtn.addEventListener('click', () => {
-      clearStagedSelection({ unfreezeIfLiveCapable: true });
-    });
-
-    askDock.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      if (!stagedSelection || closingForAction) return;
-      closingForAction = true;
-      const { norm, frame } = stagedSelection;
-      const q = (askInput.value || '').trim();
-      const stageRef = isStandalonePopup ? targetWin : null;
-      const restoredPip = await restorePopupAfterCircle({
-        expanded: true,
-        fromStandaloneWindow: stageRef
-      });
-      closeCircleOverlay();
-      if (!restoredPip && !current.pipOpen) {
-        miniPopupExpanded = true;
-      }
-      scanNow({
-        cropRect: norm,
-        customQuestion: q,
-        preCapturedFrame: frame,
-        keepCroppedContext: true
-      });
     });
 
     const onKeyDown = (e) => {
@@ -3078,9 +2909,6 @@ export function createScreenAssistController({
         e.preventDefault();
         e.stopPropagation();
         exitCircleToSearchOnly();
-      } else if (e.key === 'Enter' && stagedSelection && targetDoc.activeElement !== askInput) {
-        e.preventDefault();
-        askDock.requestSubmit();
       }
     };
 
@@ -3247,6 +3075,9 @@ export function createScreenAssistController({
     if (pipVideoEl) {
       pipVideoEl.srcObject = null;
     }
+    if (pipLiveVideoEl) {
+      pipLiveVideoEl.srcObject = null;
+    }
     lastCapturedFrame = null;
     lastExternalScreenFrame = null;
     stagedCropFrame = null;
@@ -3380,10 +3211,22 @@ export function createScreenAssistController({
   }
 
   function attachStreamToPipVideo() {
-    if (!pipVideoEl || !stream) return;
-    if (pipVideoEl.srcObject !== stream) {
-      pipVideoEl.srcObject = stream;
-      pipVideoEl.play().catch(() => {});
+    if (!stream) return;
+    if (pipLiveVideoEl) {
+      if (pipLiveVideoEl.srcObject !== stream) {
+        pipLiveVideoEl.srcObject = stream;
+      }
+      if (pipLiveVideoEl.paused) {
+        pipLiveVideoEl.play().catch(() => {});
+      }
+    }
+    if (pipVideoEl) {
+      if (pipVideoEl.srcObject !== stream) {
+        pipVideoEl.srcObject = stream;
+      }
+      if (pipVideoEl.paused) {
+        pipVideoEl.play().catch(() => {});
+      }
     }
   }
 
@@ -3420,9 +3263,11 @@ export function createScreenAssistController({
     }
     pipWindow = null;
     pipVideoEl = null;
+    pipLiveVideoEl = null;
     pipCircleMode = false;
     pipMinimized = true;
     lastPipBodySignature = '';
+    lastPipTargetSize = { w: 0, h: 0 };
     if (current.pipMode === 'document') {
       current.pipOpen = false;
       current.pipMode = 'none';
@@ -3801,6 +3646,7 @@ export function createScreenAssistController({
       if (current.pipOpen && current.pipMode === 'document') {
         pipWindow = null;
         pipVideoEl = null;
+        pipLiveVideoEl = null;
         current.pipOpen = false;
         current.pipMode = 'none';
       }
@@ -3814,10 +3660,10 @@ export function createScreenAssistController({
     const setupView = doc.getElementById('gem-setup-view');
     const liveView = doc.getElementById('gem-live-view');
     const stageWrap = doc.getElementById('gem-stage-wrap');
+    const quickRow = doc.getElementById('gem-quick-row');
     const cropChipBar = doc.getElementById('gem-crop-chip-bar');
     const cropThumb = doc.getElementById('gem-crop-thumb');
     const cropLabel = doc.getElementById('gem-crop-label');
-    const switchBtn = doc.getElementById('gem-switch-btn');
     const endBtn = doc.getElementById('gem-end-btn');
     const statusText = doc.getElementById('gem-status-text');
     const stopSolveBanner = doc.getElementById('gem-solving-banner');
@@ -3826,12 +3672,11 @@ export function createScreenAssistController({
     const saveBtn = doc.getElementById('gem-save-btn');
     const askBar = doc.getElementById('gem-ask-bar');
     const askInput = doc.getElementById('gem-ask-input');
-    const circleToggleBtn = doc.getElementById('gem-circle-toggle-btn');
     const primaryActionBtn = doc.getElementById('gem-primary-action-btn');
     const miniCircleBtn = doc.getElementById('gem-mini-circle-btn');
+    const miniLabelEl = doc.getElementById('gem-mini-label');
     const miniExpandBtn = doc.getElementById('gem-mini-expand-btn');
     const miniDot = doc.getElementById('gem-mini-dot');
-    const miniAskInput = doc.getElementById('gem-mini-ask-input');
 
     const showFullStage = current.active && pipCircleMode;
     const isOverlayMini = Boolean(current.overlayOpen && pipMinimized);
@@ -3842,6 +3687,13 @@ export function createScreenAssistController({
       shell.classList.toggle('is-circling', Boolean(showFullStage && !pipMinimized));
     }
     resizePipForCurrentMode();
+    if (miniLabelEl) {
+      miniLabelEl.textContent = isOverlayMini
+        ? 'Circling…'
+        : current.analyzing
+          ? 'Solving…'
+          : 'Circle Search';
+    }
     if (miniCircleBtn) {
       miniCircleBtn.textContent = isOverlayMini
         ? '✦ Circling…'
@@ -3851,12 +3703,14 @@ export function createScreenAssistController({
       miniCircleBtn.title = isOverlayMini
         ? 'Bring Circle to Search overlay to front (Esc exits Circle)'
         : current.active
-          ? 'Activate Circle to Search right across your screen'
+          ? 'Circle anything on your screen'
           : 'Choose a screen, window, or tab to share';
     }
     if (miniDot) {
       miniDot.style.display =
-        current.analyzing || current.answer || current.error ? 'inline-block' : 'none';
+        current.analyzing || current.answer || current.error || current.pendingAsk
+          ? 'inline-block'
+          : 'none';
       miniDot.classList.toggle('is-solving', Boolean(current.analyzing));
     }
     if (miniExpandBtn) {
@@ -3864,31 +3718,26 @@ export function createScreenAssistController({
         ? 'Expand answer pop-up'
         : 'Expand Circle to Search pop-up';
     }
-    if (miniAskInput) {
-      miniAskInput.placeholder = current.active
-        ? current.cropRect
-          ? 'Follow up on circled area…'
-          : 'Ask anything…'
-        : 'Choose screen first…';
-      miniAskInput.disabled = !current.active;
-    }
 
-    if (switchBtn) switchBtn.style.display = current.active ? 'inline-flex' : 'none';
     if (endBtn) endBtn.style.display = current.active ? 'inline-flex' : 'none';
+    if (quickRow) quickRow.style.display = current.active && !showFullStage ? 'flex' : 'none';
     if (setupView) setupView.style.display = current.active ? 'none' : 'flex';
     if (liveView) liveView.style.display = current.active ? 'flex' : 'none';
     if (askBar) askBar.style.display = current.active ? 'flex' : 'none';
 
     syncPipModelStrip(doc);
 
+    const hasCircledCrop = Boolean(current.cropRect);
+    const isPendingCircle = Boolean(current.pendingAsk && current.cropRect);
+
     if (stageWrap) {
       stageWrap.style.display = showFullStage ? 'flex' : 'none';
     }
     if (cropChipBar) {
-      cropChipBar.style.display = current.active && !showFullStage ? 'flex' : 'none';
+      cropChipBar.style.display = current.active && !showFullStage && hasCircledCrop ? 'flex' : 'none';
     }
     if (cropThumb) {
-      if (current.previewDataUrl) {
+      if (current.previewDataUrl && hasCircledCrop) {
         cropThumb.src = current.previewDataUrl;
         cropThumb.style.display = 'block';
       } else {
@@ -3896,36 +3745,29 @@ export function createScreenAssistController({
       }
     }
     if (cropLabel) {
-      cropLabel.textContent = current.cropRect ? 'Circled area' : 'Full screen';
+      cropLabel.textContent = 'Circled area ready';
     }
     const stageHintEl = doc.getElementById('gem-stage-hint');
     const clearCropBtn = doc.getElementById('gem-clear-crop-btn');
-    const hasCircledCrop = Boolean(current.cropRect);
-    const isPendingCircle = Boolean(current.pendingAsk && current.cropRect);
 
     if (stageHintEl) {
       stageHintEl.textContent = isPendingCircle
         ? '✦ Area circled — type a question below (optional), press Enter or Ask'
-        : '✦ Circle any area, then type a question, press Enter, or click Ask (Esc exits)';
+        : '✦ Circle anything to get the answer';
     }
     if (clearCropBtn) {
       clearCropBtn.style.display = hasCircledCrop ? 'inline-flex' : 'none';
     }
     if (askInput) {
-      askInput.placeholder = isPendingCircle
-        ? 'Type a question (optional), or press Enter / Ask…'
-        : hasCircledCrop
-          ? 'Ask a follow-up about the circled area…'
-          : 'Ask Gemini anything about this screen…';
+      askInput.placeholder = hasCircledCrop
+        ? 'Ask about circled area (or press Ask)…'
+        : 'Ask anything about this screen…';
     }
     if (statusText) {
-      statusText.textContent = current.status || 'Tap ◯ Circle anytime — Esc exits Circle';
+      statusText.textContent = current.status || 'Tap ◯ Circle to search screen';
     }
     if (stopSolveBanner) {
       stopSolveBanner.style.display = current.analyzing ? 'flex' : 'none';
-    }
-    if (circleToggleBtn) {
-      circleToggleBtn.classList.toggle('is-active', Boolean(current.overlayOpen || showFullStage));
     }
 
     if (primaryActionBtn) {
@@ -3935,15 +3777,13 @@ export function createScreenAssistController({
         primaryActionBtn.title = 'Stop solving';
       } else {
         const hasText = Boolean(askInput && askInput.value.trim());
-        const showAsk = hasText || isPendingCircle;
+        const showAsk = hasText || hasCircledCrop;
         primaryActionBtn.textContent = showAsk ? 'Ask' : 'Solve';
         primaryActionBtn.className = showAsk ? 'gem-pill-send is-ready' : 'gem-pill-send';
-        primaryActionBtn.title = isPendingCircle
+        primaryActionBtn.title = hasCircledCrop
           ? 'Ask Gemini about your circled area'
           : hasText
-            ? hasCircledCrop
-              ? 'Ask a follow-up about your circled area'
-              : 'Ask Gemini about this screen'
+            ? 'Ask Gemini about this screen'
             : 'Solve full screen now';
       }
     }
@@ -3981,7 +3821,7 @@ export function createScreenAssistController({
           const emptyHint = doc.createElement('div');
           emptyHint.className = 'gem-empty-hint';
           emptyHint.textContent =
-            'Tap ◯ Circle to draw around anything on your screen — the answer will appear right here. Press Esc anytime to turn off Circle to Search while keeping this pop-up open.';
+            'Tap ◯ Circle to circle any question on screen (math, English, multiple choice, code, diagrams, or anything else), or tap Solve Screen.';
           bodyEl.appendChild(emptyHint);
         }
       }
@@ -4014,6 +3854,10 @@ export function createScreenAssistController({
 
     pipCircleMode = false;
     lastPipBodySignature = '';
+    lastPipTargetSize = {
+      w: pipMinimized ? PIP_MIN_WIDTH : PIP_WIDTH,
+      h: pipMinimized ? PIP_MIN_HEIGHT : PIP_HEIGHT
+    };
 
     activeTheme = resolveScreenAssistTheme(getThemePalette?.());
     const doc = pipWindow.document;
@@ -4718,6 +4562,7 @@ export function createScreenAssistController({
         display: flex;
       }
       .gem-shell.is-minimized .gem-header,
+      .gem-shell.is-minimized .gem-quick-row,
       .gem-shell.is-minimized .gem-model-strip,
       .gem-shell.is-minimized .gem-setup,
       .gem-shell.is-minimized .gem-live,
@@ -4727,14 +4572,74 @@ export function createScreenAssistController({
       .gem-shell.is-overlay-open .gem-mini-pill {
         justify-content: space-between;
       }
-      .gem-shell.is-overlay-open .gem-mini-form,
       .gem-shell.is-overlay-open #gem-mini-expand-btn {
         display: none !important;
       }
-      .gem-shell.is-overlay-open .gem-mini-circle-btn {
+      .gem-quick-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 16px 10px;
+        flex-shrink: 0;
+      }
+      .gem-quick-circle-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        border: none;
+        background: var(--gem-accent);
+        color: var(--gem-on-accent);
+        border-radius: 999px;
+        padding: 8px 16px;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        box-shadow: 0 4px 14px var(--gem-accent-shadow);
+        transition: filter 0.14s ease, transform 0.12s ease;
+      }
+      .gem-quick-circle-btn:hover { filter: brightness(1.06); transform: translateY(-1px); }
+      .gem-quick-solve-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid var(--gem-glass-border);
+        background: var(--gem-glass-bg);
+        color: var(--gem-ink);
+        border-radius: 999px;
+        padding: 8px 15px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.14s ease, border-color 0.14s ease;
+      }
+      .gem-quick-solve-btn:hover { background: var(--gem-glass-bg-hover); border-color: var(--gem-rim-strong); }
+      .gem-mini-label {
         flex: 1 1 auto;
+        min-width: 0;
+        font-size: 13.5px;
+        font-weight: 700;
+        color: var(--gem-ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        padding-left: 2px;
+      }
+      .gem-crop-copy {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .gem-crop-sub {
+        font-size: 11px;
+        color: var(--gem-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       /* Give the interactive Circle-to-Search stage full breathing room right inside the floating pop-up */
+      .gem-shell.is-circling .gem-quick-row,
       .gem-shell.is-circling .gem-model-strip,
       .gem-shell.is-circling .gem-body,
       .gem-shell.is-circling .gem-result-actions {
@@ -4769,7 +4674,7 @@ export function createScreenAssistController({
         background: var(--gem-accent);
         color: var(--gem-on-accent);
         border-radius: 999px;
-        padding: 8px 14px;
+        padding: 8px 15px;
         font-size: 12.5px;
         font-weight: 700;
         cursor: pointer;
@@ -4779,23 +4684,6 @@ export function createScreenAssistController({
         transition: filter 0.14s ease, transform 0.12s ease;
       }
       .gem-mini-circle-btn:hover { filter: brightness(1.06); transform: translateY(-1px); }
-      .gem-mini-form {
-        display: flex;
-        align-items: center;
-        flex: 1 1 auto;
-        min-width: 0;
-      }
-      .gem-mini-input {
-        width: 100%;
-        min-width: 0;
-        border: none;
-        background: transparent;
-        color: var(--gem-ink);
-        font-size: 13px;
-        outline: none;
-        padding: 4px 4px;
-      }
-      .gem-mini-input::placeholder { color: var(--gem-muted); }
       .gem-mini-icon-btn {
         position: relative;
         display: inline-flex;
@@ -4836,11 +4724,29 @@ export function createScreenAssistController({
     `;
     doc.head.appendChild(style);
 
+    // Always-visible 2px live video inside the always-on-top PiP window so synchronous
+    // frame capture works at 0ms even when DueToday is backgrounded on another tab/app!
+    const liveDecoderVideo = doc.createElement('video');
+    liveDecoderVideo.muted = true;
+    liveDecoderVideo.playsInline = true;
+    liveDecoderVideo.autoplay = true;
+    liveDecoderVideo.setAttribute('aria-hidden', 'true');
+    liveDecoderVideo.style.position = 'fixed';
+    liveDecoderVideo.style.width = '2px';
+    liveDecoderVideo.style.height = '2px';
+    liveDecoderVideo.style.opacity = '0.001';
+    liveDecoderVideo.style.pointerEvents = 'none';
+    liveDecoderVideo.style.bottom = '0';
+    liveDecoderVideo.style.right = '0';
+    liveDecoderVideo.style.zIndex = '-1';
+    doc.body.appendChild(liveDecoderVideo);
+    pipLiveVideoEl = liveDecoderVideo;
+
     const shell = doc.createElement('div');
     shell.id = 'gem-shell';
     shell.className = pipMinimized ? 'gem-shell is-minimized' : 'gem-shell';
 
-    // Google-App-on-Windows Minimized Pop-Up Bar
+    // Sleek Android-style Minimized Floating Pill: [✦] Circle Search  [◯ Circle] [⌄] [✕]
     const miniBar = doc.createElement('div');
     miniBar.id = 'gem-mini-bar';
     miniBar.className = 'gem-mini-bar';
@@ -4851,6 +4757,11 @@ export function createScreenAssistController({
     const miniSparkle = doc.createElement('div');
     miniSparkle.className = 'gem-sparkle-wrap';
     miniSparkle.appendChild(createSparkleSvg(doc, 16, 'mini', activeTheme.lassoStops));
+
+    const miniLabel = doc.createElement('span');
+    miniLabel.id = 'gem-mini-label';
+    miniLabel.className = 'gem-mini-label';
+    miniLabel.textContent = 'Circle Search';
 
     const miniCircleBtn = doc.createElement('button');
     miniCircleBtn.id = 'gem-mini-circle-btn';
@@ -4864,28 +4775,6 @@ export function createScreenAssistController({
       }
       triggerCircleFromPopup({ fromPip: true });
     });
-
-    const miniForm = doc.createElement('form');
-    miniForm.className = 'gem-mini-form';
-    const miniAskInput = doc.createElement('input');
-    miniAskInput.id = 'gem-mini-ask-input';
-    miniAskInput.type = 'text';
-    miniAskInput.className = 'gem-mini-input';
-    miniAskInput.placeholder = 'Ask anything…';
-    miniAskInput.setAttribute('aria-label', 'Ask Gemini anything');
-    miniForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      if (!current.active) return;
-      const q = miniAskInput.value.trim();
-      miniAskInput.value = '';
-      setPipMinimized(false);
-      scanNow({
-        customQuestion: q,
-        fullScreen: !current.cropRect,
-        keepCroppedContext: Boolean(current.cropRect)
-      });
-    });
-    miniForm.appendChild(miniAskInput);
 
     const miniExpandBtn = doc.createElement('button');
     miniExpandBtn.id = 'gem-mini-expand-btn';
@@ -4915,10 +4804,10 @@ export function createScreenAssistController({
       stop();
     });
 
-    miniPill.append(miniSparkle, miniCircleBtn, miniForm, miniExpandBtn, miniCloseBtn);
+    miniPill.append(miniSparkle, miniLabel, miniCircleBtn, miniExpandBtn, miniCloseBtn);
     miniBar.appendChild(miniPill);
 
-    // Header
+    // Header (matches Android: Gemini · Circle to Search | Mini | ✕)
     const header = doc.createElement('div');
     header.className = 'gem-header';
 
@@ -4936,16 +4825,13 @@ export function createScreenAssistController({
     titleRow.className = 'gem-title-row';
     const titleEl = doc.createElement('span');
     titleEl.className = 'gem-title';
-    titleEl.textContent = 'Gemini';
-    const tagEl = doc.createElement('span');
-    tagEl.className = 'gem-tag';
-    tagEl.textContent = 'Circle to Search';
-    titleRow.append(titleEl, tagEl);
+    titleEl.textContent = 'Gemini · Circle to Search';
+    titleRow.append(titleEl);
 
     const statusText = doc.createElement('div');
     statusText.id = 'gem-status-text';
     statusText.className = 'gem-status';
-    statusText.textContent = 'Tap ◯ Circle anytime — Esc exits Circle';
+    statusText.textContent = 'Tap ◯ Circle to search screen';
 
     titleCol.append(titleRow, statusText);
     brand.append(sparkleWrap, titleCol);
@@ -4957,21 +4843,11 @@ export function createScreenAssistController({
     miniToggleBtn.id = 'gem-mini-btn';
     miniToggleBtn.type = 'button';
     miniToggleBtn.className = 'gem-ghost-btn';
-    miniToggleBtn.textContent = '— Mini';
-    miniToggleBtn.title = 'Collapse to minimized pop-up bar (Esc)';
+    miniToggleBtn.textContent = 'Mini';
+    miniToggleBtn.title = 'Collapse to mini pill (Esc)';
     miniToggleBtn.addEventListener('click', () => {
       pipCircleMode = false;
       setPipMinimized(true);
-    });
-
-    const switchBtn = doc.createElement('button');
-    switchBtn.id = 'gem-switch-btn';
-    switchBtn.type = 'button';
-    switchBtn.className = 'gem-ghost-btn';
-    switchBtn.textContent = 'Switch';
-    switchBtn.title = 'Share a different tab, window, or screen';
-    switchBtn.addEventListener('click', () => {
-      beginScreenCapture({ fromPip: true, keepFocusOnApp: true, openOverlayAfterStart: false });
     });
 
     const endBtn = doc.createElement('button');
@@ -4982,8 +4858,31 @@ export function createScreenAssistController({
     endBtn.title = 'Close pop-up and stop screen sharing';
     endBtn.addEventListener('click', () => stop());
 
-    headerActions.append(miniToggleBtn, switchBtn, endBtn);
+    headerActions.append(miniToggleBtn, endBtn);
     header.append(brand, headerActions);
+
+    // Quick Action Row (matches Android: [◯ Circle] [Solve Screen])
+    const quickRow = doc.createElement('div');
+    quickRow.id = 'gem-quick-row';
+    quickRow.className = 'gem-quick-row';
+
+    const quickCircleBtn = doc.createElement('button');
+    quickCircleBtn.type = 'button';
+    quickCircleBtn.className = 'gem-quick-circle-btn';
+    quickCircleBtn.textContent = '◯ Circle';
+    quickCircleBtn.addEventListener('click', () => {
+      triggerCircleFromPopup({ fromPip: true });
+    });
+
+    const quickSolveBtn = doc.createElement('button');
+    quickSolveBtn.type = 'button';
+    quickSolveBtn.className = 'gem-quick-solve-btn';
+    quickSolveBtn.textContent = 'Solve Screen';
+    quickSolveBtn.addEventListener('click', () => {
+      scanNow({ fullScreen: true });
+    });
+
+    quickRow.append(quickCircleBtn, quickSolveBtn);
 
     // Compact Model Selector + Smart Recommendation Strip (always visible in Circle to Search)
     const modelStrip = doc.createElement('div');
@@ -5279,7 +5178,7 @@ export function createScreenAssistController({
       drawLassoOverlay([]);
     });
 
-    // Compact Circled Area Bar
+    // Circled Area Preview Card (matches Android: Thumbnail | Circled area ready | Clear)
     const cropChipBar = doc.createElement('div');
     cropChipBar.id = 'gem-crop-chip-bar';
     cropChipBar.className = 'gem-crop-chip-bar';
@@ -5290,31 +5189,31 @@ export function createScreenAssistController({
     cropThumb.id = 'gem-crop-thumb';
     cropThumb.className = 'gem-crop-thumb';
     cropThumb.alt = 'Captured screen area';
+    const cropCopy = doc.createElement('div');
+    cropCopy.className = 'gem-crop-copy';
     const cropLabel = doc.createElement('span');
     cropLabel.id = 'gem-crop-label';
     cropLabel.className = 'gem-crop-label';
-    cropMeta.append(cropThumb, cropLabel);
+    cropLabel.textContent = 'Circled area ready';
+    const cropSub = doc.createElement('span');
+    cropSub.className = 'gem-crop-sub';
+    cropSub.textContent = 'Type a question (optional) & press Enter or Ask';
+    cropCopy.append(cropLabel, cropSub);
+    cropMeta.append(cropThumb, cropCopy);
 
     const cropBtns = doc.createElement('div');
     cropBtns.className = 'gem-crop-btns';
 
-    const circleAgainBtn = doc.createElement('button');
-    circleAgainBtn.type = 'button';
-    circleAgainBtn.className = 'gem-solve-full-btn';
-    circleAgainBtn.textContent = '◯ Circle';
-    circleAgainBtn.addEventListener('click', () => {
-      triggerCircleFromPopup({ fromPip: true });
+    const clearCropCardBtn = doc.createElement('button');
+    clearCropCardBtn.type = 'button';
+    clearCropCardBtn.className = 'gem-ghost-btn';
+    clearCropCardBtn.textContent = 'Clear';
+    clearCropCardBtn.addEventListener('click', () => {
+      lastCircledFrame = null;
+      clearCropRect();
     });
 
-    const fullAgainBtn = doc.createElement('button');
-    fullAgainBtn.type = 'button';
-    fullAgainBtn.className = 'gem-ghost-btn';
-    fullAgainBtn.textContent = 'Full Screen';
-    fullAgainBtn.addEventListener('click', () => {
-      scanNow({ fullScreen: true });
-    });
-
-    cropBtns.append(circleAgainBtn, fullAgainBtn);
+    cropBtns.append(clearCropCardBtn);
     cropChipBar.append(cropMeta, cropBtns);
 
     // Solving Banner with Stop Solving button
@@ -5388,30 +5287,20 @@ export function createScreenAssistController({
     resultActions.append(copyBtn, saveBtn);
     liveView.append(stageWrap, cropChipBar, solvingBanner, body, resultActions);
 
-    // Bottom Floating Gemini / Circle-to-Search Pill Bar
+    // Bottom Ask Bar (matches Android: [Ask about circled area (or press Ask)…] [Ask])
     const askBar = doc.createElement('form');
     askBar.id = 'gem-ask-bar';
     askBar.className = 'gem-ask-bar';
-
-    const circleToggleBtn = doc.createElement('button');
-    circleToggleBtn.id = 'gem-circle-toggle-btn';
-    circleToggleBtn.type = 'button';
-    circleToggleBtn.className = 'gem-circle-pill';
-    circleToggleBtn.textContent = '◯ Circle';
-    circleToggleBtn.title = 'Open full-screen Circle to Search right on your screen';
-    circleToggleBtn.addEventListener('click', () => {
-      triggerCircleFromPopup({ fromPip: true });
-    });
 
     const askInput = doc.createElement('input');
     askInput.id = 'gem-ask-input';
     askInput.type = 'text';
     askInput.className = 'gem-ask-input';
-    askInput.placeholder = 'Ask Gemini anything about this screen…';
-    askInput.setAttribute('aria-label', 'Ask Gemini anything about this screen');
+    askInput.placeholder = 'Ask anything about this screen…';
+    askInput.setAttribute('aria-label', 'Ask about circled area');
     askInput.addEventListener('input', () => {
       if (!current.analyzing) {
-        const showAsk = Boolean(askInput.value.trim()) || Boolean(current.pendingAsk && current.cropRect);
+        const showAsk = Boolean(askInput.value.trim()) || Boolean(current.cropRect);
         primaryActionBtn.textContent = showAsk ? 'Ask' : 'Solve';
       }
       syncPipModelStrip(doc);
@@ -5421,7 +5310,7 @@ export function createScreenAssistController({
     primaryActionBtn.id = 'gem-primary-action-btn';
     primaryActionBtn.type = 'submit';
     primaryActionBtn.className = 'gem-pill-send';
-    primaryActionBtn.textContent = 'Solve';
+    primaryActionBtn.textContent = 'Ask';
 
     askBar.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -5439,14 +5328,14 @@ export function createScreenAssistController({
       });
     });
 
-    askBar.append(circleToggleBtn, askInput, primaryActionBtn);
+    askBar.append(askInput, primaryActionBtn);
 
-    shell.append(miniBar, header, modelStrip, setupView, liveView, askBar);
+    shell.append(miniBar, header, quickRow, modelStrip, setupView, liveView, askBar);
     doc.body.appendChild(shell);
 
     // Escape inside the floating pop-up NEVER closes or removes the pop-up:
     // it only exits Circle to Search (or collapses back to the minimized pill bar).
-    // Enter submits a staged circled region immediately if focus isn't already in the input.
+    // Enter submits a circled region immediately if focus isn't already in the input.
     doc.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -5464,11 +5353,10 @@ export function createScreenAssistController({
         }
       } else if (
         e.key === 'Enter' &&
-        pipCircleMode &&
+        !pipMinimized &&
         current.pendingAsk &&
         current.cropRect &&
-        doc.activeElement !== askInput &&
-        doc.activeElement !== miniAskInput
+        doc.activeElement !== askInput
       ) {
         e.preventDefault();
         askBar.requestSubmit();
@@ -5476,15 +5364,25 @@ export function createScreenAssistController({
     });
 
     pipWindow.addEventListener('resize', resizeLassoCanvas);
+    pipWindow.addEventListener('blur', () => {
+      // Detect when user switches from the floating PiP bar to another desktop app or browser window
+      setTimeout(() => {
+        if (document.hidden || !document.hasFocus()) {
+          mainTabRecentlyActive = false;
+        }
+      }, 80);
+    });
     pipWindow.addEventListener('pagehide', () => {
       pipWindow = null;
       pipVideoEl = null;
+      pipLiveVideoEl = null;
       pipCircleMode = false;
       pipMinimized = true;
       current.pipMinimized = true;
       pipClearLassoFn = null;
       pipResizeLassoFn = null;
       lastPipBodySignature = '';
+      lastPipTargetSize = { w: 0, h: 0 };
       if (current.pipOpen && current.pipMode === 'document') {
         current.pipOpen = false;
         current.pipMode = 'none';
