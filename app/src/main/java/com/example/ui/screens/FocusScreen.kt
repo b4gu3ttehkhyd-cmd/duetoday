@@ -83,6 +83,7 @@ import com.example.ui.focus.FocusSessionEntry
 import com.example.ui.focus.FocusTimerUiState
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassCluster
+import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.theme.LiquidGlassToggle
 import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.MonoBadgeStyle
@@ -142,7 +143,9 @@ fun FocusScreen(
         // Header
         item(key = "focus_header") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tabStaggeredEntrance(0),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -175,47 +178,55 @@ fun FocusScreen(
 
         // Mode Segmented Switcher
         item(key = "focus_modes") {
-            FocusModeSwitcher(
-                selectedMode = focusState.mode,
-                onSelectMode = onSelectMode
-            )
+            Box(modifier = Modifier.tabStaggeredEntrance(1)) {
+                FocusModeSwitcher(
+                    selectedMode = focusState.mode,
+                    onSelectMode = onSelectMode
+                )
+            }
         }
 
         // Hero Countdown Dial & Controls
         item(key = "focus_dial") {
-            FocusDialCard(
-                focusState = focusState,
-                accentColor = accentColor,
-                onStartOrResume = onStartOrResume,
-                onPause = onPause,
-                onReset = onReset,
-                onSkipPhase = onSkipPhase,
-                onSelectPresetMinutes = onSelectPresetMinutes,
-                onAdjustMinutes = onAdjustMinutes
-            )
+            Box(modifier = Modifier.tabStaggeredEntrance(2)) {
+                FocusDialCard(
+                    focusState = focusState,
+                    accentColor = accentColor,
+                    onStartOrResume = onStartOrResume,
+                    onPause = onPause,
+                    onReset = onReset,
+                    onSkipPhase = onSkipPhase,
+                    onSelectPresetMinutes = onSelectPresetMinutes,
+                    onAdjustMinutes = onAdjustMinutes
+                )
+            }
         }
 
         // Coursework & Note Goal Linker
         item(key = "focus_task_linker") {
-            FocusTaskLinkerCard(
-                focusState = focusState,
-                openTasks = openTasks,
-                activeNotes = activeNotes,
-                onLinkItem = onLinkItem,
-                onLinkNote = onLinkNote,
-                onSetCustomGoal = onSetCustomGoal,
-                onClearGoal = onClearGoal
-            )
+            Box(modifier = Modifier.tabStaggeredEntrance(3)) {
+                FocusTaskLinkerCard(
+                    focusState = focusState,
+                    openTasks = openTasks,
+                    activeNotes = activeNotes,
+                    onLinkItem = onLinkItem,
+                    onLinkNote = onLinkNote,
+                    onSetCustomGoal = onSetCustomGoal,
+                    onClearGoal = onClearGoal
+                )
+            }
         }
 
         // Daily Stats & Preferences
         item(key = "focus_stats") {
-            FocusStatsCard(
-                focusState = focusState,
-                accentColor = accentColor,
-                onToggleSound = onToggleSound,
-                onToggleAutoBreak = onToggleAutoBreak
-            )
+            Box(modifier = Modifier.tabStaggeredEntrance(4)) {
+                FocusStatsCard(
+                    focusState = focusState,
+                    accentColor = accentColor,
+                    onToggleSound = onToggleSound,
+                    onToggleAutoBreak = onToggleAutoBreak
+                )
+            }
         }
 
         // Completed Sessions Today

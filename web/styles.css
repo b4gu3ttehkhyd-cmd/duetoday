@@ -1391,6 +1391,8 @@ a:hover {
 }
 
 .workspace-main {
+  position: relative;
+  z-index: 1;
   flex: 1;
   width: 100%;
   display: block;
@@ -1919,6 +1921,55 @@ a:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.account-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-card-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 210px;
+}
+
+.account-card-identity-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.account-card-identity-text .heading-sm,
+.account-card-identity-text .account-card-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-card-email {
+  font-size: 13px;
+}
+
+.account-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+@media (min-width: 640px) {
+  .account-card-badges {
+    justify-content: flex-end;
+  }
 }
 
 .chip-scroll {
@@ -6965,20 +7016,24 @@ body {
 }
 
 .fab-extended {
+  z-index: 35;
+  isolation: isolate;
   border-radius: 999px;
   background: linear-gradient(
-    165deg,
-    color-mix(in srgb, var(--primary) 82%, #ffffff 18%) 0%,
-    color-mix(in srgb, var(--primary) 92%, #000000 8%) 100%
+    180deg,
+    color-mix(in srgb, var(--primary) 86%, #ffffff 14%) 0%,
+    color-mix(in srgb, var(--primary) 94%, #ffffff 6%) 55%,
+    color-mix(in srgb, var(--primary) 88%, #000000 12%) 100%
   );
+  color: var(--on-primary);
   backdrop-filter: blur(22px) saturate(195%);
   -webkit-backdrop-filter: blur(22px) saturate(195%);
-  border: 1px solid rgba(255, 255, 255, 0.36);
+  border: 1px solid color-mix(in srgb, var(--primary) 45%, rgba(255, 255, 255, 0.56));
   box-shadow:
-    0 18px 40px -8px color-mix(in srgb, var(--primary) 46%, rgba(0, 0, 0, 0.35)),
-    0 6px 16px -4px rgba(0, 0, 0, 0.16),
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.54),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.20);
+    0 18px 40px -8px color-mix(in srgb, var(--primary) 34%, rgba(0, 0, 0, 0.48)),
+    0 6px 16px -4px rgba(0, 0, 0, 0.24),
+    inset 0 2px 3px rgba(255, 255, 255, 0.78),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.18);
 }
 
 .focus-play-btn {
@@ -7623,14 +7678,13 @@ body:not(.no-webgl) #app-root :where(
   .icon-btn,
   .focus-side-btn,
   .focus-play-btn,
-  .fab-extended,
   .chip,
   .ai-model-pill,
   .ai-prompt-pill,
   .sync-status-pill,
   .switch,
   .input
-):where(:not(.pulse-card):not(.hero-card):not(.lg-dock):not(.lg-dock-bubble):not(.lg-seg-thumb)) {
+):where(:not(.pulse-card):not(.hero-card):not(.lg-dock):not(.lg-dock-bubble):not(.lg-seg-thumb):not(.fab-extended)) {
   background: transparent;
   border-color: transparent;
   backdrop-filter: none;
@@ -7638,8 +7692,8 @@ body:not(.no-webgl) #app-root :where(
   box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.42);
 }
 
-/* Preserve luminous accent shadow on primary interactive WebGL glass buttons & FABs */
-body:not(.no-webgl) #app-root :is(.btn-primary, .fab-extended, .focus-play-btn) {
+/* Preserve luminous accent shadow on primary interactive WebGL glass buttons */
+body:not(.no-webgl) #app-root :is(.btn-primary, .focus-play-btn) {
   color: var(--on-primary);
   box-shadow: 0 12px 30px -8px color-mix(in srgb, var(--primary) 28%, transparent);
 }

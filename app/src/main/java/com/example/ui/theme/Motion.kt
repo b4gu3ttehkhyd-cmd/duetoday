@@ -20,11 +20,14 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 
 /**
  * Centralized spring and easing tokens tuned for 60/120Hz fluidity
@@ -115,6 +118,52 @@ fun Modifier.staggeredEntrance(
         val t = progress.value
         alpha = t
         translationY = (1f - t) * offsetYPx
+    }
+}
+
+/**
+ * Per-tab monotonic entrance key provided by MainTabContent.
+ * Value 0 means the page is pre-composed offscreen (render immediately at 1f so finger-swipe peeks
+ * never flash blank); values > 0 replay the Web-style staggered fade-up cascade on tab switch.
+ */
+val LocalTabEntranceKey = compositionLocalOf { 0 }
+
+/**
+ * Mirrors Web's `.anim-stagger` (`staggerFadeUp 0.46s var(--ease-elegant)` with 42ms step delay)
+ * for cards and headers inside the 6 main tabs.
+ */
+fun Modifier.tabStaggeredEntrance(
+    index: Int,
+    offsetYDp: Float = 16f
+): Modifier = composed {
+    val entranceKey = LocalTabEntranceKey.current
+    val density = LocalDensity.current
+    val offsetYPx = remember(density, offsetYDp) { with(density) { offsetYDp.dp.toPx() } }
+    val progress = remember(entranceKey) { Animatable(if (entranceKey == 0) 1f else 0f) }
+
+    LaunchedEffect(entranceKey) {
+        if (entranceKey > 0) {
+            val delayMs = (index.coerceIn(0, 7)) * 38
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 440,
+                    delayMillis = delayMs,
+                    easing = DueTodayMotion.EaseElegant
+                )
+            )
+        }
+    }
+
+    this.graphicsLayer {
+        val t = progress.value
+        if (t < 0.999f) {
+            alpha = t
+            translationY = (1f - t) * offsetYPx
+            val scale = 0.988f + 0.012f * t
+            scaleX = scale
+            scaleY = scale
+        }
     }
 }
 

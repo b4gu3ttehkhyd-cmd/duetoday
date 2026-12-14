@@ -81,6 +81,7 @@ import com.example.ui.theme.SoftCrimson
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.CourseGradeDisplay
 import com.example.ui.util.DueDateFormatter
@@ -159,7 +160,9 @@ fun TodayScreen(
         // 1. Editorial Date Header + Sync Pill (matches iOS renderTodayTab)
         item(key = "today_header", contentType = "header") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tabStaggeredEntrance(0),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -433,6 +436,7 @@ fun TodayScreen(
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tabStaggeredEntrance(1)
                     .clip(MaterialTheme.shapes.large)
                     .background(pulseGradient)
                     .drawBehind {
@@ -543,6 +547,7 @@ fun TodayScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tabStaggeredEntrance(2)
                     .pressScale(promoInteraction, pressedScale = 0.985f)
                     .liquidGlassSurface(
                         shape = RoundedCornerShape(26.dp),
@@ -618,12 +623,14 @@ fun TodayScreen(
 
         // 4. Today's Classes (<Weekday>) + Manage (matches iOS section order)
         item(key = "section_today_classes_header", contentType = "section_header") {
-            IosSectionHeader(
-                title = stringResource(R.string.today_section_classes_day, DueDateFormatter.fullDayLabel(todayIso)),
-                actionLabel = stringResource(R.string.today_manage_classes),
-                onAction = onOpenClassesTab,
-                actionTestTag = "today_manage_classes_button"
-            )
+            Box(modifier = Modifier.tabStaggeredEntrance(3)) {
+                IosSectionHeader(
+                    title = stringResource(R.string.today_section_classes_day, DueDateFormatter.fullDayLabel(todayIso)),
+                    actionLabel = stringResource(R.string.today_manage_classes),
+                    onAction = onOpenClassesTab,
+                    actionTestTag = "today_manage_classes_button"
+                )
+            }
         }
 
         if (uiState.todayClasses.isEmpty()) {
@@ -631,6 +638,7 @@ fun TodayScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .tabStaggeredEntrance(4)
                         .liquidGlassSurface(
                             shape = RoundedCornerShape(22.dp),
                             style = GlassSurfaceStyle.SUBTLE_CARD,

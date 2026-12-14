@@ -90,6 +90,7 @@ import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.directionalSlideTransition
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.ClassLiveStatus
 import com.example.ui.util.CourseGradeDisplay
@@ -188,7 +189,9 @@ fun ClassScheduleScreen(
         // iOS-aligned Header: Eyebrow + Class Schedule title + compact Scan Schedule tonal pill
         item(key = "classes_header", contentType = "header") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tabStaggeredEntrance(0),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -242,6 +245,7 @@ fun ClassScheduleScreen(
                 items = isoDays,
                 selectedIndex = selectedDayIdx,
                 onSelectIndex = { idx -> onSelectDay(isoDays[idx]) },
+                modifier = Modifier.tabStaggeredEntrance(1),
                 height = 54.dp,
                 itemTestTag = { _, isoDay -> "schedule_day_tab_$isoDay" }
             ) { isoDay, _, isHighlighted ->
@@ -285,6 +289,7 @@ fun ClassScheduleScreen(
             AnimatedContent(
                 targetState = uiState.selectedClassDayIso,
                 transitionSpec = directionalSlideTransition { oldDay, newDay -> newDay > oldDay },
+                modifier = Modifier.tabStaggeredEntrance(2),
                 label = "day_subheader_transition"
             ) { dayIso ->
                 val dayIsToday = dayIso == todayIso

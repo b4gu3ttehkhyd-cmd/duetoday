@@ -72,6 +72,7 @@ import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueBucket
 
 @Composable
@@ -102,7 +103,9 @@ fun ScheduleScreen(
         // iOS-aligned Header: Eyebrow + When Stuff Is Due + compact Sync / Link Canvas pill
         item(key = "schedule_header", contentType = "header") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tabStaggeredEntrance(0),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -185,6 +188,7 @@ fun ScheduleScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .tabStaggeredEntrance(1)
                         .liquidGlassSurface(
                             shape = RoundedCornerShape(26.dp),
                             style = GlassSurfaceStyle.CARD,
@@ -265,6 +269,7 @@ fun ScheduleScreen(
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tabStaggeredEntrance(1)
                     .testTag("schedule_search_input")
             )
         }
@@ -283,6 +288,7 @@ fun ScheduleScreen(
                 items = options,
                 selectedIndex = selectedIndex,
                 onSelectIndex = { idx -> onSelectStatus(options[idx].first) },
+                modifier = Modifier.tabStaggeredEntrance(2),
                 height = 48.dp,
                 itemTestTag = { _, (filter, _) -> "schedule_filter_${filter.name.lowercase()}" }
             ) { (_, label), _, isHighlighted ->
@@ -307,6 +313,7 @@ fun ScheduleScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tabStaggeredEntrance(3)
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {

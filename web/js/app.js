@@ -148,7 +148,7 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=108';
+} from './liquid-glass-nav.js?v=109';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -158,7 +158,7 @@ import {
   saveCustomThemePalette
 } from './theme-studio.js?v=105';
 
-const WEB_APP_VERSION = 'v110';
+const WEB_APP_VERSION = 'v112';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -4684,21 +4684,21 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
         { className: 'card stack-md' },
         el(
           'div',
-          { className: 'row-between' },
+          { className: 'account-card-head' },
           el(
             'div',
-            { className: 'row-gap' },
+            { className: 'account-card-identity' },
             el('div', { className: 'avatar-circle' }, initial),
             el(
               'div',
-              { className: 'stack-sm', style: { gap: '2px' } },
+              { className: 'account-card-identity-text' },
               el('strong', { className: 'heading-sm' }, displayName),
-              el('span', { className: 'muted', style: { fontSize: '13px' } }, email)
+              el('span', { className: 'muted account-card-email' }, email)
             )
           ),
           el(
             'div',
-            { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' } },
+            { className: 'account-card-badges' },
             el('span', { className: 'badge', title: 'Web app version' }, `Web ${WEB_APP_VERSION}`),
             hasPasswordLogin
               ? el('span', { className: 'badge badge-primary', title: 'You can sign in with Gmail & password on school Wi-Fi' }, 'Email Login Ready')
@@ -4918,7 +4918,7 @@ function renderCanvasAccountCard() {
     { className: 'card stack-md' },
     el(
       'div',
-      { className: 'row-between' },
+      { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
       el('h2', { className: 'heading-md' }, 'Canvas Auto-Sync'),
       el(
         'span',

@@ -338,7 +338,6 @@ const GLASS_SURFACE_SELECTOR = [
   '.icon-btn',
   '.focus-side-btn',
   '.focus-play-btn',
-  '.fab-extended',
   '.chip',
   '.ai-model-pill',
   '.ai-prompt-pill',
@@ -373,7 +372,6 @@ function classifySurface(node) {
 
   // Pure white optical glass CTAs (matching the crisp white Export pill in screenshot)
   if (
-    cl.contains('fab-extended') ||
     cl.contains('btn-primary') ||
     cl.contains('focus-play-btn')
   ) {

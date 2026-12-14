@@ -58,8 +58,10 @@ import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
+import androidx.compose.foundation.lazy.itemsIndexed
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueDateFormatter
 
 @Composable
@@ -84,7 +86,10 @@ fun NotesScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(key = "notes_header", contentType = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier.tabStaggeredEntrance(0),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = stringResource(R.string.notes_eyebrow),
                     style = MaterialTheme.typography.labelSmall,
@@ -112,6 +117,7 @@ fun NotesScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tabStaggeredEntrance(1)
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -147,6 +153,7 @@ fun NotesScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .tabStaggeredEntrance(2)
                         .liquidGlassSurface(
                             shape = RoundedCornerShape(26.dp),
                             style = GlassSurfaceStyle.CARD,
@@ -205,18 +212,20 @@ fun NotesScreen(
                 }
             }
         } else {
-            items(
+            itemsIndexed(
                 items = uiState.filteredNotes,
-                key = { "note_${it.id}" },
-                contentType = { "note_card" }
-            ) { note ->
-                PersonalNoteCard(
-                    note = note,
-                    nowMillis = now,
-                    onClick = { onEditNoteClick(note) },
-                    onToggleComplete = { onToggleComplete(note) },
-                    onTogglePin = { onTogglePin(note) }
-                )
+                key = { _, note -> "note_${note.id}" },
+                contentType = { _, _ -> "note_card" }
+            ) { idx, note ->
+                Box(modifier = Modifier.tabStaggeredEntrance(2 + idx.coerceAtMost(5))) {
+                    PersonalNoteCard(
+                        note = note,
+                        nowMillis = now,
+                        onClick = { onEditNoteClick(note) },
+                        onToggleComplete = { onToggleComplete(note) },
+                        onTogglePin = { onTogglePin(note) }
+                    )
+                }
             }
         }
 

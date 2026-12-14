@@ -19,6 +19,7 @@ import androidx.core.content.IntentCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -87,10 +88,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -164,10 +168,13 @@ import com.example.ui.theme.DueTodayTheme
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.ui.theme.LiquidGlassFab
+import com.example.ui.theme.LocalTabEntranceKey
 import com.example.ui.theme.elegantTabTransition
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.tickerContentTransform
+import kotlin.math.abs
+import kotlin.math.absoluteValue
 import com.example.ui.widgets.WidgetStudioScreen
 import com.example.widgets.WidgetRenderer
 import com.google.firebase.Firebase
@@ -797,10 +804,21 @@ fun DueTodayApp(
                     }
 
                     val tabOrder = remember { appDestinations.map { it.tab } }
+                    val initialTabIndex = remember { tabOrder.indexOf(uiState.selectedTab).coerceAtLeast(0) }
                     val pagerState = rememberPagerState(
-                        initialPage = tabOrder.indexOf(uiState.selectedTab).coerceAtLeast(0),
+                        initialPage = initialTabIndex,
                         pageCount = { tabOrder.size }
                     )
+                    val tabEntranceVersions = remember {
+                        mutableStateListOf<Int>().apply {
+                            repeat(tabOrder.size) { idx ->
+                                add(if (idx == initialTabIndex) 1 else 0)
+                            }
+                        }
+                    }
+                    val jumpProgress = remember { Animatable(1f) }
+                    var jumpDirection by remember { mutableIntStateOf(1) }
+                    var jumpTargetPage by remember { mutableIntStateOf(-1) }
                     var isNavSliderDragging by remember { mutableStateOf(false) }
                     var isProgrammaticTabScroll by remember { mutableStateOf(false) }
                     val latestSelectedTab by rememberUpdatedState(uiState.selectedTab)
@@ -823,13 +841,38 @@ fun DueTodayApp(
                     // Sync pager when selectedTab changes via bottom nav slider, tap, or deep links
                     LaunchedEffect(uiState.selectedTab) {
                         val targetIndex = tabOrder.indexOf(uiState.selectedTab).coerceAtLeast(0)
-                        if (pagerState.currentPage != targetIndex || pagerState.settledPage != targetIndex) {
+                        val currentPage = pagerState.currentPage
+                        if (currentPage != targetIndex || pagerState.settledPage != targetIndex) {
                             isProgrammaticTabScroll = true
+                            val delta = targetIndex - currentPage
+                            tabEntranceVersions[targetIndex] = tabEntranceVersions[targetIndex] + 1
                             try {
-                                if (isNavSliderDragging) {
+                                if (abs(delta) > 1 && !isNavSliderDragging) {
+                                    // Non-adjacent tap (e.g. Today -> Account): Web-style directional glide
+                                    // straight into the destination instead of scrolling past middle tabs
+                                    jumpDirection = if (delta > 0) 1 else -1
+                                    jumpTargetPage = targetIndex
+                                    jumpProgress.snapTo(0f)
                                     pagerState.scrollToPage(targetIndex)
+                                    jumpProgress.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(
+                                            durationMillis = 480,
+                                            easing = DueTodayMotion.EaseElegant
+                                        )
+                                    )
+                                    jumpTargetPage = -1
                                 } else {
-                                    pagerState.animateScrollToPage(targetIndex)
+                                    // Adjacent tap or live slider scrub: smooth editorial EaseElegant glide
+                                    jumpTargetPage = -1
+                                    if (jumpProgress.value < 1f) jumpProgress.snapTo(1f)
+                                    pagerState.animateScrollToPage(
+                                        page = targetIndex,
+                                        animationSpec = tween(
+                                            durationMillis = if (isNavSliderDragging) 360 else 440,
+                                            easing = DueTodayMotion.EaseElegant
+                                        )
+                                    )
                                 }
                             } finally {
                                 isProgrammaticTabScroll = false
@@ -974,6 +1017,10 @@ fun DueTodayApp(
                             MainTabContent(
                                 pagerState = pagerState,
                                 tabOrder = tabOrder,
+                                tabEntranceVersions = tabEntranceVersions,
+                                jumpProgress = { jumpProgress.value },
+                                jumpDirection = jumpDirection,
+                                jumpTargetPage = jumpTargetPage,
                                 uiState = uiState,
                                 geminiState = geminiState,
                                 appUpdateState = appUpdateState,
@@ -1331,6 +1378,10 @@ fun DueTodayApp(
 private fun MainTabContent(
     pagerState: PagerState,
     tabOrder: List<AppTab>,
+    tabEntranceVersions: List<Int>,
+    jumpProgress: () -> Float,
+    jumpDirection: Int,
+    jumpTargetPage: Int,
     uiState: MainUiState,
     geminiState: GeminiStudyUiState,
     appUpdateState: AppUpdateUiState,
@@ -1356,7 +1407,34 @@ private fun MainTabContent(
         beyondViewportPageCount = 1,
         modifier = modifier
     ) { page ->
-        when (tabOrder[page]) {
+        val entranceKey = tabEntranceVersions.getOrElse(page) { 0 }
+        CompositionLocalProvider(LocalTabEntranceKey provides entranceKey) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                        val absOffset = pageOffset.absoluteValue.coerceIn(0f, 1f)
+                        val jp = jumpProgress()
+                        if (jumpTargetPage == page && jp < 0.999f) {
+                            alpha = jp
+                            translationX = (1f - jp) * jumpDirection * 28.dp.toPx()
+                            translationY = (1f - jp) * 12.dp.toPx()
+                            val s = 0.984f + 0.016f * jp
+                            scaleX = s
+                            scaleY = s
+                        } else if (absOffset > 0.001f) {
+                            val eased = 1f - (1f - absOffset) * (1f - absOffset)
+                            alpha = 1f - eased * 0.72f
+                            val s = 1f - eased * 0.045f
+                            scaleX = s
+                            scaleY = s
+                            translationY = eased * 20.dp.toPx()
+                            translationX = pageOffset * size.width * 0.14f
+                        }
+                    }
+            ) {
+                when (tabOrder[page]) {
             AppTab.TODAY -> TodayScreen(
                 uiState = uiState,
                 appUpdateState = appUpdateState,
@@ -1475,6 +1553,8 @@ private fun MainTabContent(
                 onOpenGradeVisibility = { viewModel.openCourseVisibilitySheet(CourseVisibilityTab.GRADES) },
                 listState = accountListState
             )
+                }
+            }
         }
     }
 }

@@ -103,6 +103,7 @@ import com.example.ui.theme.LiquidGlassToggle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueDateFormatter
 import com.example.ui.util.GradeFormatter
 import com.example.widgets.DueTodayWidgetUpdater
@@ -175,7 +176,10 @@ fun AccountCoursesScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(key = "courses_header", contentType = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier.tabStaggeredEntrance(0),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = stringResource(R.string.account_eyebrow),
                     style = MaterialTheme.typography.labelSmall,
@@ -199,6 +203,7 @@ fun AccountCoursesScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tabStaggeredEntrance(1)
                     .liquidGlassSurface(
                         shape = RoundedCornerShape(26.dp),
                         style = GlassSurfaceStyle.CARD,
@@ -430,20 +435,24 @@ fun AccountCoursesScreen(
 
         // Gemini AI Subscription / Admin AlipayHK Access Card
         item(key = "gemini_ai_subscription_card", contentType = "settings_card") {
-            AccountAiSubscriptionCard(
-                accessStatus = geminiState.aiAccessStatus,
-                paymentRequest = geminiState.aiPaymentRequest,
-                pendingAdminCount = geminiState.pendingAdminRequestsCount,
-                onlineUsersCount = geminiState.onlineUsersCount,
-                onOpenGeminiHelper = onOpenGeminiHelper,
-                onOpenTopUp = onOpenTopUp,
-                onOpenAdminDialog = onOpenAdminAiDialog
-            )
+            Box(modifier = Modifier.tabStaggeredEntrance(2)) {
+                AccountAiSubscriptionCard(
+                    accessStatus = geminiState.aiAccessStatus,
+                    paymentRequest = geminiState.aiPaymentRequest,
+                    pendingAdminCount = geminiState.pendingAdminRequestsCount,
+                    onlineUsersCount = geminiState.onlineUsersCount,
+                    onOpenGeminiHelper = onOpenGeminiHelper,
+                    onOpenTopUp = onOpenTopUp,
+                    onOpenAdminDialog = onOpenAdminAiDialog
+                )
+            }
         }
 
         // Color & Glass Theme Studio Card
         item(key = "theme_color_studio_card", contentType = "settings_card") {
-            com.example.ui.components.ThemeColorStudioCard()
+            Box(modifier = Modifier.tabStaggeredEntrance(3)) {
+                com.example.ui.components.ThemeColorStudioCard()
+            }
         }
 
         // Samsung One UI & Home Screen Widget Studio Card
@@ -454,6 +463,7 @@ fun AccountCoursesScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tabStaggeredEntrance(4)
                     .liquidGlassSurface(
                         shape = RoundedCornerShape(26.dp),
                         style = GlassSurfaceStyle.ACCENT_CARD,
