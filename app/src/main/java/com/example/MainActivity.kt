@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -47,10 +48,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.EventNote
@@ -93,23 +93,25 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Snackbar
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -168,13 +170,13 @@ import com.example.ui.theme.DueTodayTheme
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.ui.theme.LiquidGlassFab
+import com.example.ui.theme.LocalTabEnteredAtMs
 import com.example.ui.theme.LocalTabEntranceKey
-import com.example.ui.theme.elegantTabTransition
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
-import com.example.ui.theme.tickerContentTransform
+import com.example.ui.theme.webFabPopTransition
+import com.example.ui.theme.webTabTransition
 import kotlin.math.abs
-import kotlin.math.absoluteValue
 import com.example.ui.widgets.WidgetStudioScreen
 import com.example.widgets.WidgetRenderer
 import com.google.firebase.Firebase
@@ -804,91 +806,7 @@ fun DueTodayApp(
                     }
 
                     val tabOrder = remember { appDestinations.map { it.tab } }
-                    val initialTabIndex = remember { tabOrder.indexOf(uiState.selectedTab).coerceAtLeast(0) }
-                    val pagerState = rememberPagerState(
-                        initialPage = initialTabIndex,
-                        pageCount = { tabOrder.size }
-                    )
-                    val tabEntranceVersions = remember {
-                        mutableStateListOf<Int>().apply {
-                            repeat(tabOrder.size) { idx ->
-                                add(if (idx == initialTabIndex) 1 else 0)
-                            }
-                        }
-                    }
-                    val jumpProgress = remember { Animatable(1f) }
-                    var jumpDirection by remember { mutableIntStateOf(1) }
-                    var jumpTargetPage by remember { mutableIntStateOf(-1) }
-                    var isNavSliderDragging by remember { mutableStateOf(false) }
-                    var isProgrammaticTabScroll by remember { mutableStateOf(false) }
-                    val latestSelectedTab by rememberUpdatedState(uiState.selectedTab)
-
-                    // Sync ViewModel when user swipes horizontally between main tabs on screen
-                    LaunchedEffect(pagerState) {
-                        snapshotFlow { pagerState.settledPage }.collect { page ->
-                            val targetTab = tabOrder.getOrNull(page)
-                            if (
-                                targetTab != null &&
-                                !isNavSliderDragging &&
-                                !isProgrammaticTabScroll &&
-                                targetTab != latestSelectedTab
-                            ) {
-                                viewModel.selectTab(targetTab)
-                            }
-                        }
-                    }
-
-                    // Sync pager when selectedTab changes via bottom nav slider, tap, or deep links
-                    LaunchedEffect(uiState.selectedTab) {
-                        val targetIndex = tabOrder.indexOf(uiState.selectedTab).coerceAtLeast(0)
-                        val currentPage = pagerState.currentPage
-                        if (currentPage != targetIndex || pagerState.settledPage != targetIndex) {
-                            isProgrammaticTabScroll = true
-                            val delta = targetIndex - currentPage
-                            tabEntranceVersions[targetIndex] = tabEntranceVersions[targetIndex] + 1
-                            try {
-                                if (abs(delta) > 1 && !isNavSliderDragging) {
-                                    // Non-adjacent tap (e.g. Today -> Account): Web-style directional glide
-                                    // straight into the destination instead of scrolling past middle tabs
-                                    jumpDirection = if (delta > 0) 1 else -1
-                                    jumpTargetPage = targetIndex
-                                    jumpProgress.snapTo(0f)
-                                    pagerState.scrollToPage(targetIndex)
-                                    jumpProgress.animateTo(
-                                        targetValue = 1f,
-                                        animationSpec = tween(
-                                            durationMillis = 480,
-                                            easing = DueTodayMotion.EaseElegant
-                                        )
-                                    )
-                                    jumpTargetPage = -1
-                                } else {
-                                    // Adjacent tap or live slider scrub: smooth editorial EaseElegant glide
-                                    jumpTargetPage = -1
-                                    if (jumpProgress.value < 1f) jumpProgress.snapTo(1f)
-                                    pagerState.animateScrollToPage(
-                                        page = targetIndex,
-                                        animationSpec = tween(
-                                            durationMillis = if (isNavSliderDragging) 360 else 440,
-                                            easing = DueTodayMotion.EaseElegant
-                                        )
-                                    )
-                                }
-                            } finally {
-                                isProgrammaticTabScroll = false
-                            }
-                        }
-                    }
-
-                    val liveSwipeFraction = if (
-                        !isNavSliderDragging &&
-                        !isProgrammaticTabScroll &&
-                        pagerState.isScrollInProgress
-                    ) {
-                        pagerState.currentPage + pagerState.currentPageOffsetFraction
-                    } else {
-                        null
-                    }
+                    val density = LocalDensity.current
 
                     val navItems = remember(isFocusRunning) {
                         appDestinations.map { dest ->
@@ -932,16 +850,14 @@ fun DueTodayApp(
                             LiquidGlassBottomNav(
                                 items = navItems,
                                 selectedId = uiState.selectedTab,
-                                onSelect = { tab -> viewModel.selectTab(tab) },
-                                externalPageFraction = liveSwipeFraction,
-                                onDraggingChange = { isNavSliderDragging = it }
+                                onSelect = { tab -> viewModel.selectTab(tab) }
                             )
                         }
                     },
                     floatingActionButton = {
                         AnimatedContent(
                             targetState = fabMode,
-                            transitionSpec = { tickerContentTransform() },
+                            transitionSpec = { webFabPopTransition(density) },
                             label = "main_fab_transition"
                         ) { mode ->
                             when (mode) {
@@ -1002,9 +918,7 @@ fun DueTodayApp(
                             LiquidGlassNavRail(
                                 items = navItems,
                                 selectedId = uiState.selectedTab,
-                                onSelect = { tab -> viewModel.selectTab(tab) },
-                                externalPageFraction = liveSwipeFraction,
-                                onDraggingChange = { isNavSliderDragging = it }
+                                onSelect = { tab -> viewModel.selectTab(tab) }
                             )
                         }
 
@@ -1015,12 +929,9 @@ fun DueTodayApp(
                             contentAlignment = Alignment.TopCenter
                         ) {
                             MainTabContent(
-                                pagerState = pagerState,
+                                selectedTab = uiState.selectedTab,
                                 tabOrder = tabOrder,
-                                tabEntranceVersions = tabEntranceVersions,
-                                jumpProgress = { jumpProgress.value },
-                                jumpDirection = jumpDirection,
-                                jumpTargetPage = jumpTargetPage,
+                                onSwipeToTab = { tab -> viewModel.selectTab(tab) },
                                 uiState = uiState,
                                 geminiState = geminiState,
                                 appUpdateState = appUpdateState,
@@ -1376,12 +1287,9 @@ fun DueTodayApp(
 
 @Composable
 private fun MainTabContent(
-    pagerState: PagerState,
+    selectedTab: AppTab,
     tabOrder: List<AppTab>,
-    tabEntranceVersions: List<Int>,
-    jumpProgress: () -> Float,
-    jumpDirection: Int,
-    jumpTargetPage: Int,
+    onSwipeToTab: (AppTab) -> Unit,
     uiState: MainUiState,
     geminiState: GeminiStudyUiState,
     appUpdateState: AppUpdateUiState,
@@ -1402,39 +1310,109 @@ private fun MainTabContent(
     val notesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val accountListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
 
-    HorizontalPager(
-        state = pagerState,
-        beyondViewportPageCount = 1,
-        modifier = modifier
-    ) { page ->
-        val entranceKey = tabEntranceVersions.getOrElse(page) { 0 }
-        CompositionLocalProvider(LocalTabEntranceKey provides entranceKey) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                        val absOffset = pageOffset.absoluteValue.coerceIn(0f, 1f)
-                        val jp = jumpProgress()
-                        if (jumpTargetPage == page && jp < 0.999f) {
-                            alpha = jp
-                            translationX = (1f - jp) * jumpDirection * 28.dp.toPx()
-                            translationY = (1f - jp) * 12.dp.toPx()
-                            val s = 0.984f + 0.016f * jp
-                            scaleX = s
-                            scaleY = s
-                        } else if (absOffset > 0.001f) {
-                            val eased = 1f - (1f - absOffset) * (1f - absOffset)
-                            alpha = 1f - eased * 0.72f
-                            val s = 1f - eased * 0.045f
-                            scaleX = s
-                            scaleY = s
-                            translationY = eased * 20.dp.toPx()
-                            translationX = pageOffset * size.width * 0.14f
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val latestSelectedTab by rememberUpdatedState(selectedTab)
+    val latestOnSwipeToTab by rememberUpdatedState(onSwipeToTab)
+
+    // Per-tab entrance version & timestamp so only the newly entered tab plays Web's staggerFadeUp
+    val tabEntranceMeta = remember {
+        mutableStateMapOf<AppTab, Pair<Int, Long>>().apply {
+            put(selectedTab, 1 to SystemClock.uptimeMillis())
+        }
+    }
+    var lastObservedTab by remember { mutableStateOf(selectedTab) }
+    if (selectedTab != lastObservedTab) {
+        val nextKey = (tabEntranceMeta[selectedTab]?.first ?: 0) + 1
+        tabEntranceMeta[selectedTab] = nextKey to SystemClock.uptimeMillis()
+        lastObservedTab = selectedTab
+    }
+
+    // Web-identical horizontal swipe gesture on screen (yields to LazyColumn vertical scroll
+    // and horizontal chip rows / sliders by observing PointerEventPass.Final)
+    val swipeModifier = Modifier.pointerInput(tabOrder, density) {
+        val axisLockSlopPx = with(density) { 14.dp.toPx() }
+        val minSwipePx = with(density) { 56.dp.toPx() }
+        val fastFlickPx = with(density) { 36.dp.toPx() }
+
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+            val pointerId = down.id
+            val startX = down.position.x
+            val startY = down.position.y
+            var prevX = startX
+            var lastX = startX
+            val startTime = down.uptimeMillis
+            var lastTime = startTime
+            var axis: Char? = null
+            var childConsumedHorizontal = false
+
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Final)
+                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                lastTime = change.uptimeMillis
+                val curX = change.position.x
+                val curY = change.position.y
+                val stepDx = curX - prevX
+
+                if (change.isConsumed && abs(stepDx) > 1.5f) {
+                    childConsumedHorizontal = true
+                }
+
+                val dx = curX - startX
+                val dy = curY - startY
+                if (axis == null) {
+                    if (abs(dy) > axisLockSlopPx && abs(dy) > abs(dx)) {
+                        axis = 'y'
+                    } else if (abs(dx) > axisLockSlopPx && abs(dx) > abs(dy) * 1.35f) {
+                        axis = 'x'
+                    }
+                }
+
+                lastX = curX
+                prevX = curX
+
+                if (!change.pressed) {
+                    if (axis == 'x' && !childConsumedHorizontal) {
+                        val totalDx = lastX - startX
+                        val dt = (lastTime - startTime).coerceAtLeast(1L)
+                        val passed = abs(totalDx) >= minSwipePx ||
+                            (abs(totalDx) >= fastFlickPx && dt < 280L)
+                        if (passed) {
+                            val curIdx = tabOrder.indexOf(latestSelectedTab)
+                            if (curIdx != -1) {
+                                val nextIdx = if (totalDx < 0f) curIdx + 1 else curIdx - 1
+                                val nextTab = tabOrder.getOrNull(nextIdx)
+                                if (nextTab != null && nextTab != latestSelectedTab) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    latestOnSwipeToTab(nextTab)
+                                }
+                            }
                         }
                     }
+                    break
+                }
+            }
+        }
+    }
+
+    Box(modifier = modifier.then(swipeModifier)) {
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                val prevIdx = tabOrder.indexOf(initialState).coerceAtLeast(0)
+                val nextIdx = tabOrder.indexOf(targetState).coerceAtLeast(0)
+                webTabTransition(isForward = nextIdx >= prevIdx, density = density)
+            },
+            modifier = Modifier.fillMaxSize(),
+            label = "web_main_tab_transition"
+        ) { tab ->
+            val meta = tabEntranceMeta[tab] ?: (1 to 0L)
+            CompositionLocalProvider(
+                LocalTabEntranceKey provides meta.first,
+                LocalTabEnteredAtMs provides meta.second
             ) {
-                when (tabOrder[page]) {
+                when (tab) {
             AppTab.TODAY -> TodayScreen(
                 uiState = uiState,
                 appUpdateState = appUpdateState,

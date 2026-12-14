@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -357,7 +358,9 @@ fun ClassScheduleScreen(
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tabStaggeredEntrance(3)
                 ) {
                     Column(
                         modifier = Modifier
@@ -423,11 +426,11 @@ fun ClassScheduleScreen(
                 }
             }
         } else {
-            items(
+            itemsIndexed(
                 items = uiState.selectedDayClasses,
-                key = { "session_${it.id}" },
-                contentType = { "class_card" }
-            ) { session ->
+                key = { _, it -> "session_${it.id}" },
+                contentType = { _, _ -> "class_card" }
+            ) { idx, session ->
                 IosStyleClassCard(
                     session = session,
                     matchedGrade = sessionGrades[session.id],
@@ -435,7 +438,9 @@ fun ClassScheduleScreen(
                     remindersGloballyOn = uiState.account.classRemindersEnabled,
                     onClick = { onEditClassClick(session) },
                     nowMinute = nowMinute,
-                    modifier = Modifier.testTag("class_session_card_${session.id}")
+                    modifier = Modifier
+                        .tabStaggeredEntrance(3 + idx)
+                        .testTag("class_session_card_${session.id}")
                 )
             }
         }
@@ -449,6 +454,7 @@ fun ClassScheduleScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp)
+                    .tabStaggeredEntrance(5)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -505,6 +511,7 @@ fun ClassScheduleScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tabStaggeredEntrance(6)
                     .liquidGlassSurface(
                         shape = RoundedCornerShape(24.dp),
                         style = GlassSurfaceStyle.CARD,

@@ -557,6 +557,7 @@ fun AccountCoursesScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tabStaggeredEntrance(5)
                     .liquidGlassSurface(
                         shape = RoundedCornerShape(26.dp),
                         style = GlassSurfaceStyle.CARD,
@@ -741,6 +742,7 @@ fun AccountCoursesScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tabStaggeredEntrance(6)
                     .liquidGlassSurface(
                         shape = RoundedCornerShape(26.dp),
                         style = GlassSurfaceStyle.CARD,

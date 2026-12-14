@@ -217,7 +217,7 @@ fun NotesScreen(
                 key = { _, note -> "note_${note.id}" },
                 contentType = { _, _ -> "note_card" }
             ) { idx, note ->
-                Box(modifier = Modifier.tabStaggeredEntrance(2 + idx.coerceAtMost(5))) {
+                Box(modifier = Modifier.tabStaggeredEntrance(2 + idx)) {
                     PersonalNoteCard(
                         note = note,
                         nowMillis = now,

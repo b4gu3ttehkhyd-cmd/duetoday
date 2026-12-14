@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -236,14 +237,18 @@ fun FocusScreen(
                     text = stringResource(R.string.focus_recent_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(top = 4.dp)
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .tabStaggeredEntrance(5)
                 )
             }
-            items(
+            itemsIndexed(
                 items = focusState.recentSessions,
-                key = { "focus_entry_${it.id}" }
-            ) { entry ->
-                FocusHistoryRow(entry = entry)
+                key = { _, it -> "focus_entry_${it.id}" }
+            ) { idx, entry ->
+                Box(modifier = Modifier.tabStaggeredEntrance(6 + idx)) {
+                    FocusHistoryRow(entry = entry)
+                }
             }
         }
     }

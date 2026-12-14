@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -694,11 +695,11 @@ fun TodayScreen(
                 }
             }
         } else {
-            items(
+            itemsIndexed(
                 items = uiState.todayClasses,
-                key = { "today_class_${it.id}" },
-                contentType = { "class_card" }
-            ) { session ->
+                key = { _, it -> "today_class_${it.id}" },
+                contentType = { _, _ -> "class_card" }
+            ) { idx, session ->
                 IosStyleClassCard(
                     session = session,
                     matchedGrade = sessionGrades[session.id],
@@ -706,7 +707,9 @@ fun TodayScreen(
                     remindersGloballyOn = uiState.account.classRemindersEnabled,
                     onClick = { onEditClassClick(session) },
                     nowMinute = nowMinute,
-                    modifier = Modifier.testTag("today_class_card_${session.id}")
+                    modifier = Modifier
+                        .tabStaggeredEntrance(4 + idx)
+                        .testTag("today_class_card_${session.id}")
                 )
             }
         }
@@ -714,71 +717,81 @@ fun TodayScreen(
         // 4b. Canvas Announcements (when synced)
         if (uiState.announcements.isNotEmpty()) {
             item(key = "section_today_announcements_header", contentType = "section_header") {
-                IosSectionHeader(
-                    title = if (uiState.unreadAnnouncementsCount > 0) {
-                        stringResource(
-                            R.string.today_section_announcements_unread,
-                            uiState.unreadAnnouncementsCount
-                        )
-                    } else {
-                        stringResource(R.string.today_section_announcements)
-                    },
-                    actionLabel = stringResource(
-                        R.string.today_announcements_see_all,
-                        uiState.announcements.size
-                    ),
-                    onAction = onOpenAllAnnouncements,
-                    actionTestTag = "today_see_all_announcements_button"
-                )
+                Box(modifier = Modifier.tabStaggeredEntrance(5)) {
+                    IosSectionHeader(
+                        title = if (uiState.unreadAnnouncementsCount > 0) {
+                            stringResource(
+                                R.string.today_section_announcements_unread,
+                                uiState.unreadAnnouncementsCount
+                            )
+                        } else {
+                            stringResource(R.string.today_section_announcements)
+                        },
+                        actionLabel = stringResource(
+                            R.string.today_announcements_see_all,
+                            uiState.announcements.size
+                        ),
+                        onAction = onOpenAllAnnouncements,
+                        actionTestTag = "today_see_all_announcements_button"
+                    )
+                }
             }
 
-            items(
+            itemsIndexed(
                 items = uiState.announcements.take(3),
-                key = { "today_ann_${it.id}" },
-                contentType = { "announcement_card" }
-            ) { announcement ->
-                AnnouncementRowCard(
-                    announcement = announcement,
-                    nowMillis = nowMillis,
-                    onClick = { onAnnouncementClick(announcement) }
-                )
+                key = { _, it -> "today_ann_${it.id}" },
+                contentType = { _, _ -> "announcement_card" }
+            ) { idx, announcement ->
+                Box(modifier = Modifier.tabStaggeredEntrance(6 + idx)) {
+                    AnnouncementRowCard(
+                        announcement = announcement,
+                        nowMillis = nowMillis,
+                        onClick = { onAnnouncementClick(announcement) }
+                    )
+                }
             }
         }
 
         // 5. Needs Attention (Overdue)
         if (uiState.overdueItems.isNotEmpty()) {
             item(key = "section_overdue_header", contentType = "section_header") {
-                IosSectionHeader(
-                    title = stringResource(R.string.today_needs_attention_count, uiState.overdueItems.size),
-                    actionLabel = stringResource(R.string.today_needs_attention_see_all),
-                    onAction = onOpenScheduleTab,
-                    actionTestTag = "today_see_all_overdue_button"
-                )
+                Box(modifier = Modifier.tabStaggeredEntrance(6)) {
+                    IosSectionHeader(
+                        title = stringResource(R.string.today_needs_attention_count, uiState.overdueItems.size),
+                        actionLabel = stringResource(R.string.today_needs_attention_see_all),
+                        onAction = onOpenScheduleTab,
+                        actionTestTag = "today_see_all_overdue_button"
+                    )
+                }
             }
 
-            items(
+            itemsIndexed(
                 items = uiState.overdueItems.take(6),
-                key = { "overdue_${it.id}" },
-                contentType = { "assignment_card" }
-            ) { item ->
-                AssignmentCard(
-                    item = item,
-                    onClick = { onItemClick(item) },
-                    onToggleComplete = { onToggleComplete(item) },
-                    showFullDate = true,
-                    nowMillis = nowMillis
-                )
+                key = { _, it -> "overdue_${it.id}" },
+                contentType = { _, _ -> "assignment_card" }
+            ) { idx, item ->
+                Box(modifier = Modifier.tabStaggeredEntrance(7 + idx)) {
+                    AssignmentCard(
+                        item = item,
+                        onClick = { onItemClick(item) },
+                        onToggleComplete = { onToggleComplete(item) },
+                        showFullDate = true,
+                        nowMillis = nowMillis
+                    )
+                }
             }
         }
 
         // 6. Due Today
         item(key = "section_due_today_header", contentType = "section_header") {
-            IosSectionHeader(
-                title = stringResource(R.string.today_section_due_today),
-                actionLabel = stringResource(R.string.today_due_all_deadlines),
-                onAction = onOpenScheduleTab,
-                actionTestTag = "today_view_schedule_button"
-            )
+            Box(modifier = Modifier.tabStaggeredEntrance(7)) {
+                IosSectionHeader(
+                    title = stringResource(R.string.today_section_due_today),
+                    actionLabel = stringResource(R.string.today_due_all_deadlines),
+                    onAction = onOpenScheduleTab,
+                    actionTestTag = "today_view_schedule_button"
+                )
+            }
         }
 
         if (uiState.dueTodayPendingItems.isEmpty()) {
@@ -786,6 +799,7 @@ fun TodayScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .tabStaggeredEntrance(8)
                         .liquidGlassSurface(
                             shape = RoundedCornerShape(24.dp),
                             style = GlassSurfaceStyle.SUBTLE_CARD,

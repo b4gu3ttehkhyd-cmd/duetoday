@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -461,7 +462,8 @@ fun ScheduleScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(rememberScrollState())
+                        .tabStaggeredEntrance(4),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
@@ -639,7 +641,9 @@ fun ScheduleScreen(
                 }
             }
         } else {
+            var staggerSlot = 5
             uiState.filteredDueGroups.forEach { group ->
+                val headerSlot = staggerSlot++
                 item(
                     key = "bucket_header_${group.bucket.name}",
                     contentType = "bucket_header"
@@ -663,7 +667,8 @@ fun ScheduleScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp),
+                            .padding(top = 8.dp)
+                            .tabStaggeredEntrance(headerSlot),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -680,18 +685,22 @@ fun ScheduleScreen(
                     }
                 }
 
-                items(
+                val groupStartSlot = staggerSlot
+                staggerSlot += group.items.size
+                itemsIndexed(
                     items = group.items,
-                    key = { "due_${group.bucket.name}_${it.id}" },
-                    contentType = { "assignment_card" }
-                ) { item ->
-                    AssignmentCard(
-                        item = item,
-                        onClick = { onItemClick(item) },
-                        onToggleComplete = { onToggleComplete(item) },
-                        showFullDate = group.bucket != DueBucket.TODAY,
-                        nowMillis = nowMillis
-                    )
+                    key = { _, it -> "due_${group.bucket.name}_${it.id}" },
+                    contentType = { _, _ -> "assignment_card" }
+                ) { idx, item ->
+                    Box(modifier = Modifier.tabStaggeredEntrance(groupStartSlot + idx)) {
+                        AssignmentCard(
+                            item = item,
+                            onClick = { onItemClick(item) },
+                            onToggleComplete = { onToggleComplete(item) },
+                            showFullDate = group.bucket != DueBucket.TODAY,
+                            nowMillis = nowMillis
+                        )
+                    }
                 }
             }
         }
