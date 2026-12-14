@@ -119,7 +119,7 @@ import {
   updateScreenAssistDom,
   updateStreamingMessageDom
 } from './gemini-tab.js?v=95';
-import { createScreenAssistController } from './screen-assist.js?v=101';
+import { createScreenAssistController } from './screen-assist.js?v=100';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -158,7 +158,7 @@ import {
   saveCustomThemePalette
 } from './theme-studio.js?v=106';
 
-const WEB_APP_VERSION = 'v117';
+const WEB_APP_VERSION = 'v115';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },

@@ -51,13 +51,10 @@
       }
 
       if (!notifyOpener()) {
-        setTimeout(function () {
-          if (notifyOpener()) return;
-          var boot = document.getElementById('cts-stage-boot');
-          if (boot && boot.isConnected) {
-            boot.textContent = 'Circle to Search session ended. You can close this window.';
-          }
-        }, 450);
+        var boot = document.getElementById('cts-stage-boot');
+        if (boot) {
+          boot.textContent = 'Circle to Search session ended. You can close this window.';
+        }
       }
     })();
   </script>

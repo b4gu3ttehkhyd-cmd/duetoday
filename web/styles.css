@@ -4351,6 +4351,15 @@ a:hover {
 }
 
 /* ---------- GOOGLE-APP-ON-WINDOWS FLOATING MINI POP-UP (IN-PAGE FALLBACK) ---------- */
+html.cts-capturing-clean #cts-mini-popup,
+html.cts-capturing-clean .ai-screen-dock {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: none !important;
+  animation: none !important;
+}
+
 .cts-mini-popup {
   position: fixed;
   top: max(16px, env(safe-area-inset-top));
@@ -4513,13 +4522,6 @@ a:hover {
   color: var(--cts-danger-fg, #fca5a5);
   border-color: var(--cts-danger-border, rgba(248, 113, 113, 0.4));
   background: var(--cts-danger-bg, rgba(220, 38, 38, 0.2));
-}
-
-.cts-mini-icon-btn.is-float-highlight,
-.cts-mini-ghost-btn.is-float-highlight {
-  background: var(--cts-accent-soft, rgba(255, 255, 255, 0.16));
-  border-color: var(--cts-accent-border, rgba(255, 255, 255, 0.4));
-  color: var(--cts-ink, #ffffff);
 }
 
 .cts-mini-dot {
