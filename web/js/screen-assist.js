@@ -1739,161 +1739,6 @@ export function createScreenAssistController({
     }
   }
 
-  function triggerScreenRepaintPulse() {
-    if (typeof document === 'undefined' || document.hidden || !document.body) return;
-    try {
-      const pulse = document.createElement('div');
-      pulse.setAttribute('aria-hidden', 'true');
-      pulse.style.cssText =
-        'position:fixed;right:0;bottom:0;width:2px;height:2px;opacity:0.02;background:#fff;pointer-events:none;z-index:2147483645;';
-      document.body.appendChild(pulse);
-      requestAnimationFrame(() => {
-        pulse.style.background = '#000';
-        requestAnimationFrame(() => pulse.remove());
-      });
-    } catch {
-      // Ignore DOM pulse errors
-    }
-  }
-
-  /**
-   * Subscribes to live VideoFrames from the MediaStreamTrack BEFORE hiding/closing the OS
-   * pop-up so we NEVER sleep past Windows WGC's final post-close frame! Drains every frame
-   * emitted while Windows DWM fades out the PiP window and returns ONLY the final clean frame.
-   */
-  async function captureCleanFrameWhileHiding(
-    hideFn,
-    {
-      hadOsPopup = false,
-      hadInPagePopup = false,
-      cropRect = null,
-      maxWidth = MAX_CAPTURE_WIDTH
-    } = {}
-  ) {
-    const track = stream?.getVideoTracks?.()[0];
-    const minHideMs = hadOsPopup ? 340 : hadInPagePopup ? 140 : 0;
-    const maxWaitMs = hadOsPopup ? 720 : 380;
-    const quietAfterLastMs = 95;
-
-    if (
-      track &&
-      track.readyState === 'live' &&
-      typeof window.MediaStreamTrackProcessor === 'function'
-    ) {
-      let reader = null;
-      let latestVFrame = null;
-      let latestAfterMinVFrame = null;
-      let pulseTimer = null;
-      try {
-        const processor = new window.MediaStreamTrackProcessor({ track });
-        reader = processor.readable.getReader();
-
-        const startedAt = performance.now();
-        // Close/hide the pop-up AFTER subscribing so every DWM close frame streams right into reader!
-        try {
-          hideFn?.();
-        } catch {
-          // Ignore hide error
-        }
-
-        if (hadOsPopup || hadInPagePopup) {
-          pulseTimer = setTimeout(() => triggerScreenRepaintPulse(), Math.max(80, minHideMs - 40));
-        }
-
-        let lastFrameAt = startedAt;
-        while (true) {
-          const now = performance.now();
-          const elapsed = now - startedAt;
-          if (elapsed >= maxWaitMs) break;
-          if (elapsed >= minHideMs && latestAfterMinVFrame) break;
-          if (elapsed >= minHideMs && latestVFrame && now - lastFrameAt >= quietAfterLastMs) break;
-
-          const remainingTotal = Math.max(20, maxWaitMs - elapsed);
-          const waitBudget =
-            elapsed < minHideMs
-              ? Math.min(remainingTotal, Math.max(30, minHideMs - elapsed + 40))
-              : Math.min(remainingTotal, quietAfterLastMs);
-
-          const res = await Promise.race([
-            reader.read(),
-            new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), waitBudget))
-          ]);
-
-          if (!res || res.done) break;
-          if (res.timeout || !res.value) {
-            if (performance.now() - startedAt >= minHideMs && latestVFrame) break;
-            continue;
-          }
-
-          const incoming = res.value;
-          const frameElapsed = performance.now() - startedAt;
-          lastFrameAt = performance.now();
-
-          if (latestVFrame) {
-            try {
-              latestVFrame.close();
-            } catch {
-              // Ignore
-            }
-          }
-          latestVFrame = incoming;
-          if (frameElapsed >= minHideMs - 30) {
-            latestAfterMinVFrame = incoming;
-          }
-        }
-
-        const chosen = latestAfterMinVFrame || latestVFrame;
-        if (chosen) {
-          const captured = captureFromSourceElement(chosen, {
-            cropRect,
-            maxWidth,
-            rejectBlack: !cropRect
-          });
-          if (captured) {
-            captured.cleanNoPopup = true;
-            return captured;
-          }
-        }
-      } catch {
-        // Fall through to captureCleanScreenFrame below
-      } finally {
-        clearTimeout(pulseTimer);
-        if (latestVFrame) {
-          try {
-            latestVFrame.close();
-          } catch {
-            // Ignore
-          }
-        }
-        try {
-          await reader?.cancel?.();
-        } catch {
-          // Ignore
-        }
-        try {
-          reader?.releaseLock?.();
-        } catch {
-          // Ignore
-        }
-      }
-    } else {
-      try {
-        hideFn?.();
-      } catch {
-        // Ignore hide error
-      }
-    }
-
-    triggerScreenRepaintPulse();
-    return captureCleanScreenFrame({
-      hadOsPopup,
-      hadInPagePopup,
-      waitMs: minHideMs,
-      cropRect,
-      maxWidth
-    });
-  }
-
   async function captureCleanScreenFrame({
     hadOsPopup = false,
     hadInPagePopup = false,
@@ -1907,7 +1752,7 @@ export function createScreenAssistController({
 
     const settleDelayMs = Math.max(
       Number(waitMs) || 0,
-      hadOsPopup ? 320 : hadInPagePopup ? 120 : 0
+      hadOsPopup ? 280 : hadInPagePopup ? 110 : 0
     );
 
     if (settleDelayMs > 0) {
@@ -2398,34 +2243,28 @@ export function createScreenAssistController({
       }
 
       // Primary path (both DueToday tab AND other tabs/apps when opener has activation):
-      // 1. Subscribe to live VideoFrames BEFORE closing Document PiP so we catch every
-      //    Windows DWM close-animation frame and keep ONLY the final pop-up-free frame!
-      // 2. Open the full-screen overlay (standalone stage over other tabs/apps, or direct
+      // 1. Close Document PiP COMPLETELY so it disappears from screen before capture!
+      // 2. Wait for Windows/macOS compositor to clear the PiP window (~280ms) and snap
+      //    a 100% clean, pop-up-free screenshot via ImageCapture.
+      // 3. Open the full-screen overlay (standalone stage over other tabs/apps, or direct
       //    fullscreen in DueToday) with ZERO pop-up blocking or baked into the screen!
       capturingCleanFrame = true;
       setCapturingCleanUiHidden(true);
+      closeDocumentPipWindow();
+      if (hadMiniPopup) {
+        destroyMiniPopup();
+      }
 
       let cleanSnap = null;
       try {
         if (shouldSnapshotBeforeStage) {
-          cleanSnap = await captureCleanFrameWhileHiding(
-            () => {
-              closeDocumentPipWindow();
-              if (hadMiniPopup) {
-                destroyMiniPopup();
-              }
-            },
-            {
-              hadOsPopup: true,
-              hadInPagePopup: hadMiniPopup,
-              maxWidth: 1920
-            }
-          );
+          cleanSnap = await captureCleanScreenFrame({
+            hadOsPopup: true,
+            hadInPagePopup: hadMiniPopup,
+            waitMs: 280,
+            maxWidth: 1920
+          });
         } else {
-          closeDocumentPipWindow();
-          if (hadMiniPopup) {
-            destroyMiniPopup();
-          }
           await new Promise((resolve) => setTimeout(resolve, 140));
         }
       } finally {
@@ -2484,22 +2323,22 @@ export function createScreenAssistController({
 
     try {
       const hadRestorePill = Boolean(restorePillRoot && restorePillRoot.isConnected);
-      const hidePopups = () => {
-        destroyRestorePill();
-        if (hadPipWindow) {
-          restorePipAfterCircle = true;
-          closeDocumentPipWindow();
-        }
-        if (hadMiniPopup) {
-          destroyMiniPopup();
-        }
-      };
+      destroyRestorePill();
+      // Close Document PiP completely before snapshotting so it never appears in the screenshot!
+      if (hadPipWindow) {
+        restorePipAfterCircle = true;
+        closeDocumentPipWindow();
+      }
+      if (hadMiniPopup) {
+        destroyMiniPopup();
+      }
 
       let instantSnap = null;
       if (isMonitor || !current.displaySurface) {
-        instantSnap = await captureCleanFrameWhileHiding(hidePopups, {
+        instantSnap = await captureCleanScreenFrame({
           hadOsPopup: hadPipWindow,
           hadInPagePopup: hadMiniPopup || hadRestorePill,
+          waitMs: hadPipWindow ? 280 : hadRestorePill ? 120 : 0,
           maxWidth: 1920
         });
         if (instantSnap?.dataUrl) {
@@ -2507,14 +2346,11 @@ export function createScreenAssistController({
           lastExternalScreenFrame = instantSnap;
           current.fullFrameDataUrl = instantSnap.dataUrl;
         }
-      } else {
-        hidePopups();
-        if (hadMiniPopup || hadRestorePill) {
-          await waitForFreshVideoFrameAfterHide({
-            hadOsPopup: hadPipWindow,
-            hadInPagePopup: hadMiniPopup || hadRestorePill
-          });
-        }
+      } else if (hadMiniPopup || hadRestorePill) {
+        await waitForFreshVideoFrameAfterHide({
+          hadOsPopup: hadPipWindow,
+          hadInPagePopup: hadMiniPopup || hadRestorePill
+        });
       }
 
       capturingCleanFrame = false;
@@ -3598,8 +3434,7 @@ export function createScreenAssistController({
     if (!seedUrl) {
       const seedSnap = await captureCleanScreenFrame({ waitMs: 0, maxWidth: 1920 });
       if (seedSnap?.dataUrl) {
-        // Only mark cleanNoPopup if no floating PiP window was visible during seed capture
-        seedSnap.cleanNoPopup = !(pipWindow && !pipWindow.closed);
+        seedSnap.cleanNoPopup = true;
         lastExternalScreenFrame = seedSnap;
         current.fullFrameDataUrl = seedSnap.dataUrl;
       }
