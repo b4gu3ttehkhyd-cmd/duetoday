@@ -4218,7 +4218,7 @@ a:hover {
 .cts-ask-dock {
   position: absolute;
   left: 50%;
-  bottom: max(22px, calc(env(safe-area-inset-bottom) + 20px));
+  bottom: max(88px, calc(env(safe-area-inset-bottom) + 84px));
   top: auto;
   transform: translateX(-50%);
   z-index: 6;
@@ -4228,7 +4228,7 @@ a:hover {
   width: min(640px, calc(100vw - 28px));
   padding: 8px 9px 8px 10px;
   border-radius: 999px;
-  background: var(--cts-input-bg, rgba(18, 18, 24, 0.9));
+  background: var(--cts-input-bg, rgba(18, 18, 24, 0.92));
   backdrop-filter: blur(24px) saturate(190%);
   -webkit-backdrop-filter: blur(24px) saturate(190%);
   border: 1px solid var(--cts-rim-strong, rgba(255, 255, 255, 0.34));
@@ -4372,12 +4372,122 @@ a:hover {
 
 /* ---------- GOOGLE-APP-ON-WINDOWS FLOATING MINI POP-UP (IN-PAGE FALLBACK) ---------- */
 html.cts-capturing-clean #cts-mini-popup,
+html.cts-capturing-clean #cts-restore-pill,
 html.cts-capturing-clean .ai-screen-dock {
   visibility: hidden !important;
   opacity: 0 !important;
   pointer-events: none !important;
   transition: none !important;
   animation: none !important;
+}
+
+/* Instant matching bottom-right mini pill shown on Escape if Chromium withheld
+   transient user activation; seamlessly upgrades back to Document PiP on next click/tab switch */
+.cts-restore-pill {
+  position: fixed;
+  right: max(18px, calc(env(safe-area-inset-right) + 16px));
+  bottom: max(18px, calc(env(safe-area-inset-bottom) + 16px));
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px 7px 11px;
+  border-radius: 999px;
+  background: var(--cts-input-bg, rgba(16, 16, 22, 0.92));
+  backdrop-filter: blur(22px) saturate(190%);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+  border: 1px solid var(--cts-rim-strong, rgba(255, 255, 255, 0.28));
+  box-shadow:
+    inset 0 1px 0 var(--cts-caustic, rgba(255, 255, 255, 0.16)),
+    0 14px 36px var(--cts-shadow, rgba(0, 0, 0, 0.56));
+  color: var(--cts-ink, #f5f5f7);
+  font-family: "Plus Jakarta Sans", "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  animation: ctsRestoreIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes ctsRestoreIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.cts-restore-sparkle {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--cts-accent-soft, rgba(255, 255, 255, 0.14));
+  border: 1px solid var(--cts-accent-border, rgba(255, 255, 255, 0.24));
+  flex-shrink: 0;
+}
+
+.cts-restore-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cts-ink, #f5f5f7);
+  white-space: nowrap;
+  padding-right: 4px;
+}
+
+.cts-restore-circle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: none;
+  background: var(--cts-accent, #ffffff);
+  color: var(--cts-on-accent, #0e0e12);
+  border-radius: 999px;
+  padding: 8px 15px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 0 4px 14px var(--cts-accent-shadow, rgba(255, 255, 255, 0.22));
+  transition: filter 0.14s ease, transform 0.12s ease;
+}
+
+.cts-restore-circle-btn:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.cts-restore-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--cts-glass-border, rgba(255, 255, 255, 0.2));
+  background: var(--cts-glass-bg, rgba(255, 255, 255, 0.1));
+  color: var(--cts-ink, #f5f5f7);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.cts-restore-icon-btn:hover {
+  background: var(--cts-glass-bg-hover, rgba(255, 255, 255, 0.18));
+  border-color: var(--cts-rim-strong, rgba(255, 255, 255, 0.34));
+}
+
+.cts-restore-icon-btn.danger {
+  color: var(--cts-danger-fg, #ffb4ab);
+  border-color: var(--cts-danger-border, rgba(255, 138, 128, 0.4));
+  background: var(--cts-danger-bg, rgba(255, 82, 82, 0.18));
 }
 
 .cts-mini-popup {
