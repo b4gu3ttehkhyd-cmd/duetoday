@@ -118,8 +118,8 @@ import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=94';
-import { createScreenAssistController } from './screen-assist.js?v=91';
+} from './gemini-tab.js?v=95';
+import { createScreenAssistController } from './screen-assist.js?v=92';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -331,9 +331,8 @@ function updateScreenAssistDockDom(nextState) {
 
 const screenAssist = createScreenAssistController({
   onBeforeShowAnswer: () => {
-    if (!state.geminiOpen) {
-      openGeminiOverlay();
-    }
+    // Answers display directly inside the floating pop-up (Document PiP or mini-popup)
+    // without hijacking the full workspace.
   },
   onStateChange: (nextState) => {
     const wasActive = screenAssistState.active;
@@ -3224,7 +3223,7 @@ function renderWorkspaceShell(navAnim) {
           screenAssist.start();
         }
       },
-      onOpenCircleOverlay: () => screenAssist.openCircleOverlay({ tryFullscreen: true }),
+      onOpenCircleOverlay: () => screenAssist.triggerCircleFromPopup({ fromPip: false }),
       onDelayedScreenSnap: () => screenAssist.startDelayedSnap(3),
       onScanScreenNow: () => screenAssist.scanNow({ fullScreen: true }),
       onCancelScreenSolve: () => screenAssist.cancelSolving(),
@@ -3270,7 +3269,7 @@ function renderWorkspaceShell(navAnim) {
   }
 
   let screenDock = null;
-  if (!state.geminiOpen && screenAssistState.active) {
+  if (!state.geminiOpen && screenAssistState.active && screenAssistState.pipOpen) {
     screenDock = el(
       'div',
       { className: 'ai-screen-dock', role: 'status', 'aria-live': 'polite' },
@@ -3285,7 +3284,7 @@ function renderWorkspaceShell(navAnim) {
           el(
             'span',
             { className: 'muted ai-screen-dock-status', dataset: { screenDockStatus: '1' } },
-            screenAssistState.status || 'Circle an area or tap Solve'
+            screenAssistState.status || 'Tap ◯ Circle on the pop-up'
           )
         )
       ),
@@ -3308,7 +3307,7 @@ function renderWorkspaceShell(navAnim) {
           {
             type: 'button',
             className: 'btn btn-primary btn-sm',
-            onClick: () => screenAssist.openCircleOverlay({ tryFullscreen: true })
+            onClick: () => screenAssist.triggerCircleFromPopup({ fromPip: false })
           },
           icon('sparkle', 14),
           'Circle Screen'

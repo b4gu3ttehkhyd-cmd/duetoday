@@ -2349,7 +2349,7 @@ export function renderGeminiTab(container, {
                 style: { fontSize: '12px' },
                 dataset: { screenAssistStatus: '1' }
               },
-              screenAssist.status || 'Circle directly on screen or tap Solve Screen'
+              screenAssist.status || 'Tap ◯ Circle on the pop-up or here — Esc exits Circle'
             )
           )
         ),
@@ -2417,11 +2417,11 @@ export function renderGeminiTab(container, {
               {
                 type: 'button',
                 className: 'btn btn-outline btn-sm',
-                title: 'Optional: keep solved answers floating on top while working in another tab',
+                title: 'Keep the minimized Circle to Search pop-up floating on top of other tabs & apps',
                 onClick: onOpenScreenPip
               },
               icon('popout', 14),
-              screenAssist.pipOpen ? 'Floating Answers' : 'Float Answers'
+              screenAssist.pipOpen ? 'Pop-Up Active' : 'Pop-Up Window'
             )
           : null,
         el(
