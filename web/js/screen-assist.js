@@ -405,8 +405,12 @@ export function createScreenAssistController({
     if (isVideo && (sourceEl.readyState < 2 || !sourceEl.videoWidth || !sourceEl.videoHeight)) {
       return null;
     }
-    const vw = isVideo ? sourceEl.videoWidth : sourceEl.naturalWidth || sourceEl.width || 0;
-    const vh = isVideo ? sourceEl.videoHeight : sourceEl.naturalHeight || sourceEl.height || 0;
+    const vw = isVideo
+      ? sourceEl.videoWidth
+      : sourceEl.displayWidth || sourceEl.codedWidth || sourceEl.naturalWidth || sourceEl.width || 0;
+    const vh = isVideo
+      ? sourceEl.videoHeight
+      : sourceEl.displayHeight || sourceEl.codedHeight || sourceEl.naturalHeight || sourceEl.height || 0;
     if (!vw || !vh) return null;
 
     const norm = normalizeCropRect(cropRect);
@@ -460,11 +464,110 @@ export function createScreenAssistController({
     return null;
   }
 
+  async function grabTrackVideoFrameAsync({
+    cropRect = null,
+    maxWidth = MAX_CAPTURE_WIDTH,
+    minWaitMs = 0,
+    discardInitialCount = 0,
+    timeoutMs = 700
+  } = {}) {
+    const track = stream?.getVideoTracks?.()[0];
+    if (
+      !track ||
+      track.readyState !== 'live' ||
+      typeof window.MediaStreamTrackProcessor !== 'function'
+    ) {
+      return null;
+    }
+
+    const startedAt = performance.now();
+    let processor = null;
+    let reader = null;
+    let lastGoodFrame = null;
+    let lastGoodAt = 0;
+
+    try {
+      processor = new window.MediaStreamTrackProcessor({ track });
+      reader = processor.readable.getReader();
+      let seen = 0;
+
+      while (performance.now() - startedAt < timeoutMs) {
+        const elapsedBeforeRead = performance.now() - startedAt;
+        const maxRemaining = Math.max(30, timeoutMs - elapsedBeforeRead);
+        const waitCap = lastGoodFrame
+          ? Math.min(maxRemaining, Math.max(40, 220 - (performance.now() - lastGoodAt)))
+          : maxRemaining;
+
+        const readResult = await Promise.race([
+          reader.read(),
+          new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), waitCap))
+        ]);
+
+        if (!readResult || readResult.timeout || readResult.done || !readResult.value) {
+          break;
+        }
+
+        const vFrame = readResult.value;
+        seen += 1;
+        try {
+          const elapsed = performance.now() - startedAt;
+          if (seen <= discardInitialCount && elapsed < minWaitMs) {
+            continue;
+          }
+          const frame = captureFromSourceElement(vFrame, {
+            cropRect,
+            maxWidth,
+            rejectBlack: !cropRect
+          });
+          if (!frame) continue;
+          frame.cleanNoPopup = true;
+          if (elapsed >= minWaitMs && seen > discardInitialCount) {
+            return frame;
+          }
+          if (elapsed >= Math.min(120, minWaitMs)) {
+            lastGoodFrame = frame;
+            lastGoodAt = performance.now();
+          }
+        } finally {
+          try {
+            vFrame.close();
+          } catch {
+            // Ignore frame close error
+          }
+        }
+      }
+    } catch {
+      // Fall through to ImageCapture / video element capture
+    } finally {
+      try {
+        await reader?.cancel?.();
+      } catch {
+        // Ignore reader cancel error
+      }
+      try {
+        reader?.releaseLock?.();
+      } catch {
+        // Ignore lock release error
+      }
+    }
+
+    return lastGoodFrame;
+  }
+
   async function grabTrackFrameAsync({
     cropRect = null,
     maxWidth = MAX_CAPTURE_WIDTH,
     preferredVideo = null
   } = {}) {
+    const webCodecsFrame = await grabTrackVideoFrameAsync({
+      cropRect,
+      maxWidth,
+      minWaitMs: 0,
+      discardInitialCount: 0,
+      timeoutMs: 360
+    });
+    if (webCodecsFrame) return webCodecsFrame;
+
     const track = stream?.getVideoTracks?.()[0];
     if (track && track.readyState === 'live' && typeof window.ImageCapture === 'function') {
       try {
@@ -1595,13 +1698,34 @@ export function createScreenAssistController({
     cropRect = null,
     maxWidth = MAX_CAPTURE_WIDTH
   } = {}) {
+    if (hadInPagePopup) {
+      await waitForAnimationFrames(2);
+    }
+
+    const minDelayMs = hadOsPopup ? 250 : hadInPagePopup ? 150 : 0;
+
+    // 1. Primary path: read raw live VideoFrames directly from the MediaStreamTrack via
+    // MediaStreamTrackProcessor. This works reliably even when DueToday is backgrounded
+    // (after closing Document PiP) and never suffers from blank/black hidden <video> frames.
+    const directFrame = await grabTrackVideoFrameAsync({
+      cropRect,
+      maxWidth,
+      minWaitMs: minDelayMs,
+      discardInitialCount: hadOsPopup || hadInPagePopup ? 1 : 0,
+      timeoutMs: minDelayMs + 480
+    });
+    if (directFrame) {
+      return directFrame;
+    }
+
+    // 2. Fallback path (Safari / Firefox / older browsers): wait for compositor flush, then
+    // try ImageCapture and active <video> elements — NEVER accept a blank black frame!
     await waitForFreshVideoFrameAfterHide({ hadOsPopup, hadInPagePopup });
 
     const track = stream?.getVideoTracks?.()[0];
     if (track && track.readyState === 'live' && typeof window.ImageCapture === 'function') {
       try {
         const ic = new window.ImageCapture(track);
-        // Flush any buffered pre-hide frame sitting in the capture queue before taking the real snapshot
         if (hadOsPopup || hadInPagePopup) {
           try {
             const staleBitmap = await ic.grabFrame();
@@ -1633,9 +1757,7 @@ export function createScreenAssistController({
     let frame = captureJpegFrame({ cropRect, maxWidth, rejectBlack: !cropRect });
     if (!frame) {
       await new Promise((resolve) => setTimeout(resolve, 90));
-      frame =
-        captureJpegFrame({ cropRect, maxWidth, rejectBlack: !cropRect }) ||
-        captureJpegFrame({ cropRect, maxWidth, rejectBlack: false });
+      frame = captureJpegFrame({ cropRect, maxWidth, rejectBlack: !cropRect });
     }
     if (frame) {
       frame.cleanNoPopup = true;
@@ -1878,23 +2000,9 @@ export function createScreenAssistController({
         setCapturingCleanUiHidden(false);
       }
 
-      current.overlayOpen = true;
-      const stageWin = openCircleStagePopupWindow(window, (readyWin) => {
-        openCircleOverlay({
-          tryFullscreen: true,
-          forceFrozenFrame: isMonitor ? instantSnap : null,
-          targetWindow: readyWin
-        });
-      });
-
-      if (stageWin) {
-        emit();
-        return;
-      }
-
-      // If pop-up blocker prevented the standalone window, open full-screen directly in DueToday
-      // with the already-clean screenshot (still zero mini pop-up!).
-      current.overlayOpen = false;
+      // Focus DueToday and immediately enter true edge-to-edge fullscreen in the main window
+      // (using Chromium's propagated user activation from the Document PiP click) so there is
+      // NO separate popup window and NO need to manually click the Fullscreen button!
       try {
         window.focus();
       } catch {
@@ -1902,7 +2010,7 @@ export function createScreenAssistController({
       }
       await openCircleOverlay({
         tryFullscreen: true,
-        forceFrozenFrame: isMonitor ? instantSnap : null
+        forceFrozenFrame: shouldSnapshotClean ? instantSnap : null
       });
       return;
     }
@@ -2882,6 +2990,14 @@ export function createScreenAssistController({
     current.overlayOpen = true;
     emit();
 
+    // Start video playback AFTER attaching to the live DOM so Chrome never leaves it paused/black
+    if (stream && stageVideo.srcObject !== stream) {
+      stageVideo.srcObject = stream;
+    }
+    if (stream) {
+      stageVideo.play().catch(() => {});
+    }
+
     if (isStandalonePopup) {
       try {
         targetWin.focus();
@@ -2891,18 +3007,63 @@ export function createScreenAssistController({
     }
 
     updateFullscreenBtn();
-    scheduleFrame(() => {
+    const revealOverlay = () => {
       redrawCurrentOverlay();
       root.classList.add('is-visible');
-    });
+    };
+    scheduleFrame(revealOverlay);
+    const revealSafetyTimer = setTimeout(revealOverlay, 35);
+    overlayCleanupFns.push(() => clearTimeout(revealSafetyTimer));
+
     if (isStandalonePopup) {
       setTimeout(redrawCurrentOverlay, 120);
     }
 
     if (tryFullscreen) {
-      await requestOverlayFullscreen(root, targetDoc);
-      updateFullscreenBtn();
-      scheduleFrame(redrawCurrentOverlay);
+      const attemptAutoFullscreen = async () => {
+        if (overlayRoot !== root) return false;
+        const ok = await requestOverlayFullscreen(root, targetDoc);
+        updateFullscreenBtn();
+        scheduleFrame(redrawCurrentOverlay);
+        return ok;
+      };
+
+      const enteredNow = await attemptAutoFullscreen();
+      if (!enteredNow && overlayRoot === root) {
+        // When switching back from a background tab via window.focus(), Chrome may take
+        // ~15-60ms to flip document.hidden to false before allowing requestFullscreen().
+        // Retry automatically as soon as the tab becomes visible/focused (still within the
+        // 5s transient user activation window!).
+        let retryDone = false;
+        let retryTimer1 = null;
+        let retryTimer2 = null;
+        const stopFsRetries = () => {
+          if (retryDone) return;
+          retryDone = true;
+          clearTimeout(retryTimer1);
+          clearTimeout(retryTimer2);
+          targetDoc.removeEventListener('visibilitychange', onTabVisibleRetry);
+          targetWin.removeEventListener('focus', onTabVisibleRetry);
+        };
+        const onTabVisibleRetry = () => {
+          if (retryDone || overlayRoot !== root) {
+            stopFsRetries();
+            return;
+          }
+          if (targetDoc.hidden) return;
+          attemptAutoFullscreen().then((ok) => {
+            if (ok) stopFsRetries();
+          });
+        };
+        targetDoc.addEventListener('visibilitychange', onTabVisibleRetry);
+        targetWin.addEventListener('focus', onTabVisibleRetry);
+        retryTimer1 = setTimeout(onTabVisibleRetry, 45);
+        retryTimer2 = setTimeout(() => {
+          onTabVisibleRetry();
+          setTimeout(stopFsRetries, 600);
+        }, 160);
+        overlayCleanupFns.push(stopFsRetries);
+      }
     }
   }
 
