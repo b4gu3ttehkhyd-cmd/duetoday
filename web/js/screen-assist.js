@@ -1576,23 +1576,33 @@ export function createScreenAssistController({
     await restoreFloatingPopupAfterOverlay({ startMinimized: true, stageClosing });
   }
 
-  function openCircleStagePopupWindow(openerWin = window, onStageReady = null) {
+  function openCircleStagePopupWindow(
+    openerWin = window,
+    onStageReady = null,
+    { hiddenCorner = false } = {}
+  ) {
     const baseWin = openerWin && !openerWin.closed ? openerWin : window;
     const scr = baseWin.screen || window.screen || {};
     const availLeft = Number.isFinite(scr.availLeft) ? scr.availLeft : 0;
     const availTop = Number.isFinite(scr.availTop) ? scr.availTop : 0;
     const availW = Math.max(800, Number(scr.width || scr.availWidth || 1280));
     const availH = Math.max(600, Number(scr.height || scr.availHeight || 800));
+    const initLeft = hiddenCorner ? Math.round(availLeft + availW - 100) : Math.round(availLeft);
+    const initTop = hiddenCorner ? Math.round(availTop + availH - 32) : Math.round(availTop);
+    const initW = hiddenCorner ? 100 : Math.round(availW);
+    const initH = hiddenCorner ? 32 : Math.round(availH);
     const features = [
       'popup=yes',
-      'fullscreen=yes',
-      `left=${Math.round(availLeft)}`,
-      `top=${Math.round(availTop)}`,
-      `width=${Math.round(availW)}`,
-      `height=${Math.round(availH)}`,
+      hiddenCorner ? '' : 'fullscreen=yes',
+      `left=${initLeft}`,
+      `top=${initTop}`,
+      `width=${initW}`,
+      `height=${initH}`,
       'resizable=yes',
       'scrollbars=no'
-    ].join(',');
+    ]
+      .filter(Boolean)
+      .join(',');
 
     let mounted = false;
     const stageUrl = new URL('./circle-stage.html', window.location.href).href;
@@ -1600,6 +1610,11 @@ export function createScreenAssistController({
     const completeMount = (win) => {
       if (mounted || !win || win.closed) return;
       mounted = true;
+      try {
+        win.document?.getElementById('cts-stage-boot')?.remove();
+      } catch {
+        // Ignore DOM errors
+      }
       if (typeof window !== 'undefined' && window.__duetodayCircleStageReady) {
         delete window.__duetodayCircleStageReady;
       }
@@ -1631,8 +1646,11 @@ export function createScreenAssistController({
     }
 
     try {
-      stageWin.moveTo(Math.round(availLeft), Math.round(availTop));
-      stageWin.resizeTo(Math.round(availW), Math.round(availH));
+      stageWin.moveTo(initLeft, initTop);
+      stageWin.resizeTo(initW, initH);
+      if (hiddenCorner) {
+        stageWin.blur();
+      }
     } catch {
       // Ignore browser move/resize limits
     }
@@ -1647,7 +1665,7 @@ export function createScreenAssistController({
       },
       { once: true }
     );
-    // Fallback hook in case the cached stage page finished parsing before opener listener attached
+    // Fallback hooks in case PiP opener closed right after opening stageWin
     stageWin.addEventListener(
       'DOMContentLoaded',
       () => {
@@ -1655,13 +1673,23 @@ export function createScreenAssistController({
       },
       { once: true }
     );
+    stageWin.addEventListener(
+      'load',
+      () => {
+        completeMount(stageWin);
+      },
+      { once: true }
+    );
     setTimeout(() => {
-      if (!mounted && stageWin && !stageWin.closed && stageWin.document?.readyState === 'complete') {
-        const boot = stageWin.document.getElementById('cts-stage-boot');
-        boot?.remove();
+      if (!mounted && stageWin && !stageWin.closed && stageWin.document?.body) {
         completeMount(stageWin);
       }
-    }, 120);
+    }, 60);
+    setTimeout(() => {
+      if (!mounted && stageWin && !stageWin.closed && stageWin.document?.body) {
+        completeMount(stageWin);
+      }
+    }, 180);
 
     return stageWin;
   }
@@ -1777,47 +1805,76 @@ export function createScreenAssistController({
         return;
       }
 
-      // Close ONLY the small mini pill pop-up FIRST so it disappears before full screen appears
-      // and is never captured in the screen image; the top Circle to Search bar stays inside the overlay.
-      closeDocumentPipWindow();
-      if (isMonitor) {
-        lastExternalScreenFrame = null;
-      }
-      current.overlayOpen = true;
-      emit();
+      // Open the Circle to Search stage window SYNCHRONOUSLY while pipWindow has fresh user activation
+      // (tucked at a tiny corner if Entire Screen needs a clean frame first), then immediately close pipWindow!
+      const activePip = pipWindow;
+      let readyStageWin = null;
+      let snapDonePromise = Promise.resolve(null);
+      let didStartMount = false;
 
-      let instantSnap = null;
-      if (isMonitor) {
-        await waitForCleanVideoFrame(250);
-        instantSnap = await grabTrackFrameAsync({ cropRect: null, maxWidth: 1920 });
-        if (instantSnap?.dataUrl) {
-          lastExternalScreenFrame = instantSnap;
-          current.fullFrameDataUrl = instantSnap.dataUrl;
+      const tryFinishStageMount = async () => {
+        if (didStartMount || !readyStageWin || readyStageWin.closed) return;
+        const snap = await snapDonePromise;
+        if (didStartMount || !readyStageWin || readyStageWin.closed) return;
+        didStartMount = true;
+        if (isMonitor) {
+          try {
+            const scr = readyStageWin.screen || window.screen || {};
+            const availLeft = Number.isFinite(scr.availLeft) ? scr.availLeft : 0;
+            const availTop = Number.isFinite(scr.availTop) ? scr.availTop : 0;
+            const availW = Math.max(800, Number(scr.width || scr.availWidth || 1280));
+            const availH = Math.max(600, Number(scr.height || scr.availHeight || 800));
+            readyStageWin.moveTo(Math.round(availLeft), Math.round(availTop));
+            readyStageWin.resizeTo(Math.round(availW), Math.round(availH));
+            readyStageWin.focus();
+          } catch {
+            // Ignore resize/focus limits
+          }
         }
-      }
-
-      const stageWin = openCircleStagePopupWindow(window, (readyWin) => {
         openCircleOverlay({
           tryFullscreen: true,
-          forceFrozenFrame: isMonitor ? instantSnap : null,
-          targetWindow: readyWin
+          forceFrozenFrame: isMonitor ? snap : null,
+          targetWindow: readyStageWin
         });
-      });
+      };
+
+      const stageWin = openCircleStagePopupWindow(
+        activePip,
+        (readyWin) => {
+          readyStageWin = readyWin;
+          tryFinishStageMount();
+        },
+        { hiddenCorner: isMonitor }
+      );
 
       if (stageWin) {
+        // Close ONLY the small mini pill pop-up immediately so it disappears cleanly
+        closeDocumentPipWindow();
+        if (isMonitor) {
+          lastExternalScreenFrame = null;
+        }
+        current.overlayOpen = true;
+        emit();
+
+        if (isMonitor) {
+          snapDonePromise = (async () => {
+            await waitForCleanVideoFrame(220);
+            const snap = await grabTrackFrameAsync({ cropRect: null, maxWidth: 1920 });
+            if (snap?.dataUrl) {
+              lastExternalScreenFrame = snap;
+              current.fullFrameDataUrl = snap.dataUrl;
+            }
+            return snap;
+          })();
+        }
+        tryFinishStageMount();
         return;
       }
 
-      // Popup blocker prevented the standalone full-screen window -> reopen PiP & circle inside it
-      current.overlayOpen = false;
+      // Popup blocker prevented opening stageWin — keep PiP open and use in-PiP circle mode
       restorePipAfterCircle = false;
       onToast?.('Allow pop-ups for full-screen Circle to Search — using floating pop-up mode.');
-      const reopened = await openDocumentPipWindow({ startMinimized: false, silent: true });
-      if (reopened) {
-        enterPipCircleMode();
-      } else {
-        emit();
-      }
+      enterPipCircleMode();
       return;
     }
 
@@ -2728,6 +2785,7 @@ export function createScreenAssistController({
 
     overlayWindow = targetWin;
     overlayRoot = root;
+    targetDoc.getElementById('cts-stage-boot')?.remove();
     targetDoc.body.appendChild(root);
     current.overlayOpen = true;
     emit();
