@@ -2084,12 +2084,11 @@ export function createScreenAssistController({
 
       const wasPipExpanded = !pipMinimized;
       pipCircleMode = false;
-      // CRITICAL: Do NOT call pipWindow.resizeTo() or any async await before opening
-      // the full-screen stage window! Synchronously grab the live frame from pipLiveVideoEl
-      // (which continuously decodes inside the always-visible PiP window) and open the
-      // standalone full-screen stage in the exact same click stack frame so Chrome never
-      // drops or blocks the user gesture.
-      const syncSnap =
+      // CRITICAL: Do NOT call pipWindow.resizeTo() before opening the standalone
+      // full-screen stage window (resizeTo consumes transient user activation in Chrome!).
+      // First grab a 0ms synchronous live frame from pipLiveVideoEl (always un-occluded
+      // inside the always-on-top PiP window).
+      let syncSnap =
         (shouldSnapshotBeforeStage
           ? captureFromSourceElement(pipLiveVideoEl, {
               cropRect: null,
@@ -2102,6 +2101,36 @@ export function createScreenAssistController({
               rejectBlack: true
             })
           : null) || null;
+
+      // If the sync video read returned null (e.g. Windows WGC static screen right after
+      // starting share or reopening PiP), grab a fresh frame directly from the track via
+      // ImageCapture BEFORE opening the overlay/stage. ImageCapture does NOT consume
+      // Chrome's 5s transient user activation, and guarantees we NEVER open a blank black
+      // overlay or an infinite hall-of-mirrors monitor tunnel!
+      if (!syncSnap && shouldSnapshotBeforeStage) {
+        capturingCleanFrame = true;
+        setCapturingCleanUiHidden(true);
+        try {
+          syncSnap = await captureCleanScreenFrame({
+            hadOsPopup: false,
+            hadInPagePopup: hadMiniPopup,
+            waitMs: 0,
+            maxWidth: 1920
+          });
+        } finally {
+          capturingCleanFrame = false;
+          setCapturingCleanUiHidden(false);
+        }
+      }
+
+      if (!syncSnap && shouldSnapshotBeforeStage) {
+        syncSnap =
+          (lastExternalScreenFrame?.dataUrl ? lastExternalScreenFrame : null) ||
+          (current.fullFrameDataUrl
+            ? { dataUrl: current.fullFrameDataUrl, width: 0, height: 0 }
+            : null);
+      }
+
       if (syncSnap?.dataUrl) {
         syncSnap.cleanNoPopup = true;
         lastExternalScreenFrame = syncSnap;
@@ -2115,12 +2144,16 @@ export function createScreenAssistController({
 
       // If the user is on ANY other browser tab (document.hidden) or another app/window
       // (!mainTabRecentlyActive), open our standalone full-screen Circle stage window
-      // SYNCHRONOUSLY right on top of their current tab or desktop app!
+      // right on top of their current tab or desktop app!
       const useStandaloneStage = Boolean(
         (typeof document !== 'undefined' && document.hidden) || !mainTabRecentlyActive
       );
 
       if (useStandaloneStage) {
+        if (isMonitor && !syncSnap?.dataUrl) {
+          onToast?.('Screen capture is still warming up — tap ◯ Circle again.');
+          return;
+        }
         const stageWin = openCircleStagePopupWindow(pipWindow, (win) => {
           openCircleOverlay({
             tryFullscreen: true,
@@ -2143,26 +2176,6 @@ export function createScreenAssistController({
       if (wasPipExpanded) {
         resizePipForCurrentMode();
       }
-      let instantSnap = syncSnap;
-      if (!instantSnap && (isMonitor || !current.displaySurface)) {
-        capturingCleanFrame = true;
-        setCapturingCleanUiHidden(true);
-        try {
-          instantSnap = await captureCleanScreenFrame({
-            hadOsPopup: false,
-            hadInPagePopup: hadMiniPopup,
-            waitMs: wasPipExpanded ? 110 : 0,
-            maxWidth: 1920
-          });
-          if (instantSnap?.dataUrl) {
-            lastExternalScreenFrame = instantSnap;
-            current.fullFrameDataUrl = instantSnap.dataUrl;
-          }
-        } finally {
-          capturingCleanFrame = false;
-          setCapturingCleanUiHidden(false);
-        }
-      }
 
       try {
         window.focus();
@@ -2171,7 +2184,7 @@ export function createScreenAssistController({
       }
       await openCircleOverlay({
         tryFullscreen: true,
-        forceFrozenFrame: isMonitor || !current.displaySurface ? instantSnap : null
+        forceFrozenFrame: isMonitor || !current.displaySurface ? syncSnap : null
       });
       return;
     }
@@ -2377,7 +2390,11 @@ export function createScreenAssistController({
       if (isStandalonePopup) {
         // Standalone full-screen stage is already open on top of the monitor; never snapshot
         // the monitor now (it would capture the dark stage window itself).
-        initialFrozenFrame = lastExternalScreenFrame?.dataUrl ? lastExternalScreenFrame : null;
+        initialFrozenFrame =
+          (lastExternalScreenFrame?.dataUrl ? lastExternalScreenFrame : null) ||
+          (current.fullFrameDataUrl
+            ? { dataUrl: current.fullFrameDataUrl, width: 0, height: 0 }
+            : null);
       } else {
         const hadPip = Boolean(pipWindow && !pipWindow.closed);
         const hadMini = Boolean(miniPopupRoot && miniPopupRoot.isConnected);
@@ -2406,10 +2423,11 @@ export function createScreenAssistController({
             capturingCleanFrame = false;
             setCapturingCleanUiHidden(false);
           }
-        } else {
+        }
+        if (!initialFrozenFrame?.dataUrl) {
           initialFrozenFrame =
-            (lastExternalScreenFrame?.cleanNoPopup ? lastExternalScreenFrame : null) ||
-            captureJpegFrame({ cropRect: null, maxWidth: 1920 }) ||
+            (lastExternalScreenFrame?.dataUrl ? lastExternalScreenFrame : null) ||
+            captureJpegFrame({ cropRect: null, maxWidth: 1920, rejectBlack: true }) ||
             (current.fullFrameDataUrl
               ? { dataUrl: current.fullFrameDataUrl, width: 0, height: 0 }
               : null);
@@ -2417,6 +2435,20 @@ export function createScreenAssistController({
       }
     } else if (miniPopupRoot && miniPopupRoot.isConnected) {
       destroyMiniPopup();
+    }
+
+    // NEVER display a live monitor stream on a full-screen overlay covering the monitor
+    // (that causes an infinite hall-of-mirrors tunnel) and never open a blank black screen!
+    if (isMonitorShare && !preferLive && !initialFrozenFrame?.dataUrl) {
+      if (isStandalonePopup && !targetWin.closed) {
+        try {
+          targetWin.close();
+        } catch {
+          // Ignore close error
+        }
+      }
+      onToast?.('Waiting for screen frame — tap ◯ Circle again in a moment.');
+      return;
     }
 
     const root = targetDoc.createElement('div');
@@ -2437,12 +2469,15 @@ export function createScreenAssistController({
     const stage = targetDoc.createElement('div');
     stage.className = 'cts-stage';
 
+    const allowLiveStageVideo = !(isMonitorShare && !preferLive);
     const stageVideo = targetDoc.createElement('video');
     stageVideo.className = 'cts-media-video';
     stageVideo.muted = true;
     stageVideo.playsInline = true;
     stageVideo.autoplay = true;
-    if (stream) {
+    if (!allowLiveStageVideo) {
+      stageVideo.style.display = 'none';
+    } else if (stream) {
       stageVideo.srcObject = stream;
       stageVideo.play().catch(() => {});
     }
@@ -2484,7 +2519,30 @@ export function createScreenAssistController({
     topActions.append(cancelBtn);
     topBar.append(topMeta, topActions);
 
-    root.append(stage, edgeAura, topBar);
+    // Floating Ask Dock inside the full-screen overlay — appears right after circling
+    // so the user sees exactly what they circled on the full screen before pressing Ask.
+    const askDock = targetDoc.createElement('form');
+    askDock.className = 'cts-ask-dock';
+    askDock.style.display = 'none';
+
+    const askThumb = targetDoc.createElement('img');
+    askThumb.className = 'cts-ask-thumb';
+    askThumb.alt = 'Circled screen area';
+
+    const askInput = targetDoc.createElement('input');
+    askInput.type = 'text';
+    askInput.className = 'cts-ask-input';
+    askInput.placeholder = 'Ask about circled area (or press Enter / Ask)…';
+    askInput.setAttribute('aria-label', 'Ask about circled area');
+
+    const askSubmitBtn = targetDoc.createElement('button');
+    askSubmitBtn.type = 'submit';
+    askSubmitBtn.className = 'cts-ask-submit';
+    askSubmitBtn.textContent = 'Ask';
+
+    askDock.append(askThumb, askInput, askSubmitBtn);
+
+    root.append(stage, edgeAura, topBar, askDock);
 
     // State inside this overlay session
     let isFrozen = false;
@@ -2710,6 +2768,9 @@ export function createScreenAssistController({
 
     const clearStagedSelection = ({ unfreezeIfLiveCapable = true } = {}) => {
       stagedSelection = null;
+      askDock.style.display = 'none';
+      askDock.classList.remove('is-top');
+      askInput.value = '';
       topHint.textContent = 'Circle anything to get the answer';
       if (unfreezeIfLiveCapable && !isMonitorShare && !forceFrozenFrame) {
         setFrozenFrame(null);
@@ -2766,6 +2827,9 @@ export function createScreenAssistController({
       resizeCanvas();
       drawing = true;
       stagedSelection = null;
+      askDock.style.display = 'none';
+      askDock.classList.remove('is-top');
+      topHint.textContent = 'Circle anything to get the answer';
       root.classList.add('is-drawing');
       trailPoints = [clientPointToMediaNorm(e.clientX, e.clientY)];
       try {
@@ -2843,7 +2907,9 @@ export function createScreenAssistController({
         return;
       }
 
-      closingForAction = true;
+      // Keep the full-screen overlay open with the glowing cutout & corner brackets
+      // right over the circled area so the user can see exactly what they circled,
+      // re-circle if needed, or type a question / press Enter / Ask right here!
       stagedSelection = { norm, frame: croppedFrame };
       stagedCropFrame = croppedFrame;
       lastCircledFrame = croppedFrame;
@@ -2853,10 +2919,35 @@ export function createScreenAssistController({
       current.error = '';
       current.status = 'Area circled — ask a question (optional) or tap Ask';
 
-      // Match Android flow 1:1: immediately expand the floating Circle to Search card
-      // (while pointerup's transient user activation is active so PiP resizes cleanly)
-      // and close the full-screen overlay so the user can type a question or tap Ask!
+      drawOverlayCanvas([], norm);
+      topHint.textContent = 'Area circled — ask below, drag again to re-circle, or Esc';
+      askThumb.src = croppedFrame.dataUrl;
+      // Place the Ask bar at the top only if the user circled near the very bottom edge
+      // so the bar never covers the highlighted circled area.
+      askDock.classList.toggle('is-top', norm.y + norm.h > 0.78 && norm.y > 0.22);
+      askDock.style.display = 'flex';
+      emit();
+
+      scheduleFrame(() => {
+        try {
+          askInput.focus({ preventScroll: true });
+        } catch {
+          // Ignore focus restriction
+        }
+      });
+    };
+
+    const submitCircledOverlayAsk = (e) => {
+      if (e) e.preventDefault();
+      if (!stagedSelection?.frame || closingForAction) return;
+      closingForAction = true;
+
+      const question = askInput.value.trim();
+      const { norm, frame: croppedFrame } = stagedSelection;
       const stageRef = isStandalonePopup ? targetWin : null;
+
+      // Expand the floating Gemini answer pop-up immediately (Ask click / Enter grants
+      // fresh transient user activation) and close the full-screen overlay.
       if (pipWindow && !pipWindow.closed) {
         setPipMinimized(false, { skipEmit: true });
         try {
@@ -2865,30 +2956,25 @@ export function createScreenAssistController({
           // Ignore focus restriction
         }
         closeCircleOverlay();
-        emit();
-        setTimeout(() => {
-          try {
-            pipWindow?.document?.getElementById('gem-ask-input')?.focus();
-          } catch {
-            // Ignore focus restriction
-          }
-        }, 60);
-      } else {
-        restorePopupAfterCircle({ expanded: true, fromStandaloneWindow: stageRef }).finally(() => {
-          setTimeout(() => {
-            try {
-              const inputEl =
-                pipWindow?.document?.getElementById('gem-ask-input') ||
-                miniPopupRoot?.querySelector('[data-role="card-input"]');
-              inputEl?.focus();
-            } catch {
-              // Ignore focus restriction
-            }
-          }, 60);
+        scanNow({
+          customQuestion: question,
+          cropRect: norm,
+          preCapturedFrame: croppedFrame,
+          keepCroppedContext: true
         });
+      } else {
+        restorePopupAfterCircle({ expanded: true, fromStandaloneWindow: stageRef });
         closeCircleOverlay();
+        scanNow({
+          customQuestion: question,
+          cropRect: norm,
+          preCapturedFrame: croppedFrame,
+          keepCroppedContext: true
+        });
       }
     };
+
+    askDock.addEventListener('submit', submitCircledOverlayAsk);
 
     stage.addEventListener('pointerdown', onPointerDown);
     stage.addEventListener('pointermove', onPointerMove);
@@ -2909,6 +2995,14 @@ export function createScreenAssistController({
         e.preventDefault();
         e.stopPropagation();
         exitCircleToSearchOnly();
+      } else if (
+        e.key === 'Enter' &&
+        stagedSelection?.frame &&
+        !closingForAction &&
+        targetDoc.activeElement !== askInput
+      ) {
+        e.preventDefault();
+        submitCircledOverlayAsk();
       }
     };
 
@@ -2974,12 +3068,15 @@ export function createScreenAssistController({
     current.overlayOpen = true;
     emit();
 
-    // Start video playback AFTER attaching to the live DOM so Chrome never leaves it paused/black
-    if (stream && stageVideo.srcObject !== stream) {
-      stageVideo.srcObject = stream;
-    }
-    if (stream) {
-      stageVideo.play().catch(() => {});
+    // Start video playback AFTER attaching to the live DOM (only for non-monitor shares
+    // so monitor shares can NEVER produce a hall-of-mirrors feedback tunnel).
+    if (allowLiveStageVideo) {
+      if (stream && stageVideo.srcObject !== stream) {
+        stageVideo.srcObject = stream;
+      }
+      if (stream) {
+        stageVideo.play().catch(() => {});
+      }
     }
 
     try {
@@ -3146,21 +3243,21 @@ export function createScreenAssistController({
     teardownStreamOnly();
     stream = nextStream;
 
-    // Attach hidden 1px <video> to document.body so browsers keep decoding live frames
-    // (detached <video> elements frequently produce solid-black canvas draws in Chrome/Edge).
+    // Attach un-occluded 16px <video> to document.body (opacity 0.015, high z-index) so
+    // Chromium's compositor NEVER culls frame decoding on static Windows WGC screen shares.
     videoEl = document.createElement('video');
     videoEl.muted = true;
     videoEl.playsInline = true;
     videoEl.autoplay = true;
     videoEl.setAttribute('aria-hidden', 'true');
     videoEl.style.position = 'fixed';
-    videoEl.style.width = '1px';
-    videoEl.style.height = '1px';
-    videoEl.style.opacity = '0.001';
+    videoEl.style.width = '16px';
+    videoEl.style.height = '16px';
+    videoEl.style.opacity = '0.015';
     videoEl.style.pointerEvents = 'none';
     videoEl.style.bottom = '0';
     videoEl.style.right = '0';
-    videoEl.style.zIndex = '-1';
+    videoEl.style.zIndex = '2147483640';
     videoEl.srcObject = stream;
     document.body.appendChild(videoEl);
 
@@ -3195,9 +3292,20 @@ export function createScreenAssistController({
     }
     await waitForVideoReady(videoEl, 1800);
 
+    // Reset tab active flag right after the OS screen picker closes (the picker dialog
+    // temporarily blurs window, which shouldn't make DueToday look backgrounded!).
+    mainTabRecentlyActive = typeof document !== 'undefined' ? !document.hidden : true;
     startExternalFrameWatcher();
     attachStreamToPipVideo();
-    refreshFullFrameSnapshot();
+    let seedUrl = refreshFullFrameSnapshot();
+    if (!seedUrl) {
+      const seedSnap = await captureCleanScreenFrame({ waitMs: 0, maxWidth: 1920 });
+      if (seedSnap?.dataUrl) {
+        seedSnap.cleanNoPopup = true;
+        lastExternalScreenFrame = seedSnap;
+        current.fullFrameDataUrl = seedSnap.dataUrl;
+      }
+    }
     if (pipWindow && !pipWindow.closed && !openOverlayAfterStart) {
       setPipMinimized(true, { skipEmit: true });
     }
@@ -4724,21 +4832,22 @@ export function createScreenAssistController({
     `;
     doc.head.appendChild(style);
 
-    // Always-visible 2px live video inside the always-on-top PiP window so synchronous
-    // frame capture works at 0ms even when DueToday is backgrounded on another tab/app!
+    // Always-visible, un-occluded 16px live video inside the always-on-top PiP window
+    // (opacity 0.015 + top z-index prevents Blink compositor culling so 0ms synchronous
+    // frame capture works even when DueToday is backgrounded on another tab/app!).
     const liveDecoderVideo = doc.createElement('video');
     liveDecoderVideo.muted = true;
     liveDecoderVideo.playsInline = true;
     liveDecoderVideo.autoplay = true;
     liveDecoderVideo.setAttribute('aria-hidden', 'true');
     liveDecoderVideo.style.position = 'fixed';
-    liveDecoderVideo.style.width = '2px';
-    liveDecoderVideo.style.height = '2px';
-    liveDecoderVideo.style.opacity = '0.001';
+    liveDecoderVideo.style.width = '16px';
+    liveDecoderVideo.style.height = '16px';
+    liveDecoderVideo.style.opacity = '0.015';
     liveDecoderVideo.style.pointerEvents = 'none';
     liveDecoderVideo.style.bottom = '0';
     liveDecoderVideo.style.right = '0';
-    liveDecoderVideo.style.zIndex = '-1';
+    liveDecoderVideo.style.zIndex = '2147483640';
     doc.body.appendChild(liveDecoderVideo);
     pipLiveVideoEl = liveDecoderVideo;
 
@@ -5777,8 +5886,15 @@ export function createScreenAssistController({
   }
 
   function syncMiniPopup() {
+    // Only show the in-page top fallback bar on browsers that do NOT support Document PiP
+    // (Safari / Firefox). On Chrome/Edge, the user has the always-on-top Document PiP pill
+    // and the Study AI card's "Pop-up Window" button — never clutter the top of DueToday!
     const shouldShow =
-      current.active && !current.overlayOpen && !current.pipOpen && !capturingCleanFrame;
+      current.active &&
+      !current.overlayOpen &&
+      !current.pipOpen &&
+      !capturingCleanFrame &&
+      !isDocumentPipSupported();
     if (!shouldShow) {
       if (miniPopupRoot) {
         destroyMiniPopup();
