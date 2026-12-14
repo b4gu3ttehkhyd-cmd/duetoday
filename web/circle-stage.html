@@ -25,9 +25,9 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 600;
-      color: rgba(245, 245, 247, 0.72);
+      color: rgba(245, 245, 247, 0.68);
       background: #030305;
     }
   </style>
@@ -73,6 +73,13 @@
         }
       }
 
+      // Allow immediate Escape close even if opener connection hasn't mounted yet
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && !document.getElementById('cts-fullscreen-overlay')) {
+          try { window.close(); } catch (_err) {}
+        }
+      });
+
       if (!notifyOpener()) {
         var attempts = 0;
         var timer = setInterval(function () {
@@ -83,14 +90,14 @@
             if (boot) boot.remove();
             return;
           }
-          if (attempts >= 12) {
+          if (attempts >= 25) {
             clearInterval(timer);
             var bootEl = document.getElementById('cts-stage-boot');
             if (bootEl) {
-              bootEl.textContent = 'Circle to Search session ended. You can close this window.';
+              bootEl.textContent = 'Circle to Search session ended. Press Esc or close this window.';
             }
           }
-        }, 30);
+        }, 16);
       }
     })();
   </script>
