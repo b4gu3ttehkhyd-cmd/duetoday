@@ -180,7 +180,15 @@
         },
         "remindAtMillis": {
           "type": "integer",
-          "description": "Optional epoch millis when a reminder notification should fire."
+          "description": "Optional epoch millis when a reminder notification should fire (or first occurrence of a daily range)."
+        },
+        "remindEndAtMillis": {
+          "type": "integer",
+          "description": "Optional inclusive end-date epoch millis for a daily repeating note reminder."
+        },
+        "remindRepeatDaily": {
+          "type": "boolean",
+          "description": "Whether the note reminder repeats every day at the same time from remindAtMillis through remindEndAtMillis."
         },
         "completed": {
           "type": "boolean",

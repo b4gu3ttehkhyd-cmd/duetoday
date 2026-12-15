@@ -297,6 +297,55 @@
     <string name="note_sheet_color_label">Color Tag</string>
     <string name="note_sheet_save">Save Note</string>
     <string name="note_sheet_delete">Delete</string>
+    <string name="note_sheet_reminder_mode_once">Once</string>
+    <string name="note_sheet_reminder_mode_daily">Daily range</string>
+    <string name="note_sheet_start_date_label">From</string>
+    <string name="note_sheet_end_date_label">To</string>
+    <string name="note_sheet_daily_time_label">Every day at</string>
+    <string name="note_preset_3_days">3 days</string>
+    <string name="note_preset_7_days">7 days</string>
+    <string name="note_preset_10_days">10 days</string>
+    <string name="note_preset_14_days">14 days</string>
+    <string name="note_sheet_daily_summary_single">Reminds once on %1$s at %2$s</string>
+    <string name="note_sheet_daily_summary_multi">Repeats daily (%1$d days): %2$s at %3$s</string>
+    <string name="note_sheet_validation_title">Enter a title for your note or task.</string>
+    <string name="note_sheet_validation_end_before_start">End date must be on or after the start date.</string>
+    <string name="note_sheet_ok">OK</string>
+
+    <!-- Full-Screen Note Detail View -->
+    <string name="note_detail_eyebrow">NOTE DETAILS</string>
+    <string name="note_detail_back_cd">Back to notes</string>
+    <string name="note_detail_edit">Edit</string>
+    <string name="note_detail_edit_note">Edit Note</string>
+    <string name="note_detail_copy_cd">Copy note text</string>
+    <string name="note_detail_copied">Copied note to clipboard</string>
+    <string name="note_detail_delete_title">Delete this note?</string>
+    <string name="note_detail_delete_body">This permanently removes \"%1$s\" and cancels any scheduled reminders for it.</string>
+    <string name="note_detail_delete_confirm">Delete</string>
+    <string name="note_detail_status_todo">To Do</string>
+    <string name="note_detail_status_done">Done</string>
+    <string name="note_detail_status_pinned">Pinned</string>
+    <string name="note_detail_reminder_section">Reminder Schedule</string>
+    <string name="note_detail_reminder_daily_badge">Repeats daily</string>
+    <string name="note_detail_reminder_once_badge">One-time</string>
+    <string name="note_detail_reminder_range_label">Date Range</string>
+    <string name="note_detail_reminder_time_label">Daily Time</string>
+    <string name="note_detail_reminder_scheduled_label">Scheduled For</string>
+    <string name="note_detail_reminder_next_alert">Next alert: %1$s</string>
+    <string name="note_detail_reminder_paused_done">Completed — reminders paused</string>
+    <string name="note_detail_reminder_finished">All scheduled reminders finished</string>
+    <string name="note_detail_reminder_passed">Reminder time has passed</string>
+    <string name="note_detail_reminder_none_title">No reminder set</string>
+    <string name="note_detail_reminder_none_body">Add a one-time alert or a daily date-range reminder.</string>
+    <string name="note_detail_add_reminder">Add Reminder</string>
+    <string name="note_detail_days_single">1 day</string>
+    <string name="note_detail_days_plural">%1$d days</string>
+    <string name="note_detail_alerts_left">%1$d left</string>
+    <string name="note_detail_body_section">Notes &amp; Details</string>
+    <string name="note_detail_body_empty">No extra details added yet.</string>
+    <string name="note_detail_add_details">Add Details</string>
+    <string name="note_detail_created">Created %1$s</string>
+    <string name="note_detail_updated">Updated %1$s</string>
 
     <!-- Screenshot Schedule Import (Alma / HKAA) -->
     <string name="import_banner_title">HKAA Alma Schedule</string>

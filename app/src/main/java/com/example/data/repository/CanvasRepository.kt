@@ -1321,18 +1321,31 @@ class CanvasRepository(
         body: String,
         remindAtMillis: Long?,
         isPinned: Boolean,
-        colorIndex: Int
+        colorIndex: Int,
+        remindEndAtMillis: Long? = null,
+        remindRepeatDaily: Boolean = false
     ) = withContext(Dispatchers.IO) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return@withContext
         val now = System.currentTimeMillis()
         val existing = editingId?.let { personalNoteDao.getNoteById(it) }
         val targetId = editingId ?: generateCrossDeviceLocalId()
+        val isDaily = remindRepeatDaily && remindAtMillis != null && remindEndAtMillis != null
+        val normalizedEnd = if (isDaily && remindAtMillis != null && remindEndAtMillis != null) {
+            com.example.reminders.NoteReminderSchedule.alignEndDateWithStartTime(
+                startMillis = remindAtMillis,
+                endMillis = remindEndAtMillis
+            )
+        } else {
+            null
+        }
         val entity = PersonalNoteEntity(
             id = targetId,
             title = cleanTitle,
             body = body.trim(),
             remindAtMillis = remindAtMillis,
+            remindEndAtMillis = normalizedEnd,
+            remindRepeatDaily = isDaily,
             isCompleted = existing?.isCompleted ?: false,
             isPinned = isPinned,
             colorIndex = colorIndex,

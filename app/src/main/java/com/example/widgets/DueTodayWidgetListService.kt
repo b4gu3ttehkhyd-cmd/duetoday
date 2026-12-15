@@ -292,11 +292,12 @@ private class DueTodayListFactory(
         rv.setTextColor(R.id.widget_item_title, palette.primaryTextColor)
         rv.setTextViewTextSize(R.id.widget_item_title, TypedValue.COMPLEX_UNIT_SP, scaledSp(12.2f))
 
+        val compactReminder = com.example.reminders.NoteReminderSchedule.formatCompactBadge(note)
         val sub = buildString {
             if (note.isPinned) append("Pinned")
-            if (note.remindAtMillis != null) {
+            if (compactReminder != null) {
                 if (isNotEmpty()) append(" · ")
-                append(DueDateFormatter.formatFullDueDateTime(note.remindAtMillis, isAllDay = false))
+                append(compactReminder)
             } else if (note.body.isNotBlank() && isEmpty()) {
                 append(note.body.lineSequence().firstOrNull().orEmpty())
             }

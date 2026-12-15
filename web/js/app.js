@@ -86,7 +86,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=87';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=86';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=87';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -143,7 +143,7 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=56';
+} from './focus-tab.js?v=57';
 import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
@@ -158,7 +158,7 @@ import {
   saveCustomThemePalette
 } from './theme-studio.js?v=106';
 
-const WEB_APP_VERSION = 'v115';
+const WEB_APP_VERSION = 'v116';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -173,7 +173,12 @@ const appRoot = document.getElementById('app-root');
 const modalRoot = document.getElementById('modal-root');
 const toastRoot = document.getElementById('toast-root');
 
-const platform = detectPlatform();
+const platform = (() => {
+  const base = detectPlatform();
+  const ua = navigator.userAgent || '';
+  const isIPad = /iPad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return { ...base, isIPad };
+})();
 
 const state = {
   booting: true,
@@ -1020,7 +1025,7 @@ function openGeminiOverlay({ topUp = false, preselect = null, autoFocus = true }
   }
   if (!state.geminiOpen) {
     pendingNavAnim = 'gemini-in';
-    if (!geminiHistoryToggledByUser && window.innerWidth >= 980 && state.geminiChats.length > 0) {
+    if (!geminiHistoryToggledByUser && window.innerWidth >= 1120 && state.geminiChats.length > 0) {
       state.geminiHistoryOpen = true;
     }
   }
@@ -3705,7 +3710,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   if (todayClasses.length) {
     container.appendChild(
       staggerNode(
-        el('div', { className: 'stack-sm' }, ...todayClasses.map((s) => renderClassCard(s, true))),
+        el('div', { className: 'tablet-card-grid' }, ...todayClasses.map((s) => renderClassCard(s, true))),
         sIdx++,
         shouldStagger
       )
@@ -3753,7 +3758,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       staggerNode(
         el(
           'div',
-          { className: 'stack-sm' },
+          { className: 'tablet-card-grid' },
           ...state.announcements.slice(0, 3).map((ann) => renderAnnouncementRowCard(ann))
         ),
         sIdx++,
@@ -3776,7 +3781,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     );
     container.appendChild(
       staggerNode(
-        el('div', { className: 'stack-sm' }, ...overdueItems.slice(0, 6).map((it) => renderAcademicItemCard(it, cMap))),
+        el('div', { className: 'tablet-card-grid' }, ...overdueItems.slice(0, 6).map((it) => renderAcademicItemCard(it, cMap))),
         sIdx++,
         shouldStagger
       )
@@ -3796,7 +3801,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   if (dueTodayOpen.length) {
     container.appendChild(
       staggerNode(
-        el('div', { className: 'stack-sm' }, ...dueTodayOpen.map((it) => renderAcademicItemCard(it, cMap))),
+        el('div', { className: 'tablet-card-grid' }, ...dueTodayOpen.map((it) => renderAcademicItemCard(it, cMap))),
         sIdx++,
         shouldStagger
       )
@@ -3827,7 +3832,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     container.appendChild(staggerNode(sectionHeader('Up Next (3 Days)'), sIdx++, shouldStagger));
     container.appendChild(
       staggerNode(
-        el('div', { className: 'stack-sm' }, ...upNextItems.map((it) => renderAcademicItemCard(it, cMap))),
+        el('div', { className: 'tablet-card-grid' }, ...upNextItems.map((it) => renderAcademicItemCard(it, cMap))),
         sIdx++,
         shouldStagger
       )
@@ -3839,7 +3844,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     container.appendChild(staggerNode(sectionHeader(`Completed Today (${completedToday.length})`), sIdx++, shouldStagger));
     container.appendChild(
       staggerNode(
-        el('div', { className: 'stack-sm' }, ...completedToday.map((it) => renderAcademicItemCard(it, cMap))),
+        el('div', { className: 'tablet-card-grid' }, ...completedToday.map((it) => renderAcademicItemCard(it, cMap))),
         sIdx++,
         shouldStagger
       )
@@ -3908,7 +3913,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   if (activeNotes.length) {
     container.appendChild(
       staggerNode(
-        el('div', { className: 'stack-sm' }, ...activeNotes.map((n) => renderNoteCard(n))),
+        el('div', { className: 'tablet-card-grid' }, ...activeNotes.map((n) => renderNoteCard(n))),
         sIdx++,
         shouldStagger
       )
@@ -4132,7 +4137,7 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
       staggerNode(
         el(
           'div',
-          { className: `stack-sm day-list-anim${dayAnimClass}` },
+          { className: `tablet-card-grid day-list-anim${dayAnimClass}` },
           ...selectedSessions.map((s) => renderClassCard(s, isToday))
         ),
         sIdx++,
@@ -4560,7 +4565,7 @@ function updateDueResultsOnly() {
           el('h2', { className: 'heading-sm', style: { color: key === 'OVERDUE' ? 'var(--error)' : 'var(--ink)' } }, BUCKET_LABELS[key]),
           el('span', { className: 'muted mono', style: { fontSize: '12px' } }, String(list.length))
         ),
-        ...list.map((it) => renderAcademicItemCard(it, cMap))
+        el('div', { className: 'tablet-card-grid' }, ...list.map((it) => renderAcademicItemCard(it, cMap)))
       )
     );
   }
@@ -4800,7 +4805,7 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
   if (filtered.length) {
     container.appendChild(
       staggerNode(
-        el('div', { className: 'stack-sm' }, ...filtered.map((n) => renderNoteCard(n))),
+        el('div', { className: 'tablet-card-grid' }, ...filtered.map((n) => renderNoteCard(n))),
         sIdx++,
         shouldStagger
       )
@@ -4855,7 +4860,7 @@ function renderNoteCard(note) {
           {
             type: 'button',
             className: 'icon-btn',
-            style: { width: '34px', height: '34px', color: note.pinned ? 'var(--secondary)' : 'var(--muted)' },
+            style: { width: '40px', height: '40px', color: note.pinned ? 'var(--secondary)' : 'var(--muted)' },
             'aria-label': note.pinned ? 'Unpin note' : 'Pin note',
             onClick: async (e) => {
               e.stopPropagation();
@@ -5077,7 +5082,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
         state.courses.length
           ? el(
               'div',
-              { className: 'stack-sm' },
+              { className: 'tablet-card-grid' },
               ...state.courses.map((c) => {
                 const cid = String(c.courseId ?? c.docId ?? '');
                 const isGradeExcluded = state.excludedGradeCourseIds.has(cid);
@@ -5656,23 +5661,29 @@ function renderAiSubscriptionAccountCard() {
 
 function bindViewportMetrics() {
   const vv = window.visualViewport;
+  const ua = navigator.userAgent || '';
+  const isIPad = /iPad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isIOSDevice = /iPad|iPhone|iPod/i.test(ua) || isIPad;
   const isIosStandalone = (() => {
     const standalone =
       window.navigator.standalone === true ||
       (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-    if (!standalone) return false;
-    const ua = navigator.userAgent || '';
-    return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    return Boolean(standalone && isIOSDevice);
   })();
 
+  const root = document.documentElement;
+  root.classList.toggle('is-ipad', isIPad);
+  root.classList.toggle('is-ios-standalone', isIosStandalone);
+
   const sync = () => {
-    const root = document.documentElement;
     const rootStyle = root.style;
     const innerW = window.innerWidth || root.clientWidth || 0;
     const innerH = window.innerHeight || root.clientHeight || 0;
     const vvH = vv ? vv.height : innerH;
     const vvTop = vv ? vv.offsetTop : 0;
     const keyboardOpen = innerH - vvH > 100;
+
+    root.classList.toggle('is-keyboard-open', keyboardOpen);
 
     if (keyboardOpen) {
       rootStyle.setProperty('--vvh', `${Math.round(vvH)}px`);
@@ -5703,7 +5714,7 @@ function bindViewportMetrics() {
 
         const rawSafeBottom = parseFloat(getComputedStyle(root).getPropertyValue('--env-safe-bottom')) || 0;
         if (icbGap > 0 && rawSafeBottom < 1 && screenLong >= 812) {
-          rootStyle.setProperty('--safe-bottom', `${isPortrait ? 34 : 21}px`);
+          rootStyle.setProperty('--safe-bottom', `${isIPad ? 20 : (isPortrait ? 34 : 21)}px`);
         } else {
           rootStyle.removeProperty('--safe-bottom');
         }
@@ -5715,7 +5726,11 @@ function bindViewportMetrics() {
       }
     }
 
-    rootStyle.removeProperty('--app-height');
+    if (isIPad && innerH > 0) {
+      rootStyle.setProperty('--app-height', `${Math.round(innerH)}px`);
+    } else {
+      rootStyle.removeProperty('--app-height');
+    }
     rootStyle.removeProperty('--icb-gap');
     rootStyle.removeProperty('--safe-bottom');
   };

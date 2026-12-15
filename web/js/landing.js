@@ -98,7 +98,7 @@ export function renderLandingHub({
         'button',
         { type: 'button', className: 'btn hero-btn-accent', onClick: onOpenIosGuide },
         icon('apple', 18),
-        platform.isStandalone ? 'Installed on iOS' : 'Add to Home Screen'
+        platform.isStandalone ? (platform.isIPad ? 'Installed on iPad' : 'Installed on iOS') : 'Add to Home Screen'
       )
     );
     heroSecondaryLinks.push(
@@ -658,7 +658,7 @@ function renderIosCard({ platform, onOpenIosGuide }) {
       'ol',
       { className: 'step-list' },
       el('li', {}, 'Open this page in Safari on your iPhone or iPad.'),
-      el('li', {}, 'Tap the Share icon at the bottom of Safari.'),
+      el('li', {}, 'Tap the Share icon in Safari (bottom bar on iPhone, top-right on iPad).'),
       el('li', {}, 'Select "Add to Home Screen", then tap Add.')
     ),
     el(

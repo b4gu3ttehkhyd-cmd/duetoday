@@ -85,6 +85,8 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
         data.body is string && data.body.size() <= 5000 &&
         (!('remindAtMillis' in data) || data.remindAtMillis == null || (data.remindAtMillis is int && data.remindAtMillis >= 0)) &&
+        (!('remindEndAtMillis' in data) || data.remindEndAtMillis == null || (data.remindEndAtMillis is int && data.remindEndAtMillis >= 0)) &&
+        (!('remindRepeatDaily' in data) || data.remindRepeatDaily is bool) &&
         data.completed is bool &&
         data.pinned is bool &&
         data.colorIndex is int && data.colorIndex >= 0 && data.colorIndex <= 7 &&
@@ -192,18 +194,20 @@ service cloud.firestore {
     }
 
     function isValidBucketConsume(usedField, limitField) {
-      let bucketLimit = bucketIntOrZero(existing(), limitField);
-      let prevBucketUsed = bucketIntOrZero(existing(), usedField);
-      let bucketSumLimit = bucketIntOrZero(existing(), 'neonLimit') +
-        bucketIntOrZero(existing(), 'hydrogenLimit') +
-        bucketIntOrZero(existing(), 'flashLimit');
-      return bucketLimit >= 1 &&
-        incoming().diff(existing()).affectedKeys().hasOnly([usedField, 'requestsUsed', 'updatedAt']) &&
+      return incoming().diff(existing()).affectedKeys().hasOnly([usedField, 'requestsUsed', 'updatedAt']) &&
+        bucketIntOrZero(existing(), limitField) >= 1 &&
         incoming()[usedField] is int &&
-        incoming()[usedField] == prevBucketUsed + 1 &&
-        incoming()[usedField] <= bucketLimit &&
+        incoming()[usedField] == bucketIntOrZero(existing(), usedField) + 1 &&
+        incoming()[usedField] <= bucketIntOrZero(existing(), limitField) &&
         incoming().requestsUsed == existing().requestsUsed + 1 &&
-        (incoming().requestsUsed <= existing().monthlyLimit || incoming().requestsUsed <= bucketSumLimit);
+        (
+          incoming().requestsUsed <= existing().monthlyLimit ||
+          incoming().requestsUsed <= (
+            bucketIntOrZero(existing(), 'neonLimit') +
+            bucketIntOrZero(existing(), 'hydrogenLimit') +
+            bucketIntOrZero(existing(), 'flashLimit')
+          )
+        );
     }
 
     function isValidOptionalFreeLiteUsed(data) {
@@ -273,9 +277,9 @@ service cloud.firestore {
     }
 
     function isValidCircleTrialClaim() {
-      return !boolOrFalse(existing(), 'circleTrialClaimed') &&
+      return incoming().diff(existing()).affectedKeys().hasOnly(['circleTrialClaimed', 'circleTrialUsed', 'updatedAt']) &&
+        !boolOrFalse(existing(), 'circleTrialClaimed') &&
         bucketIntOrZero(existing(), 'circleTrialUsed') == 0 &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['circleTrialClaimed', 'circleTrialUsed', 'updatedAt']) &&
         ('circleTrialClaimed' in incoming()) &&
         incoming().circleTrialClaimed == true &&
         bucketIntOrZero(incoming(), 'circleTrialUsed') == 0;
@@ -591,7 +595,8 @@ service cloud.firestore {
             'colorIndex', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
           ]) &&
           incoming().keys().hasOnly([
-            'userId', 'localId', 'title', 'body', 'remindAtMillis', 'completed', 'pinned',
+            'userId', 'localId', 'title', 'body', 'remindAtMillis',
+            'remindEndAtMillis', 'remindRepeatDaily', 'completed', 'pinned',
             'colorIndex', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
           ]) &&
           isValidPersonalNote(incoming(), userId);
@@ -606,8 +611,8 @@ service cloud.firestore {
           (
             // Action: Edit note content, pin, reminder, or completion status
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'body', 'remindAtMillis', 'completed', 'pinned',
-              'colorIndex', 'updatedAtMillis', 'updatedAt'
+              'title', 'body', 'remindAtMillis', 'remindEndAtMillis', 'remindRepeatDaily',
+              'completed', 'pinned', 'colorIndex', 'updatedAtMillis', 'updatedAt'
             ])
           );
 

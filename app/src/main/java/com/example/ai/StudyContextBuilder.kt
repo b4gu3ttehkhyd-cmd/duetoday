@@ -256,7 +256,9 @@ object StudyContextBuilder {
             } else {
                 activeNotes.take(15).forEach { note ->
                     val pinTag = if (note.isPinned) "[PINNED] " else ""
-                    val remTag = note.remindAtMillis?.let { " | Reminder: ${dateFormat.format(Date(it))}" }.orEmpty()
+                    val remTag = com.example.reminders.NoteReminderSchedule.formatCompactBadge(note)
+                        ?.let { " | Reminder: $it" }
+                        .orEmpty()
                     val bodySnippet = note.body.trim().replace(Regex("\\s+"), " ").take(180)
                         .takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
                     appendLine("- $pinTag${note.title}$remTag$bodySnippet")

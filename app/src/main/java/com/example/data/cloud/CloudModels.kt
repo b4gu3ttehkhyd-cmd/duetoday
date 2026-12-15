@@ -77,6 +77,8 @@ data class CloudPersonalNote(
     val title: String = "",
     val body: String = "",
     val remindAtMillis: Long? = null,
+    val remindEndAtMillis: Long? = null,
+    val remindRepeatDaily: Boolean = false,
     val completed: Boolean = false,
     val pinned: Boolean = false,
     val colorIndex: Long = 0L,
@@ -85,17 +87,24 @@ data class CloudPersonalNote(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun toEntity(): PersonalNoteEntity = PersonalNoteEntity(
-        id = localId.coerceAtLeast(1L),
-        title = title,
-        body = body,
-        remindAtMillis = remindAtMillis,
-        isCompleted = completed,
-        isPinned = pinned,
-        colorIndex = colorIndex.toInt().coerceIn(0, 7),
-        createdAtMillis = createdAtMillis.coerceAtLeast(0L),
-        updatedAtMillis = updatedAtMillis.coerceAtLeast(0L)
-    )
+    fun toEntity(): PersonalNoteEntity {
+        val validStart = remindAtMillis?.takeIf { it >= 0L }
+        val validEnd = remindEndAtMillis?.takeIf { it >= 0L }
+        val isDaily = remindRepeatDaily && validStart != null && validEnd != null
+        return PersonalNoteEntity(
+            id = localId.coerceAtLeast(1L),
+            title = title,
+            body = body,
+            remindAtMillis = validStart,
+            remindEndAtMillis = if (isDaily) validEnd else null,
+            remindRepeatDaily = isDaily,
+            isCompleted = completed,
+            isPinned = pinned,
+            colorIndex = colorIndex.toInt().coerceIn(0, 7),
+            createdAtMillis = createdAtMillis.coerceAtLeast(0L),
+            updatedAtMillis = updatedAtMillis.coerceAtLeast(0L)
+        )
+    }
 }
 
 @Keep
@@ -335,12 +344,17 @@ object CloudPayloadMappers {
     )
 
     fun personalNoteCreateMap(userId: String, entity: PersonalNoteEntity): Map<String, Any> {
+        val validStart = entity.remindAtMillis?.coerceAtLeast(0L)
+        val isDaily = entity.remindRepeatDaily && validStart != null && entity.remindEndAtMillis != null
+        val validEnd = if (isDaily) entity.remindEndAtMillis?.coerceAtLeast(validStart ?: 0L) else null
         val raw = mutableMapOf<String, Any?>(
             "userId" to userId,
             "localId" to entity.id.coerceAtLeast(1L),
             "title" to entity.title.trim().ifBlank { "Note" }.take(300),
             "body" to entity.body.trim().take(5000),
-            "remindAtMillis" to entity.remindAtMillis?.coerceAtLeast(0L),
+            "remindAtMillis" to validStart,
+            "remindEndAtMillis" to validEnd,
+            "remindRepeatDaily" to isDaily,
             "completed" to entity.isCompleted,
             "pinned" to entity.isPinned,
             "colorIndex" to entity.colorIndex.coerceIn(0, 7).toLong(),
@@ -353,16 +367,23 @@ object CloudPayloadMappers {
         return raw.filterValues { it != null } as Map<String, Any>
     }
 
-    fun personalNoteUpdateMap(entity: PersonalNoteEntity): Map<String, Any> = mapOf(
-        "title" to entity.title.trim().ifBlank { "Note" }.take(300),
-        "body" to entity.body.trim().take(5000),
-        "remindAtMillis" to (entity.remindAtMillis?.coerceAtLeast(0L) ?: FieldValue.delete()),
-        "completed" to entity.isCompleted,
-        "pinned" to entity.isPinned,
-        "colorIndex" to entity.colorIndex.coerceIn(0, 7).toLong(),
-        "updatedAtMillis" to entity.updatedAtMillis.coerceAtLeast(0L),
-        "updatedAt" to FieldValue.serverTimestamp()
-    )
+    fun personalNoteUpdateMap(entity: PersonalNoteEntity): Map<String, Any> {
+        val validStart = entity.remindAtMillis?.coerceAtLeast(0L)
+        val isDaily = entity.remindRepeatDaily && validStart != null && entity.remindEndAtMillis != null
+        val validEnd = if (isDaily) entity.remindEndAtMillis?.coerceAtLeast(validStart ?: 0L) else null
+        return mapOf(
+            "title" to entity.title.trim().ifBlank { "Note" }.take(300),
+            "body" to entity.body.trim().take(5000),
+            "remindAtMillis" to (validStart ?: FieldValue.delete()),
+            "remindEndAtMillis" to (validEnd ?: FieldValue.delete()),
+            "remindRepeatDaily" to isDaily,
+            "completed" to entity.isCompleted,
+            "pinned" to entity.isPinned,
+            "colorIndex" to entity.colorIndex.coerceIn(0, 7).toLong(),
+            "updatedAtMillis" to entity.updatedAtMillis.coerceAtLeast(0L),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
 
     fun academicItemCreateMap(userId: String, entity: AcademicItemEntity): Map<String, Any> {
         val safeType = ALLOWED_ITEM_TYPES.firstOrNull { it == entity.itemType } ?: "ASSIGNMENT"

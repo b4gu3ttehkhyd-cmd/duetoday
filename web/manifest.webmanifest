@@ -1,11 +1,11 @@
 {
   "name": "DueToday — Academic Planner",
   "short_name": "DueToday",
-  "description": "Track your Canvas deadlines, class schedule, live grades, and personal notes across Android, iPhone, and the web.",
+  "description": "Track your Canvas deadlines, class schedule, live grades, and personal notes across Android, iPhone, iPad, and the web.",
   "start_url": "./?source=pwa",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait-primary",
+  "orientation": "any",
   "background_color": "#030305",
   "theme_color": "#030305",
   "categories": ["education", "productivity"],

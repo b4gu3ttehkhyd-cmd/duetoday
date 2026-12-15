@@ -1789,9 +1789,32 @@ a:hover {
   transform: scale(1.04);
 }
 
+@media (min-width: 640px) and (max-width: 859px) {
+  .workspace-stack {
+    max-width: 900px;
+    padding: calc(18px + var(--safe-top)) calc(24px + var(--safe-right)) calc(116px + var(--safe-bottom)) calc(24px + var(--safe-left));
+  }
+
+  .fab-extended {
+    right: calc(24px + var(--safe-right));
+    bottom: calc(94px + var(--safe-bottom));
+  }
+
+  .lg-dock {
+    width: min(100%, 560px);
+  }
+}
+
+@media (min-width: 860px) and (max-width: 1159px) {
+  :root {
+    --rail-width: 224px;
+  }
+}
+
 @media (min-width: 860px) {
   .workspace-shell {
     flex-direction: row;
+    min-height: var(--app-height, 100dvh);
   }
 
   .mobile-bottom-nav,
@@ -1812,12 +1835,18 @@ a:hover {
     top: 0;
     z-index: 41;
     height: 100dvh;
+    height: var(--app-height, 100dvh);
     width: var(--rail-width);
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 20px 14px 18px;
+    gap: 14px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding: calc(20px + var(--safe-top)) 14px calc(18px + var(--safe-bottom)) calc(14px + var(--safe-left));
     background: var(--surface);
     border-right: 1px solid var(--outline);
     box-shadow: inset -1px 0 0 var(--border-subtle);
@@ -1951,11 +1980,51 @@ a:hover {
 
   .workspace-main {
     padding: 0;
+    min-width: 0;
   }
 
   .workspace-stack {
-    max-width: 920px;
-    padding: 28px 36px 56px;
+    max-width: 960px;
+    padding: calc(24px + var(--safe-top)) calc(28px + var(--safe-right)) calc(52px + var(--safe-bottom)) calc(28px + var(--safe-left));
+  }
+}
+
+@media (min-width: 1160px) {
+  .workspace-stack {
+    max-width: 1040px;
+    padding: calc(28px + var(--safe-top)) calc(36px + var(--safe-right)) calc(56px + var(--safe-bottom)) 36px;
+  }
+}
+
+.tablet-card-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  min-width: 0;
+}
+
+.focus-secondary-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+
+@media (min-width: 720px) {
+  .tablet-card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .tablet-card-grid > :only-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (min-width: 740px) {
+  .focus-secondary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -2088,9 +2157,10 @@ a:hover {
 
 .section-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   margin-top: 4px;
 }
 
@@ -2606,24 +2676,17 @@ a:hover {
 @media (min-width: 640px) {
   .modal-backdrop {
     align-items: center;
-    padding: 20px;
-  }
-}
-
-@media (min-width: 860px) {
-  .modal-backdrop {
-    top: 0;
-    bottom: 0;
-    height: auto;
+    padding: calc(16px + var(--safe-top)) calc(20px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(20px + var(--safe-left));
   }
 }
 
 .modal-sheet {
   width: 100%;
   max-width: 560px;
-  max-height: 90dvh;
+  max-height: min(88dvh, calc(var(--vvh, var(--app-height, 100dvh)) - 24px - var(--safe-top) - var(--safe-bottom)));
   overflow-y: auto;
   overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
   background: var(--surface);
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   padding: 22px calc(20px + var(--safe-right)) calc(22px + var(--safe-bottom)) calc(20px + var(--safe-left));
@@ -2641,7 +2704,7 @@ a:hover {
 
 .modal-backdrop-center {
   align-items: center;
-  padding: 20px;
+  padding: calc(16px + var(--safe-top)) calc(20px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(20px + var(--safe-left));
 }
 
 .modal-sheet.modal-confirm {
@@ -2659,11 +2722,22 @@ a:hover {
   .modal-sheet {
     border-radius: var(--radius-xl);
     padding: 24px;
+    max-height: min(88dvh, calc(var(--vvh, var(--app-height, 100dvh)) - 32px - var(--safe-top) - var(--safe-bottom)));
     animation: modalPopIn 0.24s var(--ease-expo) both;
   }
 
   .modal-backdrop.closing .modal-sheet {
     animation: modalPopOut 0.18s var(--ease-standard) forwards;
+  }
+}
+
+@media (min-width: 720px) {
+  .modal-sheet {
+    max-width: 600px;
+  }
+
+  .modal-sheet.modal-confirm {
+    max-width: 400px;
   }
 }
 
@@ -2734,7 +2808,7 @@ a:hover {
 
 @media (min-width: 860px) {
   .toast-root {
-    bottom: 24px;
+    bottom: calc(24px + var(--safe-bottom));
   }
 }
 
@@ -2894,14 +2968,11 @@ a:hover {
 
 @media (min-width: 860px) {
   .gemini-overlay {
-    top: 0;
-    bottom: 0;
     left: var(--rail-width);
-    height: auto;
   }
 
   .gemini-overlay-inner {
-    padding: 20px 26px 20px;
+    padding: calc(18px + var(--safe-top)) calc(24px + var(--safe-right)) calc(18px + var(--safe-bottom)) 24px;
   }
 }
 
@@ -4087,14 +4158,14 @@ a:hover {
 
 .ai-screen-dock {
   position: fixed;
-  right: 20px;
-  bottom: 20px;
+  right: calc(20px + var(--safe-right));
+  bottom: calc(20px + var(--safe-bottom));
   z-index: 36;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  max-width: min(440px, calc(100vw - 32px));
+  max-width: min(440px, calc(100vw - 32px - var(--safe-left) - var(--safe-right)));
   padding: 10px 12px 10px 14px;
   border-radius: var(--radius-lg);
   background: var(--lg-sheet-bg, var(--glass-bg));
@@ -4128,8 +4199,8 @@ a:hover {
 
 @media (max-width: 859px) {
   .ai-screen-dock {
-    left: 14px;
-    right: 14px;
+    left: calc(14px + var(--safe-left));
+    right: calc(14px + var(--safe-right));
     bottom: calc(82px + var(--safe-bottom));
     max-width: none;
   }
@@ -5219,14 +5290,15 @@ html.cts-capturing-clean .ai-screen-dock {
 .ai-history-panel {
   position: fixed;
   top: var(--vvt, 0px);
-  bottom: 0;
+  bottom: auto;
+  height: var(--vvh, var(--app-height, 100dvh));
   left: 0;
   z-index: 45;
   width: min(304px, 86vw);
   background: var(--surface);
   border-right: 1px solid var(--outline);
   box-shadow: var(--shadow-lg);
-  padding: calc(16px + var(--safe-top)) 14px calc(16px + var(--safe-bottom));
+  padding: calc(16px + var(--safe-top)) 14px calc(16px + var(--safe-bottom)) calc(14px + var(--safe-left));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -5240,7 +5312,7 @@ html.cts-capturing-clean .ai-screen-dock {
   pointer-events: auto;
 }
 
-/* Desktop wide screens: inline collapsible sidebar inside the overlay */
+/* Desktop & landscape tablet wide screens: inline collapsible sidebar inside the overlay */
 @media (min-width: 980px) {
   .ai-workspace-layout.history-open {
     gap: 18px;
@@ -5255,6 +5327,7 @@ html.cts-capturing-clean .ai-screen-dock {
     top: auto;
     bottom: auto;
     left: auto;
+    height: auto;
     z-index: auto;
     width: 0;
     min-width: 0;
@@ -5270,12 +5343,18 @@ html.cts-capturing-clean .ai-screen-dock {
   }
 
   .ai-history-panel.is-open {
-    width: 276px;
+    width: 244px;
     padding: 14px 12px;
     border: 1px solid var(--outline);
     box-shadow: var(--shadow-sm);
     opacity: 1;
     pointer-events: auto;
+  }
+}
+
+@media (min-width: 1160px) {
+  .ai-history-panel.is-open {
+    width: 276px;
   }
 }
 
@@ -5436,7 +5515,7 @@ html.cts-capturing-clean .ai-screen-dock {
   background: var(--error-container);
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .ai-history-item-actions {
     opacity: 0.35;
     transition: opacity 0.14s ease;
@@ -5446,6 +5525,16 @@ html.cts-capturing-clean .ai-screen-dock {
   .ai-history-item.is-active .ai-history-item-actions,
   .ai-history-item:focus-within .ai-history-item-actions {
     opacity: 1;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .ai-history-action-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    opacity: 0.9;
   }
 }
 
@@ -6921,7 +7010,7 @@ html.cts-capturing-clean .ai-screen-dock {
   background: #0d1117;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 980px) {
   .ai-shop-workspace {
     grid-template-columns: 1fr;
   }
@@ -7982,6 +8071,16 @@ body {
     linear-gradient(90deg, var(--lg-grid-line) 1px, transparent 1px);
   background-size: 100% 100%, 100% 100%, 100% 100%, 48px 48px, 48px 48px;
   background-attachment: fixed;
+}
+
+html.is-ipad body {
+  background-attachment: scroll;
+}
+
+@media (min-width: 860px) {
+  html.is-ipad .rail-btn {
+    min-height: 46px;
+  }
 }
 
 .workspace-shell,

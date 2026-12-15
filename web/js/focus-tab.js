@@ -536,175 +536,172 @@ export function renderFocusTab(
     )
   );
 
-  // Focusing On (Task Linker) Card
-  container.appendChild(
-    stagger(
+  // Secondary cards (side-by-side 2-column layout on iPad / tablet, stacked on phone / Split View)
+  const focusingOnCard = el(
+    'section',
+    { className: 'card stack-md', 'aria-label': 'Focus goal' },
+    el(
+      'div',
+      { className: 'row-between' },
       el(
-        'section',
-        { className: 'card stack-md', 'aria-label': 'Focus goal' },
-        el(
-          'div',
-          { className: 'row-between' },
-          el(
-            'div',
-            { className: 'row-gap', style: { gap: '8px' } },
-            icon('timer', 18),
-            el('h2', { className: 'heading-md' }, 'Focusing On')
-          ),
-          focusState.linkedTaskTitle
-            ? el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'icon-btn',
-                  'aria-label': 'Clear linked goal',
-                  onClick: onClearGoal
-                },
-                icon('close', 18)
-              )
-            : null
-        ),
-        focusState.linkedTaskTitle
-          ? el(
-              'div',
-              { className: 'info-callout' },
-              focusState.linkedCourseName
-                ? el('span', { className: 'eyebrow' }, focusState.linkedCourseName)
-                : null,
-              el('strong', { style: { fontSize: '15px' } }, focusState.linkedTaskTitle)
-            )
-          : el(
-              'span',
-              { className: 'muted', style: { fontSize: '13.5px' } },
-              'Pick an open assignment, note, or custom study goal below (optional).'
-            ),
-        (openItems.length || activeNotes.length)
-          ? el(
-              'div',
-              { className: 'chip-scroll', 'aria-label': 'Pick an assignment or note' },
-              ...openItems.map((item) => {
-                const selected = focusState.linkedTaskId === `item:${item.docId}`;
-                return el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: `chip${selected ? ' selected' : ''}`,
-                    onClick: () => (selected ? onClearGoal() : onLinkItem(item))
-                  },
-                  el('span', {
-                    className: 'course-dot',
-                    style: { backgroundColor: courseColor(item.courseColorIndex ?? 0) }
-                  }),
-                  el('span', { className: 'focus-chip-text' }, item.title || 'Untitled assignment')
-                );
-              }),
-              ...activeNotes.map((note) => {
-                const selected = focusState.linkedTaskId === `note:${note.docId}`;
-                return el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: `chip${selected ? ' selected' : ''}`,
-                    onClick: () => (selected ? onClearGoal() : onLinkNote(note))
-                  },
-                  el('span', {
-                    className: 'course-dot',
-                    style: { backgroundColor: courseColor(note.colorIndex ?? 0) }
-                  }),
-                  el('span', { className: 'focus-chip-text' }, note.title || 'Note')
-                );
-              })
-            )
-          : null,
-        el(
-          'div',
-          { className: 'row-gap' },
-          customInput,
-          el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px' } },
+        icon('timer', 18),
+        el('h2', { className: 'heading-md' }, 'Focusing On')
+      ),
+      focusState.linkedTaskTitle
+        ? el(
             'button',
             {
               type: 'button',
-              className: 'btn btn-tonal btn-sm',
-              style: { flexShrink: '0' },
-              onClick: submitCustomGoal
+              className: 'icon-btn',
+              'aria-label': 'Clear linked goal',
+              onClick: onClearGoal
             },
-            'Set'
+            icon('close', 18)
           )
+        : null
+    ),
+    focusState.linkedTaskTitle
+      ? el(
+          'div',
+          { className: 'info-callout' },
+          focusState.linkedCourseName
+            ? el('span', { className: 'eyebrow' }, focusState.linkedCourseName)
+            : null,
+          el('strong', { style: { fontSize: '15px' } }, focusState.linkedTaskTitle)
         )
+      : el(
+          'span',
+          { className: 'muted', style: { fontSize: '13.5px' } },
+          'Pick an open assignment, note, or custom study goal below (optional).'
+        ),
+    (openItems.length || activeNotes.length)
+      ? el(
+          'div',
+          { className: 'chip-scroll', 'aria-label': 'Pick an assignment or note' },
+          ...openItems.map((item) => {
+            const selected = focusState.linkedTaskId === `item:${item.docId}`;
+            return el(
+              'button',
+              {
+                type: 'button',
+                className: `chip${selected ? ' selected' : ''}`,
+                onClick: () => (selected ? onClearGoal() : onLinkItem(item))
+              },
+              el('span', {
+                className: 'course-dot',
+                style: { backgroundColor: courseColor(item.courseColorIndex ?? 0) }
+              }),
+              el('span', { className: 'focus-chip-text' }, item.title || 'Untitled assignment')
+            );
+          }),
+          ...activeNotes.map((note) => {
+            const selected = focusState.linkedTaskId === `note:${note.docId}`;
+            return el(
+              'button',
+              {
+                type: 'button',
+                className: `chip${selected ? ' selected' : ''}`,
+                onClick: () => (selected ? onClearGoal() : onLinkNote(note))
+              },
+              el('span', {
+                className: 'course-dot',
+                style: { backgroundColor: courseColor(note.colorIndex ?? 0) }
+              }),
+              el('span', { className: 'focus-chip-text' }, note.title || 'Note')
+            );
+          })
+        )
+      : null,
+    el(
+      'div',
+      { className: 'row-gap' },
+      customInput,
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-tonal btn-sm',
+          style: { flexShrink: '0' },
+          onClick: submitCustomGoal
+        },
+        'Set'
       )
     )
   );
 
-  // Today's Focus Stats & Settings Card
-  container.appendChild(
-    stagger(
+  const todayStatsCard = el(
+    'section',
+    { className: 'card stack-md', 'aria-label': 'Today focus stats' },
+    el('h2', { className: 'heading-md' }, "Today's Focus"),
+    el(
+      'div',
+      { className: 'focus-stats-grid' },
       el(
-        'section',
-        { className: 'card stack-md', 'aria-label': 'Today focus stats' },
-        el('h2', { className: 'heading-md' }, "Today's Focus"),
+        'div',
+        { className: 'focus-stat-cell' },
+        el('span', { className: 'focus-stat-value' }, String(focusState.completedFocusSessionsToday)),
+        el('span', { className: 'focus-stat-label' }, 'Sessions')
+      ),
+      el(
+        'div',
+        { className: 'focus-stat-cell' },
+        el('span', { className: 'focus-stat-value' }, `${focusState.focusedMinutesToday}m`),
+        el('span', { className: 'focus-stat-label' }, 'Minutes')
+      ),
+      el(
+        'div',
+        { className: 'focus-stat-cell' },
         el(
           'div',
-          { className: 'focus-stats-grid' },
-          el(
-            'div',
-            { className: 'focus-stat-cell' },
-            el('span', { className: 'focus-stat-value' }, String(focusState.completedFocusSessionsToday)),
-            el('span', { className: 'focus-stat-label' }, 'Sessions')
-          ),
-          el(
-            'div',
-            { className: 'focus-stat-cell' },
-            el('span', { className: 'focus-stat-value' }, `${focusState.focusedMinutesToday}m`),
-            el('span', { className: 'focus-stat-label' }, 'Minutes')
-          ),
-          el(
-            'div',
-            { className: 'focus-stat-cell' },
-            el(
-              'div',
-              { className: 'focus-cycle-dots', 'aria-label': `Cycle ${focusState.cyclePosition} of 4` },
-              ...[0, 1, 2, 3].map((idx) =>
-                el('span', {
-                  className: `focus-cycle-dot${idx < focusState.cyclePosition ? ' filled' : ''}`
-                })
-              )
-            ),
-            el('span', { className: 'focus-stat-label' }, `Cycle (${focusState.cyclePosition}/4)`)
+          { className: 'focus-cycle-dots', 'aria-label': `Cycle ${focusState.cyclePosition} of 4` },
+          ...[0, 1, 2, 3].map((idx) =>
+            el('span', {
+              className: `focus-cycle-dot${idx < focusState.cyclePosition ? ' filled' : ''}`
+            })
           )
         ),
-        el('div', { className: 'focus-divider' }),
-        el(
-          'div',
-          { className: 'switch-row' },
-          el(
-            'div',
-            { className: 'row-gap', style: { gap: '8px' } },
-            icon('volume', 18),
-            el('strong', { style: { fontSize: '14.5px' } }, 'Completion chime')
-          ),
-          el('button', {
-            type: 'button',
-            role: 'switch',
-            'aria-checked': String(focusState.soundEnabled),
-            'aria-label': 'Completion chime',
-            className: `switch${focusState.soundEnabled ? ' on' : ''}`,
-            onClick: () => onToggleSound(!focusState.soundEnabled)
-          })
-        ),
-        el(
-          'div',
-          { className: 'switch-row' },
-          el('strong', { style: { fontSize: '14.5px' } }, 'Auto-start breaks'),
-          el('button', {
-            type: 'button',
-            role: 'switch',
-            'aria-checked': String(focusState.autoStartBreak),
-            'aria-label': 'Auto-start breaks',
-            className: `switch${focusState.autoStartBreak ? ' on' : ''}`,
-            onClick: () => onToggleAutoBreak(!focusState.autoStartBreak)
-          })
-        )
+        el('span', { className: 'focus-stat-label' }, `Cycle (${focusState.cyclePosition}/4)`)
       )
+    ),
+    el('div', { className: 'focus-divider' }),
+    el(
+      'div',
+      { className: 'switch-row' },
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px' } },
+        icon('volume', 18),
+        el('strong', { style: { fontSize: '14.5px' } }, 'Completion chime')
+      ),
+      el('button', {
+        type: 'button',
+        role: 'switch',
+        'aria-checked': String(focusState.soundEnabled),
+        'aria-label': 'Completion chime',
+        className: `switch${focusState.soundEnabled ? ' on' : ''}`,
+        onClick: () => onToggleSound(!focusState.soundEnabled)
+      })
+    ),
+    el(
+      'div',
+      { className: 'switch-row' },
+      el('strong', { style: { fontSize: '14.5px' } }, 'Auto-start breaks'),
+      el('button', {
+        type: 'button',
+        role: 'switch',
+        'aria-checked': String(focusState.autoStartBreak),
+        'aria-label': 'Auto-start breaks',
+        className: `switch${focusState.autoStartBreak ? ' on' : ''}`,
+        onClick: () => onToggleAutoBreak(!focusState.autoStartBreak)
+      })
+    )
+  );
+
+  container.appendChild(
+    stagger(
+      el('div', { className: 'focus-secondary-grid' }, focusingOnCard, todayStatsCard)
     )
   );
 

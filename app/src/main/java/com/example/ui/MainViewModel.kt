@@ -264,6 +264,7 @@ private data class UiControlState(
     val showAddEditClassSheet: Boolean = false,
     val editingClassSession: ClassSessionEntity? = null,
     val notesFilter: NotesFilter = NotesFilter.ACTIVE,
+    val selectedNoteIdForDetail: Long? = null,
     val showAddEditNoteSheet: Boolean = false,
     val editingNote: PersonalNoteEntity? = null,
     val workspaceSyncOverride: WorkspaceSyncStatus? = null
@@ -322,6 +323,7 @@ data class MainUiState(
     val excludedGradeCourseIds: Set<String> = emptySet(),
     val showAddEditClassSheet: Boolean = false,
     val editingClassSession: ClassSessionEntity? = null,
+    val selectedDetailNote: PersonalNoteEntity? = null,
     val showAddEditNoteSheet: Boolean = false,
     val editingNote: PersonalNoteEntity? = null
 )
@@ -534,6 +536,9 @@ class MainViewModel(
             personalNotes.isNotEmpty()
         val showConnect = !hasEnteredApp || ctrl.showConnectOverlay
         val selectedDetail = ctrl.selectedItemIdForDetail?.let { id -> items.firstOrNull { it.id == id } }
+        val selectedDetailNote = ctrl.selectedNoteIdForDetail?.let { id ->
+            personalNotes.firstOrNull { it.id == id }
+        }
         val selectedAnnouncement = ctrl.selectedAnnouncementIdForDetail?.let { id ->
             announcements.firstOrNull { it.id == id }
         }
@@ -601,6 +606,7 @@ class MainViewModel(
             excludedGradeCourseIds = excludedGradeIds,
             showAddEditClassSheet = ctrl.showAddEditClassSheet,
             editingClassSession = ctrl.editingClassSession,
+            selectedDetailNote = selectedDetailNote,
             showAddEditNoteSheet = ctrl.showAddEditNoteSheet,
             editingNote = ctrl.editingNote
         )
@@ -1709,6 +1715,29 @@ class MainViewModel(
         controls.update { it.copy(notesFilter = filter) }
     }
 
+    fun openNoteDetail(note: PersonalNoteEntity) {
+        controls.update {
+            it.copy(selectedNoteIdForDetail = note.id)
+        }
+    }
+
+    fun closeNoteDetail() {
+        controls.update {
+            it.copy(selectedNoteIdForDetail = null)
+        }
+    }
+
+    fun notifyNoteCopied() {
+        controls.update {
+            it.copy(
+                snackbarMessage = "Copied note to clipboard",
+                snackbarActionLabel = null,
+                snackbarEventId = it.snackbarEventId + 1L,
+                pendingUndoAction = null
+            )
+        }
+    }
+
     fun openAddNoteSheet() {
         controls.update {
             it.copy(
@@ -1741,6 +1770,8 @@ class MainViewModel(
         title: String,
         body: String,
         remindAtMillis: Long?,
+        remindEndAtMillis: Long? = null,
+        remindRepeatDaily: Boolean = false,
         isPinned: Boolean,
         colorIndex: Int
     ) {
@@ -1750,12 +1781,17 @@ class MainViewModel(
                 title = title,
                 body = body,
                 remindAtMillis = remindAtMillis,
+                remindEndAtMillis = remindEndAtMillis,
+                remindRepeatDaily = remindRepeatDaily,
                 isPinned = isPinned,
                 colorIndex = colorIndex
             )
+            val isDaily = remindRepeatDaily && remindAtMillis != null && remindEndAtMillis != null
             val msg = when {
+                editingNoteId == null && isDaily -> "Saved note & daily reminder"
                 editingNoteId == null && remindAtMillis != null -> "Saved note & scheduled reminder"
                 editingNoteId == null -> "Saved note"
+                isDaily -> "Updated note & daily reminder"
                 remindAtMillis != null -> "Updated note & reminder"
                 else -> "Updated note"
             }
@@ -1763,7 +1799,10 @@ class MainViewModel(
                 it.copy(
                     showAddEditNoteSheet = false,
                     editingNote = null,
-                    snackbarMessage = msg
+                    snackbarMessage = msg,
+                    snackbarActionLabel = null,
+                    snackbarEventId = it.snackbarEventId + 1L,
+                    pendingUndoAction = null
                 )
             }
             scheduleWorkspaceAutoSync()
@@ -1804,6 +1843,7 @@ class MainViewModel(
             repository.deletePersonalNote(note.id)
             controls.update {
                 it.copy(
+                    selectedNoteIdForDetail = if (it.selectedNoteIdForDetail == note.id) null else it.selectedNoteIdForDetail,
                     showAddEditNoteSheet = false,
                     editingNote = null,
                     snackbarMessage = "Deleted note",

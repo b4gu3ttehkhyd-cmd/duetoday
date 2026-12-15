@@ -147,12 +147,12 @@ object ClassReminderScheduler {
                 }
         }
 
-        // 4. Personal Notes / To-Do reminders
+        // 4. Personal Notes / To-Do reminders (one-time and daily date-range)
         notes.forEach { note ->
             cancelNoteReminder(context, alarmManager, note.id)
-            val remindAt = note.remindAtMillis
-            if (!note.isCompleted && remindAt != null && remindAt > now + 5_000L) {
-                scheduleNoteReminder(context, alarmManager, note, remindAt)
+            val nextTrigger = NoteReminderSchedule.computeNextTriggerMillis(note, now)
+            if (nextTrigger != null) {
+                scheduleNoteReminder(context, alarmManager, note, nextTrigger)
             }
         }
     }
@@ -548,7 +548,8 @@ object ClassReminderScheduler {
         context: Context,
         noteId: Long,
         title: String,
-        body: String
+        body: String,
+        subText: String? = null
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
         ensureNotificationChannel(context)
@@ -562,6 +563,10 @@ object ClassReminderScheduler {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(buildOpenAppPendingIntent(context, notifId))
+
+        if (!subText.isNullOrBlank()) {
+            builder.setSubText(subText)
+        }
 
         if (body.trim().length > 50) {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(body.trim()))
