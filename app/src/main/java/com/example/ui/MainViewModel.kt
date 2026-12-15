@@ -267,6 +267,8 @@ private data class UiControlState(
     val selectedNoteIdForDetail: Long? = null,
     val showAddEditNoteSheet: Boolean = false,
     val editingNote: PersonalNoteEntity? = null,
+    val todayClassesExpanded: Boolean = false,
+    val todayAnnouncementsExpanded: Boolean = false,
     val workspaceSyncOverride: WorkspaceSyncStatus? = null
 )
 
@@ -293,7 +295,10 @@ data class MainUiState(
     val overdueItems: List<AcademicItemEntity> = emptyList(),
     val dueTodayPendingItems: List<AcademicItemEntity> = emptyList(),
     val dueTodayCompletedItems: List<AcademicItemEntity> = emptyList(),
+    val dueTomorrowItems: List<AcademicItemEntity> = emptyList(),
     val comingUpItems: List<AcademicItemEntity> = emptyList(),
+    val todayClassesExpanded: Boolean = false,
+    val todayAnnouncementsExpanded: Boolean = false,
     val thisWeekPendingCount: Int = 0,
     val filteredDueGroups: List<DueGroup> = emptyList(),
     val selectedTab: AppTab = AppTab.TODAY,
@@ -428,8 +433,18 @@ class MainViewModel(
             item.isDone && DueDateFormatter.isDueTodayCalendarDay(item.dueAtMillis, now)
         }.sortedBy { it.dueAtMillis ?: Long.MAX_VALUE }
 
+        val dueTomorrow = items.filter { item ->
+            !item.isDone &&
+                !overdueIds.contains(item.id) &&
+                DueDateFormatter.isDueTomorrowCalendarDay(item.dueAtMillis, now)
+        }.sortedBy { it.dueAtMillis ?: Long.MAX_VALUE }
+
         val comingUp = items.filter { item ->
-            !item.isDone && DueDateFormatter.isWithinNextDays(item.dueAtMillis, daysAhead = 3, nowMillis = now)
+            !item.isDone &&
+                !overdueIds.contains(item.id) &&
+                !DueDateFormatter.isDueTodayCalendarDay(item.dueAtMillis, now) &&
+                !DueDateFormatter.isDueTomorrowCalendarDay(item.dueAtMillis, now) &&
+                DueDateFormatter.isWithinNextDays(item.dueAtMillis, daysAhead = 3, nowMillis = now)
         }.sortedBy { it.dueAtMillis ?: Long.MAX_VALUE }
 
         val thisWeekPending = items.count { item ->
@@ -576,7 +591,10 @@ class MainViewModel(
             overdueItems = overdue,
             dueTodayPendingItems = dueTodayPending,
             dueTodayCompletedItems = dueTodayCompleted,
+            dueTomorrowItems = dueTomorrow,
             comingUpItems = comingUp,
+            todayClassesExpanded = ctrl.todayClassesExpanded,
+            todayAnnouncementsExpanded = ctrl.todayAnnouncementsExpanded,
             thisWeekPendingCount = thisWeekPending,
             filteredDueGroups = dueGroups,
             selectedTab = ctrl.selectedTab,
@@ -1007,6 +1025,14 @@ class MainViewModel(
 
     fun selectClassDay(isoDay: Int) {
         controls.update { it.copy(selectedClassDayIso = isoDay.coerceIn(1, 7)) }
+    }
+
+    fun toggleTodayClassesExpanded() {
+        controls.update { it.copy(todayClassesExpanded = !it.todayClassesExpanded) }
+    }
+
+    fun toggleTodayAnnouncementsExpanded() {
+        controls.update { it.copy(todayAnnouncementsExpanded = !it.todayAnnouncementsExpanded) }
     }
 
     fun openConnectScreen() {

@@ -98,6 +98,13 @@
     <string name="today_add_class_cta">Add Class</string>
     <string name="today_section_overdue">Needs Attention</string>
     <string name="today_section_due_today">Due Today</string>
+    <string name="today_section_due_tomorrow">Due Tomorrow</string>
+    <string name="today_due_tomorrow_badge">%1$d due tomorrow</string>
+    <string name="today_classes_summary_empty">None today</string>
+    <string name="today_announcements_summary_unread">%1$d unread</string>
+    <string name="today_announcements_summary_total">%1$d total</string>
+    <string name="today_cd_expand_section">Expand section</string>
+    <string name="today_cd_collapse_section">Collapse section</string>
     <string name="today_section_coming_up">Up Next (Next 3 Days)</string>
     <string name="today_section_completed">Completed Today</string>
     <string name="today_all_caught_up_title">All clear for today</string>
@@ -121,7 +128,7 @@
     <string name="today_needs_attention_count">Needs Attention (%1$d)</string>
     <string name="today_needs_attention_see_all">See All</string>
     <string name="today_completed_count">Completed Today (%1$d)</string>
-    <string name="today_nothing_else_due_connected">Check Up Next below or open Due to plan ahead.</string>
+    <string name="today_nothing_else_due_connected">Check Due Tomorrow or Up Next below, or open Due to plan ahead.</string>
     <string name="today_nothing_else_due_unconnected">Connect Canvas in Account or Due Dates to automatically sync your assignments here.</string>
 
     <!-- Class Schedule & Reminders Screen -->

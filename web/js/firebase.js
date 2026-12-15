@@ -1,4 +1,4 @@
-import { canonicalAcademicKeys } from './formatters.js?v=30';
+import { canonicalAcademicKeys } from './formatters.js?v=31';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
@@ -4590,9 +4590,19 @@ export async function savePersonalNoteCloud(uid, payload) {
   if (!cleanTitle) throw new Error('Note title is required.');
   const cleanBody = (payload.body || '').trim().slice(0, 5000);
   const colorIndex = Math.max(0, Math.min(7, Math.round(Number(payload.colorIndex) || 0)));
-  const remindAtMillis = typeof payload.remindAtMillis === 'number' && payload.remindAtMillis >= 0
+  const remindAtMillis = typeof payload.remindAtMillis === 'number' && Number.isFinite(payload.remindAtMillis) && payload.remindAtMillis >= 0
     ? Math.round(payload.remindAtMillis)
     : null;
+  const rawEndMillis = typeof payload.remindEndAtMillis === 'number' && Number.isFinite(payload.remindEndAtMillis) && payload.remindEndAtMillis >= 0
+    ? Math.round(payload.remindEndAtMillis)
+    : null;
+  const remindRepeatDaily = Boolean(
+    payload.remindRepeatDaily &&
+    remindAtMillis !== null &&
+    rawEndMillis !== null &&
+    rawEndMillis >= remindAtMillis
+  );
+  const remindEndAtMillis = remindRepeatDaily ? rawEndMillis : null;
   const nowMs = Date.now();
 
   await runSdkOrRest(
@@ -4605,6 +4615,8 @@ export async function savePersonalNoteCloud(uid, payload) {
             title: cleanTitle,
             body: cleanBody,
             remindAtMillis: remindAtMillis !== null ? remindAtMillis : fsMod.deleteField(),
+            remindEndAtMillis: remindEndAtMillis !== null ? remindEndAtMillis : fsMod.deleteField(),
+            remindRepeatDaily,
             completed: Boolean(payload.completed),
             pinned: Boolean(payload.pinned),
             colorIndex,
@@ -4626,18 +4638,30 @@ export async function savePersonalNoteCloud(uid, payload) {
           completed: false,
           pinned: Boolean(payload.pinned),
           colorIndex,
+          remindRepeatDaily,
           createdAtMillis: nowMs,
           updatedAtMillis: nowMs,
           createdAt: fsMod.serverTimestamp(),
           updatedAt: fsMod.serverTimestamp()
         };
         if (remindAtMillis !== null) data.remindAtMillis = remindAtMillis;
+        if (remindEndAtMillis !== null) data.remindEndAtMillis = remindEndAtMillis;
         await commitWriteWithTimeout(fsMod.setDoc(ref, data), 8000, 'Note create');
       }
     },
     async () => {
       if (payload.editingDocId) {
-        const updateMask = ['title', 'body', 'remindAtMillis', 'completed', 'pinned', 'colorIndex', 'updatedAtMillis'];
+        const updateMask = [
+          'title',
+          'body',
+          'remindAtMillis',
+          'remindEndAtMillis',
+          'remindRepeatDaily',
+          'completed',
+          'pinned',
+          'colorIndex',
+          'updatedAtMillis'
+        ];
         await restCommitWrites([
           buildRestWrite({
             relPath: `users/${uid}/personal_notes/${payload.editingDocId}`,
@@ -4645,6 +4669,8 @@ export async function savePersonalNoteCloud(uid, payload) {
               title: cleanTitle,
               body: cleanBody,
               remindAtMillis: remindAtMillis !== null ? remindAtMillis : DELETE_FIELD_SENTINEL,
+              remindEndAtMillis: remindEndAtMillis !== null ? remindEndAtMillis : DELETE_FIELD_SENTINEL,
+              remindRepeatDaily,
               completed: Boolean(payload.completed),
               pinned: Boolean(payload.pinned),
               colorIndex,
@@ -4665,12 +4691,14 @@ export async function savePersonalNoteCloud(uid, payload) {
           completed: false,
           pinned: Boolean(payload.pinned),
           colorIndex,
+          remindRepeatDaily,
           createdAtMillis: nowMs,
           updatedAtMillis: nowMs,
           createdAt: SERVER_TIMESTAMP_SENTINEL,
           updatedAt: SERVER_TIMESTAMP_SENTINEL
         };
         if (remindAtMillis !== null) fields.remindAtMillis = remindAtMillis;
+        if (remindEndAtMillis !== null) fields.remindEndAtMillis = remindEndAtMillis;
         await restCommitWrites([
           buildRestWrite({
             relPath: `users/${uid}/personal_notes/n_${localId}`,

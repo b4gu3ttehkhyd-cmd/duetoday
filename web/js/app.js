@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=84';
+import { el, icon } from './dom.js?v=85';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -14,10 +14,13 @@ import {
   formatCourseGrade,
   formatFullDueDateTime,
   formatHeaderDate,
+  formatNoteReminderBadge,
   formatPoints,
   formatTimeRange,
   fullDayLabel,
+  isDailyRangeNote,
   isDueTodayCalendarDay,
+  isDueTomorrowCalendarDay,
   isItemDone,
   isItemGradedMissing,
   isItemLate,
@@ -27,7 +30,7 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=30';
+} from './formatters.js?v=31';
 import {
   approveAiAccessAdmin,
   approveAiTopUpAdmin,
@@ -85,8 +88,8 @@ import {
   updateShowCompletedPref,
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
-} from './firebase.js?v=87';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=87';
+} from './firebase.js?v=88';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=88';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -100,9 +103,10 @@ import {
   renderEmailAuthModal,
   renderIosInstallModal,
   renderLinkPasswordModal,
+  renderNoteDetailModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=92';
+} from './modals.js?v=93';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -112,14 +116,14 @@ import {
   normalizeAiModelChoice,
   normalizeAiSourceMode,
   streamStudyReply
-} from './ai.js?v=87';
+} from './ai.js?v=88';
 import {
   renderAutoRoutingGuideModal,
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=95';
-import { createScreenAssistController } from './screen-assist.js?v=108';
+} from './gemini-tab.js?v=96';
+import { createScreenAssistController } from './screen-assist.js?v=109';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -131,8 +135,8 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=53';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=55';
+} from './canvas.js?v=54';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=56';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -143,12 +147,12 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=57';
+} from './focus-tab.js?v=58';
 import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=110';
+} from './liquid-glass-nav.js?v=111';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -156,9 +160,9 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=106';
+} from './theme-studio.js?v=107';
 
-const WEB_APP_VERSION = 'v116';
+const WEB_APP_VERSION = 'v117';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -211,6 +215,8 @@ const state = {
   dueFilter: 'todo', // 'todo' | 'all' | 'done'
   dueAttentionFilter: 'all', // 'all' | 'missing' | 'graded_missing' | 'late'
   noteFilter: 'todo', // 'todo' | 'reminders' | 'pinned' | 'done'
+  todayClassesExpanded: false,
+  todayAnnouncementsExpanded: false,
 
   // Gemini Study Helper state
   geminiOpen: false,
@@ -1128,6 +1134,8 @@ function resetWorkspaceStateForAccountSwitch() {
   state.hiddenDueCourseIds = new Set();
   state.excludedGradeCourseIds = new Set();
   state.dueAttentionFilter = 'all';
+  state.todayClassesExpanded = false;
+  state.todayAnnouncementsExpanded = false;
   state.geminiOpen = false;
   state.geminiMessages = [];
   state.geminiDraft = '';
@@ -3570,8 +3578,18 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   const completedToday = state.items.filter(
     (it) => isItemDone(it) && isDueTodayCalendarDay(it.dueAtMillis, nowMs)
   );
+  const dueTomorrowItems = state.items.filter(
+    (it) => !isItemDone(it) && !isItemOverdue(it, nowMs) && isDueTomorrowCalendarDay(it.dueAtMillis, nowMs)
+  );
   const upNextItems = state.items
-    .filter((it) => !isItemDone(it) && isWithinNextDays(it.dueAtMillis, 3, nowMs))
+    .filter(
+      (it) =>
+        !isItemDone(it) &&
+        !isItemOverdue(it, nowMs) &&
+        !isDueTodayCalendarDay(it.dueAtMillis, nowMs) &&
+        !isDueTomorrowCalendarDay(it.dueAtMillis, nowMs) &&
+        isWithinNextDays(it.dueAtMillis, 3, nowMs)
+    )
     .slice(0, 6);
   const thisWeekCount = state.items.filter((it) => !isItemDone(it) && isWithinThisWeek(it.dueAtMillis, nowMs)).length;
 
@@ -3696,70 +3714,145 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     )
   );
 
-  // Today's Classes
+  // Today's Classes (collapsible, collapsed by default)
+  const classesCountBadge = todayClasses.length
+    ? `${todayClasses.length} ${todayClasses.length === 1 ? 'class' : 'classes'}`
+    : 'None today';
   container.appendChild(
     staggerNode(
-      sectionHeader(`Today's Classes (${fullDayLabel(todayIso)})`, 'Manage', () => {
-        state.selectedClassDay = todayIso;
-        navigateToTab('classes');
-      }),
-      sIdx++,
-      shouldStagger
-    )
-  );
-  if (todayClasses.length) {
-    container.appendChild(
-      staggerNode(
-        el('div', { className: 'tablet-card-grid' }, ...todayClasses.map((s) => renderClassCard(s, true))),
-        sIdx++,
-        shouldStagger
-      )
-    );
-  } else {
-    container.appendChild(
-      staggerNode(
+      el(
+        'section',
+        { className: `collapsible-section${state.todayClassesExpanded ? ' is-expanded' : ''}` },
         el(
           'div',
-          { className: 'card-subtle row-between' },
-          el('span', { className: 'muted', style: { fontSize: '14px' } }, 'No classes scheduled today.'),
+          { className: 'collapsible-header-card' },
           el(
             'button',
             {
               type: 'button',
-              className: 'btn btn-tonal btn-sm',
-              onClick: () => openModal({ type: 'class', defaultDay: todayIso })
+              className: 'collapsible-toggle-btn',
+              'aria-expanded': String(state.todayClassesExpanded),
+              onClick: () => {
+                state.todayClassesExpanded = !state.todayClassesExpanded;
+                render();
+              }
             },
-            icon('plus', 16),
-            'Add Class'
+            el(
+              'div',
+              { className: 'collapsible-title-group' },
+              el('span', { className: 'collapsible-title' }, `Today's Classes (${fullDayLabel(todayIso)})`),
+              el(
+                'span',
+                { className: `badge ${todayClasses.length ? 'badge-primary' : 'badge-neutral'}` },
+                classesCountBadge
+              )
+            ),
+            el('span', { className: 'collapsible-chevron', 'aria-hidden': 'true' }, icon('chevronDown', 20))
+          ),
+          el(
+            'div',
+            { className: 'collapsible-header-actions' },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-ghost btn-sm',
+                onClick: () => {
+                  state.selectedClassDay = todayIso;
+                  navigateToTab('classes');
+                }
+              },
+              'Manage'
+            )
           )
         ),
-        sIdx++,
-        shouldStagger
-      )
-    );
-  }
+        state.todayClassesExpanded
+          ? el(
+              'div',
+              { className: 'collapsible-body' },
+              todayClasses.length
+                ? el('div', { className: 'stack-sm' }, ...todayClasses.map((s) => renderClassCard(s, true)))
+                : el(
+                    'div',
+                    { className: 'card-subtle row-between' },
+                    el('span', { className: 'muted', style: { fontSize: '14px' } }, 'No classes scheduled today.'),
+                    el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'btn btn-tonal btn-sm',
+                        onClick: () => openModal({ type: 'class', defaultDay: todayIso })
+                      },
+                      icon('plus', 16),
+                      'Add Class'
+                    )
+                  )
+            )
+          : null
+      ),
+      sIdx++,
+      shouldStagger
+    )
+  );
 
-  // Canvas Course Announcements
+  // Canvas Course Announcements (collapsible, collapsed by default)
   if (state.announcements.length) {
     const unreadAnnCount = state.announcements.filter((a) => !a.read).length;
-    const annHeading = unreadAnnCount > 0
-      ? `Announcements (${unreadAnnCount} unread)`
-      : 'Announcements';
-    container.appendChild(
-      staggerNode(
-        sectionHeader(annHeading, `See All (${state.announcements.length})`, () => {
-          openModal({ type: 'allAnnouncements' });
-        }),
-        sIdx++,
-        shouldStagger
-      )
-    );
+    const annSummaryLabel = unreadAnnCount > 0
+      ? `${unreadAnnCount} unread`
+      : `${state.announcements.length} total`;
     container.appendChild(
       staggerNode(
         el(
-          'div',
-          { className: 'tablet-card-grid' },
-          ...state.announcements.slice(0, 3).map((ann) => renderAnnouncementRowCard(ann))
+          'section',
+          { className: `collapsible-section${state.todayAnnouncementsExpanded ? ' is-expanded' : ''}` },
+          el(
+            'div',
+            { className: 'collapsible-header-card' },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'collapsible-toggle-btn',
+                'aria-expanded': String(state.todayAnnouncementsExpanded),
+                onClick: () => {
+                  state.todayAnnouncementsExpanded = !state.todayAnnouncementsExpanded;
+                  render();
+                }
+              },
+              el(
+                'div',
+                { className: 'collapsible-title-group' },
+                el('span', { className: 'collapsible-title' }, 'Announcements'),
+                el(
+                  'span',
+                  { className: `badge ${unreadAnnCount > 0 ? 'badge-primary' : 'badge-neutral'}` },
+                  annSummaryLabel
+                )
+              ),
+              el('span', { className: 'collapsible-chevron', 'aria-hidden': 'true' }, icon('chevronDown', 20))
+            ),
+            el(
+              'div',
+              { className: 'collapsible-header-actions' },
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-ghost btn-sm',
+                  onClick: () => openModal({ type: 'allAnnouncements' })
+                },
+                `See All (${state.announcements.length})`
+              )
+            )
+          ),
+          state.todayAnnouncementsExpanded
+            ? el(
+                'div',
+                { className: 'collapsible-body' },
+                el('div', { className: 'stack-sm' }, ...state.announcements.slice(0, 3).map((ann) => renderAnnouncementRowCard(ann)))
+              )
+            : null
         ),
         sIdx++,
         shouldStagger
@@ -3781,7 +3874,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     );
     container.appendChild(
       staggerNode(
-        el('div', { className: 'tablet-card-grid' }, ...overdueItems.slice(0, 6).map((it) => renderAcademicItemCard(it, cMap))),
+        el('div', { className: 'stack-sm' }, ...overdueItems.slice(0, 6).map((it) => renderAcademicItemCard(it, cMap))),
         sIdx++,
         shouldStagger
       )
@@ -3801,7 +3894,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   if (dueTodayOpen.length) {
     container.appendChild(
       staggerNode(
-        el('div', { className: 'tablet-card-grid' }, ...dueTodayOpen.map((it) => renderAcademicItemCard(it, cMap))),
+        el('div', { className: 'stack-sm' }, ...dueTodayOpen.map((it) => renderAcademicItemCard(it, cMap))),
         sIdx++,
         shouldStagger
       )
@@ -3817,7 +3910,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
             'span',
             { className: 'muted', style: { fontSize: '13.5px' } },
             state.items.length
-              ? 'Check Up Next below or open Due to plan ahead.'
+              ? 'Check Due Tomorrow or Up Next below, or open Due to plan ahead.'
               : 'Connect Canvas in Account or Due Dates to automatically sync your assignments here.'
           )
         ),
@@ -3827,12 +3920,32 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     );
   }
 
-  // Up Next
-  if (upNextItems.length) {
-    container.appendChild(staggerNode(sectionHeader('Up Next (3 Days)'), sIdx++, shouldStagger));
+  // Due Tomorrow (prioritized right after Due Today)
+  if (dueTomorrowItems.length) {
     container.appendChild(
       staggerNode(
-        el('div', { className: 'tablet-card-grid' }, ...upNextItems.map((it) => renderAcademicItemCard(it, cMap))),
+        sectionHeader(`Due Tomorrow (${dueTomorrowItems.length})`, 'All Deadlines', () => {
+          navigateToTab('due');
+        }),
+        sIdx++,
+        shouldStagger
+      )
+    );
+    container.appendChild(
+      staggerNode(
+        el('div', { className: 'stack-sm' }, ...dueTomorrowItems.map((it) => renderAcademicItemCard(it, cMap))),
+        sIdx++,
+        shouldStagger
+      )
+    );
+  }
+
+  // Up Next (Days 2-3)
+  if (upNextItems.length) {
+    container.appendChild(staggerNode(sectionHeader('Up Next (Next 3 Days)'), sIdx++, shouldStagger));
+    container.appendChild(
+      staggerNode(
+        el('div', { className: 'stack-sm' }, ...upNextItems.map((it) => renderAcademicItemCard(it, cMap))),
         sIdx++,
         shouldStagger
       )
@@ -3844,7 +3957,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     container.appendChild(staggerNode(sectionHeader(`Completed Today (${completedToday.length})`), sIdx++, shouldStagger));
     container.appendChild(
       staggerNode(
-        el('div', { className: 'tablet-card-grid' }, ...completedToday.map((it) => renderAcademicItemCard(it, cMap))),
+        el('div', { className: 'stack-sm' }, ...completedToday.map((it) => renderAcademicItemCard(it, cMap))),
         sIdx++,
         shouldStagger
       )
@@ -3913,7 +4026,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   if (activeNotes.length) {
     container.appendChild(
       staggerNode(
-        el('div', { className: 'tablet-card-grid' }, ...activeNotes.map((n) => renderNoteCard(n))),
+        el('div', { className: 'stack-sm' }, ...activeNotes.map((n) => renderNoteCard(n))),
         sIdx++,
         shouldStagger
       )
@@ -4137,7 +4250,7 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
       staggerNode(
         el(
           'div',
-          { className: `tablet-card-grid day-list-anim${dayAnimClass}` },
+          { className: `stack-sm day-list-anim${dayAnimClass}` },
           ...selectedSessions.map((s) => renderClassCard(s, isToday))
         ),
         sIdx++,
@@ -4565,7 +4678,7 @@ function updateDueResultsOnly() {
           el('h2', { className: 'heading-sm', style: { color: key === 'OVERDUE' ? 'var(--error)' : 'var(--ink)' } }, BUCKET_LABELS[key]),
           el('span', { className: 'muted mono', style: { fontSize: '12px' } }, String(list.length))
         ),
-        el('div', { className: 'tablet-card-grid' }, ...list.map((it) => renderAcademicItemCard(it, cMap)))
+        el('div', { className: 'stack-sm' }, ...list.map((it) => renderAcademicItemCard(it, cMap)))
       )
     );
   }
@@ -4805,7 +4918,7 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
   if (filtered.length) {
     container.appendChild(
       staggerNode(
-        el('div', { className: 'tablet-card-grid' }, ...filtered.map((n) => renderNoteCard(n))),
+        el('div', { className: 'stack-sm' }, ...filtered.map((n) => renderNoteCard(n))),
         sIdx++,
         shouldStagger
       )
@@ -4828,11 +4941,13 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
 
 function renderNoteCard(note) {
   const done = Boolean(note.completed);
+  const reminderBadge = formatNoteReminderBadge(note);
+  const isDaily = isDailyRangeNote(note);
   return el(
     'div',
     {
       className: `item-card${done ? ' done' : ''}`,
-      onClick: () => openModal({ type: 'note', note })
+      onClick: () => openModal({ type: 'noteDetail', noteId: note.docId, note })
     },
     el('div', { className: 'accent-bar', style: { backgroundColor: courseColor(note.colorIndex) } }),
     el(
@@ -4877,8 +4992,13 @@ function renderNoteCard(note) {
       note.body
         ? el('p', { className: 'muted', style: { margin: '0', fontSize: '13.5px', whiteSpace: 'pre-wrap' } }, note.body.slice(0, 180))
         : null,
-      note.remindAtMillis != null
-        ? el('span', { className: 'badge badge-secondary', style: { alignSelf: 'flex-start', marginTop: '4px' } }, `Reminder • ${formatFullDueDateTime(note.remindAtMillis)}`)
+      reminderBadge
+        ? el(
+            'span',
+            { className: 'badge badge-secondary', style: { alignSelf: 'flex-start', marginTop: '4px' } },
+            isDaily ? icon('repeat', 12) : null,
+            reminderBadge
+          )
         : null
     )
   );
@@ -5082,7 +5202,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
         state.courses.length
           ? el(
               'div',
-              { className: 'tablet-card-grid' },
+              { className: 'stack-sm' },
               ...state.courses.map((c) => {
                 const cid = String(c.courseId ?? c.docId ?? '');
                 const isGradeExcluded = state.excludedGradeCourseIds.has(cid);
@@ -5311,6 +5431,37 @@ function renderModal() {
         }
       })
     );
+  } else if (state.modal.type === 'noteDetail') {
+    const liveNote = state.notes.find((n) => n.docId === state.modal.noteId) || state.modal.note;
+    if (liveNote) {
+      modalRoot.appendChild(
+        renderNoteDetailModal({
+          note: liveNote,
+          onClose: closeModal,
+          onEdit: (targetNote) => openModal({ type: 'note', note: targetNote }),
+          onToggleComplete: (targetNote) => requestToggleNote(targetNote),
+          onTogglePin: async (targetNote) => {
+            try {
+              await toggleNoteFieldCloud(state.user.uid, targetNote, 'pinned', !targetNote.pinned);
+              showToast(targetNote.pinned ? 'Unpinned note' : 'Pinned note');
+            } catch (err) {
+              showToast(err?.message || 'Could not update pin');
+            }
+          },
+          onDelete: async (docId) => {
+            await deletePersonalNoteCloud(state.user.uid, docId);
+            showToast('Note deleted');
+          },
+          onCopy: (targetNote) => {
+            const badge = formatNoteReminderBadge(targetNote);
+            const parts = [String(targetNote.title || '').trim()];
+            if (targetNote.body && String(targetNote.body).trim()) parts.push(String(targetNote.body).trim());
+            if (badge) parts.push(badge);
+            copyText(parts.filter(Boolean).join('\n\n'), 'Note copied to clipboard');
+          }
+        })
+      );
+    }
   } else if (state.modal.type === 'note') {
     modalRoot.appendChild(
       renderNoteModal({

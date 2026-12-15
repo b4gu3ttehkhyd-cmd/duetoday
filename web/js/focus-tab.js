@@ -1,5 +1,5 @@
-import { el, icon } from './dom.js?v=84';
-import { courseColor, isItemDone } from './formatters.js?v=30';
+import { el, icon } from './dom.js?v=85';
+import { courseColor, isItemDone } from './formatters.js?v=31';
 
 export const FOCUS_MODES = {
   focus: {
@@ -701,7 +701,7 @@ export function renderFocusTab(
 
   container.appendChild(
     stagger(
-      el('div', { className: 'focus-secondary-grid' }, focusingOnCard, todayStatsCard)
+      el('div', { className: 'stack-md' }, focusingOnCard, todayStatsCard)
     )
   );
 

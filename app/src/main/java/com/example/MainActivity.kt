@@ -1472,6 +1472,8 @@ private fun MainTabContent(
                 onAnnouncementClick = { viewModel.openAnnouncementDetail(it) },
                 onOpenAllAnnouncements = { viewModel.openAllAnnouncementsSheet() },
                 onOpenWidgetStudio = onOpenWidgetStudio,
+                onToggleClassesExpanded = { viewModel.toggleTodayClassesExpanded() },
+                onToggleAnnouncementsExpanded = { viewModel.toggleTodayAnnouncementsExpanded() },
                 listState = todayListState
             )
 

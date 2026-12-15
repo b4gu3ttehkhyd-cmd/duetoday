@@ -1,17 +1,18 @@
-import { el } from './dom.js?v=84';
+import { el } from './dom.js?v=85';
 import {
   clearAppCheckThrottleStorage,
   createGenerativeModel,
   diagnoseWebAppCheck,
   ensureFirebaseAiReady,
   resetWebAiAppCheckIfThrottled
-} from './firebase.js?v=87';
+} from './firebase.js?v=88';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
   evaluateClassStatusToday,
   formatCourseGrade,
   formatFullDueDateTime,
+  formatNoteReminderBadge,
   formatPoints,
   formatTimeRange,
   fullDayLabel,
@@ -22,7 +23,7 @@ import {
   isItemMissingOnly,
   isItemOverdue,
   shortDayLabel
-} from './formatters.js?v=30';
+} from './formatters.js?v=31';
 
 const NEON_MODEL = 'gemini-4-neon';
 const HYDROGEN_MODEL = 'gemini-4-hydrogen';
@@ -945,7 +946,8 @@ export function buildWorkspaceSnapshot(state, nowMs = Date.now()) {
   } else {
     for (const n of digest.activeNotes.slice(0, 15)) {
       const pin = n.pinned ? '[PINNED] ' : '';
-      const rem = n.remindAtMillis != null ? ` | Reminder: ${formatFullDueDateTime(n.remindAtMillis)}` : '';
+      const remBadge = formatNoteReminderBadge(n);
+      const rem = remBadge ? ` | ${remBadge}` : '';
       const body = n.body ? ` — ${n.body.replace(/\s+/g, ' ').trim().slice(0, 180)}` : '';
       lines.push(`- ${pin}${n.title}${rem}${body}`);
     }

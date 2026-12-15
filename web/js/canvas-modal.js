@@ -1,9 +1,9 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=84';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=85';
 import {
   normalizeCanvasHost,
   normalizeProxyUrl,
   parseCanvasIcsText
-} from './canvas.js?v=53';
+} from './canvas.js?v=54';
 
 const DEFAULT_CANVAS_HOST = 'hkaa.instructure.com';
 
