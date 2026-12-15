@@ -673,6 +673,7 @@ fun LiquidGlassButton(
     enabled: Boolean = true,
     primary: Boolean = true,
     accentColor: Color? = null,
+    minHeight: Dp = 52.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
     content: @Composable RowScope.() -> Unit
 ) {
@@ -686,12 +687,12 @@ fun LiquidGlassButton(
 
     Row(
         modifier = modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 52.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = minHeight)
             .then(if (enabled) Modifier.pressScale(interactionSource, 0.96f) else Modifier)
             .liquidGlassSurface(
                 shape = CircleShape,
                 style = if (primary) GlassSurfaceStyle.ACCENT_BUTTON else GlassSurfaceStyle.BUTTON,
-                cornerRadiusDp = 26.dp,
+                cornerRadiusDp = minHeight * 0.5f,
                 accentColor = accentColor ?: colorScheme.primary,
                 elevation = if (primary && enabled) 10.dp else 4.dp
             )
@@ -713,6 +714,59 @@ fun LiquidGlassButton(
                     color = contentColor
                 )
             ) {
+                content()
+            }
+        }
+    }
+}
+
+/**
+ * Circular Liquid Glass icon button matching `.icon-btn` with a 48dp minimum touch target.
+ */
+@Composable
+fun LiquidGlassIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    glassSize: Dp = 42.dp,
+    accentColor: Color? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val colorScheme = MaterialTheme.colorScheme
+    val contentColor = if (enabled) {
+        colorScheme.onSurface
+    } else {
+        colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    }
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .then(if (enabled) Modifier.pressScale(interactionSource, 0.92f) else Modifier)
+            .clip(CircleShape)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = ripple(bounded = false, radius = 24.dp, color = contentColor),
+                role = Role.Button,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(glassSize)
+                .liquidGlassSurface(
+                    shape = CircleShape,
+                    style = GlassSurfaceStyle.BUTTON,
+                    cornerRadiusDp = glassSize * 0.5f,
+                    accentColor = accentColor ?: colorScheme.primary,
+                    elevation = if (enabled) 4.dp else 0.dp
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            CompositionLocalProvider(LocalContentColor provides contentColor) {
                 content()
             }
         }

@@ -256,7 +256,7 @@ export function renderAssignmentDetailScreen({
     'button',
     {
       type: 'button',
-      className: 'btn btn-ghost btn-sm',
+      className: 'btn btn-outline btn-sm',
       onClick: async () => {
         const parts = [String(item.title || '').trim(), `${courseTitle}${hasDue ? ` • Due ${dueFormatted}` : ''}`];
         if (descText) parts.push('', descText);
@@ -477,7 +477,7 @@ export function renderAssignmentDetailScreen({
         'button',
         {
           type: 'button',
-          className: 'btn btn-secondary',
+          className: 'btn btn-outline',
           onClick: () => onAskGemini?.(item, course)
         },
         icon('sparkle', 17),

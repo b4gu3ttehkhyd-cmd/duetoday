@@ -130,7 +130,7 @@ export function renderNoteDetailScreen({
     'button',
     {
       type: 'button',
-      className: 'btn btn-ghost btn-sm',
+      className: 'btn btn-outline btn-sm',
       onClick: async () => {
         const textToCopy = bodyText ? `${note.title || ''}\n\n${bodyText}`.trim() : String(note.title || '').trim();
         await onCopy?.(textToCopy);
@@ -321,7 +321,7 @@ export function renderNoteDetailScreen({
         'button',
         {
           type: 'button',
-          className: 'btn btn-secondary',
+          className: 'btn btn-outline',
           onClick: () => onAskGemini(note)
         },
         icon('sparkle', 17),

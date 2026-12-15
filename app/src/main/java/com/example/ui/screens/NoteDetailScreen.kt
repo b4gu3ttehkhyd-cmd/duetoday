@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -47,17 +45,13 @@ import com.example.reminders.NoteReminderSchedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +77,8 @@ import com.example.data.local.PersonalNoteEntity
 import com.example.ui.theme.CourseAccentPalette
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
+import com.example.ui.theme.LiquidGlassButton
+import com.example.ui.theme.LiquidGlassIconButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.liquidGlassSurface
@@ -201,19 +197,18 @@ fun NoteDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
-                            IconButton(
+                            LiquidGlassIconButton(
                                 onClick = onBack,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("note_detail_back_button")
+                                modifier = Modifier.testTag("note_detail_back_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                     contentDescription = stringResource(R.string.note_detail_back_cd),
-                                    tint = MaterialTheme.colorScheme.onBackground
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Column {
                                 Text(
                                     text = stringResource(R.string.note_detail_eyebrow),
@@ -230,13 +225,12 @@ fun NoteDetailScreen(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            IconButton(
+                            LiquidGlassIconButton(
                                 onClick = onTogglePin,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("note_detail_pin_button")
+                                accentColor = if (note.isPinned) MaterialTheme.colorScheme.secondary else null,
+                                modifier = Modifier.testTag("note_detail_pin_button")
                             ) {
                                 Icon(
                                     imageVector = if (note.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
@@ -245,36 +239,36 @@ fun NoteDetailScreen(
                                         MaterialTheme.colorScheme.secondary
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
+                                    },
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
 
-                            IconButton(
+                            LiquidGlassIconButton(
                                 onClick = { showDeleteConfirm = true },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("note_detail_delete_icon_button")
+                                accentColor = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("note_detail_delete_icon_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Delete,
                                     contentDescription = stringResource(R.string.cd_delete_note),
-                                    tint = MaterialTheme.colorScheme.error
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
 
-                            FilledTonalButton(
+                            LiquidGlassButton(
                                 onClick = onEdit,
+                                primary = false,
+                                minHeight = 48.dp,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("note_detail_top_edit_button")
+                                modifier = Modifier.testTag("note_detail_top_edit_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Edit,
                                     contentDescription = stringResource(R.string.note_detail_edit_cd),
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(stringResource(R.string.note_detail_edit))
                             }
                         }
@@ -461,7 +455,7 @@ fun NoteDetailScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
 
-                                    TextButton(
+                                    LiquidGlassButton(
                                         onClick = {
                                             val textToCopy = buildString {
                                                 append(note.title.trim())
@@ -473,7 +467,9 @@ fun NoteDetailScreen(
                                             clipboardManager.setText(AnnotatedString(textToCopy))
                                             copiedJustNow = true
                                         },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        primary = false,
+                                        minHeight = 48.dp,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                         modifier = Modifier.testTag("note_detail_copy_button")
                                     ) {
                                         Icon(
@@ -481,7 +477,6 @@ fun NoteDetailScreen(
                                             contentDescription = null,
                                             modifier = Modifier.size(15.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = if (copiedJustNow) {
                                                 stringResource(R.string.gemini_copied)
@@ -647,31 +642,19 @@ fun NoteDetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Button(
+                            LiquidGlassButton(
                                 onClick = onToggleComplete,
+                                primary = !note.isCompleted,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(50.dp)
-                                    .testTag("note_detail_toggle_done_button"),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (note.isCompleted) {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.tertiary
-                                    },
-                                    contentColor = if (note.isCompleted) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.onTertiary
-                                    }
-                                )
+                                    .testTag("note_detail_toggle_done_button")
                             ) {
                                 Icon(
                                     imageVector = if (note.isCompleted) Icons.Outlined.Undo else Icons.Outlined.CheckCircle,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = if (note.isCompleted) {
                                         stringResource(R.string.detail_mark_undone)
@@ -682,11 +665,12 @@ fun NoteDetailScreen(
                                 )
                             }
 
-                            OutlinedButton(
+                            LiquidGlassButton(
                                 onClick = onEdit,
+                                primary = false,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(50.dp)
                                     .testTag("note_detail_edit_button")
                             ) {
                                 Icon(
@@ -694,7 +678,6 @@ fun NoteDetailScreen(
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = stringResource(R.string.note_detail_edit),
                                     maxLines = 1
@@ -707,11 +690,13 @@ fun NoteDetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            FilledTonalButton(
+                            LiquidGlassButton(
                                 onClick = onStartFocus,
+                                primary = false,
+                                minHeight = 48.dp,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
                                     .testTag("note_detail_focus_button")
                             ) {
                                 Icon(
@@ -719,18 +704,19 @@ fun NoteDetailScreen(
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = stringResource(R.string.detail_start_focus),
                                     maxLines = 1
                                 )
                             }
 
-                            FilledTonalButton(
+                            LiquidGlassButton(
                                 onClick = onAskGemini,
+                                primary = false,
+                                minHeight = 48.dp,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
                                     .testTag("note_detail_ask_gemini_button")
                             ) {
                                 Icon(
@@ -738,7 +724,6 @@ fun NoteDetailScreen(
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = stringResource(R.string.note_detail_ask_gemini),
                                     maxLines = 1

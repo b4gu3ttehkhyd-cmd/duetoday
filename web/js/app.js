@@ -148,7 +148,7 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=112';
+} from './liquid-glass-nav.js?v=113';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -156,9 +156,9 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=106';
-import { renderNoteDetailScreen } from './note-detail.js?v=2';
-import { renderAssignmentDetailScreen } from './assignment-detail.js?v=1';
+} from './theme-studio.js?v=107';
+import { renderNoteDetailScreen } from './note-detail.js?v=3';
+import { renderAssignmentDetailScreen } from './assignment-detail.js?v=2';
 import {
   formatNoteScheduleSummary,
   isDailyRecurringNote,

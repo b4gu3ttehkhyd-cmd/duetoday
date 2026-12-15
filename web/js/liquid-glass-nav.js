@@ -320,6 +320,8 @@ const GLASS_SURFACE_SELECTOR = [
   '.card-subtle',
   '.item-card',
   '.grade-card',
+  '.detail-grade-card',
+  '.detail-comment-card',
   '.feature-card',
   '.focus-hero-card',
   '.focus-stat-cell',
@@ -417,7 +419,11 @@ function classifySurface(node) {
   if (cl.contains('input')) {
     return { tp: 0, zoom: 1.0, mr: 0.22, va: 1.15 * CFG.cardVeil, am: 0.0, radPx };
   }
-  if (cl.contains('card-subtle') || cl.contains('focus-stat-cell') || cl.contains('info-callout')) {
+  if (cl.contains('detail-grade-card')) {
+    const tinted = cl.contains('is-graded') || cl.contains('is-error') || cl.contains('is-late');
+    return { tp: 0, zoom: 1.0, mr: 0.24, va: 0.9 * CFG.cardVeil, am: tinted ? 0.08 : 0.0, radPx };
+  }
+  if (cl.contains('card-subtle') || cl.contains('detail-comment-card') || cl.contains('focus-stat-cell') || cl.contains('info-callout')) {
     return { tp: 0, zoom: 1.0, mr: 0.2, va: 0.8 * CFG.cardVeil, am: 0.0, radPx };
   }
 
@@ -492,14 +498,21 @@ function createLiquidGlassStageController() {
       return info;
     };
 
+    const hasDetailOverlay = Boolean(appRoot.querySelector('.note-detail-overlay:not(.closing)'));
+
     for (let i = 0; i < found.length; i++) {
       const node = found[i];
       if (
         node.closest('.mobile-bottom-nav-wrap') ||
         node.closest('.gemini-overlay') ||
-        node.closest('.note-detail-overlay') ||
         node.closest('.pulse-card') ||
         node.closest('.hero-card')
+      ) {
+        continue;
+      }
+      if (
+        hasDetailOverlay &&
+        (node.closest('.workspace-main') || node.closest('.fab-extended'))
       ) {
         continue;
       }

@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -45,20 +43,13 @@ import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Undo
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,6 +79,8 @@ import com.example.data.local.SubmissionCommentCodec
 import com.example.data.security.UrlSecurityValidator
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
+import com.example.ui.theme.LiquidGlassButton
+import com.example.ui.theme.LiquidGlassIconButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.liquidGlassSurface
@@ -224,19 +217,18 @@ fun AssignmentDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
-                            IconButton(
+                            LiquidGlassIconButton(
                                 onClick = onBack,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("detail_close_button")
+                                modifier = Modifier.testTag("detail_close_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                     contentDescription = stringResource(R.string.assignment_detail_back_cd),
-                                    tint = MaterialTheme.colorScheme.onBackground
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f, fill = false)) {
                                 Text(
                                     text = eyebrowText,
@@ -257,15 +249,13 @@ fun AssignmentDetailScreen(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             if (canRefreshSubmission) {
-                                IconButton(
+                                LiquidGlassIconButton(
                                     onClick = onRefreshSubmission,
                                     enabled = !isRefreshingSubmission,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("detail_refresh_submission_button")
+                                    modifier = Modifier.testTag("detail_refresh_submission_button")
                                 ) {
                                     if (isRefreshingSubmission) {
                                         CircularProgressIndicator(
@@ -277,26 +267,26 @@ fun AssignmentDetailScreen(
                                         Icon(
                                             imageVector = Icons.Outlined.Refresh,
                                             contentDescription = stringResource(R.string.detail_comments_refresh_cd),
-                                            tint = MaterialTheme.colorScheme.primary
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
                             }
 
                             if (hasSafeUrl) {
-                                FilledTonalButton(
+                                LiquidGlassButton(
                                     onClick = openCanvasUrl,
+                                    primary = false,
+                                    minHeight = 48.dp,
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("assignment_detail_top_canvas_button")
+                                    modifier = Modifier.testTag("assignment_detail_top_canvas_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                                         contentDescription = stringResource(R.string.detail_open_in_canvas),
                                         modifier = Modifier.size(16.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(stringResource(R.string.assignment_detail_top_canvas))
                                 }
                             }
@@ -447,36 +437,42 @@ fun AssignmentDetailScreen(
                             }
                         }
 
-                        // Prominent Grade Highlight Card
+                        // Prominent Grade Highlight Card (Liquid Glass with semantic accent strip)
                         if (showGradeCard) {
-                            val gradeContainer = when {
-                                isGradedMissing -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f)
-                                isLate -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
-                                else -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.78f)
+                            val gradeAccent = when {
+                                isGradedMissing -> MaterialTheme.colorScheme.error
+                                isLate -> MaterialTheme.colorScheme.secondary
+                                else -> MaterialTheme.colorScheme.tertiary
                             }
-                            val gradeOnContainer = when {
-                                isGradedMissing -> MaterialTheme.colorScheme.onErrorContainer
-                                isLate -> MaterialTheme.colorScheme.onSecondaryContainer
-                                else -> MaterialTheme.colorScheme.onTertiaryContainer
-                            }
-                            val gradeBorder = when {
-                                isGradedMissing -> MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
-                                isLate -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
-                                else -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)
+                            val gradeIconTint = when {
+                                isGradedMissing -> MaterialTheme.colorScheme.error
+                                isLate -> MaterialTheme.colorScheme.secondary
+                                else -> MaterialTheme.colorScheme.tertiary
                             }
 
-                            Surface(
-                                shape = RoundedCornerShape(24.dp),
-                                color = gradeContainer,
-                                border = BorderStroke(1.dp, gradeBorder),
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .liquidGlassSurface(
+                                        shape = RoundedCornerShape(24.dp),
+                                        style = GlassSurfaceStyle.ACCENT_CARD,
+                                        cornerRadiusDp = 24.dp,
+                                        accentColor = gradeAccent,
+                                        elevation = 8.dp
+                                    )
                                     .testTag("detail_grade_card")
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                                        .drawBehind {
+                                            drawRect(color = gradeAccent.copy(alpha = 0.08f))
+                                            drawRect(
+                                                color = gradeAccent,
+                                                size = Size(width = 6.dp.toPx(), height = size.height)
+                                            )
+                                        }
+                                        .padding(start = 22.dp, end = 18.dp, top = 16.dp, bottom = 16.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -491,13 +487,13 @@ fun AssignmentDetailScreen(
                                             Icon(
                                                 imageVector = Icons.Outlined.Grade,
                                                 contentDescription = null,
-                                                tint = gradeOnContainer,
+                                                tint = gradeIconTint,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Text(
                                                 text = stringResource(R.string.detail_grade_label),
                                                 style = MaterialTheme.typography.labelMedium,
-                                                color = gradeOnContainer.copy(alpha = 0.85f)
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
 
@@ -505,7 +501,7 @@ fun AssignmentDetailScreen(
                                             Text(
                                                 text = gradeDisplay.primaryText,
                                                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = gradeOnContainer
+                                                color = MaterialTheme.colorScheme.onSurface
                                             )
                                             item.gradedAtMillis?.let { gradedAt ->
                                                 Text(
@@ -514,7 +510,7 @@ fun AssignmentDetailScreen(
                                                         DueDateFormatter.formatShortDateTime(gradedAt)
                                                     ),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = gradeOnContainer.copy(alpha = 0.78f)
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                         } else {
@@ -525,22 +521,28 @@ fun AssignmentDetailScreen(
                                                     stringResource(R.string.detail_grade_not_posted)
                                                 },
                                                 style = MaterialTheme.typography.bodyMedium,
-                                                color = gradeOnContainer
+                                                color = MaterialTheme.colorScheme.onSurface
                                             )
                                         }
                                     }
 
                                     if (gradeDisplay?.secondaryText != null) {
                                         Spacer(modifier = Modifier.width(12.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                                        Box(
+                                            modifier = Modifier
+                                                .liquidGlassSurface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    style = GlassSurfaceStyle.SUBTLE_CARD,
+                                                    cornerRadiusDp = 12.dp,
+                                                    accentColor = gradeAccent,
+                                                    elevation = 2.dp
+                                                )
                                         ) {
                                             Text(
                                                 text = gradeDisplay.secondaryText,
                                                 style = MonoBadgeStyle.copy(fontWeight = FontWeight.SemiBold),
-                                                color = gradeOnContainer,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                             )
                                         }
                                     }
@@ -576,7 +578,7 @@ fun AssignmentDetailScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
 
-                                    TextButton(
+                                    LiquidGlassButton(
                                         onClick = {
                                             val textToCopy = buildString {
                                                 append(item.title.trim())
@@ -594,7 +596,9 @@ fun AssignmentDetailScreen(
                                             clipboardManager.setText(AnnotatedString(textToCopy))
                                             copiedJustNow = true
                                         },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        primary = false,
+                                        minHeight = 48.dp,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                         modifier = Modifier.testTag("assignment_detail_copy_button")
                                     ) {
                                         Icon(
@@ -602,7 +606,6 @@ fun AssignmentDetailScreen(
                                             contentDescription = null,
                                             modifier = Modifier.size(15.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = if (copiedJustNow) {
                                                 stringResource(R.string.gemini_copied)
@@ -687,12 +690,10 @@ fun AssignmentDetailScreen(
                                         }
 
                                         if (canRefreshSubmission) {
-                                            IconButton(
+                                            LiquidGlassIconButton(
                                                 onClick = onRefreshSubmission,
                                                 enabled = !isRefreshingSubmission,
-                                                modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .testTag("detail_comments_refresh_button")
+                                                modifier = Modifier.testTag("detail_comments_refresh_button")
                                             ) {
                                                 if (isRefreshingSubmission) {
                                                     CircularProgressIndicator(
@@ -724,10 +725,15 @@ fun AssignmentDetailScreen(
                                             }
                                         }
                                     } else if (isRefreshingSubmission) {
-                                        Surface(
-                                            shape = MaterialTheme.shapes.medium,
-                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                            modifier = Modifier.fillMaxWidth()
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .liquidGlassSurface(
+                                                    shape = RoundedCornerShape(18.dp),
+                                                    style = GlassSurfaceStyle.SUBTLE_CARD,
+                                                    cornerRadiusDp = 18.dp,
+                                                    elevation = 2.dp
+                                                )
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -942,31 +948,19 @@ fun AssignmentDetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Button(
+                            LiquidGlassButton(
                                 onClick = onToggleComplete,
+                                primary = !item.isDone,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(50.dp)
-                                    .testTag("detail_toggle_done_button"),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (item.isDone) {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.tertiary
-                                    },
-                                    contentColor = if (item.isDone) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.onTertiary
-                                    }
-                                )
+                                    .testTag("detail_toggle_done_button")
                             ) {
                                 Icon(
                                     imageVector = if (item.isDone) Icons.Outlined.Undo else Icons.Outlined.CheckCircle,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = if (item.isDone) {
                                         stringResource(R.string.detail_mark_undone)
@@ -978,11 +972,12 @@ fun AssignmentDetailScreen(
                             }
 
                             if (hasSafeUrl) {
-                                OutlinedButton(
+                                LiquidGlassButton(
                                     onClick = openCanvasUrl,
+                                    primary = false,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(50.dp)
                                         .testTag("detail_open_canvas_button")
                                 ) {
                                     Icon(
@@ -990,7 +985,6 @@ fun AssignmentDetailScreen(
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = stringResource(R.string.detail_open_in_canvas),
                                         maxLines = 1,
@@ -1005,11 +999,13 @@ fun AssignmentDetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            FilledTonalButton(
+                            LiquidGlassButton(
                                 onClick = onStartFocus,
+                                primary = false,
+                                minHeight = 48.dp,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
                                     .testTag("detail_start_focus_button")
                             ) {
                                 Icon(
@@ -1017,18 +1013,19 @@ fun AssignmentDetailScreen(
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = stringResource(R.string.detail_start_focus),
                                     maxLines = 1
                                 )
                             }
 
-                            FilledTonalButton(
+                            LiquidGlassButton(
                                 onClick = onAskGemini,
+                                primary = false,
+                                minHeight = 48.dp,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
                                     .testTag("detail_ask_gemini_button")
                             ) {
                                 Icon(
@@ -1036,7 +1033,6 @@ fun AssignmentDetailScreen(
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = stringResource(R.string.note_detail_ask_gemini),
                                     maxLines = 1
@@ -1093,11 +1089,15 @@ private fun AssignmentMetadataRow(
 @Composable
 private fun TeacherCommentCard(comment: SubmissionComment) {
     val initial = comment.authorName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "T"
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-        modifier = Modifier.fillMaxWidth()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(18.dp),
+                style = GlassSurfaceStyle.SUBTLE_CARD,
+                cornerRadiusDp = 18.dp,
+                elevation = 2.dp
+            )
     ) {
         Column(
             modifier = Modifier
