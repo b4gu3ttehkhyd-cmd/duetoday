@@ -5,14 +5,13 @@ import {
   diagnoseWebAppCheck,
   ensureFirebaseAiReady,
   resetWebAiAppCheckIfThrottled
-} from './firebase.js?v=88';
+} from './firebase.js?v=87';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
   evaluateClassStatusToday,
   formatCourseGrade,
   formatFullDueDateTime,
-  formatNoteReminderBadge,
   formatPoints,
   formatTimeRange,
   fullDayLabel,
@@ -23,7 +22,7 @@ import {
   isItemMissingOnly,
   isItemOverdue,
   shortDayLabel
-} from './formatters.js?v=31';
+} from './formatters.js?v=30';
 
 const NEON_MODEL = 'gemini-4-neon';
 const HYDROGEN_MODEL = 'gemini-4-hydrogen';
@@ -830,6 +829,28 @@ export function buildAnnouncementHelpPrompt(announcement) {
   return lines.join('\n');
 }
 
+export function buildNoteHelpPrompt(note) {
+  const reminderText = note?.remindAtMillis != null
+    ? formatFullDueDateTime(note.remindAtMillis, false)
+    : 'No reminder set';
+  const status = note?.completed ? 'Done' : 'To Do';
+  const body = String(note?.body || '').trim().slice(0, 2400);
+  const lines = [
+    'Help me with this personal note / task:',
+    `- Title: ${note?.title || 'Untitled note'}`,
+    `- Status: ${status}${note?.pinned ? ' (Pinned)' : ''}`,
+    `- Reminder: ${reminderText}`
+  ];
+  if (body) {
+    lines.push('- Details:', body);
+  }
+  lines.push(
+    '',
+    'Help me organize this into clear next steps, answer any questions in it, or suggest how to tackle it efficiently.'
+  );
+  return lines.join('\n');
+}
+
 export function buildWorkspaceSnapshot(state, nowMs = Date.now()) {
   const todayIso = currentIsoDayOfWeek(nowMs);
   const nowMin = currentMinuteOfDay(nowMs);
@@ -946,8 +967,7 @@ export function buildWorkspaceSnapshot(state, nowMs = Date.now()) {
   } else {
     for (const n of digest.activeNotes.slice(0, 15)) {
       const pin = n.pinned ? '[PINNED] ' : '';
-      const remBadge = formatNoteReminderBadge(n);
-      const rem = remBadge ? ` | ${remBadge}` : '';
+      const rem = n.remindAtMillis != null ? ` | Reminder: ${formatFullDueDateTime(n.remindAtMillis)}` : '';
       const body = n.body ? ` — ${n.body.replace(/\s+/g, ' ').trim().slice(0, 180)}` : '';
       lines.push(`- ${pin}${n.title}${rem}${body}`);
     }

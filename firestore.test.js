@@ -318,46 +318,6 @@ test("PersonalNotes: owner CRUD with optional remindAtMillis succeeds; immutable
       .set(noReminderPayload)
   );
 
-  // Valid create with daily date-range reminder (e.g. Jan 1 to Jan 10 at 7:00 AM)
-  const dailyNoteRef = aliceDb
-    .collection("users")
-    .doc(ALICE_UID)
-    .collection("personal_notes")
-    .doc("n_5003");
-  const startMillis = Date.now() + 86400000;
-  await assertSucceeds(
-    dailyNoteRef.set({
-      ...validPersonalNote(ALICE_UID, 5003, created),
-      remindAtMillis: startMillis,
-      remindEndAtMillis: startMillis + 9 * 86400000,
-      remindRepeatDaily: true,
-    })
-  );
-
-  // Valid update modifying daily reminder schedule
-  await assertSucceeds(
-    dailyNoteRef.update({
-      remindEndAtMillis: startMillis + 14 * 86400000,
-      remindRepeatDaily: true,
-      updatedAtMillis: Date.now() - 500,
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Reject negative remindEndAtMillis or non-boolean remindRepeatDaily
-  await assertFails(
-    dailyNoteRef.update({
-      remindEndAtMillis: -100,
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-  await assertFails(
-    dailyNoteRef.update({
-      remindRepeatDaily: "daily",
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
   // Valid update toggling completion & pin
   await assertSucceeds(
     noteRef.update({

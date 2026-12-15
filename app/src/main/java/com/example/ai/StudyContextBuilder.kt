@@ -3,6 +3,7 @@ package com.example.ai
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.AnnouncementEntity
 import com.example.data.local.CourseEntity
+import com.example.data.local.PersonalNoteEntity
 import com.example.ui.MainUiState
 import com.example.ui.util.DueDateFormatter
 import com.example.ui.util.GradeFormatter
@@ -122,6 +123,26 @@ object StudyContextBuilder {
                 appendLine("- Message:")
                 appendLine(bodySnippet)
             }
+        }
+    }
+
+    fun buildNoteHelpPrompt(note: PersonalNoteEntity): String {
+        val reminderText = note.remindAtMillis?.let {
+            DueDateFormatter.formatFullDueDateTime(it, isAllDay = false)
+        } ?: "No reminder set"
+        val status = if (note.isCompleted) "Done" else "To Do"
+        val bodySnippet = note.body.trim().take(2400)
+        return buildString {
+            appendLine("Help me with this personal note / task:")
+            appendLine("- Title: ${note.title}")
+            appendLine("- Status: $status" + if (note.isPinned) " (Pinned)" else "")
+            appendLine("- Reminder: $reminderText")
+            if (bodySnippet.isNotBlank()) {
+                appendLine("- Details:")
+                appendLine(bodySnippet)
+            }
+            appendLine()
+            append("Help me organize this into clear next steps, answer any questions in it, or suggest how to tackle it efficiently.")
         }
     }
 
@@ -256,9 +277,7 @@ object StudyContextBuilder {
             } else {
                 activeNotes.take(15).forEach { note ->
                     val pinTag = if (note.isPinned) "[PINNED] " else ""
-                    val remTag = com.example.reminders.NoteReminderSchedule.formatCompactBadge(note)
-                        ?.let { " | Reminder: $it" }
-                        .orEmpty()
+                    val remTag = note.remindAtMillis?.let { " | Reminder: ${dateFormat.format(Date(it))}" }.orEmpty()
                     val bodySnippet = note.body.trim().replace(Regex("\\s+"), " ").take(180)
                         .takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
                     appendLine("- $pinTag${note.title}$remTag$bodySnippet")

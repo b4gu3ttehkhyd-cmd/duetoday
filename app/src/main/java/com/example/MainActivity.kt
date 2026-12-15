@@ -162,6 +162,7 @@ import com.example.ui.screens.ClassScheduleScreen
 import com.example.ui.screens.ConnectScreen
 import com.example.ui.screens.FocusScreen
 import com.example.ui.screens.GeminiStudyScreen
+import com.example.ui.screens.NoteDetailScreen
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.TodayScreen
@@ -1119,31 +1120,28 @@ fun DueTodayApp(
         )
     }
 
-    // Full-screen Note Detail View (tap any note card to view spacious details)
-    var lastSelectedDetailNote by remember { mutableStateOf<PersonalNoteEntity?>(null) }
-    if (uiState.selectedDetailNote != null) {
-        lastSelectedDetailNote = uiState.selectedDetailNote
-    }
+    // Full-screen Personal Note Detail Screen (opened when tapping a note)
+    val detailNote = uiState.selectedDetailNote
     AnimatedVisibility(
-        visible = uiState.selectedDetailNote != null,
-        enter = fadeIn(tween(320, easing = DueTodayMotion.EaseElegant)) +
-            slideInVertically(tween(360, easing = DueTodayMotion.EaseElegant)) { it / 14 },
-        exit = fadeOut(tween(220, easing = DueTodayMotion.EaseInOutStandard)) +
-            slideOutVertically(tween(240, easing = DueTodayMotion.EaseInOutStandard)) { it / 14 }
+        visible = detailNote != null,
+        enter = fadeIn(tween(340, easing = DueTodayMotion.EaseElegant)) +
+            slideInVertically(tween(380, easing = DueTodayMotion.EaseElegant)) { it / 14 },
+        exit = fadeOut(tween(240, easing = DueTodayMotion.EaseInOutStandard)) +
+            slideOutVertically(tween(260, easing = DueTodayMotion.EaseInOutStandard)) { it / 14 }
     ) {
-        val detailNote = uiState.selectedDetailNote ?: lastSelectedDetailNote
         if (detailNote != null) {
             BackHandler {
                 viewModel.closeNoteDetail()
             }
-            com.example.ui.screens.NoteDetailScreen(
+            NoteDetailScreen(
                 note = detailNote,
                 onBack = { viewModel.closeNoteDetail() },
                 onEdit = { viewModel.openEditNoteSheet(detailNote) },
                 onToggleComplete = { onRequestToggleNote(detailNote) },
                 onTogglePin = { viewModel.toggleNotePinned(detailNote) },
                 onDelete = { viewModel.deletePersonalNote(detailNote) },
-                onCopied = { viewModel.notifyNoteCopied() }
+                onStartFocus = { viewModel.startFocusForNote(detailNote) },
+                onAskGemini = { viewModel.openGeminiForNote(detailNote) }
             )
         }
     }
@@ -1153,14 +1151,12 @@ fun DueTodayApp(
         AddEditNoteSheet(
             editingNote = uiState.editingNote,
             onDismiss = { viewModel.closeAddEditNoteSheet() },
-            onSave = { id, title, body, remindAtMillis, remindEndAtMillis, remindRepeatDaily, isPinned, colorIndex ->
+            onSave = { id, title, body, remindAtMillis, isPinned, colorIndex ->
                 viewModel.savePersonalNote(
                     editingNoteId = id,
                     title = title,
                     body = body,
                     remindAtMillis = remindAtMillis,
-                    remindEndAtMillis = remindEndAtMillis,
-                    remindRepeatDaily = remindRepeatDaily,
                     isPinned = isPinned,
                     colorIndex = colorIndex
                 )
@@ -1463,7 +1459,7 @@ private fun MainTabContent(
                 onEditClassClick = { viewModel.openEditClassSheet(it) },
                 onOpenNotesTab = { viewModel.selectTab(AppTab.NOTES) },
                 onAddNoteClick = { viewModel.openAddNoteSheet() },
-                onEditNoteClick = { viewModel.openNoteDetail(it) },
+                onNoteClick = { viewModel.openNoteDetail(it) },
                 onToggleNoteComplete = onRequestToggleNote,
                 onToggleNotePin = { viewModel.toggleNotePinned(it) },
                 onCourseClick = { viewModel.openCourseInDueDates(it) },
@@ -1472,8 +1468,6 @@ private fun MainTabContent(
                 onAnnouncementClick = { viewModel.openAnnouncementDetail(it) },
                 onOpenAllAnnouncements = { viewModel.openAllAnnouncementsSheet() },
                 onOpenWidgetStudio = onOpenWidgetStudio,
-                onToggleClassesExpanded = { viewModel.toggleTodayClassesExpanded() },
-                onToggleAnnouncementsExpanded = { viewModel.toggleTodayAnnouncementsExpanded() },
                 listState = todayListState
             )
 
@@ -1532,7 +1526,7 @@ private fun MainTabContent(
                 uiState = uiState,
                 onSelectFilter = { viewModel.selectNotesFilter(it) },
                 onAddNoteClick = { viewModel.openAddNoteSheet() },
-                onEditNoteClick = { viewModel.openNoteDetail(it) },
+                onNoteClick = { viewModel.openNoteDetail(it) },
                 onToggleComplete = onRequestToggleNote,
                 onTogglePin = { viewModel.toggleNotePinned(it) },
                 listState = notesListState

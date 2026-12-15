@@ -84,22 +84,11 @@ class ClassReminderReceiver : BroadcastReceiver() {
                         if (noteId > 0L) {
                             val currentNote = db.personalNoteDao().getNoteById(noteId)
                             if (currentNote != null && !currentNote.isCompleted) {
-                                val scheduleSubText = if (NoteReminderSchedule.isDailyRange(currentNote)) {
-                                    val range = NoteReminderSchedule.formatDateRange(
-                                        startMillis = currentNote.remindAtMillis ?: 0L,
-                                        endMillis = currentNote.remindEndAtMillis ?: 0L,
-                                        includeYearIfNeeded = false
-                                    )
-                                    "Daily reminder • $range"
-                                } else {
-                                    null
-                                }
                                 ClassReminderScheduler.postPersonalNoteNotification(
                                     context = appContext,
                                     noteId = currentNote.id,
                                     title = currentNote.title,
-                                    body = currentNote.body,
-                                    subText = scheduleSubText
+                                    body = currentNote.body
                                 )
                             }
                         }

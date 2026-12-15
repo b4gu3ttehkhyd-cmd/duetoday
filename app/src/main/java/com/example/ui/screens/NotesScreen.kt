@@ -28,7 +28,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
-import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -60,17 +59,17 @@ import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import androidx.compose.foundation.lazy.itemsIndexed
-import com.example.reminders.NoteReminderSchedule
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.tabStaggeredEntrance
+import com.example.ui.util.DueDateFormatter
 
 @Composable
 fun NotesScreen(
     uiState: MainUiState,
     onSelectFilter: (NotesFilter) -> Unit,
     onAddNoteClick: () -> Unit,
-    onEditNoteClick: (PersonalNoteEntity) -> Unit,
+    onNoteClick: (PersonalNoteEntity) -> Unit,
     onToggleComplete: (PersonalNoteEntity) -> Unit,
     onTogglePin: (PersonalNoteEntity) -> Unit,
     modifier: Modifier = Modifier,
@@ -222,7 +221,7 @@ fun NotesScreen(
                     PersonalNoteCard(
                         note = note,
                         nowMillis = now,
-                        onClick = { onEditNoteClick(note) },
+                        onClick = { onNoteClick(note) },
                         onToggleComplete = { onToggleComplete(note) },
                         onTogglePin = { onTogglePin(note) }
                     )
@@ -246,16 +245,10 @@ fun PersonalNoteCard(
     modifier: Modifier = Modifier
 ) {
     val accent = courseAccentColor(note.colorIndex)
-    val isDailyRange = NoteReminderSchedule.isDailyRange(note)
-    val isReminderPast = remember(note, nowMillis) {
-        NoteReminderSchedule.isReminderPast(note, nowMillis)
-    }
-    val reminderTimeFormatted = remember(
-        note.remindAtMillis,
-        note.remindEndAtMillis,
-        note.remindRepeatDaily
-    ) {
-        NoteReminderSchedule.formatCompactBadge(note)
+    val remindAt = note.remindAtMillis
+    val isReminderPast = !note.isCompleted && remindAt != null && remindAt < nowMillis
+    val reminderTimeFormatted = remember(remindAt) {
+        remindAt?.let { DueDateFormatter.formatFullDueDateTime(it, isAllDay = false) }
     }
 
     val containerColor = if (note.isCompleted) {
@@ -374,11 +367,7 @@ fun PersonalNoteCard(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = if (isDailyRange) {
-                                    Icons.Outlined.Repeat
-                                } else {
-                                    Icons.Outlined.NotificationsActive
-                                },
+                                imageVector = Icons.Outlined.NotificationsActive,
                                 contentDescription = null,
                                 tint = when {
                                     note.isCompleted -> MaterialTheme.colorScheme.onSurfaceVariant

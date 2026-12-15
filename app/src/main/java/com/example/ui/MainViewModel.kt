@@ -267,8 +267,6 @@ private data class UiControlState(
     val selectedNoteIdForDetail: Long? = null,
     val showAddEditNoteSheet: Boolean = false,
     val editingNote: PersonalNoteEntity? = null,
-    val todayClassesExpanded: Boolean = false,
-    val todayAnnouncementsExpanded: Boolean = false,
     val workspaceSyncOverride: WorkspaceSyncStatus? = null
 )
 
@@ -295,10 +293,7 @@ data class MainUiState(
     val overdueItems: List<AcademicItemEntity> = emptyList(),
     val dueTodayPendingItems: List<AcademicItemEntity> = emptyList(),
     val dueTodayCompletedItems: List<AcademicItemEntity> = emptyList(),
-    val dueTomorrowItems: List<AcademicItemEntity> = emptyList(),
     val comingUpItems: List<AcademicItemEntity> = emptyList(),
-    val todayClassesExpanded: Boolean = false,
-    val todayAnnouncementsExpanded: Boolean = false,
     val thisWeekPendingCount: Int = 0,
     val filteredDueGroups: List<DueGroup> = emptyList(),
     val selectedTab: AppTab = AppTab.TODAY,
@@ -433,18 +428,8 @@ class MainViewModel(
             item.isDone && DueDateFormatter.isDueTodayCalendarDay(item.dueAtMillis, now)
         }.sortedBy { it.dueAtMillis ?: Long.MAX_VALUE }
 
-        val dueTomorrow = items.filter { item ->
-            !item.isDone &&
-                !overdueIds.contains(item.id) &&
-                DueDateFormatter.isDueTomorrowCalendarDay(item.dueAtMillis, now)
-        }.sortedBy { it.dueAtMillis ?: Long.MAX_VALUE }
-
         val comingUp = items.filter { item ->
-            !item.isDone &&
-                !overdueIds.contains(item.id) &&
-                !DueDateFormatter.isDueTodayCalendarDay(item.dueAtMillis, now) &&
-                !DueDateFormatter.isDueTomorrowCalendarDay(item.dueAtMillis, now) &&
-                DueDateFormatter.isWithinNextDays(item.dueAtMillis, daysAhead = 3, nowMillis = now)
+            !item.isDone && DueDateFormatter.isWithinNextDays(item.dueAtMillis, daysAhead = 3, nowMillis = now)
         }.sortedBy { it.dueAtMillis ?: Long.MAX_VALUE }
 
         val thisWeekPending = items.count { item ->
@@ -551,11 +536,11 @@ class MainViewModel(
             personalNotes.isNotEmpty()
         val showConnect = !hasEnteredApp || ctrl.showConnectOverlay
         val selectedDetail = ctrl.selectedItemIdForDetail?.let { id -> items.firstOrNull { it.id == id } }
-        val selectedDetailNote = ctrl.selectedNoteIdForDetail?.let { id ->
-            personalNotes.firstOrNull { it.id == id }
-        }
         val selectedAnnouncement = ctrl.selectedAnnouncementIdForDetail?.let { id ->
             announcements.firstOrNull { it.id == id }
+        }
+        val selectedNote = ctrl.selectedNoteIdForDetail?.let { id ->
+            personalNotes.firstOrNull { it.id == id }
         }
         val unreadAnnouncementsCount = announcements.count { !it.isRead }
 
@@ -591,10 +576,7 @@ class MainViewModel(
             overdueItems = overdue,
             dueTodayPendingItems = dueTodayPending,
             dueTodayCompletedItems = dueTodayCompleted,
-            dueTomorrowItems = dueTomorrow,
             comingUpItems = comingUp,
-            todayClassesExpanded = ctrl.todayClassesExpanded,
-            todayAnnouncementsExpanded = ctrl.todayAnnouncementsExpanded,
             thisWeekPendingCount = thisWeekPending,
             filteredDueGroups = dueGroups,
             selectedTab = ctrl.selectedTab,
@@ -624,7 +606,7 @@ class MainViewModel(
             excludedGradeCourseIds = excludedGradeIds,
             showAddEditClassSheet = ctrl.showAddEditClassSheet,
             editingClassSession = ctrl.editingClassSession,
-            selectedDetailNote = selectedDetailNote,
+            selectedDetailNote = selectedNote,
             showAddEditNoteSheet = ctrl.showAddEditNoteSheet,
             editingNote = ctrl.editingNote
         )
@@ -1025,14 +1007,6 @@ class MainViewModel(
 
     fun selectClassDay(isoDay: Int) {
         controls.update { it.copy(selectedClassDayIso = isoDay.coerceIn(1, 7)) }
-    }
-
-    fun toggleTodayClassesExpanded() {
-        controls.update { it.copy(todayClassesExpanded = !it.todayClassesExpanded) }
-    }
-
-    fun toggleTodayAnnouncementsExpanded() {
-        controls.update { it.copy(todayAnnouncementsExpanded = !it.todayAnnouncementsExpanded) }
     }
 
     fun openConnectScreen() {
@@ -1753,17 +1727,6 @@ class MainViewModel(
         }
     }
 
-    fun notifyNoteCopied() {
-        controls.update {
-            it.copy(
-                snackbarMessage = "Copied note to clipboard",
-                snackbarActionLabel = null,
-                snackbarEventId = it.snackbarEventId + 1L,
-                pendingUndoAction = null
-            )
-        }
-    }
-
     fun openAddNoteSheet() {
         controls.update {
             it.copy(
@@ -1796,8 +1759,6 @@ class MainViewModel(
         title: String,
         body: String,
         remindAtMillis: Long?,
-        remindEndAtMillis: Long? = null,
-        remindRepeatDaily: Boolean = false,
         isPinned: Boolean,
         colorIndex: Int
     ) {
@@ -1807,17 +1768,12 @@ class MainViewModel(
                 title = title,
                 body = body,
                 remindAtMillis = remindAtMillis,
-                remindEndAtMillis = remindEndAtMillis,
-                remindRepeatDaily = remindRepeatDaily,
                 isPinned = isPinned,
                 colorIndex = colorIndex
             )
-            val isDaily = remindRepeatDaily && remindAtMillis != null && remindEndAtMillis != null
             val msg = when {
-                editingNoteId == null && isDaily -> "Saved note & daily reminder"
                 editingNoteId == null && remindAtMillis != null -> "Saved note & scheduled reminder"
                 editingNoteId == null -> "Saved note"
-                isDaily -> "Updated note & daily reminder"
                 remindAtMillis != null -> "Updated note & reminder"
                 else -> "Updated note"
             }
@@ -1825,10 +1781,7 @@ class MainViewModel(
                 it.copy(
                     showAddEditNoteSheet = false,
                     editingNote = null,
-                    snackbarMessage = msg,
-                    snackbarActionLabel = null,
-                    snackbarEventId = it.snackbarEventId + 1L,
-                    pendingUndoAction = null
+                    snackbarMessage = msg
                 )
             }
             scheduleWorkspaceAutoSync()
@@ -2003,6 +1956,27 @@ class MainViewModel(
                 isStreaming = false,
                 activeChatId = null,
                 activeChatTitle = announcement.title.trim().take(64),
+                messages = emptyList(),
+                pendingAttachments = emptyList()
+            )
+        }
+        sendGeminiMessage(prompt)
+    }
+
+    fun openGeminiForNote(note: PersonalNoteEntity) {
+        controls.update { it.copy(selectedNoteIdForDetail = null) }
+        if (!_geminiState.value.aiAccessStatus.canChat) {
+            _geminiState.update { it.copy(isOpen = true, openToTopUp = true) }
+            return
+        }
+        val prompt = StudyContextBuilder.buildNoteHelpPrompt(note)
+        geminiStreamJob?.cancel()
+        _geminiState.update {
+            it.copy(
+                isOpen = true,
+                isStreaming = false,
+                activeChatId = null,
+                activeChatTitle = note.title.trim().take(64),
                 messages = emptyList(),
                 pendingAttachments = emptyList()
             )
@@ -2800,6 +2774,41 @@ class MainViewModel(
                 selectedItemIdForDetail = null,
                 selectedTab = AppTab.FOCUS,
                 snackbarMessage = "Started ${current.focusMinutes}m focus for ${item.title}"
+            )
+        }
+        ClassReminderScheduler.scheduleFocusTimerEnd(
+            context = appContext,
+            endAtMillis = endAt,
+            modeName = next.mode.name,
+            taskTitle = next.linkedTaskTitle
+        )
+        startFocusTickerIfNeeded()
+    }
+
+    fun startFocusForNote(note: PersonalNoteEntity) {
+        val now = System.currentTimeMillis()
+        focusTickerJob?.cancel()
+        ClassReminderScheduler.cancelFocusTimerEnd(appContext)
+        val current = _focusState.value
+        val durationMs = current.focusMinutes * 60_000L
+        val endAt = now + durationMs
+        val next = current.copy(
+            mode = FocusMode.FOCUS,
+            totalDurationMillis = durationMs,
+            remainingMillis = durationMs,
+            endAtEpochMillis = endAt,
+            isRunning = true,
+            linkedTaskId = "note:${note.id}",
+            linkedTaskTitle = note.title,
+            linkedCourseName = "Note"
+        )
+        focusTimerStore.saveState(next, now)
+        _focusState.value = next
+        controls.update {
+            it.copy(
+                selectedNoteIdForDetail = null,
+                selectedTab = AppTab.FOCUS,
+                snackbarMessage = "Started ${current.focusMinutes}m focus for ${note.title}"
             )
         }
         ClassReminderScheduler.scheduleFocusTimerEnd(

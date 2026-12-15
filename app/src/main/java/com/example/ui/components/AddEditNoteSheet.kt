@@ -30,10 +30,8 @@ import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
@@ -46,6 +44,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -64,18 +63,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LiquidGlassToggle
+import com.example.ui.theme.liquidGlassSurface
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.PersonalNoteEntity
 import com.example.reminders.ClassReminderScheduler
-import com.example.reminders.NoteReminderSchedule
 import com.example.ui.theme.CourseAccentPalette
-import com.example.ui.theme.GlassSurfaceStyle
-import com.example.ui.theme.LiquidGlassToggle
 import com.example.ui.theme.MonoBadgeStyle
-import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.util.DueDateFormatter
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.TimeZone
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,8 +89,6 @@ fun AddEditNoteSheet(
         title: String,
         body: String,
         remindAtMillis: Long?,
-        remindEndAtMillis: Long?,
-        remindRepeatDaily: Boolean,
         isPinned: Boolean,
         colorIndex: Int
     ) -> Unit,
@@ -110,18 +109,8 @@ fun AddEditNoteSheet(
     var remindAtMillis by remember(editingNote) {
         mutableLongStateOf(editingNote?.remindAtMillis ?: defaultReminderMillis)
     }
-    var repeatDaily by remember(editingNote) {
-        mutableStateOf(editingNote?.let { NoteReminderSchedule.isDailyRange(it) } ?: false)
-    }
-    var remindEndAtMillis by remember(editingNote) {
-        val initialStart = editingNote?.remindAtMillis ?: defaultReminderMillis
-        val initialEnd = editingNote?.remindEndAtMillis
-            ?: addDaysPreservingTime(initialStart, daysToAdd = 6)
-        mutableLongStateOf(initialEnd)
-    }
 
-    var showStartDatePicker by remember { mutableStateOf(false) }
-    var showEndDatePicker by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     var permissionWarning by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
@@ -150,18 +139,8 @@ fun AddEditNoteSheet(
         Calendar.getInstance().apply { timeInMillis = remindAtMillis }
     }
     val reminderMinuteOfDay = reminderCal.get(Calendar.HOUR_OF_DAY) * 60 + reminderCal.get(Calendar.MINUTE)
-    val startDateLabel = remember(remindAtMillis) {
-        NoteReminderSchedule.formatPickerDateLabel(remindAtMillis)
-    }
-    val endDateLabel = remember(remindEndAtMillis) {
-        NoteReminderSchedule.formatPickerDateLabel(remindEndAtMillis)
-    }
-    val isEndBeforeStart = remember(remindAtMillis, remindEndAtMillis, repeatDaily) {
-        repeatDaily && DueDateFormatter.startOfDayMillis(remindEndAtMillis) <
-            DueDateFormatter.startOfDayMillis(remindAtMillis)
-    }
-    val currentRangeDays = remember(remindAtMillis, remindEndAtMillis, isEndBeforeStart) {
-        if (isEndBeforeStart) 0 else NoteReminderSchedule.totalDaysInRange(remindAtMillis, remindEndAtMillis)
+    val dateLabel = remember(remindAtMillis) {
+        SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(remindAtMillis))
     }
 
     ModalBottomSheet(
@@ -244,12 +223,12 @@ fun AddEditNoteSheet(
                 )
             }
 
-            // Reminder card supporting One-Time and Daily Date-Range schedules
+            // Reminder card with 1-tap presets + custom Date/Time
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .liquidGlassSurface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
                         style = GlassSurfaceStyle.SUBTLE_CARD,
                         cornerRadiusDp = 22.dp
                     )
@@ -268,11 +247,7 @@ fun AddEditNoteSheet(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = if (reminderEnabled && repeatDaily) {
-                                    Icons.Outlined.Repeat
-                                } else {
-                                    Icons.Outlined.NotificationsActive
-                                },
+                                imageVector = Icons.Outlined.NotificationsActive,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(20.dp)
@@ -298,7 +273,6 @@ fun AddEditNoteSheet(
                                     enableReminderWithPermissionCheck()
                                 } else {
                                     reminderEnabled = false
-                                    validationError = null
                                 }
                             },
                             accentColor = MaterialTheme.colorScheme.secondary,
@@ -322,235 +296,114 @@ fun AddEditNoteSheet(
                     }
 
                     if (reminderEnabled) {
-                        // Mode selector: Once vs Daily range
+                        // Quick preset chips
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             FilterChip(
-                                selected = !repeatDaily,
+                                selected = false,
                                 onClick = {
-                                    repeatDaily = false
-                                    validationError = null
+                                    remindAtMillis = System.currentTimeMillis() + 60 * 60 * 1000L
                                 },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Event,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text(stringResource(R.string.note_sheet_reminder_mode_once)) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("note_reminder_mode_once")
+                                label = { Text(stringResource(R.string.note_preset_1h)) },
+                                modifier = Modifier.testTag("note_preset_1h_chip")
                             )
                             FilterChip(
-                                selected = repeatDaily,
+                                selected = false,
                                 onClick = {
-                                    repeatDaily = true
-                                    validationError = null
-                                    if (DueDateFormatter.startOfDayMillis(remindEndAtMillis) <
-                                        DueDateFormatter.startOfDayMillis(remindAtMillis)
-                                    ) {
-                                        remindEndAtMillis = addDaysPreservingTime(remindAtMillis, daysToAdd = 6)
-                                    } else {
-                                        remindEndAtMillis = NoteReminderSchedule.alignEndDateWithStartTime(
-                                            remindAtMillis,
-                                            remindEndAtMillis
-                                        )
-                                    }
+                                    remindAtMillis = computePresetTime(daysAhead = 0, hour = 19, minute = 0)
                                 },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Repeat,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                label = { Text(stringResource(R.string.note_preset_tonight)) },
+                                modifier = Modifier.testTag("note_preset_tonight_chip")
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    remindAtMillis = computePresetTime(daysAhead = 1, hour = 8, minute = 0)
                                 },
-                                label = { Text(stringResource(R.string.note_sheet_reminder_mode_daily)) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("note_reminder_mode_daily")
+                                label = { Text(stringResource(R.string.note_preset_tomorrow_morning)) },
+                                modifier = Modifier.testTag("note_preset_tomorrow_chip")
                             )
                         }
 
-                        if (!repeatDaily) {
-                            // One-time quick preset chips
-                            Row(
+                        // Date & Time pickers
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { showDatePicker = true }
+                                    .testTag("note_reminder_date_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                             ) {
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        remindAtMillis = System.currentTimeMillis() + 60 * 60 * 1000L
-                                    },
-                                    label = { Text(stringResource(R.string.note_preset_1h)) },
-                                    modifier = Modifier.testTag("note_preset_1h_chip")
-                                )
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        remindAtMillis = computePresetTime(daysAhead = 0, hour = 19, minute = 0)
-                                    },
-                                    label = { Text(stringResource(R.string.note_preset_tonight)) },
-                                    modifier = Modifier.testTag("note_preset_tonight_chip")
-                                )
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        remindAtMillis = computePresetTime(daysAhead = 1, hour = 8, minute = 0)
-                                    },
-                                    label = { Text(stringResource(R.string.note_preset_tomorrow_morning)) },
-                                    modifier = Modifier.testTag("note_preset_tomorrow_chip")
-                                )
-                            }
-
-                            // Date & Time pickers (one-time)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                ReminderPickerButton(
-                                    icon = Icons.Outlined.CalendarToday,
-                                    label = stringResource(R.string.note_sheet_date_label),
-                                    value = startDateLabel,
-                                    onClick = { showStartDatePicker = true },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("note_reminder_date_button")
-                                )
-                                ReminderPickerButton(
-                                    icon = Icons.Outlined.AccessTime,
-                                    label = stringResource(R.string.note_sheet_time_label),
-                                    value = DueDateFormatter.formatMinuteOfDay(reminderMinuteOfDay),
-                                    onClick = { showTimePicker = true },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("note_reminder_time_button")
-                                )
-                            }
-                        } else {
-                            // Daily range quick duration presets
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf(
-                                    3 to R.string.note_preset_3_days,
-                                    7 to R.string.note_preset_7_days,
-                                    10 to R.string.note_preset_10_days,
-                                    14 to R.string.note_preset_14_days
-                                ).forEach { (days, labelRes) ->
-                                    FilterChip(
-                                        selected = currentRangeDays == days,
-                                        onClick = {
-                                            remindEndAtMillis = addDaysPreservingTime(
-                                                remindAtMillis,
-                                                daysToAdd = days - 1
-                                            )
-                                            validationError = null
-                                        },
-                                        label = { Text(stringResource(labelRes)) },
-                                        modifier = Modifier.testTag("note_preset_${days}_days_chip")
-                                    )
-                                }
-                            }
-
-                            // From & To date pickers
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                ReminderPickerButton(
-                                    icon = Icons.Outlined.CalendarToday,
-                                    label = stringResource(R.string.note_sheet_start_date_label),
-                                    value = startDateLabel,
-                                    onClick = { showStartDatePicker = true },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("note_reminder_start_date_button")
-                                )
-                                ReminderPickerButton(
-                                    icon = Icons.Outlined.CalendarToday,
-                                    label = stringResource(R.string.note_sheet_end_date_label),
-                                    value = endDateLabel,
-                                    isError = isEndBeforeStart,
-                                    onClick = { showEndDatePicker = true },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("note_reminder_end_date_button")
-                                )
-                            }
-
-                            // Daily reminder time button
-                            ReminderPickerButton(
-                                icon = Icons.Outlined.AccessTime,
-                                label = stringResource(R.string.note_sheet_daily_time_label),
-                                value = DueDateFormatter.formatMinuteOfDay(reminderMinuteOfDay),
-                                onClick = { showTimePicker = true },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("note_reminder_time_button")
-                            )
-
-                            // Live human-readable schedule summary
-                            if (!isEndBeforeStart) {
-                                val rangeSummary = NoteReminderSchedule.formatDateRange(
-                                    startMillis = remindAtMillis,
-                                    endMillis = remindEndAtMillis,
-                                    includeYearIfNeeded = true
-                                )
-                                val timeSummary = DueDateFormatter.formatMinuteOfDay(reminderMinuteOfDay)
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("note_daily_range_summary")
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Repeat,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.size(16.dp)
+                                    Icon(
+                                        imageVector = Icons.Outlined.CalendarToday,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.note_sheet_date_label),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
-                                            text = if (currentRangeDays <= 1) {
-                                                stringResource(
-                                                    R.string.note_sheet_daily_summary_single,
-                                                    rangeSummary,
-                                                    timeSummary
-                                                )
-                                            } else {
-                                                stringResource(
-                                                    R.string.note_sheet_daily_summary_multi,
-                                                    currentRangeDays,
-                                                    rangeSummary,
-                                                    timeSummary
-                                                )
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            text = dateLabel,
+                                            style = MonoBadgeStyle,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
-                            } else {
-                                Text(
-                                    text = stringResource(R.string.note_sheet_validation_end_before_start),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
+                            }
+
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { showTimePicker = true }
+                                    .testTag("note_reminder_time_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AccessTime,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.note_sheet_time_label),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = DueDateFormatter.formatMinuteOfDay(reminderMinuteOfDay),
+                                            style = MonoBadgeStyle,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -640,27 +493,13 @@ fun AddEditNoteSheet(
                     onClick = {
                         val trimmed = title.trim()
                         if (trimmed.isEmpty()) {
-                            validationError = context.getString(R.string.note_sheet_validation_title)
-                        } else if (reminderEnabled && isEndBeforeStart) {
-                            validationError = context.getString(R.string.note_sheet_validation_end_before_start)
+                            validationError = "Enter a title for your note or task."
                         } else {
-                            val effectiveRemindAt = if (reminderEnabled) remindAtMillis else null
-                            val effectiveRepeatDaily = reminderEnabled && repeatDaily
-                            val effectiveEndAt = if (effectiveRepeatDaily && effectiveRemindAt != null) {
-                                NoteReminderSchedule.alignEndDateWithStartTime(
-                                    effectiveRemindAt,
-                                    remindEndAtMillis
-                                )
-                            } else {
-                                null
-                            }
                             onSave(
                                 editingNote?.id,
                                 trimmed,
                                 body.trim(),
-                                effectiveRemindAt,
-                                effectiveEndAt,
-                                effectiveRepeatDaily,
+                                if (reminderEnabled) remindAtMillis else null,
                                 isPinned,
                                 colorIndex
                             )
@@ -677,44 +516,27 @@ fun AddEditNoteSheet(
         }
     }
 
-    if (showStartDatePicker) {
+    if (showDatePicker) {
         val datePickerState = rememberDatePickerState(
             initialSelectedDateMillis = localMillisToUtcDatePickerMillis(remindAtMillis)
         )
         DatePickerDialog(
-            onDismissRequest = { showStartDatePicker = false },
+            onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(
                     onClick = {
                         val pickedUtc = datePickerState.selectedDateMillis
                         if (pickedUtc != null) {
-                            val previousSpanDays = if (repeatDaily && !isEndBeforeStart) {
-                                (NoteReminderSchedule.totalDaysInRange(remindAtMillis, remindEndAtMillis) - 1)
-                                    .coerceAtLeast(0)
-                            } else {
-                                6
-                            }
-                            val newStart = mergeUtcDateWithLocalTime(pickedUtc, remindAtMillis)
-                            remindAtMillis = newStart
-                            if (repeatDaily) {
-                                val startDay = DueDateFormatter.startOfDayMillis(newStart)
-                                val endDay = DueDateFormatter.startOfDayMillis(remindEndAtMillis)
-                                remindEndAtMillis = if (endDay < startDay) {
-                                    addDaysPreservingTime(newStart, daysToAdd = previousSpanDays)
-                                } else {
-                                    NoteReminderSchedule.alignEndDateWithStartTime(newStart, remindEndAtMillis)
-                                }
-                            }
-                            validationError = null
+                            remindAtMillis = mergeUtcDateWithLocalTime(pickedUtc, remindAtMillis)
                         }
-                        showStartDatePicker = false
+                        showDatePicker = false
                     }
                 ) {
-                    Text(stringResource(R.string.note_sheet_ok))
+                    Text("OK")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showStartDatePicker = false }) {
+                TextButton(onClick = { showDatePicker = false }) {
                     Text(stringResource(R.string.courses_cancel))
                 }
             }
@@ -723,129 +545,24 @@ fun AddEditNoteSheet(
         }
     }
 
-    if (showEndDatePicker) {
-        val endDatePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = localMillisToUtcDatePickerMillis(remindEndAtMillis)
-        )
-        DatePickerDialog(
-            onDismissRequest = { showEndDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val pickedUtc = endDatePickerState.selectedDateMillis
-                        if (pickedUtc != null) {
-                            remindEndAtMillis = mergeUtcDateWithLocalTime(pickedUtc, remindAtMillis)
-                            validationError = null
-                        }
-                        showEndDatePicker = false
-                    }
-                ) {
-                    Text(stringResource(R.string.note_sheet_ok))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEndDatePicker = false }) {
-                    Text(stringResource(R.string.courses_cancel))
-                }
-            }
-        ) {
-            DatePicker(state = endDatePickerState)
-        }
-    }
-
     if (showTimePicker) {
         ClassTimePickerDialog(
             initialMinuteOfDay = reminderMinuteOfDay,
-            title = if (repeatDaily) {
-                stringResource(R.string.note_sheet_daily_time_label)
-            } else {
-                stringResource(R.string.note_sheet_time_label)
-            },
+            title = stringResource(R.string.note_sheet_time_label),
             onDismiss = { showTimePicker = false },
             onConfirm = { newMinuteOfDay ->
-                val newStart = updateWallClockTime(remindAtMillis, newMinuteOfDay)
-                remindAtMillis = newStart
-                if (repeatDaily) {
-                    remindEndAtMillis = updateWallClockTime(remindEndAtMillis, newMinuteOfDay)
+                val cal = Calendar.getInstance().apply {
+                    timeInMillis = remindAtMillis
+                    set(Calendar.HOUR_OF_DAY, newMinuteOfDay / 60)
+                    set(Calendar.MINUTE, newMinuteOfDay % 60)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
                 }
+                remindAtMillis = cal.timeInMillis
                 showTimePicker = false
             }
         )
     }
-}
-
-@Composable
-private fun ReminderPickerButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    value: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    isError: Boolean = false
-) {
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline
-        )
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
-            )
-            Column {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isError) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-                Text(
-                    text = value,
-                    style = MonoBadgeStyle,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
-    }
-}
-
-private fun updateWallClockTime(epochMillis: Long, minuteOfDay: Int): Long {
-    val cal = Calendar.getInstance().apply {
-        timeInMillis = epochMillis
-        set(Calendar.HOUR_OF_DAY, minuteOfDay / 60)
-        set(Calendar.MINUTE, minuteOfDay % 60)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }
-    return cal.timeInMillis
-}
-
-private fun addDaysPreservingTime(startMillis: Long, daysToAdd: Int): Long {
-    val startCal = Calendar.getInstance().apply { timeInMillis = startMillis }
-    val hour = startCal.get(Calendar.HOUR_OF_DAY)
-    val minute = startCal.get(Calendar.MINUTE)
-    startCal.add(Calendar.DAY_OF_YEAR, daysToAdd)
-    startCal.set(Calendar.HOUR_OF_DAY, hour)
-    startCal.set(Calendar.MINUTE, minute)
-    startCal.set(Calendar.SECOND, 0)
-    startCal.set(Calendar.MILLISECOND, 0)
-    return startCal.timeInMillis
 }
 
 private fun computePresetTime(daysAhead: Int, hour: Int, minute: Int): Long {

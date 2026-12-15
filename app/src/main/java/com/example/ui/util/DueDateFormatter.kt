@@ -257,12 +257,6 @@ object DueDateFormatter {
         return dueAtMillis in bounds.startOfToday until bounds.startOfTomorrow
     }
 
-    fun isDueTomorrowCalendarDay(dueAtMillis: Long?, nowMillis: Long = System.currentTimeMillis()): Boolean {
-        if (dueAtMillis == null) return false
-        val bounds = getDayBounds(nowMillis)
-        return dueAtMillis in bounds.startOfTomorrow until bounds.startOfDayAfterTomorrow
-    }
-
     fun isWithinNextDays(
         dueAtMillis: Long?,
         daysAhead: Int,

@@ -292,13 +292,6 @@ export function isDueTodayCalendarDay(dueAtMillis, nowMs = Date.now()) {
   return dueAtMillis >= startToday && dueAtMillis < startTomorrow;
 }
 
-export function isDueTomorrowCalendarDay(dueAtMillis, nowMs = Date.now()) {
-  if (dueAtMillis == null) return false;
-  const startTomorrow = addDaysMillis(startOfDayMillis(nowMs), 1);
-  const startDayAfter = addDaysMillis(startTomorrow, 1);
-  return dueAtMillis >= startTomorrow && dueAtMillis < startDayAfter;
-}
-
 export function isWithinNextDays(dueAtMillis, daysAhead, nowMs = Date.now()) {
   if (dueAtMillis == null) return false;
   const startTomorrow = addDaysMillis(startOfDayMillis(nowMs), 1);
@@ -503,103 +496,4 @@ export function detectPlatform() {
   const isStandalone = Boolean(window.navigator.standalone) || window.matchMedia('(display-mode: standalone)').matches;
   const isIOSSafari = isIOS && /Safari/i.test(ua) && !/CriOS|FxiOS|OPiOS|EdgiOS|DuckDuckGo/i.test(ua);
   return { isIOS, isAndroid, isDesktop: !isIOS && !isAndroid, isStandalone, isIOSSafari };
-}
-
-export function alignEndDateWithStartTime(startMillis, endDateMillis) {
-  if (startMillis == null || endDateMillis == null) return null;
-  const sd = new Date(startMillis);
-  const ed = new Date(endDateMillis);
-  if (Number.isNaN(sd.getTime()) || Number.isNaN(ed.getTime())) return null;
-  return new Date(
-    ed.getFullYear(),
-    ed.getMonth(),
-    ed.getDate(),
-    sd.getHours(),
-    sd.getMinutes(),
-    0,
-    0
-  ).getTime();
-}
-
-export function isDailyRangeNote(note) {
-  return Boolean(
-    note &&
-    note.remindRepeatDaily &&
-    typeof note.remindAtMillis === 'number' &&
-    typeof note.remindEndAtMillis === 'number' &&
-    note.remindEndAtMillis >= note.remindAtMillis
-  );
-}
-
-export function totalDaysInNoteRange(startMillis, endMillis) {
-  if (startMillis == null || endMillis == null) return 1;
-  const sDay = startOfDayMillis(startMillis);
-  const eDay = startOfDayMillis(endMillis);
-  if (eDay < sDay) return 1;
-  return Math.max(1, Math.round((eDay - sDay) / 86400000) + 1);
-}
-
-export function computeNextNoteTriggerMillis(note, nowMs = Date.now()) {
-  if (!note || note.completed || note.remindAtMillis == null) return null;
-  if (!isDailyRangeNote(note)) {
-    return note.remindAtMillis > nowMs ? note.remindAtMillis : null;
-  }
-  const sd = new Date(note.remindAtMillis);
-  const alignedEnd = alignEndDateWithStartTime(note.remindAtMillis, note.remindEndAtMillis);
-  if (alignedEnd == null) return null;
-  const totalDays = Math.min(730, totalDaysInNoteRange(note.remindAtMillis, alignedEnd));
-  const hh = sd.getHours();
-  const mm = sd.getMinutes();
-  for (let d = 0; d < totalDays; d += 1) {
-    const candidate = new Date(sd.getFullYear(), sd.getMonth(), sd.getDate() + d, hh, mm, 0, 0).getTime();
-    if (candidate > alignedEnd) break;
-    if (candidate > nowMs) return candidate;
-  }
-  return null;
-}
-
-export function remainingNoteAlertsCount(note, nowMs = Date.now()) {
-  if (!note || note.completed || note.remindAtMillis == null) return 0;
-  if (!isDailyRangeNote(note)) {
-    return note.remindAtMillis > nowMs ? 1 : 0;
-  }
-  const sd = new Date(note.remindAtMillis);
-  const alignedEnd = alignEndDateWithStartTime(note.remindAtMillis, note.remindEndAtMillis);
-  if (alignedEnd == null) return 0;
-  const totalDays = Math.min(730, totalDaysInNoteRange(note.remindAtMillis, alignedEnd));
-  const hh = sd.getHours();
-  const mm = sd.getMinutes();
-  let count = 0;
-  for (let d = 0; d < totalDays; d += 1) {
-    const candidate = new Date(sd.getFullYear(), sd.getMonth(), sd.getDate() + d, hh, mm, 0, 0).getTime();
-    if (candidate > alignedEnd) break;
-    if (candidate > nowMs) count += 1;
-  }
-  return count;
-}
-
-export function formatNoteTimeOfDay(epochMillis) {
-  if (epochMillis == null) return '';
-  return new Date(epochMillis).toLocaleTimeString(undefined, {
-    hour: 'numeric',
-    minute: '2-digit'
-  });
-}
-
-export function formatNoteDateRange(startMillis, endMillis) {
-  if (startMillis == null || endMillis == null) return '';
-  const sd = new Date(startMillis);
-  const ed = new Date(endMillis);
-  const opts = { month: 'short', day: 'numeric' };
-  const sStr = sd.toLocaleDateString(undefined, opts);
-  const eStr = ed.toLocaleDateString(undefined, opts);
-  return sStr === eStr ? sStr : `${sStr} – ${eStr}`;
-}
-
-export function formatNoteReminderBadge(note) {
-  if (!note || note.remindAtMillis == null) return null;
-  if (isDailyRangeNote(note)) {
-    return `Daily • ${formatNoteDateRange(note.remindAtMillis, note.remindEndAtMillis)} at ${formatNoteTimeOfDay(note.remindAtMillis)}`;
-  }
-  return `Reminder • ${formatFullDueDateTime(note.remindAtMillis, false)}`;
 }

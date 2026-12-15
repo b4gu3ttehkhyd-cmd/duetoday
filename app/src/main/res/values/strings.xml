@@ -98,13 +98,6 @@
     <string name="today_add_class_cta">Add Class</string>
     <string name="today_section_overdue">Needs Attention</string>
     <string name="today_section_due_today">Due Today</string>
-    <string name="today_section_due_tomorrow">Due Tomorrow</string>
-    <string name="today_due_tomorrow_badge">%1$d due tomorrow</string>
-    <string name="today_classes_summary_empty">None today</string>
-    <string name="today_announcements_summary_unread">%1$d unread</string>
-    <string name="today_announcements_summary_total">%1$d total</string>
-    <string name="today_cd_expand_section">Expand section</string>
-    <string name="today_cd_collapse_section">Collapse section</string>
     <string name="today_section_coming_up">Up Next (Next 3 Days)</string>
     <string name="today_section_completed">Completed Today</string>
     <string name="today_all_caught_up_title">All clear for today</string>
@@ -128,7 +121,7 @@
     <string name="today_needs_attention_count">Needs Attention (%1$d)</string>
     <string name="today_needs_attention_see_all">See All</string>
     <string name="today_completed_count">Completed Today (%1$d)</string>
-    <string name="today_nothing_else_due_connected">Check Due Tomorrow or Up Next below, or open Due to plan ahead.</string>
+    <string name="today_nothing_else_due_connected">Check Up Next below or open Due to plan ahead.</string>
     <string name="today_nothing_else_due_unconnected">Connect Canvas in Account or Due Dates to automatically sync your assignments here.</string>
 
     <!-- Class Schedule & Reminders Screen -->
@@ -304,55 +297,34 @@
     <string name="note_sheet_color_label">Color Tag</string>
     <string name="note_sheet_save">Save Note</string>
     <string name="note_sheet_delete">Delete</string>
-    <string name="note_sheet_reminder_mode_once">Once</string>
-    <string name="note_sheet_reminder_mode_daily">Daily range</string>
-    <string name="note_sheet_start_date_label">From</string>
-    <string name="note_sheet_end_date_label">To</string>
-    <string name="note_sheet_daily_time_label">Every day at</string>
-    <string name="note_preset_3_days">3 days</string>
-    <string name="note_preset_7_days">7 days</string>
-    <string name="note_preset_10_days">10 days</string>
-    <string name="note_preset_14_days">14 days</string>
-    <string name="note_sheet_daily_summary_single">Reminds once on %1$s at %2$s</string>
-    <string name="note_sheet_daily_summary_multi">Repeats daily (%1$d days): %2$s at %3$s</string>
-    <string name="note_sheet_validation_title">Enter a title for your note or task.</string>
-    <string name="note_sheet_validation_end_before_start">End date must be on or after the start date.</string>
-    <string name="note_sheet_ok">OK</string>
 
-    <!-- Full-Screen Note Detail View -->
-    <string name="note_detail_eyebrow">NOTE DETAILS</string>
-    <string name="note_detail_back_cd">Back to notes</string>
+    <!-- Note Detail Screen -->
+    <string name="note_detail_eyebrow">PERSONAL NOTE</string>
+    <string name="note_detail_screen_title">Note Details</string>
+    <string name="note_detail_back_cd">Back from note details</string>
     <string name="note_detail_edit">Edit</string>
-    <string name="note_detail_edit_note">Edit Note</string>
-    <string name="note_detail_copy_cd">Copy note text</string>
-    <string name="note_detail_copied">Copied note to clipboard</string>
-    <string name="note_detail_delete_title">Delete this note?</string>
-    <string name="note_detail_delete_body">This permanently removes \"%1$s\" and cancels any scheduled reminders for it.</string>
-    <string name="note_detail_delete_confirm">Delete</string>
-    <string name="note_detail_status_todo">To Do</string>
+    <string name="note_detail_edit_cd">Edit note</string>
     <string name="note_detail_status_done">Done</string>
+    <string name="note_detail_status_todo">To Do</string>
     <string name="note_detail_status_pinned">Pinned</string>
-    <string name="note_detail_reminder_section">Reminder Schedule</string>
-    <string name="note_detail_reminder_daily_badge">Repeats daily</string>
-    <string name="note_detail_reminder_once_badge">One-time</string>
-    <string name="note_detail_reminder_range_label">Date Range</string>
-    <string name="note_detail_reminder_time_label">Daily Time</string>
-    <string name="note_detail_reminder_scheduled_label">Scheduled For</string>
-    <string name="note_detail_reminder_next_alert">Next alert: %1$s</string>
-    <string name="note_detail_reminder_paused_done">Completed — reminders paused</string>
-    <string name="note_detail_reminder_finished">All scheduled reminders finished</string>
-    <string name="note_detail_reminder_passed">Reminder time has passed</string>
-    <string name="note_detail_reminder_none_title">No reminder set</string>
-    <string name="note_detail_reminder_none_body">Add a one-time alert or a daily date-range reminder.</string>
-    <string name="note_detail_add_reminder">Add Reminder</string>
-    <string name="note_detail_days_single">1 day</string>
-    <string name="note_detail_days_plural">%1$d days</string>
-    <string name="note_detail_alerts_left">%1$d left</string>
-    <string name="note_detail_body_section">Notes &amp; Details</string>
-    <string name="note_detail_body_empty">No extra details added yet.</string>
-    <string name="note_detail_add_details">Add Details</string>
-    <string name="note_detail_created">Created %1$s</string>
-    <string name="note_detail_updated">Updated %1$s</string>
+    <string name="note_detail_status_reminder_overdue">Reminder Overdue</string>
+    <string name="note_detail_status_reminder_scheduled">Reminder Set</string>
+    <string name="note_detail_body_heading">Details</string>
+    <string name="note_detail_body_empty">No extra details added yet. Tap Edit to add notes, checklist items, or links.</string>
+    <string name="note_detail_copy">Copy</string>
+    <string name="note_detail_copied">Copied note to clipboard</string>
+    <string name="note_detail_info_heading">Note Info</string>
+    <string name="note_detail_reminder_label">Reminder</string>
+    <string name="note_detail_reminder_none">No reminder set</string>
+    <string name="note_detail_pinned_label">Pinned</string>
+    <string name="note_detail_pinned_yes">Pinned to top &amp; Today</string>
+    <string name="note_detail_pinned_no">Not pinned</string>
+    <string name="note_detail_color_label">Color Tag</string>
+    <string name="note_detail_created_label">Created</string>
+    <string name="note_detail_updated_label">Last Updated</string>
+    <string name="note_detail_delete_confirm_title">Delete this note?</string>
+    <string name="note_detail_delete_confirm_body">Are you sure you want to delete \"%1$s\"? This cannot be undone.</string>
+    <string name="note_detail_ask_gemini">Ask Gemini</string>
 
     <!-- Screenshot Schedule Import (Alma / HKAA) -->
     <string name="import_banner_title">HKAA Alma Schedule</string>

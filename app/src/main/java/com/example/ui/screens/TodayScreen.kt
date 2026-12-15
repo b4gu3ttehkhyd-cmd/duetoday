@@ -1,12 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,7 +28,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DocumentScanner
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -56,7 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -113,7 +105,7 @@ fun TodayScreen(
     onEditClassClick: (ClassSessionEntity) -> Unit,
     onOpenNotesTab: () -> Unit,
     onAddNoteClick: () -> Unit,
-    onEditNoteClick: (PersonalNoteEntity) -> Unit,
+    onNoteClick: (PersonalNoteEntity) -> Unit,
     onToggleNoteComplete: (PersonalNoteEntity) -> Unit,
     onToggleNotePin: (PersonalNoteEntity) -> Unit,
     onCourseClick: (String) -> Unit,
@@ -122,8 +114,6 @@ fun TodayScreen(
     onAnnouncementClick: (AnnouncementEntity) -> Unit = {},
     onOpenAllAnnouncements: () -> Unit = {},
     onOpenWidgetStudio: () -> Unit = {},
-    onToggleClassesExpanded: () -> Unit = {},
-    onToggleAnnouncementsExpanded: () -> Unit = {},
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
 ) {
@@ -632,146 +622,111 @@ fun TodayScreen(
             }
         }
 
-        // 4. Today's Classes (<Weekday>) — Collapsible & collapsed by default
-        item(key = "section_today_classes_collapsible", contentType = "collapsible_section") {
-            val classSummary = when (uiState.todayClasses.size) {
-                0 -> stringResource(R.string.today_classes_summary_empty)
-                1 -> stringResource(R.string.classes_count_single)
-                else -> stringResource(R.string.classes_count_plural, uiState.todayClasses.size)
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .tabStaggeredEntrance(3),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                CollapsibleSectionHeaderCard(
-                    title = stringResource(
-                        R.string.today_section_classes_day,
-                        DueDateFormatter.fullDayLabel(todayIso)
-                    ),
-                    summaryLabel = classSummary,
-                    isSummaryHighlighted = uiState.todayClasses.isNotEmpty(),
-                    expanded = uiState.todayClassesExpanded,
-                    onToggle = onToggleClassesExpanded,
-                    toggleTestTag = "today_classes_collapse_toggle",
+        // 4. Today's Classes (<Weekday>) + Manage (matches iOS section order)
+        item(key = "section_today_classes_header", contentType = "section_header") {
+            Box(modifier = Modifier.tabStaggeredEntrance(3)) {
+                IosSectionHeader(
+                    title = stringResource(R.string.today_section_classes_day, DueDateFormatter.fullDayLabel(todayIso)),
                     actionLabel = stringResource(R.string.today_manage_classes),
                     onAction = onOpenClassesTab,
                     actionTestTag = "today_manage_classes_button"
                 )
+            }
+        }
 
-                AnimatedVisibility(
-                    visible = uiState.todayClassesExpanded,
-                    enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
-                    exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
+        if (uiState.todayClasses.isEmpty()) {
+            item(key = "today_no_classes_card", contentType = "empty_card") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tabStaggeredEntrance(4)
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(22.dp),
+                            style = GlassSurfaceStyle.SUBTLE_CARD,
+                            cornerRadiusDp = 22.dp,
+                            elevation = 3.dp
+                        )
                 ) {
-                    if (uiState.todayClasses.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .liquidGlassSurface(
-                                    shape = RoundedCornerShape(22.dp),
-                                    style = GlassSurfaceStyle.SUBTLE_CARD,
-                                    cornerRadiusDp = 22.dp,
-                                    elevation = 3.dp
-                                )
-                                .testTag("today_no_classes_card")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.today_no_classes_short),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilledTonalButton(
+                                onClick = onImportScheduleScreenshotClick,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("today_import_screenshot_button")
                             ) {
-                                Text(
-                                    text = stringResource(R.string.today_no_classes_short),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f)
+                                Icon(
+                                    imageVector = Icons.Outlined.DocumentScanner,
+                                    contentDescription = stringResource(R.string.classes_scan_cta),
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    FilledTonalButton(
-                                        onClick = onImportScheduleScreenshotClick,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                        modifier = Modifier.testTag("today_import_screenshot_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DocumentScanner,
-                                            contentDescription = stringResource(R.string.classes_scan_cta),
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    FilledTonalButton(
-                                        onClick = onAddClassClick,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                        modifier = Modifier.testTag("today_add_class_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Add,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = stringResource(R.string.today_add_class_cta),
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
                             }
-                        }
-                    } else {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            uiState.todayClasses.forEach { session ->
-                                IosStyleClassCard(
-                                    session = session,
-                                    matchedGrade = sessionGrades[session.id],
-                                    showLiveStatus = true,
-                                    remindersGloballyOn = uiState.account.classRemindersEnabled,
-                                    onClick = { onEditClassClick(session) },
-                                    nowMinute = nowMinute,
-                                    modifier = Modifier.testTag("today_class_card_${session.id}")
+                            FilledTonalButton(
+                                onClick = onAddClassClick,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("today_add_class_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.today_add_class_cta),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
                     }
                 }
             }
+        } else {
+            itemsIndexed(
+                items = uiState.todayClasses,
+                key = { _, it -> "today_class_${it.id}" },
+                contentType = { _, _ -> "class_card" }
+            ) { idx, session ->
+                IosStyleClassCard(
+                    session = session,
+                    matchedGrade = sessionGrades[session.id],
+                    showLiveStatus = true,
+                    remindersGloballyOn = uiState.account.classRemindersEnabled,
+                    onClick = { onEditClassClick(session) },
+                    nowMinute = nowMinute,
+                    modifier = Modifier
+                        .tabStaggeredEntrance(4 + idx)
+                        .testTag("today_class_card_${session.id}")
+                )
+            }
         }
 
-        // 4b. Canvas Announcements (when synced) — Collapsible & collapsed by default
+        // 4b. Canvas Announcements (when synced)
         if (uiState.announcements.isNotEmpty()) {
-            item(key = "section_today_announcements_collapsible", contentType = "collapsible_section") {
-                val annSummary = if (uiState.unreadAnnouncementsCount > 0) {
-                    stringResource(
-                        R.string.today_announcements_summary_unread,
-                        uiState.unreadAnnouncementsCount
-                    )
-                } else {
-                    stringResource(
-                        R.string.today_announcements_summary_total,
-                        uiState.announcements.size
-                    )
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tabStaggeredEntrance(4),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CollapsibleSectionHeaderCard(
-                        title = stringResource(R.string.today_section_announcements),
-                        summaryLabel = annSummary,
-                        isSummaryHighlighted = uiState.unreadAnnouncementsCount > 0,
-                        expanded = uiState.todayAnnouncementsExpanded,
-                        onToggle = onToggleAnnouncementsExpanded,
-                        toggleTestTag = "today_announcements_collapse_toggle",
+            item(key = "section_today_announcements_header", contentType = "section_header") {
+                Box(modifier = Modifier.tabStaggeredEntrance(5)) {
+                    IosSectionHeader(
+                        title = if (uiState.unreadAnnouncementsCount > 0) {
+                            stringResource(
+                                R.string.today_section_announcements_unread,
+                                uiState.unreadAnnouncementsCount
+                            )
+                        } else {
+                            stringResource(R.string.today_section_announcements)
+                        },
                         actionLabel = stringResource(
                             R.string.today_announcements_see_all,
                             uiState.announcements.size
@@ -779,25 +734,20 @@ fun TodayScreen(
                         onAction = onOpenAllAnnouncements,
                         actionTestTag = "today_see_all_announcements_button"
                     )
+                }
+            }
 
-                    AnimatedVisibility(
-                        visible = uiState.todayAnnouncementsExpanded,
-                        enter = expandVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeIn(),
-                        exit = shrinkVertically(animationSpec = DueTodayMotion.spatialSpring()) + fadeOut()
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            uiState.announcements.take(3).forEach { announcement ->
-                                AnnouncementRowCard(
-                                    announcement = announcement,
-                                    nowMillis = nowMillis,
-                                    onClick = { onAnnouncementClick(announcement) }
-                                )
-                            }
-                        }
-                    }
+            itemsIndexed(
+                items = uiState.announcements.take(3),
+                key = { _, it -> "today_ann_${it.id}" },
+                contentType = { _, _ -> "announcement_card" }
+            ) { idx, announcement ->
+                Box(modifier = Modifier.tabStaggeredEntrance(6 + idx)) {
+                    AnnouncementRowCard(
+                        announcement = announcement,
+                        nowMillis = nowMillis,
+                        onClick = { onAnnouncementClick(announcement) }
+                    )
                 }
             }
         }
@@ -898,37 +848,7 @@ fun TodayScreen(
             }
         }
 
-        // 6b. Due Tomorrow (prioritized right after Due Today)
-        if (uiState.dueTomorrowItems.isNotEmpty()) {
-            item(key = "section_due_tomorrow_header", contentType = "section_header") {
-                Box(modifier = Modifier.tabStaggeredEntrance(8)) {
-                    IosSectionHeader(
-                        title = stringResource(R.string.today_section_due_tomorrow),
-                        actionLabel = stringResource(R.string.today_due_all_deadlines),
-                        onAction = onOpenScheduleTab,
-                        actionTestTag = "today_due_tomorrow_schedule_button"
-                    )
-                }
-            }
-
-            itemsIndexed(
-                items = uiState.dueTomorrowItems,
-                key = { _, it -> "tomorrow_${it.id}" },
-                contentType = { _, _ -> "assignment_card" }
-            ) { idx, item ->
-                Box(modifier = Modifier.tabStaggeredEntrance(8 + idx)) {
-                    AssignmentCard(
-                        item = item,
-                        onClick = { onItemClick(item) },
-                        onToggleComplete = { onToggleComplete(item) },
-                        showFullDate = true,
-                        nowMillis = nowMillis
-                    )
-                }
-            }
-        }
-
-        // 7. Up Next (Days 2-3)
+        // 7. Up Next (3 Days)
         if (uiState.comingUpItems.isNotEmpty()) {
             item(key = "section_coming_up_header", contentType = "section_header") {
                 IosSectionHeader(
@@ -1083,7 +1003,7 @@ fun TodayScreen(
                 PersonalNoteCard(
                     note = note,
                     nowMillis = nowMillis,
-                    onClick = { onEditNoteClick(note) },
+                    onClick = { onNoteClick(note) },
                     onToggleComplete = { onToggleNoteComplete(note) },
                     onTogglePin = { onToggleNotePin(note) }
                 )
@@ -1092,112 +1012,6 @@ fun TodayScreen(
 
         item(key = "today_bottom_spacer", contentType = "spacer") {
             Spacer(modifier = Modifier.height(84.dp))
-        }
-    }
-}
-
-@Composable
-private fun CollapsibleSectionHeaderCard(
-    title: String,
-    summaryLabel: String,
-    isSummaryHighlighted: Boolean,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    toggleTestTag: String,
-    actionLabel: String,
-    onAction: () -> Unit,
-    actionTestTag: String,
-    modifier: Modifier = Modifier
-) {
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = DueTodayMotion.spatialSpring(),
-        label = "collapsible_section_chevron"
-    )
-    val interactionSource = remember { MutableInteractionSource() }
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 54.dp)
-            .pressScale(interactionSource, pressedScale = 0.985f)
-            .liquidGlassSurface(
-                shape = RoundedCornerShape(20.dp),
-                style = GlassSurfaceStyle.SUBTLE_CARD,
-                cornerRadiusDp = 20.dp,
-                elevation = 3.dp
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = ripple(),
-                onClick = onToggle
-            )
-            .testTag(toggleTestTag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isSummaryHighlighted) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-                    }
-                ) {
-                    Text(
-                        text = summaryLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isSummaryHighlighted) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
-
-            TextButton(
-                onClick = onAction,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier.testTag(actionTestTag)
-            ) {
-                Text(
-                    text = actionLabel,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-
-            Icon(
-                imageVector = Icons.Outlined.KeyboardArrowDown,
-                contentDescription = stringResource(
-                    if (expanded) R.string.today_cd_collapse_section else R.string.today_cd_expand_section
-                ),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .size(22.dp)
-                    .rotate(chevronRotation)
-            )
         }
     }
 }

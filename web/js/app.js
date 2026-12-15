@@ -14,13 +14,10 @@ import {
   formatCourseGrade,
   formatFullDueDateTime,
   formatHeaderDate,
-  formatNoteReminderBadge,
   formatPoints,
   formatTimeRange,
   fullDayLabel,
-  isDailyRangeNote,
   isDueTodayCalendarDay,
-  isDueTomorrowCalendarDay,
   isItemDone,
   isItemGradedMissing,
   isItemLate,
@@ -30,7 +27,7 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=31';
+} from './formatters.js?v=30';
 import {
   approveAiAccessAdmin,
   approveAiTopUpAdmin,
@@ -88,8 +85,8 @@ import {
   updateShowCompletedPref,
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
-} from './firebase.js?v=88';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=88';
+} from './firebase.js?v=87';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=86';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -103,14 +100,14 @@ import {
   renderEmailAuthModal,
   renderIosInstallModal,
   renderLinkPasswordModal,
-  renderNoteDetailModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=93';
+} from './modals.js?v=92';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
   buildAssignmentHelpPrompt,
+  buildNoteHelpPrompt,
   extractScheduleFromAttachments,
   isModelChoiceAllowed,
   normalizeAiModelChoice,
@@ -122,8 +119,8 @@ import {
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=96';
-import { createScreenAssistController } from './screen-assist.js?v=109';
+} from './gemini-tab.js?v=95';
+import { createScreenAssistController } from './screen-assist.js?v=108';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -135,8 +132,8 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=54';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=56';
+} from './canvas.js?v=53';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=55';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -147,7 +144,7 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=58';
+} from './focus-tab.js?v=56';
 import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
@@ -160,9 +157,10 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=107';
+} from './theme-studio.js?v=106';
+import { renderNoteDetailScreen } from './note-detail.js?v=1';
 
-const WEB_APP_VERSION = 'v117';
+const WEB_APP_VERSION = 'v115';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -177,12 +175,7 @@ const appRoot = document.getElementById('app-root');
 const modalRoot = document.getElementById('modal-root');
 const toastRoot = document.getElementById('toast-root');
 
-const platform = (() => {
-  const base = detectPlatform();
-  const ua = navigator.userAgent || '';
-  const isIPad = /iPad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  return { ...base, isIPad };
-})();
+const platform = detectPlatform();
 
 const state = {
   booting: true,
@@ -215,8 +208,6 @@ const state = {
   dueFilter: 'todo', // 'todo' | 'all' | 'done'
   dueAttentionFilter: 'all', // 'all' | 'missing' | 'graded_missing' | 'late'
   noteFilter: 'todo', // 'todo' | 'reminders' | 'pinned' | 'done'
-  todayClassesExpanded: false,
-  todayAnnouncementsExpanded: false,
 
   // Gemini Study Helper state
   geminiOpen: false,
@@ -255,6 +246,9 @@ const state = {
   // Focus timer state (persisted locally)
   focus: defaultFocusState(),
 
+  // Note detail screen state
+  detailNoteDocId: null,
+
   // Active modal descriptor
   modal: null
 };
@@ -275,6 +269,7 @@ let pendingNavAnim = null;
 let pendingFocusGeminiInput = false;
 let pendingModalCloseTimer = null;
 let pendingGeminiCloseTimer = null;
+let pendingNoteDetailCloseTimer = null;
 let lastProgressPct = null;
 let landingAnimDone = false;
 let lastLocalQuotaCommitAtMs = 0;
@@ -998,11 +993,17 @@ function navigateToTab(tabId) {
     clearTimeout(pendingGeminiCloseTimer);
     pendingGeminiCloseTimer = null;
   }
+  if (pendingNoteDetailCloseTimer) {
+    clearTimeout(pendingNoteDetailCloseTimer);
+    pendingNoteDetailCloseTimer = null;
+  }
   const wasGemini = state.geminiOpen;
+  const wasNoteDetail = Boolean(state.detailNoteDocId);
   const prevIdx = TABS.findIndex((t) => t.id === state.activeTab);
   const nextIdx = TABS.findIndex((t) => t.id === tabId);
   state.geminiOpen = false;
-  if (wasGemini) {
+  state.detailNoteDocId = null;
+  if (wasGemini || wasNoteDetail) {
     pendingNavAnim = 'tab-fade';
   } else if (prevIdx !== -1 && nextIdx !== -1 && nextIdx !== prevIdx) {
     pendingNavAnim = nextIdx > prevIdx ? 'tab-next' : 'tab-prev';
@@ -1029,9 +1030,14 @@ function openGeminiOverlay({ topUp = false, preselect = null, autoFocus = true }
     clearTimeout(pendingGeminiCloseTimer);
     pendingGeminiCloseTimer = null;
   }
+  if (pendingNoteDetailCloseTimer) {
+    clearTimeout(pendingNoteDetailCloseTimer);
+    pendingNoteDetailCloseTimer = null;
+  }
+  state.detailNoteDocId = null;
   if (!state.geminiOpen) {
     pendingNavAnim = 'gemini-in';
-    if (!geminiHistoryToggledByUser && window.innerWidth >= 1120 && state.geminiChats.length > 0) {
+    if (!geminiHistoryToggledByUser && window.innerWidth >= 980 && state.geminiChats.length > 0) {
       state.geminiHistoryOpen = true;
     }
   }
@@ -1069,6 +1075,40 @@ function closeGeminiOverlay() {
   }
 }
 
+function openNoteDetailScreen(note) {
+  if (!note?.docId) return;
+  if (pendingNoteDetailCloseTimer) {
+    clearTimeout(pendingNoteDetailCloseTimer);
+    pendingNoteDetailCloseTimer = null;
+  }
+  if (state.detailNoteDocId !== note.docId) {
+    pendingNavAnim = 'note-detail-in';
+  }
+  state.detailNoteDocId = note.docId;
+  render();
+}
+
+function closeNoteDetailScreen() {
+  if (!state.detailNoteDocId) return;
+  if (pendingNoteDetailCloseTimer) {
+    clearTimeout(pendingNoteDetailCloseTimer);
+    pendingNoteDetailCloseTimer = null;
+  }
+  const overlay = appRoot?.querySelector('.note-detail-overlay');
+  if (overlay) {
+    overlay.classList.remove('is-entering');
+    overlay.classList.add('closing');
+    pendingNoteDetailCloseTimer = setTimeout(() => {
+      pendingNoteDetailCloseTimer = null;
+      state.detailNoteDocId = null;
+      render();
+    }, 240);
+  } else {
+    state.detailNoteDocId = null;
+    render();
+  }
+}
+
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (screenAssistState.overlayOpen) {
@@ -1081,6 +1121,8 @@ window.addEventListener('keydown', (e) => {
       render();
     } else if (state.geminiOpen) {
       closeGeminiOverlay();
+    } else if (state.detailNoteDocId) {
+      closeNoteDetailScreen();
     }
   }
 });
@@ -1134,8 +1176,6 @@ function resetWorkspaceStateForAccountSwitch() {
   state.hiddenDueCourseIds = new Set();
   state.excludedGradeCourseIds = new Set();
   state.dueAttentionFilter = 'all';
-  state.todayClassesExpanded = false;
-  state.todayAnnouncementsExpanded = false;
   state.geminiOpen = false;
   state.geminiMessages = [];
   state.geminiDraft = '';
@@ -1159,6 +1199,11 @@ function resetWorkspaceStateForAccountSwitch() {
   state.canvasSyncing = false;
   state.canvasSyncError = null;
   state.focus = defaultFocusState();
+  if (pendingNoteDetailCloseTimer) {
+    clearTimeout(pendingNoteDetailCloseTimer);
+    pendingNoteDetailCloseTimer = null;
+  }
+  state.detailNoteDocId = null;
   if (pendingModalCloseTimer) {
     clearTimeout(pendingModalCloseTimer);
     pendingModalCloseTimer = null;
@@ -1832,6 +1877,28 @@ async function executeToggleNote(note) {
   }
 }
 
+function requestDeleteNote(note) {
+  if (!state.user || !note?.docId) return;
+  openModal({
+    type: 'confirmDone',
+    title: 'Delete note?',
+    message: `Permanently delete "${note.title || 'Untitled Note'}"? This cannot be undone.`,
+    confirmLabel: 'Delete',
+    onConfirm: async () => {
+      try {
+        await deletePersonalNoteCloud(state.user.uid, note.docId);
+        if (state.detailNoteDocId === note.docId) {
+          state.detailNoteDocId = null;
+        }
+        showToast('Note deleted');
+        render();
+      } catch (err) {
+        showToast(err?.message || 'Could not delete note');
+      }
+    }
+  });
+}
+
 function makeMsgId(prefix) {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -2488,6 +2555,18 @@ function handleAskGeminiAboutAnnouncement(announcement) {
   handleSendGeminiPrompt(prompt);
 }
 
+function handleAskGeminiAboutNote(note) {
+  if (state.geminiStreaming || !note) return;
+  const prompt = buildNoteHelpPrompt(note);
+  state.activeGeminiChatId = null;
+  state.activeGeminiChatTitle = note?.title ? String(note.title).trim().slice(0, 80) : 'Note';
+  state.geminiMessages = [];
+  state.geminiDraft = '';
+  state.geminiAttachments = [];
+  openGeminiOverlay();
+  handleSendGeminiPrompt(prompt);
+}
+
 async function setAnnouncementReadState(announcement, nextRead) {
   if (!state.user || !announcement) return;
   const uid = state.user.uid;
@@ -2795,6 +2874,28 @@ function handleStartFocusForItem(item, course) {
   }, now);
   startFocusTickerIfNeeded();
   showToast(`Started ${current.focusMinutes || 25}m focus for ${item.title || 'assignment'}`);
+  navigateToTab('focus');
+}
+
+function handleStartFocusForNote(note) {
+  if (!note) return;
+  const now = Date.now();
+  const current = state.focus;
+  const durationMs = (current.focusMinutes || 25) * 60_000;
+  stopFocusTicker();
+  state.focus = saveFocusState(focusUid(), {
+    ...current,
+    mode: 'focus',
+    totalDurationMs: durationMs,
+    remainingMs: durationMs,
+    endAtMs: now + durationMs,
+    isRunning: true,
+    linkedTaskId: `note:${note.docId}`,
+    linkedTaskTitle: note.title || 'Untitled Note',
+    linkedCourseName: 'Note'
+  }, now);
+  startFocusTickerIfNeeded();
+  showToast(`Started ${current.focusMinutes || 25}m focus for ${note.title || 'note'}`);
   navigateToTab('focus');
 }
 
@@ -3236,8 +3337,13 @@ function renderWorkspaceShell(navAnim) {
               clearTimeout(pendingGeminiCloseTimer);
               pendingGeminiCloseTimer = null;
             }
+            if (pendingNoteDetailCloseTimer) {
+              clearTimeout(pendingNoteDetailCloseTimer);
+              pendingNoteDetailCloseTimer = null;
+            }
             landingAnimDone = false;
             state.geminiOpen = false;
+            state.detailNoteDocId = null;
             state.showLanding = true;
             render();
           }
@@ -3517,11 +3623,58 @@ function renderWorkspaceShell(navAnim) {
     );
   }
 
-  return el('div', { className: 'workspace-shell' }, desktopRail, main, fab, screenDock, mobileNav, geminiOverlay);
+  let noteDetailOverlay = null;
+  if (state.detailNoteDocId && !state.geminiOpen) {
+    const detailNote = state.notes.find((n) => n.docId === state.detailNoteDocId) || null;
+    if (!detailNote) {
+      state.detailNoteDocId = null;
+    } else {
+      const inner = renderNoteDetailScreen({
+        note: detailNote,
+        onBack: closeNoteDetailScreen,
+        onEdit: (target) => openModal({ type: 'note', note: target }),
+        onToggleComplete: requestToggleNote,
+        onTogglePin: async (target) => {
+          try {
+            await toggleNoteFieldCloud(state.user.uid, target, 'pinned', !target.pinned);
+            showToast(target.pinned ? 'Unpinned note' : 'Pinned note');
+          } catch (err) {
+            showToast(err?.message || 'Could not update pin');
+          }
+        },
+        onDelete: requestDeleteNote,
+        onStartFocus: handleStartFocusForNote,
+        onAskGemini: handleAskGeminiAboutNote,
+        onCopy: async (text) => {
+          try {
+            if (navigator.clipboard?.writeText) {
+              await navigator.clipboard.writeText(text);
+              showToast('Note copied to clipboard');
+            } else {
+              showToast('Clipboard copy unavailable in this browser');
+            }
+          } catch (_) {
+            showToast('Could not copy note');
+          }
+        }
+      });
+      noteDetailOverlay = el(
+        'div',
+        {
+          className: `note-detail-overlay${navAnim === 'note-detail-in' ? ' is-entering' : ''}`,
+          role: 'dialog',
+          'aria-label': detailNote.title ? `Note Details: ${detailNote.title}` : 'Note Details'
+        },
+        inner
+      );
+    }
+  }
+
+  return el('div', { className: 'workspace-shell' }, desktopRail, main, fab, screenDock, mobileNav, noteDetailOverlay, geminiOverlay);
 }
 
 function renderMobileFab() {
-  if (state.geminiOpen) return null;
+  if (state.geminiOpen || state.detailNoteDocId) return null;
   if (state.activeTab === 'today' || state.activeTab === 'due') {
     return el(
       'button',
@@ -3578,18 +3731,8 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   const completedToday = state.items.filter(
     (it) => isItemDone(it) && isDueTodayCalendarDay(it.dueAtMillis, nowMs)
   );
-  const dueTomorrowItems = state.items.filter(
-    (it) => !isItemDone(it) && !isItemOverdue(it, nowMs) && isDueTomorrowCalendarDay(it.dueAtMillis, nowMs)
-  );
   const upNextItems = state.items
-    .filter(
-      (it) =>
-        !isItemDone(it) &&
-        !isItemOverdue(it, nowMs) &&
-        !isDueTodayCalendarDay(it.dueAtMillis, nowMs) &&
-        !isDueTomorrowCalendarDay(it.dueAtMillis, nowMs) &&
-        isWithinNextDays(it.dueAtMillis, 3, nowMs)
-    )
+    .filter((it) => !isItemDone(it) && isWithinNextDays(it.dueAtMillis, 3, nowMs))
     .slice(0, 6);
   const thisWeekCount = state.items.filter((it) => !isItemDone(it) && isWithinThisWeek(it.dueAtMillis, nowMs)).length;
 
@@ -3714,145 +3857,70 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     )
   );
 
-  // Today's Classes (collapsible, collapsed by default)
-  const classesCountBadge = todayClasses.length
-    ? `${todayClasses.length} ${todayClasses.length === 1 ? 'class' : 'classes'}`
-    : 'None today';
+  // Today's Classes
   container.appendChild(
     staggerNode(
-      el(
-        'section',
-        { className: `collapsible-section${state.todayClassesExpanded ? ' is-expanded' : ''}` },
-        el(
-          'div',
-          { className: 'collapsible-header-card' },
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'collapsible-toggle-btn',
-              'aria-expanded': String(state.todayClassesExpanded),
-              onClick: () => {
-                state.todayClassesExpanded = !state.todayClassesExpanded;
-                render();
-              }
-            },
-            el(
-              'div',
-              { className: 'collapsible-title-group' },
-              el('span', { className: 'collapsible-title' }, `Today's Classes (${fullDayLabel(todayIso)})`),
-              el(
-                'span',
-                { className: `badge ${todayClasses.length ? 'badge-primary' : 'badge-neutral'}` },
-                classesCountBadge
-              )
-            ),
-            el('span', { className: 'collapsible-chevron', 'aria-hidden': 'true' }, icon('chevronDown', 20))
-          ),
-          el(
-            'div',
-            { className: 'collapsible-header-actions' },
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-ghost btn-sm',
-                onClick: () => {
-                  state.selectedClassDay = todayIso;
-                  navigateToTab('classes');
-                }
-              },
-              'Manage'
-            )
-          )
-        ),
-        state.todayClassesExpanded
-          ? el(
-              'div',
-              { className: 'collapsible-body' },
-              todayClasses.length
-                ? el('div', { className: 'stack-sm' }, ...todayClasses.map((s) => renderClassCard(s, true)))
-                : el(
-                    'div',
-                    { className: 'card-subtle row-between' },
-                    el('span', { className: 'muted', style: { fontSize: '14px' } }, 'No classes scheduled today.'),
-                    el(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'btn btn-tonal btn-sm',
-                        onClick: () => openModal({ type: 'class', defaultDay: todayIso })
-                      },
-                      icon('plus', 16),
-                      'Add Class'
-                    )
-                  )
-            )
-          : null
-      ),
+      sectionHeader(`Today's Classes (${fullDayLabel(todayIso)})`, 'Manage', () => {
+        state.selectedClassDay = todayIso;
+        navigateToTab('classes');
+      }),
       sIdx++,
       shouldStagger
     )
   );
-
-  // Canvas Course Announcements (collapsible, collapsed by default)
-  if (state.announcements.length) {
-    const unreadAnnCount = state.announcements.filter((a) => !a.read).length;
-    const annSummaryLabel = unreadAnnCount > 0
-      ? `${unreadAnnCount} unread`
-      : `${state.announcements.length} total`;
+  if (todayClasses.length) {
+    container.appendChild(
+      staggerNode(
+        el('div', { className: 'stack-sm' }, ...todayClasses.map((s) => renderClassCard(s, true))),
+        sIdx++,
+        shouldStagger
+      )
+    );
+  } else {
     container.appendChild(
       staggerNode(
         el(
-          'section',
-          { className: `collapsible-section${state.todayAnnouncementsExpanded ? ' is-expanded' : ''}` },
+          'div',
+          { className: 'card-subtle row-between' },
+          el('span', { className: 'muted', style: { fontSize: '14px' } }, 'No classes scheduled today.'),
           el(
-            'div',
-            { className: 'collapsible-header-card' },
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'collapsible-toggle-btn',
-                'aria-expanded': String(state.todayAnnouncementsExpanded),
-                onClick: () => {
-                  state.todayAnnouncementsExpanded = !state.todayAnnouncementsExpanded;
-                  render();
-                }
-              },
-              el(
-                'div',
-                { className: 'collapsible-title-group' },
-                el('span', { className: 'collapsible-title' }, 'Announcements'),
-                el(
-                  'span',
-                  { className: `badge ${unreadAnnCount > 0 ? 'badge-primary' : 'badge-neutral'}` },
-                  annSummaryLabel
-                )
-              ),
-              el('span', { className: 'collapsible-chevron', 'aria-hidden': 'true' }, icon('chevronDown', 20))
-            ),
-            el(
-              'div',
-              { className: 'collapsible-header-actions' },
-              el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'btn btn-ghost btn-sm',
-                  onClick: () => openModal({ type: 'allAnnouncements' })
-                },
-                `See All (${state.announcements.length})`
-              )
-            )
-          ),
-          state.todayAnnouncementsExpanded
-            ? el(
-                'div',
-                { className: 'collapsible-body' },
-                el('div', { className: 'stack-sm' }, ...state.announcements.slice(0, 3).map((ann) => renderAnnouncementRowCard(ann)))
-              )
-            : null
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-tonal btn-sm',
+              onClick: () => openModal({ type: 'class', defaultDay: todayIso })
+            },
+            icon('plus', 16),
+            'Add Class'
+          )
+        ),
+        sIdx++,
+        shouldStagger
+      )
+    );
+  }
+
+  // Canvas Course Announcements
+  if (state.announcements.length) {
+    const unreadAnnCount = state.announcements.filter((a) => !a.read).length;
+    const annHeading = unreadAnnCount > 0
+      ? `Announcements (${unreadAnnCount} unread)`
+      : 'Announcements';
+    container.appendChild(
+      staggerNode(
+        sectionHeader(annHeading, `See All (${state.announcements.length})`, () => {
+          openModal({ type: 'allAnnouncements' });
+        }),
+        sIdx++,
+        shouldStagger
+      )
+    );
+    container.appendChild(
+      staggerNode(
+        el(
+          'div',
+          { className: 'stack-sm' },
+          ...state.announcements.slice(0, 3).map((ann) => renderAnnouncementRowCard(ann))
         ),
         sIdx++,
         shouldStagger
@@ -3910,7 +3978,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
             'span',
             { className: 'muted', style: { fontSize: '13.5px' } },
             state.items.length
-              ? 'Check Due Tomorrow or Up Next below, or open Due to plan ahead.'
+              ? 'Check Up Next below or open Due to plan ahead.'
               : 'Connect Canvas in Account or Due Dates to automatically sync your assignments here.'
           )
         ),
@@ -3920,29 +3988,9 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     );
   }
 
-  // Due Tomorrow (prioritized right after Due Today)
-  if (dueTomorrowItems.length) {
-    container.appendChild(
-      staggerNode(
-        sectionHeader(`Due Tomorrow (${dueTomorrowItems.length})`, 'All Deadlines', () => {
-          navigateToTab('due');
-        }),
-        sIdx++,
-        shouldStagger
-      )
-    );
-    container.appendChild(
-      staggerNode(
-        el('div', { className: 'stack-sm' }, ...dueTomorrowItems.map((it) => renderAcademicItemCard(it, cMap))),
-        sIdx++,
-        shouldStagger
-      )
-    );
-  }
-
-  // Up Next (Days 2-3)
+  // Up Next
   if (upNextItems.length) {
-    container.appendChild(staggerNode(sectionHeader('Up Next (Next 3 Days)'), sIdx++, shouldStagger));
+    container.appendChild(staggerNode(sectionHeader('Up Next (3 Days)'), sIdx++, shouldStagger));
     container.appendChild(
       staggerNode(
         el('div', { className: 'stack-sm' }, ...upNextItems.map((it) => renderAcademicItemCard(it, cMap))),
@@ -4678,7 +4726,7 @@ function updateDueResultsOnly() {
           el('h2', { className: 'heading-sm', style: { color: key === 'OVERDUE' ? 'var(--error)' : 'var(--ink)' } }, BUCKET_LABELS[key]),
           el('span', { className: 'muted mono', style: { fontSize: '12px' } }, String(list.length))
         ),
-        el('div', { className: 'stack-sm' }, ...list.map((it) => renderAcademicItemCard(it, cMap)))
+        ...list.map((it) => renderAcademicItemCard(it, cMap))
       )
     );
   }
@@ -4941,13 +4989,11 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
 
 function renderNoteCard(note) {
   const done = Boolean(note.completed);
-  const reminderBadge = formatNoteReminderBadge(note);
-  const isDaily = isDailyRangeNote(note);
   return el(
     'div',
     {
       className: `item-card${done ? ' done' : ''}`,
-      onClick: () => openModal({ type: 'noteDetail', noteId: note.docId, note })
+      onClick: () => openNoteDetailScreen(note)
     },
     el('div', { className: 'accent-bar', style: { backgroundColor: courseColor(note.colorIndex) } }),
     el(
@@ -4975,7 +5021,7 @@ function renderNoteCard(note) {
           {
             type: 'button',
             className: 'icon-btn',
-            style: { width: '40px', height: '40px', color: note.pinned ? 'var(--secondary)' : 'var(--muted)' },
+            style: { width: '34px', height: '34px', color: note.pinned ? 'var(--secondary)' : 'var(--muted)' },
             'aria-label': note.pinned ? 'Unpin note' : 'Pin note',
             onClick: async (e) => {
               e.stopPropagation();
@@ -4992,13 +5038,8 @@ function renderNoteCard(note) {
       note.body
         ? el('p', { className: 'muted', style: { margin: '0', fontSize: '13.5px', whiteSpace: 'pre-wrap' } }, note.body.slice(0, 180))
         : null,
-      reminderBadge
-        ? el(
-            'span',
-            { className: 'badge badge-secondary', style: { alignSelf: 'flex-start', marginTop: '4px' } },
-            isDaily ? icon('repeat', 12) : null,
-            reminderBadge
-          )
+      note.remindAtMillis != null
+        ? el('span', { className: 'badge badge-secondary', style: { alignSelf: 'flex-start', marginTop: '4px' } }, `Reminder • ${formatFullDueDateTime(note.remindAtMillis)}`)
         : null
     )
   );
@@ -5431,37 +5472,6 @@ function renderModal() {
         }
       })
     );
-  } else if (state.modal.type === 'noteDetail') {
-    const liveNote = state.notes.find((n) => n.docId === state.modal.noteId) || state.modal.note;
-    if (liveNote) {
-      modalRoot.appendChild(
-        renderNoteDetailModal({
-          note: liveNote,
-          onClose: closeModal,
-          onEdit: (targetNote) => openModal({ type: 'note', note: targetNote }),
-          onToggleComplete: (targetNote) => requestToggleNote(targetNote),
-          onTogglePin: async (targetNote) => {
-            try {
-              await toggleNoteFieldCloud(state.user.uid, targetNote, 'pinned', !targetNote.pinned);
-              showToast(targetNote.pinned ? 'Unpinned note' : 'Pinned note');
-            } catch (err) {
-              showToast(err?.message || 'Could not update pin');
-            }
-          },
-          onDelete: async (docId) => {
-            await deletePersonalNoteCloud(state.user.uid, docId);
-            showToast('Note deleted');
-          },
-          onCopy: (targetNote) => {
-            const badge = formatNoteReminderBadge(targetNote);
-            const parts = [String(targetNote.title || '').trim()];
-            if (targetNote.body && String(targetNote.body).trim()) parts.push(String(targetNote.body).trim());
-            if (badge) parts.push(badge);
-            copyText(parts.filter(Boolean).join('\n\n'), 'Note copied to clipboard');
-          }
-        })
-      );
-    }
   } else if (state.modal.type === 'note') {
     modalRoot.appendChild(
       renderNoteModal({
@@ -5473,6 +5483,9 @@ function renderModal() {
         },
         onDelete: async (docId) => {
           await deletePersonalNoteCloud(state.user.uid, docId);
+          if (state.detailNoteDocId === docId) {
+            state.detailNoteDocId = null;
+          }
           showToast('Note deleted');
         }
       })
@@ -5812,29 +5825,23 @@ function renderAiSubscriptionAccountCard() {
 
 function bindViewportMetrics() {
   const vv = window.visualViewport;
-  const ua = navigator.userAgent || '';
-  const isIPad = /iPad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const isIOSDevice = /iPad|iPhone|iPod/i.test(ua) || isIPad;
   const isIosStandalone = (() => {
     const standalone =
       window.navigator.standalone === true ||
       (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-    return Boolean(standalone && isIOSDevice);
+    if (!standalone) return false;
+    const ua = navigator.userAgent || '';
+    return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   })();
 
-  const root = document.documentElement;
-  root.classList.toggle('is-ipad', isIPad);
-  root.classList.toggle('is-ios-standalone', isIosStandalone);
-
   const sync = () => {
+    const root = document.documentElement;
     const rootStyle = root.style;
     const innerW = window.innerWidth || root.clientWidth || 0;
     const innerH = window.innerHeight || root.clientHeight || 0;
     const vvH = vv ? vv.height : innerH;
     const vvTop = vv ? vv.offsetTop : 0;
     const keyboardOpen = innerH - vvH > 100;
-
-    root.classList.toggle('is-keyboard-open', keyboardOpen);
 
     if (keyboardOpen) {
       rootStyle.setProperty('--vvh', `${Math.round(vvH)}px`);
@@ -5865,7 +5872,7 @@ function bindViewportMetrics() {
 
         const rawSafeBottom = parseFloat(getComputedStyle(root).getPropertyValue('--env-safe-bottom')) || 0;
         if (icbGap > 0 && rawSafeBottom < 1 && screenLong >= 812) {
-          rootStyle.setProperty('--safe-bottom', `${isIPad ? 20 : (isPortrait ? 34 : 21)}px`);
+          rootStyle.setProperty('--safe-bottom', `${isPortrait ? 34 : 21}px`);
         } else {
           rootStyle.removeProperty('--safe-bottom');
         }
@@ -5877,11 +5884,7 @@ function bindViewportMetrics() {
       }
     }
 
-    if (isIPad && innerH > 0) {
-      rootStyle.setProperty('--app-height', `${Math.round(innerH)}px`);
-    } else {
-      rootStyle.removeProperty('--app-height');
-    }
+    rootStyle.removeProperty('--app-height');
     rootStyle.removeProperty('--icb-gap');
     rootStyle.removeProperty('--safe-bottom');
   };
@@ -6114,6 +6117,7 @@ function initMainTabSwipeGesture() {
         state.showLanding ||
         !state.user ||
         state.geminiOpen ||
+        state.detailNoteDocId ||
         state.modal ||
         (modalRoot && modalRoot.children.length > 0)
       ) {
