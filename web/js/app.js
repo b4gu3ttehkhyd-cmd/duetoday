@@ -92,7 +92,6 @@ import {
   renderAdminAiModal,
   renderAllAnnouncementsModal,
   renderAnnouncementDetailModal,
-  renderAssignmentDetailModal,
   renderClassModal,
   renderCompleteEmailLinkModal,
   renderConfirmDialogModal,
@@ -102,7 +101,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=93';
+} from './modals.js?v=94';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -159,13 +158,14 @@ import {
   saveCustomThemePalette
 } from './theme-studio.js?v=106';
 import { renderNoteDetailScreen } from './note-detail.js?v=2';
+import { renderAssignmentDetailScreen } from './assignment-detail.js?v=1';
 import {
   formatNoteScheduleSummary,
   isDailyRecurringNote,
   isNoteReminderPast
 } from './note-reminder.js?v=1';
 
-const WEB_APP_VERSION = 'v117';
+const WEB_APP_VERSION = 'v118';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -254,6 +254,14 @@ const state = {
   // Note detail screen state
   detailNoteDocId: null,
 
+  // Assignment detail screen state
+  detailItemKey: null,
+  detailItemFallback: null,
+  detailItemCourse: null,
+  detailItemCanRefresh: false,
+  detailItemRefreshing: false,
+  detailItemProxyNeedsCommentsUpdate: false,
+
   // Active modal descriptor
   modal: null
 };
@@ -275,6 +283,7 @@ let pendingFocusGeminiInput = false;
 let pendingModalCloseTimer = null;
 let pendingGeminiCloseTimer = null;
 let pendingNoteDetailCloseTimer = null;
+let pendingItemDetailCloseTimer = null;
 let lastProgressPct = null;
 let landingAnimDone = false;
 let lastLocalQuotaCommitAtMs = 0;
@@ -890,18 +899,61 @@ function canRefreshCanvasSubmission(item) {
   return /^asgn_\d+$/.test(itemId) && /^\d+$/.test(courseId);
 }
 
-function openAssignmentDetailModal(item, course) {
+function clearDetailItemState() {
+  state.detailItemKey = null;
+  state.detailItemFallback = null;
+  state.detailItemCourse = null;
+  state.detailItemCanRefresh = false;
+  state.detailItemRefreshing = false;
+  state.detailItemProxyNeedsCommentsUpdate = false;
+}
+
+function openAssignmentDetailScreen(item, course) {
+  const key = item?.docId || item?.itemId;
+  if (!key) return;
+  if (pendingItemDetailCloseTimer) {
+    clearTimeout(pendingItemDetailCloseTimer);
+    pendingItemDetailCloseTimer = null;
+  }
+  if (pendingNoteDetailCloseTimer) {
+    clearTimeout(pendingNoteDetailCloseTimer);
+    pendingNoteDetailCloseTimer = null;
+  }
+  state.detailNoteDocId = null;
   const canRefresh = canRefreshCanvasSubmission(item);
-  openModal({
-    type: 'item',
-    item,
-    course,
-    canRefreshSubmission: canRefresh,
-    isRefreshingSubmission: canRefresh,
-    proxyNeedsCommentsUpdate: false
-  });
+  if (state.detailItemKey !== key) {
+    pendingNavAnim = 'item-detail-in';
+  }
+  state.detailItemKey = key;
+  state.detailItemFallback = item;
+  state.detailItemCourse = course || null;
+  state.detailItemCanRefresh = canRefresh;
+  state.detailItemRefreshing = canRefresh;
+  state.detailItemProxyNeedsCommentsUpdate = false;
+  render();
   if (canRefresh) {
     refreshAssignmentSubmissionWeb(item, { silent: true });
+  }
+}
+
+function closeAssignmentDetailScreen() {
+  if (!state.detailItemKey) return;
+  if (pendingItemDetailCloseTimer) {
+    clearTimeout(pendingItemDetailCloseTimer);
+    pendingItemDetailCloseTimer = null;
+  }
+  const overlay = appRoot?.querySelector('.assignment-detail-overlay');
+  if (overlay) {
+    overlay.classList.remove('is-entering');
+    overlay.classList.add('closing');
+    pendingItemDetailCloseTimer = setTimeout(() => {
+      pendingItemDetailCloseTimer = null;
+      clearDetailItemState();
+      render();
+    }, 240);
+  } else {
+    clearDetailItemState();
+    render();
   }
 }
 
@@ -913,9 +965,16 @@ async function refreshAssignmentSubmissionWeb(item, { silent = false } = {}) {
   const conn = state.canvasConn;
   const proxyUrl = conn?.proxyUrl || getCanvasProxyUrl();
 
-  if (state.modal?.type === 'item' && state.modal.item?.itemId === itemId) {
-    state.modal = { ...state.modal, isRefreshingSubmission: true };
-    renderModal();
+  const matchesActiveDetail = () => Boolean(
+    state.detailItemKey &&
+    (state.detailItemKey === item.docId ||
+      state.detailItemKey === itemId ||
+      state.detailItemFallback?.itemId === itemId)
+  );
+
+  if (matchesActiveDetail()) {
+    state.detailItemRefreshing = true;
+    render();
   }
 
   try {
@@ -949,23 +1008,20 @@ async function refreshAssignmentSubmissionWeb(item, { silent = false } = {}) {
       render();
     }
 
-    if (state.modal?.type === 'item' && state.modal.item?.itemId === itemId) {
-      const latestItem = state.items.find((it) => it.itemId === itemId) || updatedItem;
-      state.modal = {
-        ...state.modal,
-        item: latestItem,
-        isRefreshingSubmission: false,
-        proxyNeedsCommentsUpdate: Boolean(proxyNeedsCommentsUpdate)
-      };
-      renderModal();
+    if (matchesActiveDetail()) {
+      const latestItem = state.items.find((it) => it.itemId === itemId || (item.docId && it.docId === item.docId)) || updatedItem;
+      state.detailItemFallback = latestItem;
+      state.detailItemRefreshing = false;
+      state.detailItemProxyNeedsCommentsUpdate = Boolean(proxyNeedsCommentsUpdate);
+      render();
     }
     if (!silent) {
       showToast(submission ? 'Grade & comments updated' : 'No new submission updates yet');
     }
   } catch (err) {
-    if (state.modal?.type === 'item' && state.modal.item?.itemId === itemId) {
-      state.modal = { ...state.modal, isRefreshingSubmission: false };
-      renderModal();
+    if (matchesActiveDetail()) {
+      state.detailItemRefreshing = false;
+      render();
     }
     if (!silent) {
       showToast(err?.message || 'Could not refresh grade from Canvas');
@@ -1002,13 +1058,19 @@ function navigateToTab(tabId) {
     clearTimeout(pendingNoteDetailCloseTimer);
     pendingNoteDetailCloseTimer = null;
   }
+  if (pendingItemDetailCloseTimer) {
+    clearTimeout(pendingItemDetailCloseTimer);
+    pendingItemDetailCloseTimer = null;
+  }
   const wasGemini = state.geminiOpen;
   const wasNoteDetail = Boolean(state.detailNoteDocId);
+  const wasItemDetail = Boolean(state.detailItemKey);
   const prevIdx = TABS.findIndex((t) => t.id === state.activeTab);
   const nextIdx = TABS.findIndex((t) => t.id === tabId);
   state.geminiOpen = false;
   state.detailNoteDocId = null;
-  if (wasGemini || wasNoteDetail) {
+  clearDetailItemState();
+  if (wasGemini || wasNoteDetail || wasItemDetail) {
     pendingNavAnim = 'tab-fade';
   } else if (prevIdx !== -1 && nextIdx !== -1 && nextIdx !== prevIdx) {
     pendingNavAnim = nextIdx > prevIdx ? 'tab-next' : 'tab-prev';
@@ -1039,7 +1101,12 @@ function openGeminiOverlay({ topUp = false, preselect = null, autoFocus = true }
     clearTimeout(pendingNoteDetailCloseTimer);
     pendingNoteDetailCloseTimer = null;
   }
+  if (pendingItemDetailCloseTimer) {
+    clearTimeout(pendingItemDetailCloseTimer);
+    pendingItemDetailCloseTimer = null;
+  }
   state.detailNoteDocId = null;
+  clearDetailItemState();
   if (!state.geminiOpen) {
     pendingNavAnim = 'gemini-in';
     if (!geminiHistoryToggledByUser && window.innerWidth >= 980 && state.geminiChats.length > 0) {
@@ -1086,6 +1153,11 @@ function openNoteDetailScreen(note) {
     clearTimeout(pendingNoteDetailCloseTimer);
     pendingNoteDetailCloseTimer = null;
   }
+  if (pendingItemDetailCloseTimer) {
+    clearTimeout(pendingItemDetailCloseTimer);
+    pendingItemDetailCloseTimer = null;
+  }
+  clearDetailItemState();
   if (state.detailNoteDocId !== note.docId) {
     pendingNavAnim = 'note-detail-in';
   }
@@ -1099,7 +1171,7 @@ function closeNoteDetailScreen() {
     clearTimeout(pendingNoteDetailCloseTimer);
     pendingNoteDetailCloseTimer = null;
   }
-  const overlay = appRoot?.querySelector('.note-detail-overlay');
+  const overlay = appRoot?.querySelector('.note-detail-overlay:not(.assignment-detail-overlay)');
   if (overlay) {
     overlay.classList.remove('is-entering');
     overlay.classList.add('closing');
@@ -1128,6 +1200,8 @@ window.addEventListener('keydown', (e) => {
       closeGeminiOverlay();
     } else if (state.detailNoteDocId) {
       closeNoteDetailScreen();
+    } else if (state.detailItemKey) {
+      closeAssignmentDetailScreen();
     }
   }
 });
@@ -1209,6 +1283,11 @@ function resetWorkspaceStateForAccountSwitch() {
     pendingNoteDetailCloseTimer = null;
   }
   state.detailNoteDocId = null;
+  if (pendingItemDetailCloseTimer) {
+    clearTimeout(pendingItemDetailCloseTimer);
+    pendingItemDetailCloseTimer = null;
+  }
+  clearDetailItemState();
   if (pendingModalCloseTimer) {
     clearTimeout(pendingModalCloseTimer);
     pendingModalCloseTimer = null;
@@ -3346,9 +3425,14 @@ function renderWorkspaceShell(navAnim) {
               clearTimeout(pendingNoteDetailCloseTimer);
               pendingNoteDetailCloseTimer = null;
             }
+            if (pendingItemDetailCloseTimer) {
+              clearTimeout(pendingItemDetailCloseTimer);
+              pendingItemDetailCloseTimer = null;
+            }
             landingAnimDone = false;
             state.geminiOpen = false;
             state.detailNoteDocId = null;
+            clearDetailItemState();
             state.showLanding = true;
             render();
           }
@@ -3675,11 +3759,62 @@ function renderWorkspaceShell(navAnim) {
     }
   }
 
-  return el('div', { className: 'workspace-shell' }, desktopRail, main, fab, screenDock, mobileNav, noteDetailOverlay, geminiOverlay);
+  let assignmentDetailOverlay = null;
+  if (state.detailItemKey && !state.geminiOpen && !state.detailNoteDocId) {
+    const detailItem =
+      state.items.find(
+        (it) =>
+          (it.docId && it.docId === state.detailItemKey) ||
+          (it.itemId && it.itemId === state.detailItemKey)
+      ) || state.detailItemFallback;
+    if (!detailItem) {
+      clearDetailItemState();
+    } else {
+      const detailCourse =
+        state.courses.find(
+          (c) => c.docId === detailItem.courseId || c.courseId === detailItem.courseId
+        ) || state.detailItemCourse || null;
+      const inner = renderAssignmentDetailScreen({
+        item: detailItem,
+        course: detailCourse,
+        isRefreshingSubmission: Boolean(state.detailItemRefreshing),
+        canRefreshSubmission: Boolean(state.detailItemCanRefresh),
+        proxyNeedsCommentsUpdate: Boolean(state.detailItemProxyNeedsCommentsUpdate),
+        onRefreshSubmission: (targetItem) => refreshAssignmentSubmissionWeb(targetItem, { silent: false }),
+        onBack: closeAssignmentDetailScreen,
+        onToggleComplete: requestToggleItem,
+        onAskGemini: handleAskGeminiAboutItem,
+        onStartFocus: handleStartFocusForItem,
+        onCopy: async (text) => {
+          try {
+            if (navigator.clipboard?.writeText) {
+              await navigator.clipboard.writeText(text);
+              showToast('Assignment details copied to clipboard');
+            } else {
+              showToast('Clipboard copy unavailable in this browser');
+            }
+          } catch (_) {
+            showToast('Could not copy assignment details');
+          }
+        }
+      });
+      assignmentDetailOverlay = el(
+        'div',
+        {
+          className: `note-detail-overlay assignment-detail-overlay${navAnim === 'item-detail-in' ? ' is-entering' : ''}`,
+          role: 'dialog',
+          'aria-label': detailItem.title ? `Assignment Details: ${detailItem.title}` : 'Assignment Details'
+        },
+        inner
+      );
+    }
+  }
+
+  return el('div', { className: 'workspace-shell' }, desktopRail, main, fab, screenDock, mobileNav, assignmentDetailOverlay, noteDetailOverlay, geminiOverlay);
 }
 
 function renderMobileFab() {
-  if (state.geminiOpen || state.detailNoteDocId) return null;
+  if (state.geminiOpen || state.detailNoteDocId || state.detailItemKey) return null;
   if (state.activeTab === 'today' || state.activeTab === 'due') {
     return el(
       'button',
@@ -4855,7 +4990,7 @@ function renderAcademicItemCard(item, courseMap) {
     'div',
     {
       className: cardClasses.join(' '),
-      onClick: () => openAssignmentDetailModal(item, course)
+      onClick: () => openAssignmentDetailScreen(item, course)
     },
     el('div', { className: 'accent-bar', style: { backgroundColor: color } }),
     el(
@@ -5402,21 +5537,6 @@ function renderModal() {
         platform,
         onClose: closeModal,
         onCopyLink: () => copyText(window.location.href, 'Link copied — open Safari and paste it!')
-      })
-    );
-  } else if (state.modal.type === 'item') {
-    modalRoot.appendChild(
-      renderAssignmentDetailModal({
-        item: state.modal.item,
-        course: state.modal.course,
-        isRefreshingSubmission: Boolean(state.modal.isRefreshingSubmission),
-        canRefreshSubmission: Boolean(state.modal.canRefreshSubmission),
-        proxyNeedsCommentsUpdate: Boolean(state.modal.proxyNeedsCommentsUpdate),
-        onRefreshSubmission: (targetItem) => refreshAssignmentSubmissionWeb(targetItem, { silent: false }),
-        onClose: closeModal,
-        onToggleComplete: requestToggleItem,
-        onAskGemini: handleAskGeminiAboutItem,
-        onStartFocus: handleStartFocusForItem
       })
     );
   } else if (state.modal.type === 'announcementDetail') {
@@ -6134,6 +6254,7 @@ function initMainTabSwipeGesture() {
         !state.user ||
         state.geminiOpen ||
         state.detailNoteDocId ||
+        state.detailItemKey ||
         state.modal ||
         (modalRoot && modalRoot.children.length > 0)
       ) {

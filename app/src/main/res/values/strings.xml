@@ -259,6 +259,19 @@
     <string name="detail_comments_loading">Checking Canvas for grade &amp; comments…</string>
     <string name="detail_comments_refresh_cd">Refresh grade and comments</string>
     <string name="detail_comments_count_cd">%1$d teacher comments</string>
+    <string name="assignment_detail_screen_title">Assignment Details</string>
+    <string name="assignment_detail_back_cd">Back from assignment details</string>
+    <string name="assignment_detail_top_canvas">Canvas</string>
+    <string name="assignment_detail_body_heading">Instructions &amp; Details</string>
+    <string name="assignment_detail_body_empty">No instructions or description provided on Canvas yet.</string>
+    <string name="assignment_detail_info_heading">Assignment Info</string>
+    <string name="assignment_detail_course_label">Course</string>
+    <string name="assignment_detail_type_label">Type</string>
+    <string name="assignment_detail_time_left_label">Time Left</string>
+    <string name="assignment_detail_grade_row_label">Score</string>
+    <string name="assignment_detail_graded_at_label">Graded At</string>
+    <string name="assignment_detail_synced_label">Last Synced</string>
+    <string name="assignment_detail_completed_label">Completed</string>
 
     <!-- Notifications -->
     <string name="notif_channel_name">Classes, Deadlines &amp; Notes</string>

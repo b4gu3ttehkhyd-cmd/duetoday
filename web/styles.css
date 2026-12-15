@@ -9430,6 +9430,15 @@ body.no-webgl #app-root :is(
   color: var(--error);
 }
 
+.note-detail-overlay .detail-grade-card {
+  border-radius: 22px;
+  padding: 16px 18px;
+}
+
+.note-detail-overlay .detail-comment-card {
+  border-radius: 16px;
+}
+
 @media (min-width: 860px) {
   .note-detail-overlay {
     top: 0;

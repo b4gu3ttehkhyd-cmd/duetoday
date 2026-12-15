@@ -150,13 +150,13 @@ import com.example.ui.components.AddEditNoteSheet
 import com.example.ui.components.AdminAiAccessDialog
 import com.example.ui.components.AllAnnouncementsSheet
 import com.example.ui.components.AnnouncementDetailSheet
-import com.example.ui.components.AssignmentDetailSheet
 import com.example.ui.components.CourseVisibilitySheet
 import com.example.ui.components.LiquidGlassBottomNav
 import com.example.ui.components.LiquidGlassNavItem
 import com.example.ui.components.LiquidGlassNavRail
 import com.example.ui.components.ScheduleImportSheet
 import com.example.ui.screens.AccountCoursesScreen
+import com.example.ui.screens.AssignmentDetailScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ClassScheduleScreen
 import com.example.ui.screens.ConnectScreen
@@ -956,23 +956,6 @@ fun DueTodayApp(
         }
     }
 
-    // Assignment Detail Bottom Sheet
-    uiState.selectedDetailItem?.let { item ->
-        val canRefreshSub = uiState.account.mode == com.example.data.security.ConnectionMode.CANVAS_API &&
-            (item.id.startsWith("asgn_", ignoreCase = true) || item.id.startsWith("assign_", ignoreCase = true)) &&
-            item.courseId.toLongOrNull() != null
-        AssignmentDetailSheet(
-            item = item,
-            onDismiss = { viewModel.closeItemDetail() },
-            onToggleComplete = { onRequestToggleItem(item) },
-            onAskGemini = { viewModel.openGeminiForAssignment(item) },
-            onStartFocus = { viewModel.startFocusForItem(item) },
-            isRefreshingSubmission = uiState.isLoadingSubmissionDetail,
-            canRefreshSubmission = canRefreshSub,
-            onRefreshSubmission = { viewModel.refreshSelectedItemSubmission() }
-        )
-    }
-
     // All Canvas Announcements Bottom Sheet
     if (uiState.showAllAnnouncementsSheet) {
         AllAnnouncementsSheet(
@@ -1118,6 +1101,37 @@ fun DueTodayApp(
             onDelete = { session -> viewModel.deleteClassSession(session) },
             onImportFromScreenshot = launchSchedulePhotoPicker
         )
+    }
+
+    // Full-screen Assignment Detail Screen (opened when tapping an assignment)
+    val detailItem = uiState.selectedDetailItem
+    AnimatedVisibility(
+        visible = detailItem != null,
+        enter = fadeIn(tween(340, easing = DueTodayMotion.EaseElegant)) +
+            slideInVertically(tween(380, easing = DueTodayMotion.EaseElegant)) { it / 14 },
+        exit = fadeOut(tween(240, easing = DueTodayMotion.EaseInOutStandard)) +
+            slideOutVertically(tween(260, easing = DueTodayMotion.EaseInOutStandard)) { it / 14 }
+    ) {
+        if (detailItem != null) {
+            BackHandler {
+                viewModel.closeItemDetail()
+            }
+            val matchingCourse = uiState.courses.firstOrNull { it.id == detailItem.courseId }
+            val canRefreshSub = uiState.account.mode == com.example.data.security.ConnectionMode.CANVAS_API &&
+                (detailItem.id.startsWith("asgn_", ignoreCase = true) || detailItem.id.startsWith("assign_", ignoreCase = true)) &&
+                detailItem.courseId.toLongOrNull() != null
+            AssignmentDetailScreen(
+                item = detailItem,
+                course = matchingCourse,
+                onBack = { viewModel.closeItemDetail() },
+                onToggleComplete = { onRequestToggleItem(detailItem) },
+                onAskGemini = { viewModel.openGeminiForAssignment(detailItem) },
+                onStartFocus = { viewModel.startFocusForItem(detailItem) },
+                isRefreshingSubmission = uiState.isLoadingSubmissionDetail,
+                canRefreshSubmission = canRefreshSub,
+                onRefreshSubmission = { viewModel.refreshSelectedItemSubmission() }
+            )
+        }
     }
 
     // Full-screen Personal Note Detail Screen (opened when tapping a note)
