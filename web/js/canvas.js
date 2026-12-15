@@ -60,16 +60,33 @@ export function clearCachedCanvasData(uid = null) {
   }
 }
 
-export function clearCanvasConnection(uid = null) {
-  try {
-    if (uid) {
-      localStorage.removeItem(storageKeyForUid(uid));
+export function clearCanvasConnection(uid = null, { purgeAll = false } = {}) {
+  const removeMatching = (store) => {
+    if (!store) return;
+    try {
+      if (uid) {
+        const key = storageKeyForUid(uid);
+        if (key) store.removeItem(key);
+      }
+      store.removeItem(LEGACY_STORAGE_KEY);
+      if (purgeAll) {
+        const toDelete = [];
+        for (let i = 0; i < store.length; i += 1) {
+          const k = store.key(i);
+          if (k && (k.startsWith(STORAGE_KEY_PREFIX) || k.startsWith(DATA_CACHE_KEY_PREFIX))) {
+            toDelete.push(k);
+          }
+        }
+        toDelete.forEach((k) => store.removeItem(k));
+      }
+    } catch {
+      // Ignore storage access errors
     }
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
-    clearCachedCanvasData(uid);
-  } catch {
-    // Ignore
-  }
+  };
+
+  removeMatching(typeof localStorage !== 'undefined' ? localStorage : null);
+  removeMatching(typeof sessionStorage !== 'undefined' ? sessionStorage : null);
+  clearCachedCanvasData(uid);
 }
 
 export function normalizeCanvasHost(rawInput) {
@@ -110,23 +127,39 @@ export function normalizeCanvasConnectionRecord(raw) {
   return {
     schoolHost: normalizeCanvasHost(raw.schoolHost || ''),
     accessToken,
-    proxyUrl: normalizeProxyUrl(raw.proxyUrl || ''),
+    proxyUrl: '',
     icsFeedUrl,
     studentName: String(raw.studentName || '').trim(),
     lastSyncMillis: Number(raw.lastSyncMillis) || 0,
-    autoSyncEnabled: raw.autoSyncEnabled !== false
+    autoSyncEnabled: raw.autoSyncEnabled !== false,
+    sessionOnly: Boolean(raw.sessionOnly)
   };
 }
 
 export function loadSavedCanvasConnection(uid = null) {
   try {
     // Always purge unscoped legacy tokens so another Google account on this browser never inherits them.
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(LEGACY_STORAGE_KEY);
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(LEGACY_STORAGE_KEY);
     const key = storageKeyForUid(uid);
     if (!key) return null;
-    const raw = localStorage.getItem(key);
-    if (!raw) return null;
-    return normalizeCanvasConnectionRecord(JSON.parse(raw));
+
+    if (typeof sessionStorage !== 'undefined') {
+      const sessionRaw = sessionStorage.getItem(key);
+      if (sessionRaw) {
+        const parsed = normalizeCanvasConnectionRecord(JSON.parse(sessionRaw));
+        if (parsed) return { ...parsed, sessionOnly: true };
+      }
+    }
+
+    if (typeof localStorage !== 'undefined') {
+      const localRaw = localStorage.getItem(key);
+      if (localRaw) {
+        const parsed = normalizeCanvasConnectionRecord(JSON.parse(localRaw));
+        if (parsed) return { ...parsed, sessionOnly: false };
+      }
+    }
+    return null;
   } catch {
     return null;
   }
@@ -134,15 +167,27 @@ export function loadSavedCanvasConnection(uid = null) {
 
 export function saveCanvasConnection(conn, uid = null) {
   try {
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(LEGACY_STORAGE_KEY);
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(LEGACY_STORAGE_KEY);
     const key = storageKeyForUid(uid);
     if (!key) return;
     const normalized = normalizeCanvasConnectionRecord(conn);
     if (!normalized) {
-      localStorage.removeItem(key);
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
+      if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(key);
       return;
     }
-    localStorage.setItem(key, JSON.stringify(normalized));
+    if (normalized.sessionOnly) {
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(key, JSON.stringify({ ...normalized, sessionOnly: true }));
+      }
+    } else {
+      if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(key);
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(key, JSON.stringify({ ...normalized, sessionOnly: false }));
+      }
+    }
   } catch {
     // Ignore storage quota errors
   }
@@ -344,15 +389,44 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = CANVAS_FETCH_TIME
   }
 }
 
-async function canvasGetJson({ proxyUrl, schoolHost, accessToken, pathAndQuery }) {
+const workerAuthCapCache = new Map();
+
+async function resolveWorkerFirebaseAuthHeaders(proxyBase, getFirebaseIdToken) {
+  if (typeof getFirebaseIdToken !== 'function') return {};
+  let supportsHeader = workerAuthCapCache.get(proxyBase);
+  if (supportsHeader === undefined) {
+    try {
+      const healthRes = await fetchWithTimeout(`${proxyBase}/health`, { method: 'GET', cache: 'no-store' }, 4000);
+      if (healthRes.ok) {
+        const health = await healthRes.json().catch(() => ({}));
+        supportsHeader = Boolean(health?.canvasAuthHeader);
+      } else {
+        supportsHeader = false;
+      }
+    } catch {
+      supportsHeader = false;
+    }
+    workerAuthCapCache.set(proxyBase, supportsHeader);
+  }
+  if (!supportsHeader) return {};
+  try {
+    const idToken = await getFirebaseIdToken();
+    return idToken ? { 'X-Firebase-Auth': idToken } : {};
+  } catch {
+    return {};
+  }
+}
+
+async function canvasGetJson({ proxyUrl, schoolHost, accessToken, pathAndQuery, firebaseAuthHeaders = null }) {
   const base = normalizeProxyUrl(proxyUrl);
   if (!base) {
-    throw new Error('Canvas sync proxy URL is not configured yet. Deploy the Cloudflare Worker and set CANVAS_PROXY_URL (or enter your Worker URL below).');
+    throw new Error('Canvas sync proxy URL is not configured yet.');
   }
   const url = `${base}${pathAndQuery.startsWith('/') ? pathAndQuery : `/${pathAndQuery}`}`;
   const res = await fetchWithTimeout(url, {
     method: 'GET',
     headers: {
+      ...(firebaseAuthHeaders || {}),
       Authorization: `Bearer ${accessToken}`,
       'X-Canvas-Host': schoolHost,
       Accept: 'application/json'
@@ -361,6 +435,16 @@ async function canvasGetJson({ proxyUrl, schoolHost, accessToken, pathAndQuery }
   });
 
   if (res.status === 401) {
+    let detail = '';
+    try {
+      const errBody = await res.json();
+      detail = errBody?.error || '';
+    } catch {
+      // Ignore parse error
+    }
+    if (/firebase|sign in/i.test(detail)) {
+      throw new Error(detail);
+    }
     throw new Error('Canvas rejected your Access Token. Double-check your school URL and paste a fresh token from Canvas → Account → Settings → + New Access Token.');
   }
   if (res.status === 403) {
@@ -399,11 +483,14 @@ async function canvasGetJson({ proxyUrl, schoolHost, accessToken, pathAndQuery }
  * Performs a fast single-wave Canvas LMS sync (courses + live grades, planner items,
  * missing submissions, and conditional fallbacks only if needed) via the configured CORS proxy.
  */
-export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, skipUserProfile = false }) {
+export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, skipUserProfile = false, getFirebaseIdToken = null }) {
   const host = normalizeCanvasHost(schoolHost);
   const token = String(accessToken || '').replace(/^bearer\s+/i, '').replace(/\s+/g, '').trim();
-  if (!host) throw new Error('Enter your school Canvas URL (for example: school.instructure.com).');
+  if (!host) throw new Error('Enter your school Canvas URL (for example: hkaa.instructure.com).');
   if (!token) throw new Error('Enter your Canvas Access Token.');
+  const base = normalizeProxyUrl(proxyUrl);
+  if (!base) throw new Error('Canvas sync proxy URL is not configured yet.');
+  const firebaseAuthHeaders = await resolveWorkerFirebaseAuthHeaders(base, getFirebaseIdToken);
 
   const nowMs = Date.now();
   const startIso = new Date(nowMs - 35 * 86400 * 1000).toISOString();
@@ -418,18 +505,20 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
   const [userDto, rawCourses, plannerItems, missingSubs] = await Promise.all([
     skipUserProfile
       ? Promise.resolve(null)
-      : canvasGetJson({ proxyUrl, schoolHost: host, accessToken: token, pathAndQuery: '/api/v1/users/self' }),
+      : canvasGetJson({ proxyUrl: base, schoolHost: host, accessToken: token, pathAndQuery: '/api/v1/users/self', firebaseAuthHeaders }),
     canvasGetJson({
-      proxyUrl,
+      proxyUrl: base,
       schoolHost: host,
       accessToken: token,
-      pathAndQuery: '/api/v1/courses?enrollment_state=active&include[]=total_scores&include[]=current_grading_period_scores&per_page=50'
+      pathAndQuery: '/api/v1/courses?enrollment_state=active&include[]=total_scores&include[]=current_grading_period_scores&per_page=50',
+      firebaseAuthHeaders
     }),
     canvasGetJson({
-      proxyUrl,
+      proxyUrl: base,
       schoolHost: host,
       accessToken: token,
-      pathAndQuery: `/api/v1/planner/items?start_date=${encodeURIComponent(startIso)}&end_date=${encodeURIComponent(endIso)}&per_page=100`
+      pathAndQuery: `/api/v1/planner/items?start_date=${encodeURIComponent(startIso)}&end_date=${encodeURIComponent(endIso)}&per_page=100`,
+      firebaseAuthHeaders
     })
       .then((res) => {
         plannerOk = Array.isArray(res);
@@ -440,10 +529,11 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
         return [];
       }),
     canvasGetJson({
-      proxyUrl,
+      proxyUrl: base,
       schoolHost: host,
       accessToken: token,
-      pathAndQuery: '/api/v1/users/self/missing_submissions?per_page=100'
+      pathAndQuery: '/api/v1/users/self/missing_submissions?per_page=100',
+      firebaseAuthHeaders
     })
       .then((res) => {
         missingOk = Array.isArray(res);
@@ -469,10 +559,11 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
 
   const rawEnrollments = eligibleRawCourses.length > 0 && !hasAnyInlineGrade
     ? await canvasGetJson({
-        proxyUrl,
+        proxyUrl: base,
         schoolHost: host,
         accessToken: token,
-        pathAndQuery: '/api/v1/users/self/enrollments?type[]=StudentEnrollment&state[]=active&per_page=50'
+        pathAndQuery: '/api/v1/users/self/enrollments?type[]=StudentEnrollment&state[]=active&per_page=50',
+        firebaseAuthHeaders
       }).catch(() => [])
     : [];
 
@@ -537,20 +628,22 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
       .join('&');
 
     const annPromise = canvasGetJson({
-      proxyUrl,
+      proxyUrl: base,
       schoolHost: host,
       accessToken: token,
-      pathAndQuery: `/api/v1/announcements?${contextParams}&start_date=${encodeURIComponent(annStartIso)}&end_date=${encodeURIComponent(annEndIso)}&active_only=true&per_page=50`
+      pathAndQuery: `/api/v1/announcements?${contextParams}&start_date=${encodeURIComponent(annStartIso)}&end_date=${encodeURIComponent(annEndIso)}&active_only=true&per_page=50`,
+      firebaseAuthHeaders
     }).catch(() => null);
 
     const subCourses = courses.slice(0, 16);
     const subsPromise = Promise.all(
       subCourses.map((course) =>
         canvasGetJson({
-          proxyUrl,
+          proxyUrl: base,
           schoolHost: host,
           accessToken: token,
-          pathAndQuery: `/api/v1/courses/${encodeURIComponent(course.courseId)}/students/submissions?student_ids[]=self&include[]=submission_comments&per_page=100`
+          pathAndQuery: `/api/v1/courses/${encodeURIComponent(course.courseId)}/students/submissions?student_ids[]=self&include[]=submission_comments&per_page=100`,
+          firebaseAuthHeaders
         })
           .then((res) => ({ ok: true, course, list: Array.isArray(res) ? res : [] }))
           .catch((err) => ({ ok: false, course, allowlistBlocked: isProxyAllowlistError(err), list: [] }))
@@ -584,10 +677,11 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
       const fallbackLists = await Promise.all(
         fallbackCourses.slice(0, 12).map((course) =>
           canvasGetJson({
-            proxyUrl,
+            proxyUrl: base,
             schoolHost: host,
             accessToken: token,
-            pathAndQuery: `/api/v1/courses/${encodeURIComponent(course.courseId)}/assignments?include[]=submission&per_page=100`
+            pathAndQuery: `/api/v1/courses/${encodeURIComponent(course.courseId)}/assignments?include[]=submission&per_page=100`,
+            firebaseAuthHeaders
           }).catch(() => [])
         )
       );
@@ -613,10 +707,11 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
     ? await Promise.all(
         courses.slice(0, 6).map((course) =>
           canvasGetJson({
-            proxyUrl,
+            proxyUrl: base,
             schoolHost: host,
             accessToken: token,
-            pathAndQuery: `/api/v1/courses/${encodeURIComponent(course.courseId)}/assignments?bucket=upcoming&order_by=due_at&include[]=submission&per_page=40`
+            pathAndQuery: `/api/v1/courses/${encodeURIComponent(course.courseId)}/assignments?bucket=upcoming&order_by=due_at&include[]=submission&per_page=40`,
+            firebaseAuthHeaders
           })
             .then((res) => {
               if (Array.isArray(res)) courseAssignOkCount += 1;
@@ -923,21 +1018,24 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
  * Falls back cleanly to /assignments?include[]=submission if an older Cloudflare Worker hasn't
  * allowlisted /submissions/self yet.
  */
-export async function fetchSingleAssignmentSubmission({ schoolHost, accessToken, proxyUrl, courseId, assignmentId }) {
+export async function fetchSingleAssignmentSubmission({ schoolHost, accessToken, proxyUrl, courseId, assignmentId, getFirebaseIdToken = null }) {
   const host = normalizeCanvasHost(schoolHost);
   const token = String(accessToken || '').replace(/^bearer\s+/i, '').replace(/\s+/g, '').trim();
   const cid = String(courseId || '').trim();
   const aid = String(assignmentId || '').trim();
-  if (!host || !token || !cid || !aid || !/^\d+$/.test(cid) || !/^\d+$/.test(aid)) {
+  const base = normalizeProxyUrl(proxyUrl);
+  if (!base || !host || !token || !cid || !aid || !/^\d+$/.test(cid) || !/^\d+$/.test(aid)) {
     return { submission: null, proxyNeedsCommentsUpdate: false };
   }
+  const firebaseAuthHeaders = await resolveWorkerFirebaseAuthHeaders(base, getFirebaseIdToken);
 
   try {
     const sub = await canvasGetJson({
-      proxyUrl,
+      proxyUrl: base,
       schoolHost: host,
       accessToken: token,
-      pathAndQuery: `/api/v1/courses/${encodeURIComponent(cid)}/assignments/${encodeURIComponent(aid)}/submissions/self?include[]=submission_comments`
+      pathAndQuery: `/api/v1/courses/${encodeURIComponent(cid)}/assignments/${encodeURIComponent(aid)}/submissions/self?include[]=submission_comments`,
+      firebaseAuthHeaders
     });
     return { submission: sub && typeof sub === 'object' ? sub : null, proxyNeedsCommentsUpdate: false };
   } catch (err) {
@@ -946,10 +1044,11 @@ export async function fetchSingleAssignmentSubmission({ schoolHost, accessToken,
     }
     // Older Worker deployed without /submissions/self — fall back to allowlisted assignments route for grades
     const list = await canvasGetJson({
-      proxyUrl,
+      proxyUrl: base,
       schoolHost: host,
       accessToken: token,
-      pathAndQuery: `/api/v1/courses/${encodeURIComponent(cid)}/assignments?include[]=submission&per_page=100`
+      pathAndQuery: `/api/v1/courses/${encodeURIComponent(cid)}/assignments?include[]=submission&per_page=100`,
+      firebaseAuthHeaders
     }).catch(() => []);
     const matched = Array.isArray(list) ? list.find((a) => String(a?.id) === aid) : null;
     return {
@@ -964,7 +1063,7 @@ export async function fetchSingleAssignmentSubmission({ schoolHost, accessToken,
 /**
  * Fetches & parses a Canvas Calendar .ics feed URL via the proxy (alternative automatic sync).
  */
-export async function fetchCanvasIcsViaProxy({ icsFeedUrl, proxyUrl }) {
+export async function fetchCanvasIcsViaProxy({ icsFeedUrl, proxyUrl, getFirebaseIdToken = null }) {
   const parsedUrl = new URL(String(icsFeedUrl || '').trim());
   if (parsedUrl.protocol !== 'https:' || !parsedUrl.pathname.endsWith('.ics')) {
     throw new Error('Enter a valid HTTPS Canvas Calendar Feed URL ending in .ics.');
@@ -973,9 +1072,11 @@ export async function fetchCanvasIcsViaProxy({ icsFeedUrl, proxyUrl }) {
   if (!base) {
     throw new Error('Calendar feed auto-sync requires the Canvas proxy URL to be configured.');
   }
+  const firebaseAuthHeaders = await resolveWorkerFirebaseAuthHeaders(base, getFirebaseIdToken);
   const res = await fetchWithTimeout(`${base}${parsedUrl.pathname}${parsedUrl.search}`, {
     method: 'GET',
     headers: {
+      ...firebaseAuthHeaders,
       'X-Canvas-Host': parsedUrl.hostname,
       Accept: 'text/calendar, text/plain'
     },

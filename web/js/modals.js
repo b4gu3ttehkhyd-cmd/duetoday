@@ -8,7 +8,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=30';
-import { resizeImageFileToAttachment } from './ai.js?v=89';
+import { resizeImageFileToAttachment } from './ai.js?v=90';
 import {
   buildReminderPayloadFromDraft,
   formatScheduleSummary,

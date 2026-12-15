@@ -1,0 +1,12 @@
+{
+  "name": "duetoday-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "build": "node --check server.mjs && node -e \"console.log('DueToday web build verified')\"",
+    "lint": "node --check server.mjs && find web/js -name '*.js' -exec node --check {} +"
+  }
+}

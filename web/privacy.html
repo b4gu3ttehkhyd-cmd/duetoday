@@ -3,10 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Privacy Policy — DueToday</title>
+  <meta name="referrer" content="no-referrer" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none';"
+  />
+  <title>Privacy &amp; Security Policy — DueToday</title>
   <meta
     name="description"
-    content="Learn how DueToday protects your Google account, Canvas LMS coursework, class schedule, and personal study notes."
+    content="Learn how DueToday protects your Google account, Canvas LMS tokens, coursework, class schedule, and personal study notes."
   />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -35,49 +40,58 @@
     <main class="legal-main">
       <article class="card legal-card stack-md">
         <div class="legal-header">
-          <span class="eyebrow">LEGAL &amp; DATA PRIVACY</span>
-          <h1 class="heading-xl" style="font-size: clamp(26px, 4vw, 34px);">Privacy Policy</h1>
+          <span class="eyebrow">LEGAL, PRIVACY &amp; SECURITY</span>
+          <h1 class="heading-xl" style="font-size: clamp(26px, 4vw, 34px);">Privacy &amp; Security Policy</h1>
           <div class="row-wrap" style="gap: 10px; margin-top: 4px;">
-            <span class="badge badge-neutral">Effective December 4, 2026</span>
-            <span class="badge badge-tertiary">Zero Ads &middot; Private Workspace</span>
+            <span class="badge badge-neutral">Updated December 15, 2026</span>
+            <span class="badge badge-tertiary">Zero Ads &middot; Device-Only Canvas Tokens</span>
           </div>
         </div>
 
         <hr class="legal-divider" />
 
         <section class="legal-section">
-          <h2 class="heading-md">1. Information We Access</h2>
+          <h2 class="heading-md">1. Account Authentication &amp; Data Isolation</h2>
           <p>
-            When you sign in with Google or Email, DueToday receives your basic account profile information
-            (name, email address, and Firebase user ID) solely to authenticate you and isolate your
-            personal academic workspace across your devices.
+            Sign-in is handled through Google and Firebase Authentication. DueToday never handles or stores your
+            Google password. Every student&rsquo;s courses, deadlines, schedule, and notes are stored under their own
+            authenticated Firebase user ID and enforced by server-side Cloud Firestore Security Rules so no user can
+            access another user&rsquo;s workspace.
           </p>
         </section>
 
         <section class="legal-section">
-          <h2 class="heading-md">2. Planner &amp; Canvas LMS Data</h2>
+          <h2 class="heading-md">2. Canvas LMS Token Protection</h2>
           <p>
-            Your courses, assignments, grades, announcements, class schedule, and personal notes are stored privately
-            under your authenticated user workspace in Cloud Firestore. Canvas LMS credentials and
-            API tokens are used strictly to retrieve your own coursework from your school&rsquo;s Canvas server.
+            Canvas Access Tokens are kept strictly on the student&rsquo;s own device and are
+            <strong>never stored in Cloud Firestore</strong> (enforced both in app code and in database security rules).
+            On Android, tokens are encrypted using hardware-backed Android Keystore (AES-256-GCM). On the web,
+            signing out immediately clears saved tokens and cached coursework from browser storage, and students on
+            shared school computers can enable <strong>Session-Only Mode</strong> so tokens disappear automatically
+            when the browser tab closes. Students can also connect with a read-only Canvas <code>.ics</code> calendar
+            feed without creating a Canvas token at all.
           </p>
         </section>
 
         <section class="legal-section">
-          <h2 class="heading-md">3. How Your Data Is Used</h2>
+          <h2 class="heading-md">3. Read-Only Sync Proxy &amp; Web Security</h2>
           <p>
-            DueToday uses your data only to display your planner, sync your progress across Android,
-            iOS, and Web, and deliver reminders or study assistance you explicitly request. We do not sell,
-            rent, or share your personal information with advertisers or third-party data brokers.
+            Browser Canvas sync traffic passes through a stateless Cloudflare Worker proxy that accepts
+            <strong>read-only (GET)</strong> requests only, restricts routes to an explicit allowlist of student
+            Canvas endpoints and approved school Canvas domains, verifies the caller&rsquo;s Firebase sign-in token,
+            blocks cross-domain redirects, disables response caching, and never logs tokens. The web application also
+            enforces a strict Content Security Policy (CSP) blocking unauthorized scripts and builds all UI safely
+            without raw HTML injection.
           </p>
         </section>
 
         <section class="legal-section">
           <h2 class="heading-md">4. Data Control, Deletion &amp; Contact</h2>
           <p>
-            You can disconnect your Canvas integration, delete notes or class sessions, or sign out at any time
-            directly inside the app. For support or full account data deletion requests, please contact
-            <a href="mailto:b4gu3ttehkhyd@gmail.com">b4gu3ttehkhyd@gmail.com</a>.
+            You can disconnect your Canvas integration, revoke your Canvas token in Canvas Settings, delete notes or
+            class sessions, or sign out at any time. DueToday does not sell, rent, or share student data with
+            advertisers or third-party data brokers. For school IT review, support, or full account data deletion
+            requests, please contact <a href="mailto:b4gu3ttehkhyd@gmail.com">b4gu3ttehkhyd@gmail.com</a>.
           </p>
         </section>
 

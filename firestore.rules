@@ -145,9 +145,9 @@ service cloud.firestore {
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         data.mode in ['CANVAS_API', 'ICS_FEED'] &&
         data.schoolHost is string && data.schoolHost.size() <= 200 &&
-        data.accessToken is string && data.accessToken.size() <= 2000 &&
+        data.accessToken is string && data.accessToken == '' &&
         data.icsFeedUrl is string && data.icsFeedUrl.size() <= 2000 &&
-        data.proxyUrl is string && data.proxyUrl.size() <= 500 &&
+        data.proxyUrl is string && data.proxyUrl == '' &&
         data.studentName is string && data.studentName.size() <= 160 &&
         data.lastSyncMillis is int && data.lastSyncMillis >= 0 &&
         data.autoSyncEnabled is bool &&

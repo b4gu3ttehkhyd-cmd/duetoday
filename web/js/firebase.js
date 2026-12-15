@@ -3230,6 +3230,16 @@ export function getCanvasProxyUrl() {
   return loadedCanvasProxyUrl;
 }
 
+export async function getCurrentFirebaseIdToken(forceRefresh = false) {
+  const user = authInstance?.currentUser;
+  if (!user || typeof user.getIdToken !== 'function') return '';
+  try {
+    return await withFirestoreTimeout(user.getIdToken(Boolean(forceRefresh)), 5000, 'Auth token');
+  } catch {
+    return '';
+  }
+}
+
 export function isAiAvailable() {
   return Boolean(appInstance);
 }
@@ -4931,17 +4941,20 @@ export async function deleteGeminiChatCloud(uid, chatId) {
 
 export async function saveCanvasIntegrationCloud(uid, conn) {
   if (!uid || !conn) return;
-  const accessToken = String(conn.accessToken || '').trim();
+  const hasApiToken = Boolean(String(conn.accessToken || '').trim());
   const icsFeedUrl = String(conn.icsFeedUrl || '').trim();
-  if (!accessToken && !icsFeedUrl) return;
+  const schoolHost = String(conn.schoolHost || '').trim();
+  if (!hasApiToken && !icsFeedUrl && !schoolHost) return;
 
-  const mode = accessToken ? 'CANVAS_API' : 'ICS_FEED';
+  // Security guarantee: NEVER store raw Canvas access tokens or custom proxy URLs in Firestore.
+  // Tokens remain strictly device-local (or session-only on shared computers).
+  const mode = hasApiToken || !icsFeedUrl ? 'CANVAS_API' : 'ICS_FEED';
   const fields = {
     mode,
-    schoolHost: String(conn.schoolHost || '').trim().slice(0, 200),
-    accessToken: accessToken ? accessToken.slice(0, 2000) : '',
-    icsFeedUrl: !accessToken && icsFeedUrl ? icsFeedUrl.slice(0, 2000) : '',
-    proxyUrl: String(conn.proxyUrl || '').trim().slice(0, 500),
+    schoolHost: schoolHost.slice(0, 200),
+    accessToken: '',
+    icsFeedUrl: !hasApiToken && icsFeedUrl ? icsFeedUrl.slice(0, 2000) : '',
+    proxyUrl: '',
     studentName: String(conn.studentName || '').trim().slice(0, 160),
     lastSyncMillis: Math.max(0, Math.round(Number(conn.lastSyncMillis) || 0)),
     autoSyncEnabled: conn.autoSyncEnabled !== false

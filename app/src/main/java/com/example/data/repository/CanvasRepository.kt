@@ -751,7 +751,8 @@ class CanvasRepository(
                 userId = uid,
                 mode = "CANVAS_API",
                 schoolHost = meta.schoolHost,
-                accessToken = secret,
+                // Keep Canvas access tokens strictly on-device in Android Keystore (never stored in Firestore).
+                accessToken = "",
                 icsFeedUrl = "",
                 studentName = meta.studentName,
                 lastSyncMillis = meta.lastSyncEpochMillis
@@ -819,7 +820,8 @@ class CanvasRepository(
                                 userId = uid,
                                 mode = mode,
                                 schoolHost = schoolHost,
-                                accessToken = accessToken,
+                                // Never store plaintext Canvas API tokens in Firestore.
+                                accessToken = "",
                                 icsFeedUrl = icsFeedUrl,
                                 studentName = studentName,
                                 lastSyncMillis = lastSyncMillis

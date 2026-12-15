@@ -16,11 +16,12 @@
  * - Service account credentials are read strictly from Worker Secrets (env) and never logged.
  */
 
-const ALLOWED_ORIGINS = [
-  'https://b4gu3ttehkhyd-cmd.github.io',
-  'http://localhost:8000',
-  'http://localhost:3000',
-  'http://127.0.0.1:8000'
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://b4gu3ttehkhyd-cmd.github.io'
+];
+
+const DEFAULT_ALLOWED_CANVAS_HOSTS = [
+  'hkaa.instructure.com'
 ];
 
 const ALLOWED_PATH_PATTERNS = [
@@ -54,26 +55,42 @@ let cachedSaCryptoKey = null;
 let cachedOAuthToken = '';
 let cachedOAuthTokenExpMs = 0;
 
-function isValidPublicCanvasHost(rawHost) {
+function getAllowedOrigins(env) {
+  const extra = String(env?.EXTRA_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [...DEFAULT_ALLOWED_ORIGINS, ...extra];
+}
+
+function getAllowedCanvasHosts(env) {
+  const configured = String(env?.ALLOWED_CANVAS_HOSTS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return configured.length > 0 ? configured : DEFAULT_ALLOWED_CANVAS_HOSTS;
+}
+
+function isAllowedCanvasHost(rawHost, env) {
   if (!rawHost || typeof rawHost !== 'string') return false;
   const host = rawHost.trim().toLowerCase();
   if (host.length < 4 || host.length > 200) return false;
   if (!/^[a-z0-9.-]+$/.test(host)) return false;
   if (!host.includes('.') || host.startsWith('.') || host.endsWith('.') || host.includes('..')) return false;
   if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return false;
-  // Block raw IPv4 addresses
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false;
-  return true;
+  return getAllowedCanvasHosts(env).includes(host);
 }
 
-function corsHeadersFor(origin) {
-  const allowed = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+function corsHeadersFor(origin, env) {
+  const allowedOrigins = getAllowedOrigins(env);
+  const allowed = allowedOrigins.includes(origin) ? origin : allowedOrigins[0];
   return {
     'Access-Control-Allow-Origin': allowed,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Canvas-Host, Accept',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Canvas-Host, X-Firebase-Auth, Accept',
     'Access-Control-Max-Age': '86400',
-    'Vary': 'Origin, Authorization, X-Canvas-Host'
+    'Vary': 'Origin, Authorization, X-Canvas-Host, X-Firebase-Auth'
   };
 }
 
@@ -83,7 +100,9 @@ function jsonResponse(payload, status, cors) {
     headers: {
       ...cors,
       'Content-Type': 'application/json',
-      'Cache-Control': 'no-store, no-cache, must-revalidate'
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer'
     }
   });
 }
@@ -348,7 +367,7 @@ function parseExpireTimeMillis(token, ttlRaw) {
 }
 
 async function handleAppCheckTokenRequest(request, env, cors, origin) {
-  if (origin && !ALLOWED_ORIGINS.includes(origin)) {
+  if (origin && !getAllowedOrigins(env).includes(origin)) {
     return jsonResponse({ error: 'Origin is not allowed.' }, 403, cors);
   }
 
@@ -450,9 +469,13 @@ async function handleAppCheckTokenRequest(request, env, cors, origin) {
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin') || '';
-    const cors = corsHeadersFor(origin);
+    const allowedOrigins = getAllowedOrigins(env);
+    const cors = corsHeadersFor(origin, env);
 
     if (request.method === 'OPTIONS') {
+      if (origin && !allowedOrigins.includes(origin)) {
+        return new Response(null, { status: 403 });
+      }
       return new Response(null, { status: 204, headers: cors });
     }
 
@@ -475,7 +498,9 @@ export default {
           ok: true,
           service: 'duetoday-canvas-proxy',
           appCheckConfigured,
-          appCheckProject
+          appCheckProject,
+          canvasAuthHeader: true,
+          allowedCanvasHosts: getAllowedCanvasHosts(env)
         },
         200,
         cors
@@ -489,14 +514,37 @@ export default {
       return handleAppCheckTokenRequest(request, env, cors, origin);
     }
 
+    if (origin && !allowedOrigins.includes(origin)) {
+      return jsonResponse({ error: 'Origin is not allowed.' }, 403, cors);
+    }
+
     if (request.method !== 'GET') {
       return jsonResponse({ error: 'Only GET requests are allowed for Canvas proxy routes.' }, 405, cors);
     }
 
+    // Require a valid, cryptographically verified Firebase Auth ID token for all Canvas proxy requests
+    const firebaseAuthHeader = String(request.headers.get('X-Firebase-Auth') || '').trim();
+    const firebaseIdToken = firebaseAuthHeader.startsWith('Bearer ')
+      ? firebaseAuthHeader.slice('Bearer '.length).trim()
+      : firebaseAuthHeader;
+    if (!firebaseIdToken || firebaseIdToken.length < 20) {
+      return jsonResponse({ error: 'Sign in to DueToday before syncing Canvas.' }, 401, cors);
+    }
+    const expectedProjectId = String(env?.FIREBASE_PROJECT_ID || DUETODAY_DEFAULT_PROJECT_ID).trim();
+    try {
+      await verifyFirebaseIdToken(firebaseIdToken, expectedProjectId);
+    } catch (err) {
+      return jsonResponse({ error: `Firebase sign-in verification failed: ${err.message}` }, 401, cors);
+    }
+
     const canvasHost = (request.headers.get('X-Canvas-Host') || '').trim().toLowerCase();
 
-    if (!isValidPublicCanvasHost(canvasHost)) {
-      return jsonResponse({ error: 'Invalid or missing X-Canvas-Host header.' }, 400, cors);
+    if (!isAllowedCanvasHost(canvasHost, env)) {
+      return jsonResponse(
+        { error: `Canvas host "${canvasHost || 'missing'}" is not on the approved school allowlist.` },
+        403,
+        cors
+      );
     }
 
     const pathAllowed = ALLOWED_PATH_PATTERNS.some((rx) => rx.test(incomingUrl.pathname));
@@ -515,20 +563,49 @@ export default {
     forwardHeaders.set('User-Agent', 'DueToday-Planner/1.0 (+https://b4gu3ttehkhyd-cmd.github.io/duetoday/)');
 
     try {
-      const upstream = await fetch(targetUrl, {
+      // Use manual redirect handling so an upstream redirect can never leak Authorization to another domain.
+      let upstream = await fetch(targetUrl, {
         method: 'GET',
         headers: forwardHeaders,
-        redirect: 'follow',
+        redirect: 'manual',
         cf: {
           cacheTtl: -1,
           cacheEverything: false
         }
       });
 
+      if (upstream.status >= 300 && upstream.status < 400) {
+        const location = upstream.headers.get('Location') || '';
+        try {
+          const redirected = new URL(location, targetUrl);
+          if (
+            redirected.protocol === 'https:' &&
+            redirected.hostname.toLowerCase() === canvasHost &&
+            ALLOWED_PATH_PATTERNS.some((rx) => rx.test(redirected.pathname))
+          ) {
+            upstream = await fetch(redirected.toString(), {
+              method: 'GET',
+              headers: forwardHeaders,
+              redirect: 'manual',
+              cf: {
+                cacheTtl: -1,
+                cacheEverything: false
+              }
+            });
+          } else {
+            return jsonResponse({ error: 'Blocked cross-domain Canvas redirect.' }, 502, cors);
+          }
+        } catch {
+          return jsonResponse({ error: 'Invalid Canvas redirect response.' }, 502, cors);
+        }
+      }
+
       const responseHeaders = new Headers(cors);
       responseHeaders.set('Content-Type', upstream.headers.get('Content-Type') || 'application/json');
       responseHeaders.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       responseHeaders.set('Pragma', 'no-cache');
+      responseHeaders.set('X-Content-Type-Options', 'nosniff');
+      responseHeaders.set('Referrer-Policy', 'no-referrer');
 
       return new Response(upstream.body, {
         status: upstream.status,

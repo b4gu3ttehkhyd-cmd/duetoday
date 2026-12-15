@@ -49,6 +49,7 @@ import {
   fetchAllUserPresenceAdmin,
   friendlyCloudError,
   getCanvasProxyUrl,
+  getCurrentFirebaseIdToken,
   getPendingEmailLinkAddress,
   initFirebase,
   isAdminUser,
@@ -85,7 +86,7 @@ import {
   updateShowCompletedPref,
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
-} from './firebase.js?v=88';
+} from './firebase.js?v=89';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=86';
 import {
   formatRelativePostedTime,
@@ -101,7 +102,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=94';
+} from './modals.js?v=95';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -112,14 +113,14 @@ import {
   normalizeAiModelChoice,
   normalizeAiSourceMode,
   streamStudyReply
-} from './ai.js?v=89';
+} from './ai.js?v=90';
 import {
   renderAutoRoutingGuideModal,
   renderGeminiTab,
   updateScreenAssistDom,
   updateStreamingMessageDom
-} from './gemini-tab.js?v=95';
-import { createScreenAssistController } from './screen-assist.js?v=108';
+} from './gemini-tab.js?v=96';
+import { createScreenAssistController } from './screen-assist.js?v=109';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -131,8 +132,8 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=53';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=55';
+} from './canvas.js?v=54';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=56';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -894,7 +895,7 @@ function openModal(modalDescriptor) {
 function canRefreshCanvasSubmission(item) {
   if (!item) return false;
   const conn = state.canvasConn;
-  const proxyUrl = conn?.proxyUrl || getCanvasProxyUrl();
+  const proxyUrl = getCanvasProxyUrl();
   if (!conn?.accessToken || !conn?.schoolHost || !proxyUrl) return false;
   const itemId = String(item.itemId || '');
   const courseId = String(item.courseId || '');
@@ -979,7 +980,7 @@ async function refreshAssignmentSubmissionWeb(item, { silent = false } = {}) {
   const assignmentId = itemId.slice('asgn_'.length);
   const courseId = String(item.courseId || '');
   const conn = state.canvasConn;
-  const proxyUrl = conn?.proxyUrl || getCanvasProxyUrl();
+  const proxyUrl = getCanvasProxyUrl();
 
   const matchesActiveDetail = () => Boolean(
     state.detailItemKey &&
@@ -1017,7 +1018,8 @@ async function refreshAssignmentSubmissionWeb(item, { silent = false } = {}) {
       accessToken: conn.accessToken,
       proxyUrl,
       courseId,
-      assignmentId
+      assignmentId,
+      getFirebaseIdToken: () => getCurrentFirebaseIdToken(false)
     });
 
     let updatedItem = item;
@@ -1337,6 +1339,8 @@ async function handleSignOut() {
     if (leavingUser) {
       await setUserPresenceCloud(leavingUser, false).catch(() => {});
     }
+    // Always wipe device-stored Canvas tokens & cached coursework on sign-out (protects shared school computers).
+    clearCanvasConnection(leavingUser?.uid, { purgeAll: true });
     clearPresenceSessionCache();
     activeAuthUid = '';
     resetWorkspaceStateForAccountSwitch();
@@ -1344,7 +1348,7 @@ async function handleSignOut() {
     await purgeStaleFirestoreIndexedDb().catch(() => {});
     state.user = null;
     state.showLanding = true;
-    showToast('Signed out');
+    showToast('Signed out · Canvas token cleared from this device');
     render();
   } catch (err) {
     showToast(err?.message || 'Could not sign out');
@@ -1633,19 +1637,32 @@ function attachWorkspaceSubscription(user) {
     onCanvasIntegration: (cloudDoc) => {
       if (state.user?.uid !== user.uid) return;
       const wasLoaded = state.cloudCanvasLoaded;
-      const cloudConn = normalizeCanvasConnectionRecord(cloudDoc);
-      if (cloudConn) {
-        const localSyncMs = state.canvasConn?.lastSyncMillis || 0;
-        const merged = {
-          ...cloudConn,
-          proxyUrl: cloudConn.proxyUrl || state.canvasConn?.proxyUrl || '',
-          lastSyncMillis: Math.max(cloudConn.lastSyncMillis || 0, localSyncMs)
-        };
-        state.canvasConn = merged;
-        state.cloudCanvasLoaded = true;
-        saveCanvasConnection(merged, user.uid);
-        startCanvasAutoSyncLoop({ triggerIfStale: !state.canvasSyncing });
-        render();
+      const localConn = state.canvasConn;
+      // Cloud integration stores only non-secret metadata (and optional read-only ICS feed URL).
+      // Raw Canvas access tokens stay strictly on-device and are never overwritten by empty cloud fields.
+      if (cloudDoc && typeof cloudDoc === 'object') {
+        const cloudIcs = String(cloudDoc.icsFeedUrl || '').trim();
+        const localToken = String(localConn?.accessToken || '').trim();
+        const effectiveIcs = localToken ? '' : (cloudIcs || String(localConn?.icsFeedUrl || '').trim());
+        if (localToken || effectiveIcs) {
+          const merged = {
+            schoolHost: cloudDoc.schoolHost || localConn?.schoolHost || '',
+            accessToken: localToken,
+            proxyUrl: '',
+            icsFeedUrl: effectiveIcs,
+            studentName: cloudDoc.studentName || localConn?.studentName || '',
+            lastSyncMillis: Math.max(Number(cloudDoc.lastSyncMillis) || 0, Number(localConn?.lastSyncMillis) || 0),
+            autoSyncEnabled: cloudDoc.autoSyncEnabled !== false,
+            sessionOnly: Boolean(localConn?.sessionOnly)
+          };
+          state.canvasConn = merged;
+          state.cloudCanvasLoaded = true;
+          saveCanvasConnection(merged, user.uid);
+          startCanvasAutoSyncLoop({ triggerIfStale: !state.canvasSyncing });
+          render();
+        } else {
+          state.cloudCanvasLoaded = true;
+        }
       } else {
         if (!wasLoaded && isCanvasConnected()) {
           state.cloudCanvasLoaded = true;
@@ -1744,7 +1761,7 @@ async function runCanvasSync({ silent = false } = {}) {
   }
   const uid = state.user.uid;
   const conn = state.canvasConn;
-  const effectiveProxy = conn.proxyUrl || getCanvasProxyUrl();
+  const effectiveProxy = getCanvasProxyUrl();
   if (!effectiveProxy) {
     const msg = 'Canvas sync proxy URL is not configured yet.';
     state.canvasSyncError = msg;
@@ -1767,11 +1784,13 @@ async function runCanvasSync({ silent = false } = {}) {
             schoolHost: conn.schoolHost,
             accessToken: conn.accessToken,
             proxyUrl: effectiveProxy,
-            skipUserProfile: Boolean(conn.studentName)
+            skipUserProfile: Boolean(conn.studentName),
+            getFirebaseIdToken: () => getCurrentFirebaseIdToken(false)
           })
         : fetchCanvasIcsViaProxy({
             icsFeedUrl: conn.icsFeedUrl,
-            proxyUrl: effectiveProxy
+            proxyUrl: effectiveProxy,
+            getFirebaseIdToken: () => getCurrentFirebaseIdToken(false)
           }),
       22000,
       'Canvas sync'
@@ -1782,6 +1801,7 @@ async function runCanvasSync({ silent = false } = {}) {
     applyCanvasSnapshotLocally(uid, syncedSnapshot);
     updatedConn = {
       ...conn,
+      proxyUrl: '',
       schoolHost: syncedSnapshot.schoolHost || conn.schoolHost,
       studentName: syncedSnapshot.studentName || conn.studentName || '',
       lastSyncMillis: Date.now(),
@@ -1815,10 +1835,10 @@ async function runCanvasSync({ silent = false } = {}) {
   }
 }
 
-async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFeedUrl, proxyUrl }) {
+async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFeedUrl, sessionOnly = false }) {
   if (!state.user) throw new Error('Sign in with Google first to sync Canvas.');
   const uid = state.user.uid;
-  const effectiveProxy = proxyUrl || getCanvasProxyUrl();
+  const effectiveProxy = getCanvasProxyUrl();
   if (!effectiveProxy) {
     throw new Error('Canvas proxy URL is required for automatic browser sync.');
   }
@@ -1829,11 +1849,13 @@ async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFe
           schoolHost,
           accessToken,
           proxyUrl: effectiveProxy,
-          skipUserProfile: false
+          skipUserProfile: false,
+          getFirebaseIdToken: () => getCurrentFirebaseIdToken(false)
         })
       : fetchCanvasIcsViaProxy({
           icsFeedUrl,
-          proxyUrl: effectiveProxy
+          proxyUrl: effectiveProxy,
+          getFirebaseIdToken: () => getCurrentFirebaseIdToken(false)
         }),
     22000,
     'Canvas connection'
@@ -1841,22 +1863,26 @@ async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFe
 
   applyCanvasSnapshotLocally(uid, snapshot, { resetLocalDone: true });
 
-  const savedProxy = proxyUrl && proxyUrl !== getCanvasProxyUrl() ? proxyUrl : '';
   const nextConn = {
     schoolHost: snapshot.schoolHost || schoolHost || '',
     accessToken: mode === 'token' ? accessToken : '',
     icsFeedUrl: mode === 'ics' ? icsFeedUrl : '',
-    proxyUrl: savedProxy,
+    proxyUrl: '',
     studentName: snapshot.studentName || '',
     lastSyncMillis: Date.now(),
-    autoSyncEnabled: true
+    autoSyncEnabled: true,
+    sessionOnly: Boolean(sessionOnly)
   };
   state.canvasConn = nextConn;
   state.cloudCanvasLoaded = true;
   state.canvasSyncError = null;
   saveCanvasConnection(nextConn, uid);
   startCanvasAutoSyncLoop({ triggerIfStale: false });
-  showToast(`Canvas connected! Synced ${snapshot.courses.length} courses & ${snapshot.items.length} deadlines`);
+  showToast(
+    sessionOnly
+      ? `Canvas connected (session-only) · Synced ${snapshot.courses.length} courses & ${snapshot.items.length} deadlines`
+      : `Canvas connected! Synced ${snapshot.courses.length} courses & ${snapshot.items.length} deadlines`
+  );
   render();
 
   const replaceSnapshot = {
@@ -5513,7 +5539,9 @@ function renderCanvasAccountCard() {
           el(
             'span',
             { className: 'muted', style: { fontSize: '13px' } },
-            `${modeLabel} • Last synced: ${formatLastSynced(conn.lastSyncMillis)} • Saved to your Google account so it stays connected across updates & log-ins.`
+            conn.sessionOnly
+              ? `${modeLabel} • Last synced: ${formatLastSynced(conn.lastSyncMillis)} • Session-only mode (token clears when this tab closes and is never stored in the cloud).`
+              : `${modeLabel} • Last synced: ${formatLastSynced(conn.lastSyncMillis)} • Token stays strictly on this device (never uploaded to the cloud) and wipes automatically on Sign Out.`
           )
         )
       : el(

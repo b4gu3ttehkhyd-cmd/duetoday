@@ -3,7 +3,7 @@ import {
   normalizeCanvasHost,
   normalizeProxyUrl,
   parseCanvasIcsText
-} from './canvas.js?v=53';
+} from './canvas.js?v=54';
 
 const DEFAULT_CANVAS_HOST = 'hkaa.instructure.com';
 
@@ -21,10 +21,11 @@ export function renderCanvasConnectModal({
   onImportIcsSnapshot,
   onDisconnect
 }) {
-  const effectiveDefaultProxy = normalizeProxyUrl(defaultProxyUrl || '');
+  const officialProxyUrl = normalizeProxyUrl(defaultProxyUrl || '');
+  const hasSavedToken = Boolean(connection?.accessToken);
   let busy = false;
-  let activeMode = connection?.icsFeedUrl && !connection?.accessToken ? 'ics' : 'token';
-  let showProxyField = !effectiveDefaultProxy || Boolean(connection?.proxyUrl);
+  let activeMode = connection?.icsFeedUrl && !hasSavedToken ? 'ics' : 'token';
+  let sessionOnly = Boolean(connection?.sessionOnly);
 
   const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
   const showError = (msg) => {
@@ -40,15 +41,32 @@ export function renderCanvasConnectModal({
   const hostInput = el('input', {
     className: 'input',
     type: 'text',
+    autocomplete: 'off',
+    spellcheck: 'false',
     placeholder: DEFAULT_CANVAS_HOST,
     value: initialHost
   });
 
+  // Never pre-fill a stored Canvas token back into DOM input.value so unlocked screens can't leak it.
   const tokenInput = el('input', {
     className: 'input',
     type: 'password',
-    placeholder: 'Paste your Canvas Access Token',
-    value: connection?.accessToken || ''
+    autocomplete: 'off',
+    spellcheck: 'false',
+    'data-lpignore': 'true',
+    placeholder: hasSavedToken
+      ? 'Token saved on this device — paste a new token to replace'
+      : 'Paste your Canvas Access Token',
+    value: ''
+  });
+
+  const sessionOnlyCheckbox = el('input', {
+    type: 'checkbox',
+    checked: sessionOnly,
+    style: { width: '16px', height: '16px', accentColor: 'var(--primary)', marginTop: '2px', flexShrink: '0' },
+    onChange: (e) => {
+      sessionOnly = Boolean(e.target.checked);
+    }
   });
 
   const openCanvasSettingsLink = el(
@@ -71,15 +89,9 @@ export function renderCanvasConnectModal({
   const icsUrlInput = el('input', {
     className: 'input',
     type: 'url',
+    autocomplete: 'off',
     placeholder: `https://${DEFAULT_CANVAS_HOST}/feeds/calendars/user_....ics`,
     value: connection?.icsFeedUrl || ''
-  });
-
-  const proxyInput = el('input', {
-    className: 'input',
-    type: 'url',
-    placeholder: 'https://duetoday-canvas-proxy.<your-name>.workers.dev',
-    value: connection?.proxyUrl || effectiveDefaultProxy || ''
   });
 
   const icsFileInput = el('input', {
@@ -120,17 +132,15 @@ export function renderCanvasConnectModal({
       onClick: async () => {
         if (busy) return;
         clearError();
-        const chosenProxy = normalizeProxyUrl(proxyInput.value || effectiveDefaultProxy);
-        if (!chosenProxy) {
-          showError('Enter your Cloudflare Worker proxy URL (or set CANVAS_PROXY_URL in GitHub Secrets) for automatic sync, or use "Import .ics File" below right now.');
-          showProxyField = true;
-          renderMode();
+        if (!officialProxyUrl) {
+          showError('Automatic Canvas sync proxy is not configured on this deployment yet. You can still use "Import .ics File" below right now.');
           return;
         }
 
         if (activeMode === 'token') {
           const host = normalizeCanvasHost(hostInput.value.trim() || DEFAULT_CANVAS_HOST);
-          const token = tokenInput.value.trim();
+          const typedToken = tokenInput.value.trim();
+          const token = typedToken || (hasSavedToken ? connection.accessToken : '');
           if (!host) {
             showError('Enter your school Canvas URL (for example: hkaa.instructure.com).');
             return;
@@ -147,7 +157,8 @@ export function renderCanvasConnectModal({
               mode: 'token',
               schoolHost: host,
               accessToken: token,
-              proxyUrl: chosenProxy
+              proxyUrl: officialProxyUrl,
+              sessionOnly
             });
             onClose();
           } catch (err) {
@@ -169,7 +180,8 @@ export function renderCanvasConnectModal({
             await onConnectAndSync({
               mode: 'ics',
               icsFeedUrl: feedUrl,
-              proxyUrl: chosenProxy
+              proxyUrl: officialProxyUrl,
+              sessionOnly
             });
             onClose();
           } catch (err) {
@@ -211,7 +223,7 @@ export function renderCanvasConnectModal({
             renderMode();
           }
         },
-        'Calendar Feed (.ics)'
+        'Calendar Feed (.ics · No Token)'
       )
     );
 
@@ -236,7 +248,27 @@ export function renderCanvasConnectModal({
           el(
             'span',
             { className: 'muted', style: { fontSize: '12px' } },
-            'Tap "Open Canvas Settings to Create Token", scroll to Approved Integrations → "+ New Access Token", copy it, and paste here. Saved privately to your account across devices.'
+            'In Canvas → Account → Settings → Approved Integrations → "+ New Access Token". Tip: set an expiration date — you can revoke the token anytime in Canvas Settings.'
+          )
+        )
+      );
+      modeBodyHost.appendChild(
+        el(
+          'label',
+          {
+            className: 'card-subtle',
+            style: { display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer' }
+          },
+          sessionOnlyCheckbox,
+          el(
+            'div',
+            { className: 'stack-sm', style: { gap: '2px' } },
+            el('strong', { style: { fontSize: '13px' } }, 'Shared / school computer (forget token when tab closes)'),
+            el(
+              'span',
+              { className: 'muted', style: { fontSize: '12px' } },
+              'Your token stays on this device only, is never stored in our cloud database, and is automatically wiped when you sign out.'
+            )
           )
         )
       );
@@ -250,45 +282,29 @@ export function renderCanvasConnectModal({
           el(
             'span',
             { className: 'muted', style: { fontSize: '12px' } },
-            'In Canvas: open Calendar → Calendar Feed (bottom right) and copy the .ics link.'
+            'Read-only calendar feed (no Canvas API token needed). In Canvas: open Calendar → Calendar Feed (bottom right) and copy the .ics link.'
           )
         )
       );
     }
 
-    if (showProxyField) {
-      modeBodyHost.appendChild(
+    modeBodyHost.appendChild(
+      el(
+        'div',
+        { className: 'card-subtle', style: { display: 'flex', alignItems: 'flex-start', gap: '10px' } },
+        icon('shield', 18),
         el(
           'div',
-          { className: 'field' },
-          el('label', { className: 'field-label' }, 'Canvas Sync Proxy URL (Cloudflare Worker)'),
-          proxyInput,
+          { className: 'stack-sm', style: { gap: '2px' } },
+          el('strong', { style: { fontSize: '13px' } }, 'Protected Read-Only Sync'),
           el(
             'span',
             { className: 'muted', style: { fontSize: '12px' } },
-            effectiveDefaultProxy
-              ? 'Pre-configured automatically by your site deployment.'
-              : 'Required once for automatic browser sync (Canvas blocks direct browser requests via CORS). Deploy cloudflare-worker/worker.js free on Cloudflare Workers and paste its workers.dev URL here or save it as GitHub secret CANVAS_PROXY_URL.'
+            'Requests route strictly through DueToday’s verified read-only proxy (GET only, no caching, no token logging, and never stored in Firestore).'
           )
         )
-      );
-    } else {
-      modeBodyHost.appendChild(
-        el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-ghost btn-sm',
-            style: { alignSelf: 'flex-start', paddingLeft: '0' },
-            onClick: () => {
-              showProxyField = true;
-              renderMode();
-            }
-          },
-          'Sync proxy pre-configured • Edit URL'
-        )
-      );
-    }
+      )
+    );
 
     modeBodyHost.appendChild(
       el(
@@ -347,7 +363,7 @@ export function renderCanvasConnectModal({
         el(
           'p',
           { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
-          'Once connected, DueToday automatically refreshes your Canvas courses, grades, and deadlines on launch and every 15 minutes — and syncs them across iPhone, Android, and Web.'
+          'Once connected, DueToday automatically refreshes your Canvas courses, grades, and deadlines — keeping your Canvas token strictly on your device while syncing your planner across iPhone, Android, and Web.'
         ),
         modeTabsHost,
         icsFileInput,

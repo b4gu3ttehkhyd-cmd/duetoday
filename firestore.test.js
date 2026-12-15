@@ -575,7 +575,7 @@ test("CanvasIntegration: owner CRUD succeeds on doc 'canvas'; list, invalid payl
     userId: ALICE_UID,
     mode: "CANVAS_API",
     schoolHost: "hkaa.instructure.com",
-    accessToken: "sample_token_value",
+    accessToken: "",
     icsFeedUrl: "",
     proxyUrl: "",
     studentName: "Alice Student",
@@ -600,6 +600,11 @@ test("CanvasIntegration: owner CRUD succeeds on doc 'canvas'; list, invalid payl
     aliceDb.collection("users").doc(ALICE_UID).collection("integrations").doc("other").set(validIntegration)
   );
 
+  // Raw Canvas access tokens must never be accepted in Firestore
+  await assertFails(
+    canvasRef.set({ ...validIntegration, accessToken: "secret_canvas_token" })
+  );
+
   // Owner create & get succeed
   await assertSucceeds(canvasRef.set(validIntegration));
   await assertSucceeds(canvasRef.get());
@@ -609,6 +614,14 @@ test("CanvasIntegration: owner CRUD succeeds on doc 'canvas'; list, invalid payl
     canvasRef.update({
       lastSyncMillis: Date.now() - 500,
       updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject storing raw access token on update
+  await assertFails(
+    canvasRef.update({
+      accessToken: "leaked_token",
+      updatedAt: new Date(Date.now() - 450),
     })
   );
 
