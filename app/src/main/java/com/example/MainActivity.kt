@@ -22,9 +22,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -1107,10 +1110,20 @@ fun DueTodayApp(
     val detailItem = uiState.selectedDetailItem
     AnimatedVisibility(
         visible = detailItem != null,
-        enter = fadeIn(tween(340, easing = DueTodayMotion.EaseElegant)) +
-            slideInVertically(tween(380, easing = DueTodayMotion.EaseElegant)) { it / 14 },
-        exit = fadeOut(tween(240, easing = DueTodayMotion.EaseInOutStandard)) +
-            slideOutVertically(tween(260, easing = DueTodayMotion.EaseInOutStandard)) { it / 14 }
+        enter = fadeIn(tween(240, easing = DueTodayMotion.EaseElegant)) +
+            scaleIn(
+                initialScale = 0.94f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
+            ) +
+            slideInVertically(
+                animationSpec = spring(dampingRatio = 0.74f, stiffness = 350f)
+            ) { it / 8 },
+        exit = fadeOut(tween(200, easing = DueTodayMotion.EaseInOutStandard)) +
+            scaleOut(
+                targetScale = 0.955f,
+                animationSpec = tween(220, easing = DueTodayMotion.EaseInOutStandard)
+            ) +
+            slideOutVertically(tween(220, easing = DueTodayMotion.EaseInOutStandard)) { it / 10 }
     ) {
         if (detailItem != null) {
             BackHandler {
@@ -1138,10 +1151,20 @@ fun DueTodayApp(
     val detailNote = uiState.selectedDetailNote
     AnimatedVisibility(
         visible = detailNote != null,
-        enter = fadeIn(tween(340, easing = DueTodayMotion.EaseElegant)) +
-            slideInVertically(tween(380, easing = DueTodayMotion.EaseElegant)) { it / 14 },
-        exit = fadeOut(tween(240, easing = DueTodayMotion.EaseInOutStandard)) +
-            slideOutVertically(tween(260, easing = DueTodayMotion.EaseInOutStandard)) { it / 14 }
+        enter = fadeIn(tween(240, easing = DueTodayMotion.EaseElegant)) +
+            scaleIn(
+                initialScale = 0.94f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
+            ) +
+            slideInVertically(
+                animationSpec = spring(dampingRatio = 0.74f, stiffness = 350f)
+            ) { it / 8 },
+        exit = fadeOut(tween(200, easing = DueTodayMotion.EaseInOutStandard)) +
+            scaleOut(
+                targetScale = 0.955f,
+                animationSpec = tween(220, easing = DueTodayMotion.EaseInOutStandard)
+            ) +
+            slideOutVertically(tween(220, easing = DueTodayMotion.EaseInOutStandard)) { it / 10 }
     ) {
         if (detailNote != null) {
             BackHandler {

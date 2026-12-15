@@ -81,6 +81,7 @@ import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.LiquidGlassIconButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.detailSectionEntrance
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.util.DueDateFormatter
 import kotlinx.coroutines.delay
@@ -189,6 +190,7 @@ fun NoteDetailScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .detailSectionEntrance(index = 0, key = note.id, offsetYDp = 14f)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -289,6 +291,7 @@ fun NoteDetailScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .detailSectionEntrance(index = 1, key = note.id)
                                 .liquidGlassSurface(
                                     shape = RoundedCornerShape(26.dp),
                                     style = GlassSurfaceStyle.CARD,
@@ -431,6 +434,7 @@ fun NoteDetailScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .detailSectionEntrance(index = 2, key = note.id)
                                 .liquidGlassSurface(
                                     shape = RoundedCornerShape(24.dp),
                                     style = GlassSurfaceStyle.CARD,
@@ -511,6 +515,7 @@ fun NoteDetailScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .detailSectionEntrance(index = 3, key = note.id)
                                 .liquidGlassSurface(
                                     shape = RoundedCornerShape(24.dp),
                                     style = GlassSurfaceStyle.SUBTLE_CARD,
@@ -639,7 +644,9 @@ fun NoteDetailScreen(
 
                         // Primary Action Row: Mark Done / Due + Edit Note
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .detailSectionEntrance(index = 4, key = note.id),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             LiquidGlassButton(
@@ -687,7 +694,9 @@ fun NoteDetailScreen(
 
                         // Secondary Integration Row: Focus + Ask Gemini
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .detailSectionEntrance(index = 5, key = note.id),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             LiquidGlassButton(

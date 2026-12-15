@@ -83,6 +83,7 @@ import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.LiquidGlassIconButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.detailSectionEntrance
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.util.DueDateFormatter
 import kotlinx.coroutines.delay
@@ -209,6 +210,7 @@ fun AssignmentDetailScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .detailSectionEntrance(index = 0, key = item.id, offsetYDp = 14f)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -304,10 +306,15 @@ fun AssignmentDetailScreen(
                             .navigationBarsPadding(),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
+                        val instructionsSectionIndex = if (showGradeCard) 3 else 2
+                        val commentsSectionIndex = instructionsSectionIndex + 1
+                        val infoSectionIndex = if (showCommentsSection) instructionsSectionIndex + 2 else instructionsSectionIndex + 1
+
                         // Hero Title & Status Card (matches NoteDetailScreen hero style)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .detailSectionEntrance(index = 1, key = item.id)
                                 .liquidGlassSurface(
                                     shape = RoundedCornerShape(26.dp),
                                     style = GlassSurfaceStyle.CARD,
@@ -453,6 +460,7 @@ fun AssignmentDetailScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .detailSectionEntrance(index = 2, key = item.id)
                                     .liquidGlassSurface(
                                         shape = RoundedCornerShape(24.dp),
                                         style = GlassSurfaceStyle.ACCENT_CARD,
@@ -554,6 +562,7 @@ fun AssignmentDetailScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .detailSectionEntrance(index = instructionsSectionIndex, key = item.id)
                                 .liquidGlassSurface(
                                     shape = RoundedCornerShape(24.dp),
                                     style = GlassSurfaceStyle.CARD,
@@ -641,6 +650,7 @@ fun AssignmentDetailScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .detailSectionEntrance(index = commentsSectionIndex, key = item.id)
                                     .liquidGlassSurface(
                                         shape = RoundedCornerShape(24.dp),
                                         style = GlassSurfaceStyle.CARD,
@@ -768,6 +778,7 @@ fun AssignmentDetailScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .detailSectionEntrance(index = infoSectionIndex, key = item.id)
                                 .liquidGlassSurface(
                                     shape = RoundedCornerShape(24.dp),
                                     style = GlassSurfaceStyle.SUBTLE_CARD,
@@ -945,7 +956,9 @@ fun AssignmentDetailScreen(
 
                         // Primary Action Row: Mark Done / Due + Open in Canvas
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .detailSectionEntrance(index = infoSectionIndex + 1, key = item.id),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             LiquidGlassButton(
@@ -996,7 +1009,9 @@ fun AssignmentDetailScreen(
 
                         // Secondary Integration Row: Focus + Ask Gemini
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .detailSectionEntrance(index = infoSectionIndex + 2, key = item.id),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             LiquidGlassButton(

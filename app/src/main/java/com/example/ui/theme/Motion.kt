@@ -210,6 +210,69 @@ fun Modifier.tabStaggeredEntrance(
 }
 
 /**
+ * Expressive spring staggered entrance for sections inside full-screen Assignment Details
+ * and Note Details screens. Keyed on the item/note ID so opening plays a fluid staggered
+ * cascade while in-screen mutations (Pin, Done, Refresh) never replay the entrance.
+ */
+fun Modifier.detailSectionEntrance(
+    index: Int,
+    key: Any?,
+    offsetYDp: Float = 26f
+): Modifier = composed {
+    val density = LocalDensity.current
+    val offsetYPx = remember(density, offsetYDp) { with(density) { offsetYDp.dp.toPx() } }
+    val alphaAnim = remember(key) { Animatable(0f) }
+    val slideAnim = remember(key) { Animatable(0f) }
+    val scaleAnim = remember(key) { Animatable(0.935f) }
+
+    LaunchedEffect(key) {
+        val delayMs = (index.coerceIn(0, 8)) * 45L
+        if (delayMs > 0L) {
+            delay(delayMs)
+        }
+        launch {
+            alphaAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 220,
+                    easing = DueTodayMotion.EaseElegant
+                )
+            )
+        }
+        launch {
+            slideAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.62f,
+                    stiffness = 340f
+                )
+            )
+        }
+        launch {
+            scaleAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.60f,
+                    stiffness = 320f
+                )
+            )
+        }
+    }
+
+    this.graphicsLayer {
+        val a = alphaAnim.value.coerceIn(0f, 1f)
+        val b = slideAnim.value
+        val s = scaleAnim.value
+        if (a < 0.999f || abs(1f - b) > 0.0005f || abs(1f - s) > 0.0005f) {
+            alpha = a
+            translationY = (1f - b) * offsetYPx
+            scaleX = s
+            scaleY = s
+        }
+    }
+}
+
+/**
  * Bouncy spring directional tab transition: the incoming tab glides in from ±36dp and scales
  * from 0.965 -> 1.0 with an elastic spring overshoot & settle, while the outgoing tab tucks away cleanly.
  */

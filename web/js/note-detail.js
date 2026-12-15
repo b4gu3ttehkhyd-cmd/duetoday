@@ -142,7 +142,7 @@ export function renderNoteDetailScreen({
 
   const headerBar = el(
     'header',
-    { className: 'note-detail-header row-between' },
+    { className: 'note-detail-header row-between detail-anim-stagger', style: { '--stagger-i': '0' } },
     el(
       'div',
       { className: 'row-gap', style: { minWidth: '0', flex: '1' } },
@@ -206,7 +206,7 @@ export function renderNoteDetailScreen({
 
   const heroCard = el(
     'section',
-    { className: 'card note-detail-hero-card' },
+    { className: 'card note-detail-hero-card detail-anim-stagger', style: { '--stagger-i': '1' } },
     el('div', {
       className: 'note-detail-accent-bar',
       style: { backgroundColor: accentHex, opacity: done ? '0.45' : '1' }
@@ -227,7 +227,7 @@ export function renderNoteDetailScreen({
 
   const detailsCard = el(
     'section',
-    { className: 'card stack-sm', style: { gap: '10px' } },
+    { className: 'card stack-sm detail-anim-stagger', style: { gap: '10px', '--stagger-i': '2' } },
     el(
       'div',
       { className: 'row-between' },
@@ -272,7 +272,7 @@ export function renderNoteDetailScreen({
 
   const infoCard = el(
     'section',
-    { className: 'card-subtle stack-sm', style: { gap: '10px' } },
+    { className: 'card-subtle stack-sm detail-anim-stagger', style: { gap: '10px', '--stagger-i': '3' } },
     el('span', { className: 'field-label', style: { margin: '0' } }, 'Note Info'),
     el('div', { className: 'note-detail-meta-list' }, ...infoRows)
   );
@@ -282,7 +282,7 @@ export function renderNoteDetailScreen({
     { className: 'note-detail-actions stack-sm', style: { gap: '10px' } },
     el(
       'div',
-      { className: 'grid-2' },
+      { className: 'grid-2 detail-anim-stagger', style: { '--stagger-i': '4' } },
       el(
         'button',
         {
@@ -306,7 +306,7 @@ export function renderNoteDetailScreen({
     ),
     el(
       'div',
-      { className: 'grid-2' },
+      { className: 'grid-2 detail-anim-stagger', style: { '--stagger-i': '5' } },
       el(
         'button',
         {

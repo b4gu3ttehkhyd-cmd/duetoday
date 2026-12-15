@@ -130,7 +130,7 @@ export function renderAssignmentDetailScreen({
 
   const headerBar = el(
     'header',
-    { className: 'note-detail-header row-between' },
+    { className: 'note-detail-header row-between detail-anim-stagger', style: { '--stagger-i': '0' } },
     el(
       'div',
       { className: 'row-gap', style: { minWidth: '0', flex: '1' } },
@@ -187,7 +187,7 @@ export function renderAssignmentDetailScreen({
 
   const heroCard = el(
     'section',
-    { className: 'card note-detail-hero-card' },
+    { className: 'card note-detail-hero-card detail-anim-stagger', style: { '--stagger-i': '1' } },
     el('div', {
       className: 'note-detail-accent-bar',
       style: {
@@ -220,6 +220,7 @@ export function renderAssignmentDetailScreen({
     )
   );
 
+  let cardStagger = 2;
   let gradeCard = null;
   if (gradeDisplay || item.canvasGraded) {
     const gradeTone = gradedMissing
@@ -230,7 +231,7 @@ export function renderAssignmentDetailScreen({
     const gradedOnStr = formatShortDateTime(item.gradedAtMillis);
     gradeCard = el(
       'section',
-      { className: `detail-grade-card ${gradeTone}` },
+      { className: `detail-grade-card ${gradeTone} detail-anim-stagger`, style: { '--stagger-i': String(cardStagger++) } },
       el('span', { className: 'detail-grade-label' }, 'Your Grade'),
       gradeDisplay
         ? el(
@@ -269,7 +270,7 @@ export function renderAssignmentDetailScreen({
 
   const detailsCard = el(
     'section',
-    { className: 'card stack-sm', style: { gap: '10px' } },
+    { className: 'card stack-sm detail-anim-stagger', style: { gap: '10px', '--stagger-i': String(cardStagger++) } },
     el(
       'div',
       { className: 'row-between' },
@@ -345,7 +346,7 @@ export function renderAssignmentDetailScreen({
 
     commentsCard = el(
       'section',
-      { className: 'card stack-sm', style: { gap: '12px' } },
+      { className: 'card stack-sm detail-anim-stagger', style: { gap: '12px', '--stagger-i': String(cardStagger++) } },
       el(
         'div',
         { className: 'detail-comments-header' },
@@ -419,7 +420,7 @@ export function renderAssignmentDetailScreen({
 
   const infoCard = el(
     'section',
-    { className: 'card-subtle stack-sm', style: { gap: '10px' } },
+    { className: 'card-subtle stack-sm detail-anim-stagger', style: { gap: '10px', '--stagger-i': String(cardStagger++) } },
     el('span', { className: 'field-label', style: { margin: '0' } }, 'Assignment Info'),
     el('div', { className: 'note-detail-meta-list' }, ...infoRows)
   );
@@ -457,12 +458,12 @@ export function renderAssignmentDetailScreen({
     { className: 'note-detail-actions stack-sm', style: { gap: '10px' } },
     el(
       'div',
-      { className: hasValidUrl ? 'grid-2' : 'stack-sm' },
+      { className: `${hasValidUrl ? 'grid-2' : 'stack-sm'} detail-anim-stagger`, style: { '--stagger-i': String(cardStagger++) } },
       ...primaryRowChildren
     ),
     el(
       'div',
-      { className: 'grid-2' },
+      { className: 'grid-2 detail-anim-stagger', style: { '--stagger-i': String(cardStagger++) } },
       el(
         'button',
         {

@@ -42,7 +42,7 @@ varying vec2 v;
 uniform sampler2D bg;
 uniform vec4 r;
 uniform vec2 sz;
-uniform float ior,thk,bev,dsp,frs,cst,zoom,td,spc,fres,lm,lightM,eb,mr,va,tp,radPx,am;
+uniform float ior,thk,bev,dsp,frs,cst,zoom,td,spc,fres,lm,lightM,eb,mr,va,tp,radPx,am,opa;
 uniform vec3 tint,accent,ld;
 
 float smax(float a,float b,float k){
@@ -86,7 +86,7 @@ void main(){
   float ins=min(insBase,max(aa*1.25,1.5/pxY));
   vec2 hb=h-ins;
   float d=sd(p,hb,rd);
-  float al=1.-smoothstep(-aa,aa,d);
+  float al=(1.-smoothstep(-aa,aa,d))*clamp(opa,0.,1.);
   if(al<=.001)discard;
 
   float minD=min(sz.x,sz.y);
@@ -142,7 +142,7 @@ void main(){
 const UNIFORM_NAMES = [
   'bg', 'r', 'sz', 'ior', 'thk', 'bev', 'dsp', 'frs', 'cst',
   'zoom', 'td', 'spc', 'fres', 'lm', 'lightM', 'eb', 'mr', 'va',
-  'tint', 'accent', 'ld', 'tp', 'radPx', 'am'
+  'tint', 'accent', 'ld', 'tp', 'radPx', 'am', 'opa'
 ];
 
 const LIGHT_DIR = (() => {
@@ -521,10 +521,19 @@ function createLiquidGlassStageController() {
       }
 
       const clipAncestors = [];
+      const animAncestors = [];
       let p = node.parentElement;
       while (p && p !== document.body && p !== document.documentElement) {
         const info = inspectClipEl(p);
         if (info) clipAncestors.push(info);
+        if (
+          p.classList.contains('note-detail-overlay') ||
+          p.classList.contains('detail-anim-stagger') ||
+          p.classList.contains('anim-stagger') ||
+          p.classList.contains('gemini-overlay')
+        ) {
+          animAncestors.push(p);
+        }
         p = p.parentElement;
       }
 
@@ -538,7 +547,11 @@ function createLiquidGlassStageController() {
       list.push({
         node,
         isSegThumb: node.classList.contains('lg-seg-thumb'),
+        trackSelfOpacity:
+          node.classList.contains('detail-anim-stagger') ||
+          node.classList.contains('anim-stagger'),
         clipAncestors,
+        animAncestors,
         meta: cached.meta
       });
     }
@@ -607,7 +620,7 @@ function createLiquidGlassStageController() {
     bgDirty = false;
   }
 
-  function renderFrame() {
+  function renderFrame(now = performance.now()) {
     const stageRect = measureStageRect();
     const vw = stageRect.width;
     const vh = stageRect.height;
@@ -639,6 +652,15 @@ function createLiquidGlassStageController() {
         clipRects.set(el, el.getBoundingClientRect());
       }
     }
+    const isAnimatingNow = now < activeUntil;
+    const opaByEl = isAnimatingNow ? new Map() : null;
+    const readOpacity = (el) => {
+      if (opaByEl && opaByEl.has(el)) return opaByEl.get(el);
+      const raw = parseFloat(window.getComputedStyle(el).opacity);
+      const val = Number.isFinite(raw) ? raw : 1;
+      if (opaByEl) opaByEl.set(el, val);
+      return val;
+    };
 
     gl.enable(gl.SCISSOR_TEST);
 
@@ -689,6 +711,23 @@ function createLiquidGlassStageController() {
         continue;
       }
 
+      let surfOpa = 1;
+      if (isAnimatingNow && (entry.trackSelfOpacity || entry.animAncestors.length > 0)) {
+        if (entry.trackSelfOpacity) {
+          surfOpa *= readOpacity(node);
+        }
+        for (let a = 0; a < entry.animAncestors.length; a++) {
+          const anc = entry.animAncestors[a];
+          if (anc.isConnected) {
+            surfOpa *= readOpacity(anc);
+          }
+          if (surfOpa <= 0.01) break;
+        }
+      }
+      if (surfOpa <= 0.01) {
+        continue;
+      }
+
       const meta = entry.meta;
       gl.scissor(scX, scY, scW, scH);
       gl.uniform4f(
@@ -705,6 +744,7 @@ function createLiquidGlassStageController() {
       gl.uniform1f(U.va, meta.va);
       gl.uniform1f(U.radPx, meta.radPx);
       gl.uniform1f(U.am, meta.am);
+      gl.uniform1f(U.opa, surfOpa);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
@@ -721,7 +761,7 @@ function createLiquidGlassStageController() {
 
   function tick(now) {
     raf = 0;
-    renderFrame();
+    renderFrame(now);
     if (now < activeUntil) {
       raf = requestAnimationFrame(tick);
     }

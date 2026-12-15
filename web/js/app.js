@@ -148,7 +148,7 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=113';
+} from './liquid-glass-nav.js?v=114';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -156,16 +156,16 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=107';
-import { renderNoteDetailScreen } from './note-detail.js?v=3';
-import { renderAssignmentDetailScreen } from './assignment-detail.js?v=2';
+} from './theme-studio.js?v=108';
+import { renderNoteDetailScreen } from './note-detail.js?v=4';
+import { renderAssignmentDetailScreen } from './assignment-detail.js?v=3';
 import {
   formatNoteScheduleSummary,
   isDailyRecurringNote,
   isNoteReminderPast
 } from './note-reminder.js?v=1';
 
-const WEB_APP_VERSION = 'v118';
+const WEB_APP_VERSION = 'v119';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -284,6 +284,8 @@ let pendingModalCloseTimer = null;
 let pendingGeminiCloseTimer = null;
 let pendingNoteDetailCloseTimer = null;
 let pendingItemDetailCloseTimer = null;
+let pendingItemDetailPostAnimTimer = null;
+let lastItemDetailOpenedAtMs = 0;
 let lastProgressPct = null;
 let landingAnimDone = false;
 let lastLocalQuotaCommitAtMs = 0;
@@ -900,6 +902,11 @@ function canRefreshCanvasSubmission(item) {
 }
 
 function clearDetailItemState() {
+  if (pendingItemDetailPostAnimTimer) {
+    clearTimeout(pendingItemDetailPostAnimTimer);
+    pendingItemDetailPostAnimTimer = null;
+  }
+  lastItemDetailOpenedAtMs = 0;
   state.detailItemKey = null;
   state.detailItemFallback = null;
   state.detailItemCourse = null;
@@ -915,6 +922,10 @@ function openAssignmentDetailScreen(item, course) {
     clearTimeout(pendingItemDetailCloseTimer);
     pendingItemDetailCloseTimer = null;
   }
+  if (pendingItemDetailPostAnimTimer) {
+    clearTimeout(pendingItemDetailPostAnimTimer);
+    pendingItemDetailPostAnimTimer = null;
+  }
   if (pendingNoteDetailCloseTimer) {
     clearTimeout(pendingNoteDetailCloseTimer);
     pendingNoteDetailCloseTimer = null;
@@ -923,6 +934,7 @@ function openAssignmentDetailScreen(item, course) {
   const canRefresh = canRefreshCanvasSubmission(item);
   if (state.detailItemKey !== key) {
     pendingNavAnim = 'item-detail-in';
+    lastItemDetailOpenedAtMs = Date.now();
   }
   state.detailItemKey = key;
   state.detailItemFallback = item;
@@ -941,6 +953,10 @@ function closeAssignmentDetailScreen() {
   if (pendingItemDetailCloseTimer) {
     clearTimeout(pendingItemDetailCloseTimer);
     pendingItemDetailCloseTimer = null;
+  }
+  if (pendingItemDetailPostAnimTimer) {
+    clearTimeout(pendingItemDetailPostAnimTimer);
+    pendingItemDetailPostAnimTimer = null;
   }
   const overlay = appRoot?.querySelector('.assignment-detail-overlay');
   if (overlay) {
@@ -972,7 +988,25 @@ async function refreshAssignmentSubmissionWeb(item, { silent = false } = {}) {
       state.detailItemFallback?.itemId === itemId)
   );
 
-  if (matchesActiveDetail()) {
+  const scheduleOrRenderDetail = () => {
+    if (!matchesActiveDetail()) return;
+    const elapsed = Date.now() - lastItemDetailOpenedAtMs;
+    if (silent && lastItemDetailOpenedAtMs > 0 && elapsed < 580) {
+      if (pendingItemDetailPostAnimTimer) {
+        clearTimeout(pendingItemDetailPostAnimTimer);
+      }
+      pendingItemDetailPostAnimTimer = setTimeout(() => {
+        pendingItemDetailPostAnimTimer = null;
+        if (matchesActiveDetail()) {
+          render();
+        }
+      }, 580 - elapsed);
+    } else {
+      render();
+    }
+  };
+
+  if (matchesActiveDetail() && !state.detailItemRefreshing) {
     state.detailItemRefreshing = true;
     render();
   }
@@ -1005,7 +1039,6 @@ async function refreshAssignmentSubmissionWeb(item, { silent = false } = {}) {
         });
         upsertAcademicItemSubmissionCloud(state.user.uid, updatedItem).catch(() => {});
       }
-      render();
     }
 
     if (matchesActiveDetail()) {
@@ -1013,6 +1046,8 @@ async function refreshAssignmentSubmissionWeb(item, { silent = false } = {}) {
       state.detailItemFallback = latestItem;
       state.detailItemRefreshing = false;
       state.detailItemProxyNeedsCommentsUpdate = Boolean(proxyNeedsCommentsUpdate);
+      scheduleOrRenderDetail();
+    } else if (submission) {
       render();
     }
     if (!silent) {
@@ -1021,7 +1056,7 @@ async function refreshAssignmentSubmissionWeb(item, { silent = false } = {}) {
   } catch (err) {
     if (matchesActiveDetail()) {
       state.detailItemRefreshing = false;
-      render();
+      scheduleOrRenderDetail();
     }
     if (!silent) {
       showToast(err?.message || 'Could not refresh grade from Canvas');
