@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PushPin
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material.icons.outlined.Update
+import com.example.reminders.NoteReminderSchedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -122,16 +124,46 @@ fun NoteDetailScreen(
         }
     }
 
-    val nowMillis = remember(note.id, note.updatedAtMillis, note.remindAtMillis, note.isCompleted) {
+    val nowMillis = remember(
+        note.id,
+        note.updatedAtMillis,
+        note.remindAtMillis,
+        note.reminderRecurrence,
+        note.reminderStartMillis,
+        note.reminderEndMillis,
+        note.reminderMinuteOfDay,
+        note.isCompleted
+    ) {
         System.currentTimeMillis()
     }
     val accent = courseAccentColor(note.colorIndex)
     val safeColorIndex = ((note.colorIndex % CourseAccentPalette.size) + CourseAccentPalette.size) % CourseAccentPalette.size
     val colorLabel = NoteColorTagNames.getOrElse(safeColorIndex) { "Accent" }
-    val remindAt = note.remindAtMillis
-    val isReminderPast = !note.isCompleted && remindAt != null && remindAt < nowMillis
-    val reminderFormatted = remember(remindAt) {
-        remindAt?.let { DueDateFormatter.formatFullDueDateTime(it, isAllDay = false) }
+    val isDaily = NoteReminderSchedule.isDailyRecurring(note)
+    val isReminderPast = NoteReminderSchedule.isReminderPast(note, nowMillis)
+    val reminderFormatted = remember(
+        note.remindAtMillis,
+        note.reminderRecurrence,
+        note.reminderStartMillis,
+        note.reminderEndMillis,
+        note.reminderMinuteOfDay,
+        nowMillis
+    ) {
+        NoteReminderSchedule.formatNoteScheduleSummary(note, nowMillis)
+    }
+    val nextAlertFormatted = remember(
+        isDaily,
+        note.remindAtMillis,
+        note.reminderRecurrence,
+        note.reminderStartMillis,
+        note.reminderEndMillis,
+        note.reminderMinuteOfDay,
+        note.isCompleted,
+        nowMillis
+    ) {
+        if (!isDaily || note.isCompleted) null
+        else NoteReminderSchedule.computeNextTriggerMillis(note, nowMillis)
+            ?.let { DueDateFormatter.formatFullDueDateTime(it, isAllDay = false) }
     }
     val createdFormatted = remember(note.createdAtMillis) {
         DueDateFormatter.formatFullDueDateTime(note.createdAtMillis, isAllDay = false)
@@ -352,7 +384,7 @@ fun NoteDetailScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Outlined.NotificationsActive,
+                                                    imageVector = if (isDaily) Icons.Outlined.EventRepeat else Icons.Outlined.NotificationsActive,
                                                     contentDescription = null,
                                                     tint = when {
                                                         note.isCompleted -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -362,10 +394,10 @@ fun NoteDetailScreen(
                                                     modifier = Modifier.size(13.dp)
                                                 )
                                                 Text(
-                                                    text = if (isReminderPast) {
-                                                        stringResource(R.string.note_detail_status_reminder_overdue)
-                                                    } else {
-                                                        stringResource(R.string.note_detail_status_reminder_scheduled)
+                                                    text = when {
+                                                        isReminderPast -> stringResource(R.string.note_detail_status_reminder_overdue)
+                                                        isDaily -> stringResource(R.string.note_detail_status_reminder_daily)
+                                                        else -> stringResource(R.string.note_detail_status_reminder_scheduled)
                                                     },
                                                     style = MonoBadgeStyle,
                                                     color = when {
@@ -504,7 +536,7 @@ fun NoteDetailScreen(
                                 )
 
                                 NoteMetadataRow(
-                                    icon = Icons.Outlined.NotificationsActive,
+                                    icon = if (isDaily) Icons.Outlined.EventRepeat else Icons.Outlined.NotificationsActive,
                                     iconTint = if (isReminderPast) {
                                         MaterialTheme.colorScheme.error
                                     } else {
@@ -520,6 +552,16 @@ fun NoteDetailScreen(
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     }
                                 )
+
+                                if (nextAlertFormatted != null) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                    NoteMetadataRow(
+                                        icon = Icons.Outlined.Event,
+                                        iconTint = MaterialTheme.colorScheme.primary,
+                                        label = stringResource(R.string.note_detail_next_reminder_label),
+                                        value = nextAlertFormatted
+                                    )
+                                }
 
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 

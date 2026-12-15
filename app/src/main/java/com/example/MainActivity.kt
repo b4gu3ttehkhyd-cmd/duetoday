@@ -1151,14 +1151,18 @@ fun DueTodayApp(
         AddEditNoteSheet(
             editingNote = uiState.editingNote,
             onDismiss = { viewModel.closeAddEditNoteSheet() },
-            onSave = { id, title, body, remindAtMillis, isPinned, colorIndex ->
+            onSave = { id, title, body, remindAtMillis, isPinned, colorIndex, recurrence, startMillis, endMillis, minuteOfDay ->
                 viewModel.savePersonalNote(
                     editingNoteId = id,
                     title = title,
                     body = body,
                     remindAtMillis = remindAtMillis,
                     isPinned = isPinned,
-                    colorIndex = colorIndex
+                    colorIndex = colorIndex,
+                    reminderRecurrence = recurrence,
+                    reminderStartMillis = startMillis,
+                    reminderEndMillis = endMillis,
+                    reminderMinuteOfDay = minuteOfDay
                 )
             },
             onDelete = { note -> viewModel.deletePersonalNote(note) }

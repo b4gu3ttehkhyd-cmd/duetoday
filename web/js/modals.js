@@ -1,4 +1,4 @@
-import { el, icon, isSafeExternalUrl } from './dom.js?v=85';
+import { el, icon, isSafeExternalUrl } from './dom.js?v=86';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -18,7 +18,16 @@ import {
   parseTeacherComments,
   shortDayLabel
 } from './formatters.js?v=30';
-import { resizeImageFileToAttachment } from './ai.js?v=88';
+import { resizeImageFileToAttachment } from './ai.js?v=89';
+import {
+  buildReminderPayloadFromDraft,
+  formatScheduleSummary,
+  isDailyRecurringNote,
+  parseNaturalReminderPhrase,
+  resolveMinuteOfDay,
+  toDateInputValue,
+  toTimeInputValue
+} from './note-reminder.js?v=1';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -703,10 +712,25 @@ function toDateTimeLocalValue(epochMillis) {
 
 export function renderNoteModal({ note, onClose, onSave, onDelete }) {
   const isEdit = Boolean(note?.docId);
+  const nowMs = Date.now();
+  const initialDaily = isDailyRecurringNote(note);
+  const hasInitialReminder = note?.remindAtMillis != null || initialDaily;
+  const initialMinute = resolveMinuteOfDay(
+    note?.remindAtMillis,
+    note?.reminderStartMillis,
+    note?.reminderMinuteOfDay
+  ) ?? (9 * 60);
+  const initialStartAnchor = note?.reminderStartMillis ?? note?.remindAtMillis ?? nowMs;
+
   const draft = {
     title: note?.title || '',
     body: note?.body || '',
-    remindValue: toDateTimeLocalValue(note?.remindAtMillis),
+    smartPhrase: '',
+    reminderEnabled: hasInitialReminder,
+    repeatDaily: initialDaily,
+    startDateStr: toDateInputValue(initialStartAnchor),
+    endDateStr: note?.reminderEndMillis != null ? toDateInputValue(note.reminderEndMillis) : '',
+    timeStr: toTimeInputValue(initialMinute),
     pinned: Boolean(note?.pinned),
     completed: Boolean(note?.completed),
     colorIndex: note?.colorIndex ?? 0
@@ -732,12 +756,335 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
     onInput: (e) => { draft.body = e.target.value; }
   });
 
-  const remindInput = el('input', {
+  const smartInput = el('input', {
     className: 'input',
-    type: 'datetime-local',
-    value: draft.remindValue,
-    onInput: (e) => { draft.remindValue = e.target.value; }
+    type: 'text',
+    placeholder: 'e.g. remind me at jan 1 to jan 12 every 7am',
+    value: draft.smartPhrase
   });
+
+  const applySmartBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-tonal btn-sm',
+      disabled: true,
+      style: { flexShrink: '0' }
+    },
+    'Apply'
+  );
+
+  const smartStatusLine = el('div', {
+    className: 'note-smart-status muted',
+    style: { fontSize: '12px', lineHeight: '1.4', minHeight: '16px' }
+  });
+
+  const smartExampleBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'chip',
+      style: { fontSize: '12px', alignSelf: 'flex-start' },
+      onClick: () => {
+        draft.smartPhrase = 'remind me at jan 1 to jan 12 every 7am';
+        smartInput.value = draft.smartPhrase;
+        const parsed = parseNaturalReminderPhrase(draft.smartPhrase);
+        if (parsed) applyParsedReminder(parsed);
+        refreshReminderUi();
+      }
+    },
+    icon('sparkle', 13),
+    'Try: Jan 1 to Jan 12 every 7am'
+  );
+
+  const reminderSwitch = el('button', {
+    type: 'button',
+    role: 'switch',
+    'aria-checked': String(draft.reminderEnabled),
+    'aria-label': 'Enable reminder',
+    className: `switch${draft.reminderEnabled ? ' on' : ''}`,
+    onClick: () => {
+      draft.reminderEnabled = !draft.reminderEnabled;
+      if (draft.reminderEnabled && !draft.startDateStr) {
+        draft.startDateStr = toDateInputValue(Date.now());
+      }
+      refreshReminderUi();
+    }
+  });
+
+  const repeatSwitch = el('button', {
+    type: 'button',
+    role: 'switch',
+    'aria-checked': String(draft.repeatDaily),
+    'aria-label': 'Repeat reminder every day',
+    className: `switch${draft.repeatDaily ? ' on' : ''}`,
+    onClick: () => {
+      draft.repeatDaily = !draft.repeatDaily;
+      if (draft.repeatDaily && !draft.startDateStr) {
+        draft.startDateStr = toDateInputValue(Date.now());
+      }
+      refreshReminderUi();
+    }
+  });
+
+  const startDateLabel = el('label', { className: 'field-label' }, draft.repeatDaily ? 'Start Date' : 'Date');
+  const startDateInput = el('input', {
+    className: 'input',
+    type: 'date',
+    value: draft.startDateStr,
+    onInput: (e) => {
+      draft.startDateStr = e.target.value;
+      refreshReminderUi();
+    }
+  });
+
+  const timeInput = el('input', {
+    className: 'input',
+    type: 'time',
+    value: draft.timeStr,
+    onInput: (e) => {
+      draft.timeStr = e.target.value;
+      refreshReminderUi();
+    }
+  });
+
+  const endDateInput = el('input', {
+    className: 'input',
+    type: 'date',
+    value: draft.endDateStr,
+    onInput: (e) => {
+      draft.endDateStr = e.target.value;
+      refreshReminderUi();
+    }
+  });
+
+  const clearEndBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-ghost btn-sm',
+      style: { minHeight: '28px', padding: '0 8px' },
+      onClick: () => {
+        draft.endDateStr = '';
+        endDateInput.value = '';
+        refreshReminderUi();
+      }
+    },
+    'Ongoing'
+  );
+
+  const endDateWrap = el(
+    'div',
+    { className: 'field', style: { display: draft.repeatDaily ? 'flex' : 'none' } },
+    el(
+      'div',
+      { className: 'row-between' },
+      el('label', { className: 'field-label' }, 'End Date (Optional)'),
+      clearEndBtn
+    ),
+    endDateInput
+  );
+
+  const summaryPill = el('div', {
+    className: 'badge badge-secondary',
+    style: { alignSelf: 'flex-start', whiteSpace: 'normal', lineHeight: '1.35' }
+  });
+
+  const scheduleDetailsBox = el(
+    'div',
+    { className: 'stack-sm', style: { gap: '10px' } },
+    el(
+      'div',
+      { className: 'switch-row' },
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '2px' } },
+        el('span', { style: { fontWeight: '600', fontSize: '14px' } }, 'Repeat every day'),
+        el('span', { className: 'muted', style: { fontSize: '12px' } }, 'Runs daily across an optional date range')
+      ),
+      repeatSwitch
+    ),
+    el(
+      'div',
+      { className: 'grid-2' },
+      el('div', { className: 'field' }, startDateLabel, startDateInput),
+      el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Time'), timeInput)
+    ),
+    endDateWrap,
+    summaryPill
+  );
+
+  function applyParsedReminder(parsed) {
+    draft.reminderEnabled = true;
+    draft.repeatDaily = parsed.recurrence === 'DAILY';
+    const anchor = parsed.startMillis ?? parsed.remindAtMillis;
+    draft.startDateStr = toDateInputValue(anchor);
+    draft.endDateStr = parsed.endMillis != null ? toDateInputValue(parsed.endMillis) : '';
+    draft.timeStr = toTimeInputValue(parsed.minuteOfDay);
+    startDateInput.value = draft.startDateStr;
+    endDateInput.value = draft.endDateStr;
+    timeInput.value = draft.timeStr;
+  }
+
+  function refreshReminderUi() {
+    const parsedSmart = parseNaturalReminderPhrase(draft.smartPhrase);
+    applySmartBtn.disabled = !parsedSmart;
+    if (!draft.smartPhrase.trim()) {
+      smartStatusLine.textContent = 'Type a phrase like "jan 1 to jan 12 every 7am" or "tomorrow 8am".';
+      smartStatusLine.style.color = 'var(--muted)';
+    } else if (parsedSmart) {
+      smartStatusLine.textContent = `Parsed: ${parsedSmart.previewLabel}`;
+      smartStatusLine.style.color = 'var(--primary)';
+    } else {
+      smartStatusLine.textContent = 'Try formats like "jan 1 to jan 12 every 7am", "every day 8pm", or "in 2 hours".';
+      smartStatusLine.style.color = 'var(--muted)';
+    }
+
+    reminderSwitch.classList.toggle('on', draft.reminderEnabled);
+    reminderSwitch.setAttribute('aria-checked', String(draft.reminderEnabled));
+
+    repeatSwitch.classList.toggle('on', draft.repeatDaily);
+    repeatSwitch.setAttribute('aria-checked', String(draft.repeatDaily));
+
+    startDateLabel.textContent = draft.repeatDaily ? 'Start Date' : 'Date';
+    endDateWrap.style.display = draft.repeatDaily ? 'flex' : 'none';
+    clearEndBtn.style.visibility = draft.endDateStr ? 'visible' : 'hidden';
+    scheduleDetailsBox.style.display = draft.reminderEnabled ? 'flex' : 'none';
+
+    if (draft.reminderEnabled) {
+      const built = buildReminderPayloadFromDraft({
+        enabled: true,
+        repeatDaily: draft.repeatDaily,
+        startDateStr: draft.startDateStr,
+        endDateStr: draft.endDateStr,
+        timeStr: draft.timeStr
+      });
+      const label = formatScheduleSummary({
+        remindAtMillis: built.remindAtMillis,
+        recurrence: built.reminderRecurrence,
+        startMillis: built.reminderStartMillis,
+        endMillis: built.reminderEndMillis,
+        minuteOfDay: built.reminderMinuteOfDay
+      });
+      summaryPill.textContent = '';
+      summaryPill.appendChild(icon(draft.repeatDaily ? 'repeat' : 'bell', 13));
+      summaryPill.appendChild(document.createTextNode(label || 'Reminder active'));
+    }
+  }
+
+  smartInput.addEventListener('input', (e) => {
+    draft.smartPhrase = e.target.value;
+    refreshReminderUi();
+  });
+
+  smartInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const parsed = parseNaturalReminderPhrase(draft.smartPhrase);
+      if (parsed) {
+        e.preventDefault();
+        applyParsedReminder(parsed);
+        refreshReminderUi();
+      }
+    }
+  });
+
+  applySmartBtn.addEventListener('click', () => {
+    const parsed = parseNaturalReminderPhrase(draft.smartPhrase);
+    if (!parsed) return;
+    applyParsedReminder(parsed);
+    refreshReminderUi();
+  });
+
+  const presetRow = el(
+    'div',
+    { className: 'row-wrap', style: { gap: '6px' } },
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'chip',
+        onClick: () => {
+          const target = new Date(Date.now() + 60 * 60 * 1000);
+          target.setSeconds(0, 0);
+          draft.reminderEnabled = true;
+          draft.repeatDaily = false;
+          draft.startDateStr = toDateInputValue(target.getTime());
+          draft.endDateStr = '';
+          draft.timeStr = toTimeInputValue(target.getHours() * 60 + target.getMinutes());
+          startDateInput.value = draft.startDateStr;
+          endDateInput.value = '';
+          timeInput.value = draft.timeStr;
+          refreshReminderUi();
+        }
+      },
+      'In 1 hour'
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'chip',
+        onClick: () => {
+          const now = new Date();
+          const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 19, 0, 0, 0);
+          if (target.getTime() <= Date.now()) target.setDate(target.getDate() + 1);
+          draft.reminderEnabled = true;
+          draft.repeatDaily = false;
+          draft.startDateStr = toDateInputValue(target.getTime());
+          draft.endDateStr = '';
+          draft.timeStr = '19:00';
+          startDateInput.value = draft.startDateStr;
+          endDateInput.value = '';
+          timeInput.value = draft.timeStr;
+          refreshReminderUi();
+        }
+      },
+      'Tonight 7 PM'
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'chip',
+        onClick: () => {
+          const tmr = new Date();
+          tmr.setDate(tmr.getDate() + 1);
+          draft.reminderEnabled = true;
+          draft.repeatDaily = false;
+          draft.startDateStr = toDateInputValue(tmr.getTime());
+          draft.endDateStr = '';
+          draft.timeStr = '08:00';
+          startDateInput.value = draft.startDateStr;
+          endDateInput.value = '';
+          timeInput.value = draft.timeStr;
+          refreshReminderUi();
+        }
+      },
+      'Tomorrow 8 AM'
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'chip',
+        onClick: () => {
+          draft.reminderEnabled = true;
+          draft.repeatDaily = true;
+          if (!draft.startDateStr) {
+            draft.startDateStr = toDateInputValue(Date.now());
+            startDateInput.value = draft.startDateStr;
+          }
+          draft.timeStr = '07:00';
+          timeInput.value = draft.timeStr;
+          refreshReminderUi();
+        }
+      },
+      icon('repeat', 13),
+      'Daily 7 AM'
+    )
+  );
+
+  refreshReminderUi();
 
   const pinSwitch = el('button', {
     type: 'button',
@@ -785,13 +1132,19 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
           showError('Please enter a title for your note.');
           return;
         }
-        let remindAtMillis = null;
-        if (draft.remindValue) {
-          const parsed = new Date(draft.remindValue).getTime();
-          if (!Number.isNaN(parsed) && parsed > 0) {
-            remindAtMillis = parsed;
+        if (!draft.reminderEnabled && draft.smartPhrase.trim()) {
+          const autoParsed = parseNaturalReminderPhrase(draft.smartPhrase);
+          if (autoParsed) {
+            applyParsedReminder(autoParsed);
           }
         }
+        const reminderPayload = buildReminderPayloadFromDraft({
+          enabled: draft.reminderEnabled,
+          repeatDaily: draft.repeatDaily,
+          startDateStr: draft.startDateStr,
+          endDateStr: draft.endDateStr,
+          timeStr: draft.timeStr
+        });
         busy = true;
         saveBtn.disabled = true;
         saveBtn.textContent = 'Saving…';
@@ -800,7 +1153,11 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
             editingDocId: note?.docId || null,
             title: draft.title,
             body: draft.body,
-            remindAtMillis,
+            remindAtMillis: reminderPayload.remindAtMillis,
+            reminderRecurrence: reminderPayload.reminderRecurrence,
+            reminderStartMillis: reminderPayload.reminderStartMillis,
+            reminderEndMillis: reminderPayload.reminderEndMillis,
+            reminderMinuteOfDay: reminderPayload.reminderMinuteOfDay,
             pinned: draft.pinned,
             completed: draft.completed,
             colorIndex: draft.colorIndex
@@ -817,33 +1174,37 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
     isEdit ? 'Save Changes' : 'Add Note'
   );
 
+  const reminderCard = el(
+    'div',
+    { className: 'card-subtle stack-sm', style: { gap: '10px', padding: '14px' } },
+    el(
+      'div',
+      { className: 'switch-row' },
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px' } },
+        icon('bell', 17),
+        el('span', { style: { fontWeight: '700', fontSize: '14.5px' } }, 'Reminder')
+      ),
+      reminderSwitch
+    ),
+    el(
+      'div',
+      { className: 'stack-sm', style: { gap: '6px' } },
+      el('label', { className: 'field-label', style: { margin: '0' } }, 'Quick Smart Schedule'),
+      el('div', { className: 'row-gap', style: { gap: '8px' } }, smartInput, applySmartBtn),
+      smartStatusLine,
+      smartExampleBtn
+    ),
+    presetRow,
+    scheduleDetailsBox
+  );
+
   const body = [
     errorBox,
     el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Title *'), titleInput),
     el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Details'), bodyInput),
-    el(
-      'div',
-      { className: 'field' },
-      el(
-        'div',
-        { className: 'row-between' },
-        el('label', { className: 'field-label' }, 'Optional Reminder'),
-        el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-ghost btn-sm',
-            style: { minHeight: '28px', padding: '0 8px' },
-            onClick: () => {
-              draft.remindValue = '';
-              remindInput.value = '';
-            }
-          },
-          'Clear'
-        )
-      ),
-      remindInput
-    ),
+    reminderCard,
     el(
       'div',
       { className: 'switch-row' },

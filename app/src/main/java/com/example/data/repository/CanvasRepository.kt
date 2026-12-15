@@ -1321,18 +1321,71 @@ class CanvasRepository(
         body: String,
         remindAtMillis: Long?,
         isPinned: Boolean,
-        colorIndex: Int
+        colorIndex: Int,
+        reminderRecurrence: String? = null,
+        reminderStartMillis: Long? = null,
+        reminderEndMillis: Long? = null,
+        reminderMinuteOfDay: Int? = null
     ) = withContext(Dispatchers.IO) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return@withContext
         val now = System.currentTimeMillis()
         val existing = editingId?.let { personalNoteDao.getNoteById(it) }
         val targetId = editingId ?: generateCrossDeviceLocalId()
+
+        val normalizedRecurrence = if (remindAtMillis != null || reminderStartMillis != null) {
+            com.example.reminders.NoteReminderSchedule.normalizeRecurrenceOrNull(reminderRecurrence)
+        } else {
+            null
+        }
+        val normalizedMinute = if (normalizedRecurrence != null) {
+            com.example.reminders.NoteReminderSchedule.resolveMinuteOfDay(
+                remindAtMillis = remindAtMillis,
+                startMillis = reminderStartMillis,
+                minuteOfDay = reminderMinuteOfDay
+            )
+        } else {
+            null
+        }
+        val normalizedStart = if (normalizedRecurrence != null && normalizedMinute != null) {
+            com.example.reminders.NoteReminderSchedule.combineDateAndMinute(
+                dateMillis = reminderStartMillis ?: remindAtMillis ?: now,
+                minuteOfDay = normalizedMinute
+            )
+        } else {
+            null
+        }
+        val normalizedEnd = if (normalizedRecurrence != null && normalizedStart != null && normalizedMinute != null && reminderEndMillis != null) {
+            val endTrigger = com.example.reminders.NoteReminderSchedule.combineDateAndMinute(
+                dateMillis = reminderEndMillis,
+                minuteOfDay = normalizedMinute
+            )
+            if (endTrigger >= normalizedStart) endTrigger else normalizedStart
+        } else {
+            null
+        }
+        val effectiveRemindAt = if (normalizedRecurrence != null) {
+            com.example.reminders.NoteReminderSchedule.computeNextTriggerMillis(
+                remindAtMillis = remindAtMillis,
+                recurrence = normalizedRecurrence,
+                startMillis = normalizedStart,
+                endMillis = normalizedEnd,
+                minuteOfDay = normalizedMinute,
+                nowMillis = now
+            ) ?: normalizedStart ?: remindAtMillis
+        } else {
+            remindAtMillis
+        }
+
         val entity = PersonalNoteEntity(
             id = targetId,
             title = cleanTitle,
             body = body.trim(),
-            remindAtMillis = remindAtMillis,
+            remindAtMillis = effectiveRemindAt,
+            reminderRecurrence = normalizedRecurrence,
+            reminderStartMillis = normalizedStart,
+            reminderEndMillis = normalizedEnd,
+            reminderMinuteOfDay = normalizedMinute,
             isCompleted = existing?.isCompleted ?: false,
             isPinned = isPinned,
             colorIndex = colorIndex,

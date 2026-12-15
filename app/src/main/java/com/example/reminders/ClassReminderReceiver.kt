@@ -84,12 +84,35 @@ class ClassReminderReceiver : BroadcastReceiver() {
                         if (noteId > 0L) {
                             val currentNote = db.personalNoteDao().getNoteById(noteId)
                             if (currentNote != null && !currentNote.isCompleted) {
+                                val scheduleLine = if (NoteReminderSchedule.isDailyRecurring(currentNote)) {
+                                    NoteReminderSchedule.formatNoteScheduleSummary(currentNote)
+                                } else {
+                                    null
+                                }
+                                val notifBody = when {
+                                    currentNote.body.isNotBlank() && scheduleLine != null ->
+                                        "$scheduleLine\n${currentNote.body.trim()}"
+                                    currentNote.body.isNotBlank() -> currentNote.body
+                                    scheduleLine != null -> scheduleLine
+                                    else -> ""
+                                }
                                 ClassReminderScheduler.postPersonalNoteNotification(
                                     context = appContext,
                                     noteId = currentNote.id,
                                     title = currentNote.title,
-                                    body = currentNote.body
+                                    body = notifBody
                                 )
+                                if (NoteReminderSchedule.isDailyRecurring(currentNote)) {
+                                    val nextTrigger = NoteReminderSchedule.computeNextTriggerMillis(
+                                        note = currentNote,
+                                        nowMillis = System.currentTimeMillis() + 5_000L
+                                    )
+                                    if (nextTrigger != null && nextTrigger != currentNote.remindAtMillis) {
+                                        db.personalNoteDao().upsertNote(
+                                            currentNote.copy(remindAtMillis = nextTrigger)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

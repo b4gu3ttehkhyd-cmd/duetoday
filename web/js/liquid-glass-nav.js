@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=85';
+import { el, icon } from './dom.js?v=86';
 
 /**
  * Liquid Optics Fullscreen WebGL Engine + Persistent Floating Bottom Navigation Dock
@@ -75,15 +75,18 @@ vec3 sampD(vec2 uv,float b){
         + texture2D(bg,clamp(uv+vec2(-o*.866,-o*.5),.002,.998)).rgb)*.3333333;
 }
 void main(){
-  float a=sz.x/max(sz.y,1.);
+  float pxY=max(sz.y,1.);
+  float a=sz.x/pxY;
   vec2 p=(v-.5)*vec2(a,1.),h=vec2(a*.5,.5);
   float maxRd=min(.46,a*.46);
-  float rd=radPx>=0.?min(maxRd,radPx/max(sz.y,1.)):maxRd;
+  float rd=radPx>=0.?min(maxRd,radPx/pxY):maxRd;
   float isD=(tp>.5&&tp<1.5)?1.:0.;
-  float ins=isD>.5?mix(.01,.03,clamp(lm*.45,0.,1.)):.01;
+  float aa=clamp(1.1/pxY,.0018,.009);
+  float insBase=isD>.5?mix(.01,.03,clamp(lm*.45,0.,1.)):.01;
+  float ins=min(insBase,max(aa*1.25,1.5/pxY));
   vec2 hb=h-ins;
   float d=sd(p,hb,rd);
-  float al=1.-smoothstep(-.009,.009,d);
+  float al=1.-smoothstep(-aa,aa,d);
   if(al<=.001)discard;
 
   float minD=min(sz.x,sz.y);
@@ -530,9 +533,26 @@ function createLiquidGlassStageController() {
     cachedClipEls = Array.from(uniqueClipEls);
   }
 
-  function resizeAndDrawBg() {
-    const vw = window.innerWidth || 1;
-    const vh = window.innerHeight || 1;
+  function measureStageRect() {
+    const r = glCanvas.getBoundingClientRect();
+    const docEl = document.documentElement;
+    const width = r.width >= 2 ? r.width : (docEl?.clientWidth || window.innerWidth || 1);
+    const height = r.height >= 2 ? r.height : (docEl?.clientHeight || window.innerHeight || 1);
+    const left = r.width >= 2 ? r.left : 0;
+    const top = r.height >= 2 ? r.top : 0;
+    return {
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+      width,
+      height
+    };
+  }
+
+  function resizeAndDrawBg(stageRect = measureStageRect()) {
+    const vw = stageRect.width;
+    const vh = stageRect.height;
     const bgDpr = Math.min(window.devicePixelRatio || 1, budget ? 1.25 : 1.5);
     const glDpr = Math.min(window.devicePixelRatio || 1, budget ? 1.25 : 1.75);
 
@@ -575,10 +595,15 @@ function createLiquidGlassStageController() {
   }
 
   function renderFrame() {
-    const vw = window.innerWidth || 1;
-    const vh = window.innerHeight || 1;
+    const stageRect = measureStageRect();
+    const vw = stageRect.width;
+    const vh = stageRect.height;
+    const sL = stageRect.left;
+    const sT = stageRect.top;
+    const sR = stageRect.right;
+    const sB = stageRect.bottom;
 
-    resizeAndDrawBg();
+    resizeAndDrawBg(stageRect);
     if (!gl || !prog) return;
 
     if (surfacesDirty) {
@@ -614,10 +639,10 @@ function createLiquidGlassStageController() {
       const r = node.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) continue;
 
-      let clipL = 0;
-      let clipT = 0;
-      let clipR = vw;
-      let clipB = vh;
+      let clipL = sL;
+      let clipT = sT;
+      let clipR = sR;
+      let clipB = sB;
       const ancestors = entry.clipAncestors;
       for (let a = 0; a < ancestors.length; a++) {
         const info = ancestors[a];
@@ -641,10 +666,10 @@ function createLiquidGlassStageController() {
         continue;
       }
 
-      const scX = Math.max(0, Math.floor(clipL * scaleX));
-      const scY = Math.max(0, Math.floor((vh - clipB) * scaleY));
-      const scR = Math.min(glCanvas.width, Math.ceil(clipR * scaleX));
-      const scTop = Math.min(glCanvas.height, Math.ceil((vh - clipT) * scaleY));
+      const scX = Math.max(0, Math.floor((clipL - sL) * scaleX));
+      const scY = Math.max(0, Math.floor((sB - clipB) * scaleY));
+      const scR = Math.min(glCanvas.width, Math.ceil((clipR - sL) * scaleX));
+      const scTop = Math.min(glCanvas.height, Math.ceil((sB - clipT) * scaleY));
       const scW = scR - scX;
       const scH = scTop - scY;
       if (scW <= 0 || scH <= 0) {
@@ -653,7 +678,13 @@ function createLiquidGlassStageController() {
 
       const meta = entry.meta;
       gl.scissor(scX, scY, scW, scH);
-      gl.uniform4f(U.r, r.left / vw, r.top / vh, r.width / vw, r.height / vh);
+      gl.uniform4f(
+        U.r,
+        (r.left - sL) / vw,
+        (r.top - sT) / vh,
+        r.width / vw,
+        r.height / vh
+      );
       gl.uniform2f(U.sz, r.width, r.height);
       gl.uniform1f(U.tp, meta.tp);
       gl.uniform1f(U.zoom, meta.zoom);
@@ -692,7 +723,7 @@ function createLiquidGlassStageController() {
     wake(160);
   }
 
-  // Capture-phase scroll listener catches scrolling inside .workspace-main and window
+  // Capture-phase scroll listener catches scrolling inside .workspace-main, .chip-scroll, and window
   window.addEventListener('scroll', () => wake(120), { capture: true, passive: true });
   window.addEventListener('resize', () => {
     bgDirty = true;
@@ -701,14 +732,46 @@ function createLiquidGlassStageController() {
   window.addEventListener('pointerdown', () => wake(320), { passive: true });
   window.addEventListener('pointerup', () => wake(360), { passive: true });
   window.addEventListener('transitionrun', () => wake(420), { capture: true, passive: true });
+  window.addEventListener('transitionstart', () => wake(420), { capture: true, passive: true });
+  window.addEventListener('transitionend', () => wake(80), { capture: true, passive: true });
   window.addEventListener('animationstart', () => wake(900), { capture: true, passive: true });
+  window.addEventListener('animationend', () => wake(80), { capture: true, passive: true });
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const stageRo = new ResizeObserver(() => {
+      bgDirty = true;
+      surfacesDirty = true;
+      wake(220);
+    });
+    stageRo.observe(glCanvas);
+    if (document.documentElement) {
+      stageRo.observe(document.documentElement);
+    }
+    if (appRoot) {
+      stageRo.observe(appRoot);
+    }
+  }
 
   if (appRoot && typeof MutationObserver !== 'undefined') {
-    new MutationObserver(() => {
-      enhanceLiquidGlassSliders(appRoot);
+    new MutationObserver((mutations) => {
+      let hasChildList = false;
+      for (let i = 0; i < mutations.length; i++) {
+        if (mutations[i].type === 'childList') {
+          hasChildList = true;
+          break;
+        }
+      }
+      if (hasChildList) {
+        enhanceLiquidGlassSliders(appRoot);
+      }
       surfacesDirty = true;
-      wake(520);
-    }).observe(appRoot, { childList: true, subtree: true });
+      wake(hasChildList ? 520 : 280);
+    }).observe(appRoot, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class', 'hidden']
+    });
   }
 
   if (typeof MutationObserver !== 'undefined') {

@@ -643,6 +643,7 @@ a:hover {
 .badge {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 5px;
   padding: 4px 10px;
   border-radius: 8px;
@@ -2091,7 +2092,16 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
   margin-top: 4px;
+}
+
+.section-header > .heading-md {
+  min-width: 0;
+}
+
+.section-header > .btn {
+  flex-shrink: 0;
 }
 
 .stack-sm {
@@ -2111,12 +2121,14 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
 }
 
 .row-gap {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
 .row-wrap {
@@ -2188,7 +2200,16 @@ a:hover {
   overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
   padding: 4px 2px;
+  scroll-padding-inline: 2px;
   scrollbar-width: none;
+}
+
+.card > .chip-scroll {
+  margin: 0 -20px;
+  width: calc(100% + 40px);
+  max-width: none;
+  padding: 4px 20px;
+  scroll-padding-inline: 20px;
 }
 
 .chip-scroll::-webkit-scrollbar {
@@ -2379,9 +2400,11 @@ a:hover {
 
 .item-title {
   margin: 0;
+  min-width: 0;
   font-family: var(--font-display);
   font-size: 15px;
   font-weight: 600;
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 
@@ -2676,10 +2699,12 @@ a:hover {
 
 .switch {
   position: relative;
+  box-sizing: border-box;
   width: 48px;
   height: 28px;
+  padding: 0;
   border-radius: 999px;
-  border: none;
+  border: 1px solid transparent;
   background: var(--outline);
   cursor: pointer;
   flex-shrink: 0;
@@ -2693,18 +2718,19 @@ a:hover {
 .switch::after {
   content: '';
   position: absolute;
-  top: 3px;
-  left: 3px;
+  top: 50%;
+  left: 2px;
   width: 22px;
   height: 22px;
   border-radius: 50%;
   background: #FFFFFF;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-  transition: transform 0.24s var(--ease-spring);
+  transform: translate3d(0, -50%, 0);
+  transition: transform 0.24s var(--ease-spring), width 0.18s var(--ease-standard);
 }
 
 .switch.on::after {
-  transform: translateX(20px);
+  transform: translate3d(20px, -50%, 0);
 }
 
 .empty-state {
@@ -3932,6 +3958,7 @@ a:hover {
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-width: 0;
 }
 
 .focus-preset-group {
@@ -3945,13 +3972,55 @@ a:hover {
 
 .focus-preset-group .chip {
   flex: 1 1 0;
-  min-width: 48px;
+  min-width: 0;
+  padding: 0 10px;
   justify-content: center;
 }
 
 .focus-step-btn {
   flex-shrink: 0;
   min-width: 52px;
+  padding: 0 12px;
+  justify-content: center;
+}
+
+.focus-goal-row {
+  width: 100%;
+  min-width: 0;
+}
+
+.focus-goal-row .input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.focus-goal-set-btn {
+  flex-shrink: 0;
+  min-height: 46px;
+  min-width: 68px;
+  padding: 0 18px;
+  justify-content: center;
+}
+
+@media (max-width: 440px) {
+  .focus-duration-row {
+    gap: 6px;
+  }
+
+  .focus-step-btn {
+    min-width: 44px;
+    padding: 0 9px;
+    font-size: 12.5px;
+  }
+
+  .focus-preset-group {
+    gap: 4px;
+  }
+
+  .focus-preset-group .chip {
+    padding: 0 6px;
+    font-size: 12.5px;
+  }
 }
 
 .focus-chip-text {
@@ -8611,6 +8680,10 @@ body.no-webgl .lg-slider-ready > .lg-seg-thumb,
 
 .switch:active::after {
   width: 24px;
+}
+
+.switch.on:active::after {
+  transform: translate3d(18px, -50%, 0);
 }
 
 input[type="range"] {

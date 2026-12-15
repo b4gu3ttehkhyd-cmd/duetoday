@@ -147,12 +147,12 @@ object ClassReminderScheduler {
                 }
         }
 
-        // 4. Personal Notes / To-Do reminders
+        // 4. Personal Notes / To-Do reminders (one-time & daily recurring date ranges)
         notes.forEach { note ->
             cancelNoteReminder(context, alarmManager, note.id)
-            val remindAt = note.remindAtMillis
-            if (!note.isCompleted && remindAt != null && remindAt > now + 5_000L) {
-                scheduleNoteReminder(context, alarmManager, note, remindAt)
+            val nextTriggerAt = NoteReminderSchedule.computeNextTriggerMillis(note, now)
+            if (nextTriggerAt != null) {
+                scheduleNoteReminder(context, alarmManager, note, nextTriggerAt)
             }
         }
     }

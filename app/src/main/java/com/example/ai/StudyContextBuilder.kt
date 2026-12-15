@@ -127,9 +127,8 @@ object StudyContextBuilder {
     }
 
     fun buildNoteHelpPrompt(note: PersonalNoteEntity): String {
-        val reminderText = note.remindAtMillis?.let {
-            DueDateFormatter.formatFullDueDateTime(it, isAllDay = false)
-        } ?: "No reminder set"
+        val reminderText = com.example.reminders.NoteReminderSchedule.formatNoteScheduleSummary(note)
+            ?: "No reminder set"
         val status = if (note.isCompleted) "Done" else "To Do"
         val bodySnippet = note.body.trim().take(2400)
         return buildString {
@@ -277,7 +276,8 @@ object StudyContextBuilder {
             } else {
                 activeNotes.take(15).forEach { note ->
                     val pinTag = if (note.isPinned) "[PINNED] " else ""
-                    val remTag = note.remindAtMillis?.let { " | Reminder: ${dateFormat.format(Date(it))}" }.orEmpty()
+                    val remSummary = com.example.reminders.NoteReminderSchedule.formatNoteScheduleSummary(note, nowMillis)
+                    val remTag = remSummary?.let { " | Reminder: $it" }.orEmpty()
                     val bodySnippet = note.body.trim().replace(Regex("\\s+"), " ").take(180)
                         .takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
                     appendLine("- $pinTag${note.title}$remTag$bodySnippet")

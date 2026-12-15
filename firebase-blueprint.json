@@ -180,7 +180,24 @@
         },
         "remindAtMillis": {
           "type": "integer",
-          "description": "Optional epoch millis when a reminder notification should fire."
+          "description": "Optional epoch millis when the next or one-time reminder notification should fire."
+        },
+        "reminderRecurrence": {
+          "type": "string",
+          "enum": ["NONE", "DAILY"],
+          "description": "Optional recurrence rule for the note reminder (null or NONE for one-time, DAILY for daily repeat)."
+        },
+        "reminderStartMillis": {
+          "type": "integer",
+          "description": "Optional epoch millis of the first occurrence in a recurring reminder schedule."
+        },
+        "reminderEndMillis": {
+          "type": "integer",
+          "description": "Optional inclusive epoch millis of the final occurrence in a recurring reminder schedule (null for open-ended)."
+        },
+        "reminderMinuteOfDay": {
+          "type": "integer",
+          "description": "Optional local minute of day (0..1439) when a recurring daily reminder fires."
         },
         "completed": {
           "type": "boolean",

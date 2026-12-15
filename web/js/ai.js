@@ -1,11 +1,11 @@
-import { el } from './dom.js?v=85';
+import { el } from './dom.js?v=86';
 import {
   clearAppCheckThrottleStorage,
   createGenerativeModel,
   diagnoseWebAppCheck,
   ensureFirebaseAiReady,
   resetWebAiAppCheckIfThrottled
-} from './firebase.js?v=87';
+} from './firebase.js?v=88';
 import {
   currentIsoDayOfWeek,
   currentMinuteOfDay,
@@ -23,6 +23,7 @@ import {
   isItemOverdue,
   shortDayLabel
 } from './formatters.js?v=30';
+import { formatNoteScheduleSummary } from './note-reminder.js?v=1';
 
 const NEON_MODEL = 'gemini-4-neon';
 const HYDROGEN_MODEL = 'gemini-4-hydrogen';
@@ -830,9 +831,7 @@ export function buildAnnouncementHelpPrompt(announcement) {
 }
 
 export function buildNoteHelpPrompt(note) {
-  const reminderText = note?.remindAtMillis != null
-    ? formatFullDueDateTime(note.remindAtMillis, false)
-    : 'No reminder set';
+  const reminderText = formatNoteScheduleSummary(note) || 'No reminder set';
   const status = note?.completed ? 'Done' : 'To Do';
   const body = String(note?.body || '').trim().slice(0, 2400);
   const lines = [
@@ -967,7 +966,8 @@ export function buildWorkspaceSnapshot(state, nowMs = Date.now()) {
   } else {
     for (const n of digest.activeNotes.slice(0, 15)) {
       const pin = n.pinned ? '[PINNED] ' : '';
-      const rem = n.remindAtMillis != null ? ` | Reminder: ${formatFullDueDateTime(n.remindAtMillis)}` : '';
+      const remLabel = formatNoteScheduleSummary(n, nowMs);
+      const rem = remLabel ? ` | Reminder: ${remLabel}` : '';
       const body = n.body ? ` — ${n.body.replace(/\s+/g, ' ').trim().slice(0, 180)}` : '';
       lines.push(`- ${pin}${n.title}${rem}${body}`);
     }

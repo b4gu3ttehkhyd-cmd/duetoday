@@ -25,10 +25,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.StickyNote2
+import com.example.reminders.NoteReminderSchedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -245,10 +247,17 @@ fun PersonalNoteCard(
     modifier: Modifier = Modifier
 ) {
     val accent = courseAccentColor(note.colorIndex)
-    val remindAt = note.remindAtMillis
-    val isReminderPast = !note.isCompleted && remindAt != null && remindAt < nowMillis
-    val reminderTimeFormatted = remember(remindAt) {
-        remindAt?.let { DueDateFormatter.formatFullDueDateTime(it, isAllDay = false) }
+    val isDaily = NoteReminderSchedule.isDailyRecurring(note)
+    val isReminderPast = NoteReminderSchedule.isReminderPast(note, nowMillis)
+    val reminderTimeFormatted = remember(
+        note.remindAtMillis,
+        note.reminderRecurrence,
+        note.reminderStartMillis,
+        note.reminderEndMillis,
+        note.reminderMinuteOfDay,
+        nowMillis
+    ) {
+        NoteReminderSchedule.formatNoteScheduleSummary(note, nowMillis)
     }
 
     val containerColor = if (note.isCompleted) {
@@ -367,7 +376,7 @@ fun PersonalNoteCard(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.NotificationsActive,
+                                imageVector = if (isDaily) Icons.Outlined.EventRepeat else Icons.Outlined.NotificationsActive,
                                 contentDescription = null,
                                 tint = when {
                                     note.isCompleted -> MaterialTheme.colorScheme.onSurfaceVariant

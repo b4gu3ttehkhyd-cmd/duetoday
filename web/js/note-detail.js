@@ -1,5 +1,11 @@
-import { el, icon } from './dom.js?v=85';
+import { el, icon } from './dom.js?v=86';
 import { COURSE_PALETTE, courseColor, formatFullDueDateTime } from './formatters.js?v=30';
+import {
+  computeNextTriggerMillis,
+  formatNoteScheduleSummary,
+  isDailyRecurringNote,
+  isNoteReminderPast
+} from './note-reminder.js?v=1';
 
 const NOTE_COLOR_NAMES = [
   'Cobalt',
@@ -56,8 +62,24 @@ export function renderNoteDetailScreen({
   const done = Boolean(note.completed);
   const pinned = Boolean(note.pinned);
   const nowMs = Date.now();
+  const isRecurring = isDailyRecurringNote(note);
   const remindAt = note.remindAtMillis != null ? Number(note.remindAtMillis) : null;
-  const isReminderPast = !done && remindAt != null && remindAt < nowMs;
+  const hasReminder = isRecurring || remindAt != null;
+  const isReminderPast = isNoteReminderPast(note, nowMs);
+  const scheduleSummary = formatNoteScheduleSummary(note, nowMs);
+  const nextDailyTrigger = isRecurring && !done
+    ? computeNextTriggerMillis(
+        {
+          remindAtMillis: note.remindAtMillis,
+          recurrence: note.reminderRecurrence,
+          startMillis: note.reminderStartMillis,
+          endMillis: note.reminderEndMillis,
+          minuteOfDay: note.reminderMinuteOfDay,
+          completed: done
+        },
+        nowMs
+      )
+    : null;
   const safeColorIndex =
     ((Number(note.colorIndex) || 0) % COURSE_PALETTE.length + COURSE_PALETTE.length) %
     COURSE_PALETTE.length;
@@ -85,16 +107,21 @@ export function renderNoteDetailScreen({
       )
     );
   }
-  if (remindAt != null) {
+  if (hasReminder) {
+    const badgeLabel = isRecurring
+      ? (isReminderPast ? 'Reminder Ended' : 'Daily Reminder')
+      : (isReminderPast ? 'Reminder Overdue' : 'Reminder Set');
     statusBadges.push(
       el(
         'span',
         {
           className: `badge ${
             done ? 'badge-neutral' : isReminderPast ? 'badge-error' : 'badge-secondary'
-          }`
+          }`,
+          style: { gap: '4px' }
         },
-        isReminderPast ? 'Reminder Overdue' : 'Reminder Set'
+        icon(isRecurring ? 'repeat' : 'bell', 12),
+        badgeLabel
       )
     );
   }
@@ -219,9 +246,12 @@ export function renderNoteDetailScreen({
   const infoRows = [
     metadataRow(
       'Reminder',
-      remindAt != null ? formatFullDueDateTime(remindAt, false) : 'No reminder set',
-      { tone: isReminderPast ? 'error' : remindAt != null ? 'strong' : 'muted' }
+      scheduleSummary || 'No reminder set',
+      { tone: isReminderPast ? 'error' : hasReminder ? 'strong' : 'muted' }
     ),
+    ...(nextDailyTrigger != null
+      ? [metadataRow('Next Alert', formatFullDueDateTime(nextDailyTrigger, false), { tone: 'strong' })]
+      : []),
     metadataRow('Pinned', pinned ? 'Pinned to top & Today' : 'Not pinned', {
       tone: pinned ? 'strong' : 'muted'
     }),

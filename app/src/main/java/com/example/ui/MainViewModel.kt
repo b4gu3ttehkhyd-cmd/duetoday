@@ -400,10 +400,14 @@ class MainViewModel(
             .sortedBy { it.startMinuteOfDay }
 
         val activeNotes = personalNotes.filter { !it.isCompleted }
-        val activeNotesRemindersCount = activeNotes.count { it.remindAtMillis != null }
+        val activeNotesRemindersCount = activeNotes.count {
+            it.remindAtMillis != null || com.example.reminders.NoteReminderSchedule.isDailyRecurring(it)
+        }
         val filteredNotes = when (ctrl.notesFilter) {
             NotesFilter.ACTIVE -> activeNotes
-            NotesFilter.REMINDERS -> activeNotes.filter { it.remindAtMillis != null }
+            NotesFilter.REMINDERS -> activeNotes.filter {
+                it.remindAtMillis != null || com.example.reminders.NoteReminderSchedule.isDailyRecurring(it)
+            }
             NotesFilter.PINNED -> activeNotes.filter { it.isPinned }
             NotesFilter.DONE -> personalNotes.filter { it.isCompleted }
         }
@@ -1760,7 +1764,11 @@ class MainViewModel(
         body: String,
         remindAtMillis: Long?,
         isPinned: Boolean,
-        colorIndex: Int
+        colorIndex: Int,
+        reminderRecurrence: String? = null,
+        reminderStartMillis: Long? = null,
+        reminderEndMillis: Long? = null,
+        reminderMinuteOfDay: Int? = null
     ) {
         viewModelScope.launch {
             repository.savePersonalNote(
@@ -1769,12 +1777,20 @@ class MainViewModel(
                 body = body,
                 remindAtMillis = remindAtMillis,
                 isPinned = isPinned,
-                colorIndex = colorIndex
+                colorIndex = colorIndex,
+                reminderRecurrence = reminderRecurrence,
+                reminderStartMillis = reminderStartMillis,
+                reminderEndMillis = reminderEndMillis,
+                reminderMinuteOfDay = reminderMinuteOfDay
             )
+            val isDaily = com.example.reminders.NoteReminderSchedule.isDailyRecurrence(reminderRecurrence)
+            val hasReminder = remindAtMillis != null || isDaily
             val msg = when {
-                editingNoteId == null && remindAtMillis != null -> "Saved note & scheduled reminder"
+                editingNoteId == null && isDaily -> "Saved note & daily reminder schedule"
+                editingNoteId == null && hasReminder -> "Saved note & scheduled reminder"
                 editingNoteId == null -> "Saved note"
-                remindAtMillis != null -> "Updated note & reminder"
+                isDaily -> "Updated note & daily reminder schedule"
+                hasReminder -> "Updated note & reminder"
                 else -> "Updated note"
             }
             controls.update {

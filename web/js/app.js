@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=85';
+import { el, icon } from './dom.js?v=86';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -85,7 +85,7 @@ import {
   updateShowCompletedPref,
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
-} from './firebase.js?v=87';
+} from './firebase.js?v=88';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=86';
 import {
   formatRelativePostedTime,
@@ -102,7 +102,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=92';
+} from './modals.js?v=93';
 import {
   analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
@@ -113,7 +113,7 @@ import {
   normalizeAiModelChoice,
   normalizeAiSourceMode,
   streamStudyReply
-} from './ai.js?v=88';
+} from './ai.js?v=89';
 import {
   renderAutoRoutingGuideModal,
   renderGeminiTab,
@@ -144,12 +144,12 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=56';
+} from './focus-tab.js?v=57';
 import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=111';
+} from './liquid-glass-nav.js?v=112';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -158,9 +158,14 @@ import {
   renderThemeStudioCard,
   saveCustomThemePalette
 } from './theme-studio.js?v=106';
-import { renderNoteDetailScreen } from './note-detail.js?v=1';
+import { renderNoteDetailScreen } from './note-detail.js?v=2';
+import {
+  formatNoteScheduleSummary,
+  isDailyRecurringNote,
+  isNoteReminderPast
+} from './note-reminder.js?v=1';
 
-const WEB_APP_VERSION = 'v115';
+const WEB_APP_VERSION = 'v117';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -4900,7 +4905,7 @@ function renderAcademicItemCard(item, courseMap) {
 function renderNotesTab(container, { shouldStagger = false } = {}) {
   const filtered = state.notes.filter((n) => {
     if (state.noteFilter === 'todo') return !n.completed;
-    if (state.noteFilter === 'reminders') return !n.completed && n.remindAtMillis != null;
+    if (state.noteFilter === 'reminders') return !n.completed && (n.remindAtMillis != null || isDailyRecurringNote(n));
     if (state.noteFilter === 'pinned') return !n.completed && Boolean(n.pinned);
     return Boolean(n.completed);
   });
@@ -4989,6 +4994,9 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
 
 function renderNoteCard(note) {
   const done = Boolean(note.completed);
+  const isRecurring = isDailyRecurringNote(note);
+  const reminderSummary = formatNoteScheduleSummary(note);
+  const isPast = isNoteReminderPast(note);
   return el(
     'div',
     {
@@ -5038,8 +5046,16 @@ function renderNoteCard(note) {
       note.body
         ? el('p', { className: 'muted', style: { margin: '0', fontSize: '13.5px', whiteSpace: 'pre-wrap' } }, note.body.slice(0, 180))
         : null,
-      note.remindAtMillis != null
-        ? el('span', { className: 'badge badge-secondary', style: { alignSelf: 'flex-start', marginTop: '4px' } }, `Reminder • ${formatFullDueDateTime(note.remindAtMillis)}`)
+      reminderSummary
+        ? el(
+            'span',
+            {
+              className: `badge ${done ? 'badge-neutral' : isPast ? 'badge-error' : 'badge-secondary'}`,
+              style: { alignSelf: 'flex-start', marginTop: '4px', gap: '5px', whiteSpace: 'normal' }
+            },
+            icon(isRecurring ? 'repeat' : 'bell', 12),
+            isRecurring ? reminderSummary : `Reminder • ${reminderSummary}`
+          )
         : null
     )
   );

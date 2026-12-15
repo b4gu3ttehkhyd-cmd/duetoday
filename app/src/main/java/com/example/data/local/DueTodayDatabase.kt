@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PersonalNoteEntity::class,
         AnnouncementEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class DueTodayDatabase : RoomDatabase() {
@@ -92,6 +92,15 @@ abstract class DueTodayDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `personal_notes` ADD COLUMN `reminderRecurrence` TEXT")
+                db.execSQL("ALTER TABLE `personal_notes` ADD COLUMN `reminderStartMillis` INTEGER")
+                db.execSQL("ALTER TABLE `personal_notes` ADD COLUMN `reminderEndMillis` INTEGER")
+                db.execSQL("ALTER TABLE `personal_notes` ADD COLUMN `reminderMinuteOfDay` INTEGER")
+            }
+        }
+
         fun getInstance(context: Context): DueTodayDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -99,7 +108,14 @@ abstract class DueTodayDatabase : RoomDatabase() {
                     DueTodayDatabase::class.java,
                     "duetoday_canvas_cache.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

@@ -318,6 +318,67 @@ test("PersonalNotes: owner CRUD with optional remindAtMillis succeeds; immutable
       .set(noReminderPayload)
   );
 
+  // Valid create with daily recurring date range schedule (e.g. Jan 1 to Jan 12 every 7:00 AM)
+  const dailyStartMs = Date.now() + 86400000;
+  const dailyEndMs = dailyStartMs + 11 * 86400000;
+  const recurringRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("personal_notes")
+    .doc("n_5003");
+  await assertSucceeds(
+    recurringRef.set({
+      ...validPersonalNote(ALICE_UID, 5003, created),
+      remindAtMillis: dailyStartMs,
+      reminderRecurrence: "DAILY",
+      reminderStartMillis: dailyStartMs,
+      reminderEndMillis: dailyEndMs,
+      reminderMinuteOfDay: 420,
+    })
+  );
+
+  // Valid update switching to open-ended daily repeat (clearing reminderEndMillis to null)
+  await assertSucceeds(
+    recurringRef.update({
+      reminderEndMillis: null,
+      reminderMinuteOfDay: 480,
+      updatedAtMillis: Date.now() - 450,
+      updatedAt: new Date(Date.now() - 450),
+    })
+  );
+
+  // Reject invalid reminderRecurrence enum
+  await assertFails(
+    recurringRef.update({
+      reminderRecurrence: "HOURLY_SPAM",
+      updatedAt: new Date(Date.now() - 440),
+    })
+  );
+
+  // Reject out-of-range reminderMinuteOfDay (> 1439)
+  await assertFails(
+    recurringRef.update({
+      reminderMinuteOfDay: 1440,
+      updatedAt: new Date(Date.now() - 440),
+    })
+  );
+
+  // Reject inverted range (reminderEndMillis < reminderStartMillis)
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("personal_notes")
+      .doc("n_5004")
+      .set({
+        ...validPersonalNote(ALICE_UID, 5004, created),
+        reminderRecurrence: "DAILY",
+        reminderStartMillis: dailyEndMs,
+        reminderEndMillis: dailyStartMs,
+        reminderMinuteOfDay: 420,
+      })
+  );
+
   // Valid update toggling completion & pin
   await assertSucceeds(
     noteRef.update({

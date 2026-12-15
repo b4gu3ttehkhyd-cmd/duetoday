@@ -1,4 +1,11 @@
 import { canonicalAcademicKeys } from './formatters.js?v=30';
+import {
+  combineDateAndMinute,
+  computeNextTriggerMillis,
+  effectiveDisplayTriggerMillis,
+  isDailyRecurrence,
+  resolveMinuteOfDay
+} from './note-reminder.js?v=1';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
@@ -348,8 +355,8 @@ function sortNotes(list) {
   return [...list].sort((a, b) => {
     if (Boolean(a.completed) !== Boolean(b.completed)) return a.completed ? 1 : -1;
     if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-    const aRem = a.remindAtMillis ?? Number.MAX_SAFE_INTEGER;
-    const bRem = b.remindAtMillis ?? Number.MAX_SAFE_INTEGER;
+    const aRem = effectiveDisplayTriggerMillis(a) ?? Number.MAX_SAFE_INTEGER;
+    const bRem = effectiveDisplayTriggerMillis(b) ?? Number.MAX_SAFE_INTEGER;
     if (aRem !== bRem) return aRem - bRem;
     return (b.updatedAtMillis || 0) - (a.updatedAtMillis || 0);
   });
@@ -4590,10 +4597,45 @@ export async function savePersonalNoteCloud(uid, payload) {
   if (!cleanTitle) throw new Error('Note title is required.');
   const cleanBody = (payload.body || '').trim().slice(0, 5000);
   const colorIndex = Math.max(0, Math.min(7, Math.round(Number(payload.colorIndex) || 0)));
-  const remindAtMillis = typeof payload.remindAtMillis === 'number' && payload.remindAtMillis >= 0
+  const nowMs = Date.now();
+
+  const rawRemindAt = typeof payload.remindAtMillis === 'number' && payload.remindAtMillis >= 0
     ? Math.round(payload.remindAtMillis)
     : null;
-  const nowMs = Date.now();
+  const isDaily = isDailyRecurrence(payload.reminderRecurrence);
+  const reminderRecurrence = isDaily ? 'DAILY' : null;
+  let reminderMinuteOfDay = null;
+  let reminderStartMillis = null;
+  let reminderEndMillis = null;
+  let remindAtMillis = rawRemindAt;
+
+  if (isDaily) {
+    const rawStart = typeof payload.reminderStartMillis === 'number' && payload.reminderStartMillis >= 0
+      ? Math.round(payload.reminderStartMillis)
+      : null;
+    reminderMinuteOfDay = resolveMinuteOfDay(rawRemindAt, rawStart, payload.reminderMinuteOfDay);
+    const baseStart = rawStart ?? rawRemindAt ?? nowMs;
+    reminderStartMillis = reminderMinuteOfDay != null
+      ? combineDateAndMinute(baseStart, reminderMinuteOfDay)
+      : baseStart;
+    if (typeof payload.reminderEndMillis === 'number' && payload.reminderEndMillis >= 0) {
+      const rawEnd = Math.round(payload.reminderEndMillis);
+      const normalizedEnd = reminderMinuteOfDay != null
+        ? combineDateAndMinute(rawEnd, reminderMinuteOfDay)
+        : rawEnd;
+      reminderEndMillis = Math.max(normalizedEnd, reminderStartMillis);
+    }
+    remindAtMillis = computeNextTriggerMillis(
+      {
+        remindAtMillis: rawRemindAt,
+        recurrence: reminderRecurrence,
+        startMillis: reminderStartMillis,
+        endMillis: reminderEndMillis,
+        minuteOfDay: reminderMinuteOfDay
+      },
+      nowMs
+    ) ?? reminderStartMillis;
+  }
 
   await runSdkOrRest(
     async () => {
@@ -4605,6 +4647,10 @@ export async function savePersonalNoteCloud(uid, payload) {
             title: cleanTitle,
             body: cleanBody,
             remindAtMillis: remindAtMillis !== null ? remindAtMillis : fsMod.deleteField(),
+            reminderRecurrence: reminderRecurrence !== null ? reminderRecurrence : fsMod.deleteField(),
+            reminderStartMillis: reminderStartMillis !== null ? reminderStartMillis : fsMod.deleteField(),
+            reminderEndMillis: reminderEndMillis !== null ? reminderEndMillis : fsMod.deleteField(),
+            reminderMinuteOfDay: reminderMinuteOfDay !== null ? reminderMinuteOfDay : fsMod.deleteField(),
             completed: Boolean(payload.completed),
             pinned: Boolean(payload.pinned),
             colorIndex,
@@ -4632,12 +4678,28 @@ export async function savePersonalNoteCloud(uid, payload) {
           updatedAt: fsMod.serverTimestamp()
         };
         if (remindAtMillis !== null) data.remindAtMillis = remindAtMillis;
+        if (reminderRecurrence !== null) data.reminderRecurrence = reminderRecurrence;
+        if (reminderStartMillis !== null) data.reminderStartMillis = reminderStartMillis;
+        if (reminderEndMillis !== null) data.reminderEndMillis = reminderEndMillis;
+        if (reminderMinuteOfDay !== null) data.reminderMinuteOfDay = reminderMinuteOfDay;
         await commitWriteWithTimeout(fsMod.setDoc(ref, data), 8000, 'Note create');
       }
     },
     async () => {
       if (payload.editingDocId) {
-        const updateMask = ['title', 'body', 'remindAtMillis', 'completed', 'pinned', 'colorIndex', 'updatedAtMillis'];
+        const updateMask = [
+          'title',
+          'body',
+          'remindAtMillis',
+          'reminderRecurrence',
+          'reminderStartMillis',
+          'reminderEndMillis',
+          'reminderMinuteOfDay',
+          'completed',
+          'pinned',
+          'colorIndex',
+          'updatedAtMillis'
+        ];
         await restCommitWrites([
           buildRestWrite({
             relPath: `users/${uid}/personal_notes/${payload.editingDocId}`,
@@ -4645,6 +4707,10 @@ export async function savePersonalNoteCloud(uid, payload) {
               title: cleanTitle,
               body: cleanBody,
               remindAtMillis: remindAtMillis !== null ? remindAtMillis : DELETE_FIELD_SENTINEL,
+              reminderRecurrence: reminderRecurrence !== null ? reminderRecurrence : DELETE_FIELD_SENTINEL,
+              reminderStartMillis: reminderStartMillis !== null ? reminderStartMillis : DELETE_FIELD_SENTINEL,
+              reminderEndMillis: reminderEndMillis !== null ? reminderEndMillis : DELETE_FIELD_SENTINEL,
+              reminderMinuteOfDay: reminderMinuteOfDay !== null ? reminderMinuteOfDay : DELETE_FIELD_SENTINEL,
               completed: Boolean(payload.completed),
               pinned: Boolean(payload.pinned),
               colorIndex,
@@ -4671,6 +4737,10 @@ export async function savePersonalNoteCloud(uid, payload) {
           updatedAt: SERVER_TIMESTAMP_SENTINEL
         };
         if (remindAtMillis !== null) fields.remindAtMillis = remindAtMillis;
+        if (reminderRecurrence !== null) fields.reminderRecurrence = reminderRecurrence;
+        if (reminderStartMillis !== null) fields.reminderStartMillis = reminderStartMillis;
+        if (reminderEndMillis !== null) fields.reminderEndMillis = reminderEndMillis;
+        if (reminderMinuteOfDay !== null) fields.reminderMinuteOfDay = reminderMinuteOfDay;
         await restCommitWrites([
           buildRestWrite({
             relPath: `users/${uid}/personal_notes/n_${localId}`,

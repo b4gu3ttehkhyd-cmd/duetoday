@@ -226,12 +226,14 @@ data class WidgetDataSnapshot(
         val filtered = when (config.notesFilter) {
             NotesWidgetFilter.ALL_ACTIVE -> active
             NotesWidgetFilter.PINNED_ONLY -> active.filter { it.isPinned }
-            NotesWidgetFilter.REMINDERS_ONLY -> active.filter { it.remindAtMillis != null }
+            NotesWidgetFilter.REMINDERS_ONLY -> active.filter {
+                it.remindAtMillis != null || com.example.reminders.NoteReminderSchedule.isDailyRecurring(it)
+            }
         }
         return filtered.sortedWith(
             compareByDescending<PersonalNoteEntity> { it.isPinned }
-                .thenBy { it.remindAtMillis == null }
-                .thenBy { it.remindAtMillis ?: Long.MAX_VALUE }
+                .thenBy { com.example.reminders.NoteReminderSchedule.effectiveDisplayTriggerMillis(it, nowMillis) == null }
+                .thenBy { com.example.reminders.NoteReminderSchedule.effectiveDisplayTriggerMillis(it, nowMillis) ?: Long.MAX_VALUE }
                 .thenByDescending { it.updatedAtMillis }
         )
     }

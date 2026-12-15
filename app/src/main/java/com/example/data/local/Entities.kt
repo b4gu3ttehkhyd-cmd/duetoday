@@ -68,7 +68,7 @@ data class ClassSessionEntity(
 )
 
 /**
- * Represents a personal note or to-do task with an optional scheduled reminder timestamp.
+ * Represents a personal note or to-do task with an optional one-time or recurring daily reminder schedule.
  */
 @Immutable
 @Entity(tableName = "personal_notes")
@@ -77,6 +77,10 @@ data class PersonalNoteEntity(
     val title: String,
     val body: String = "",
     val remindAtMillis: Long? = null,
+    val reminderRecurrence: String? = null, // null / "NONE" for one-time, "DAILY" for daily repeat
+    val reminderStartMillis: Long? = null,
+    val reminderEndMillis: Long? = null,
+    val reminderMinuteOfDay: Int? = null, // 0..1439 local minute of day for daily repeat
     val isCompleted: Boolean = false,
     val isPinned: Boolean = false,
     val colorIndex: Int = 0,

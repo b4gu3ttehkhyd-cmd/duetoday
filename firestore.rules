@@ -85,6 +85,11 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
         data.body is string && data.body.size() <= 5000 &&
         (!('remindAtMillis' in data) || data.remindAtMillis == null || (data.remindAtMillis is int && data.remindAtMillis >= 0)) &&
+        (!('reminderRecurrence' in data) || data.reminderRecurrence == null || (data.reminderRecurrence is string && data.reminderRecurrence in ['NONE', 'DAILY'])) &&
+        (!('reminderStartMillis' in data) || data.reminderStartMillis == null || (data.reminderStartMillis is int && data.reminderStartMillis >= 0)) &&
+        (!('reminderEndMillis' in data) || data.reminderEndMillis == null || (data.reminderEndMillis is int && data.reminderEndMillis >= 0)) &&
+        (!('reminderMinuteOfDay' in data) || data.reminderMinuteOfDay == null || (data.reminderMinuteOfDay is int && data.reminderMinuteOfDay >= 0 && data.reminderMinuteOfDay <= 1439)) &&
+        (!('reminderStartMillis' in data) || data.reminderStartMillis == null || !('reminderEndMillis' in data) || data.reminderEndMillis == null || data.reminderEndMillis >= data.reminderStartMillis) &&
         data.completed is bool &&
         data.pinned is bool &&
         data.colorIndex is int && data.colorIndex >= 0 && data.colorIndex <= 7 &&
@@ -591,7 +596,9 @@ service cloud.firestore {
             'colorIndex', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
           ]) &&
           incoming().keys().hasOnly([
-            'userId', 'localId', 'title', 'body', 'remindAtMillis', 'completed', 'pinned',
+            'userId', 'localId', 'title', 'body', 'remindAtMillis',
+            'reminderRecurrence', 'reminderStartMillis', 'reminderEndMillis', 'reminderMinuteOfDay',
+            'completed', 'pinned',
             'colorIndex', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
           ]) &&
           isValidPersonalNote(incoming(), userId);
@@ -606,7 +613,9 @@ service cloud.firestore {
           (
             // Action: Edit note content, pin, reminder, or completion status
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'body', 'remindAtMillis', 'completed', 'pinned',
+              'title', 'body', 'remindAtMillis',
+              'reminderRecurrence', 'reminderStartMillis', 'reminderEndMillis', 'reminderMinuteOfDay',
+              'completed', 'pinned',
               'colorIndex', 'updatedAtMillis', 'updatedAt'
             ])
           );

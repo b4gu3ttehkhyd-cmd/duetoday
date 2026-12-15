@@ -1,4 +1,4 @@
-import { el, icon } from './dom.js?v=85';
+import { el, icon } from './dom.js?v=86';
 import { courseColor, isItemDone } from './formatters.js?v=30';
 
 export const FOCUS_MODES = {
@@ -618,14 +618,13 @@ export function renderFocusTab(
           : null,
         el(
           'div',
-          { className: 'row-gap' },
+          { className: 'row-gap focus-goal-row' },
           customInput,
           el(
             'button',
             {
               type: 'button',
-              className: 'btn btn-tonal btn-sm',
-              style: { flexShrink: '0' },
+              className: 'btn btn-tonal btn-sm focus-goal-set-btn',
               onClick: submitCustomGoal
             },
             'Set'
