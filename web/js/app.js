@@ -102,12 +102,16 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=97';
+} from './modals.js?v=99';
 import {
-  extractScheduleFromAttachments,
+  extractScheduleLocallyFromScreenshots,
+  parseScheduleFromIcs,
+  parseScheduleFromPlainText
+} from './schedule-scanner.js?v=1';
+import {
   normalizeAiModelChoice,
   normalizeAiSourceMode
-} from './ai.js?v=91';
+} from './ai.js?v=92';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -5039,7 +5043,9 @@ function renderModal() {
     modalRoot.appendChild(
       renderScheduleScanModal({
         onClose: closeModal,
-        onExtract: extractScheduleFromAttachments,
+        onExtract: extractScheduleLocallyFromScreenshots,
+        onParseText: parseScheduleFromPlainText,
+        onParseIcs: parseScheduleFromIcs,
         onSaveDrafts: async (drafts) => {
           const count = await saveExtractedClassesBatchCloud(state.user.uid, drafts);
           showToast(`Imported ${count} class ${count === 1 ? 'session' : 'sessions'}`);

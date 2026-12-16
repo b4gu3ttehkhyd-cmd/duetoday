@@ -7,34 +7,24 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.util.Log
-import com.google.firebase.Firebase
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
-import com.google.firebase.auth.auth
-import kotlinx.coroutines.CancellationException
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import org.json.JSONException
 import org.json.JSONObject
-import java.io.IOException
 import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 private const val TAG = "ScheduleExtractor"
-private const val MAX_IMAGE_DIMENSION_PX = 1440
-private const val PRIMARY_ATTEMPT_TIMEOUT_MS = 30_000L
-private const val RETRY_ATTEMPT_TIMEOUT_MS = 30_000L
-private const val SCAN_FLASH_MODEL = "gemini-3.8-flash"
+private const val MAX_IMAGE_DIMENSION_PX = 2048
 
 data class ExtractedClassDraft(
     val id: String = UUID.randomUUID().toString(),
@@ -55,235 +45,642 @@ data class ScheduleExtractionResult(
     val classes: List<ExtractedClassDraft>
 )
 
+private data class OcrBoxLine(
+    val text: String,
+    val x0: Float,
+    val y0: Float,
+    val x1: Float,
+    val y1: Float
+) {
+    val cx: Float get() = (x0 + x1) / 2f
+    val cy: Float get() = (y0 + y1) / 2f
+    val h: Float get() = max(8f, y1 - y0)
+}
+
+private data class ParsedTimeRange(
+    val startMin: Int,
+    val endMin: Int,
+    val matchedText: String
+)
+
+private data class SideTimeSlot(
+    val cy: Float,
+    val y0: Float,
+    val startMin: Int,
+    var endMin: Int?
+)
+
+private data class RawSessionDraft(
+    val className: String,
+    val courseCode: String,
+    val location: String,
+    val instructor: String,
+    val daysOfWeek: List<Int>,
+    val startMinuteOfDay: Int,
+    val endMinuteOfDay: Int
+)
+
+/**
+ * 100% Free, On-Device Schedule Screenshot Extractor powered by Google ML Kit Text Recognition
+ * + Spatial Bounding-Box Timetable Grid Reconstructor.
+ * Zero Gemini API calls. Zero cloud billing. Works completely offline.
+ */
 class ScheduleScreenshotExtractor(private val appContext: Context) {
 
-    private val scheduleSchema by lazy {
-        Schema.obj(
-            properties = mapOf(
-                "sourceHint" to Schema.string(
-                    description = "Name of the detected school schedule portal if visible (for example: Alma, HKAA, Weekly Timetable), or empty string"
-                ),
-                "notes" to Schema.string(
-                    description = "Short helpful note for the student (for example if days were inferred as Mon-Fri or if part of the table was cropped), or empty string"
-                ),
-                "classes" to Schema.array(
-                    description = "Recurring weekly class sessions visible in the schedule screenshot(s)",
-                    items = Schema.obj(
-                        properties = mapOf(
-                            "className" to Schema.string(
-                                description = "Clean class or course title (for example: AP Biology, English II, Algebra II)"
-                            ),
-                            "courseCode" to Schema.string(
-                                description = "Course code, period, or block label if visible (for example: H, P1, P2, Block A, BIO-101), or empty string"
-                            ),
-                            "location" to Schema.string(
-                                description = "Room number, building, or location if visible (for example: C209, LB 101, Gym, Computer Lab), or empty string"
-                            ),
-                            "instructor" to Schema.string(
-                                description = "Teacher or instructor name if visible, or empty string"
-                            ),
-                            "daysOfWeek" to Schema.array(
-                                items = Schema.integer(
-                                    description = "ISO weekday integer: 1=Monday, 2=Tuesday, 3=Wednesday, 4=Thursday, 5=Friday, 6=Saturday, 7=Sunday"
-                                ),
-                                description = "All ISO weekday numbers (1..7) on which this exact class time slot meets"
-                            ),
-                            "startHour" to Schema.integer(
-                                description = "Start hour in 24-hour clock (0..23)"
-                            ),
-                            "startMinute" to Schema.integer(
-                                description = "Start minute (0..59)"
-                            ),
-                            "endHour" to Schema.integer(
-                                description = "End hour in 24-hour clock (0..23)"
-                            ),
-                            "endMinute" to Schema.integer(
-                                description = "End minute (0..59)"
-                            )
-                        ),
-                        optionalProperties = listOf("courseCode", "location", "instructor")
-                    )
-                )
-            ),
-            optionalProperties = listOf("sourceHint", "notes")
-        )
-    }
-
-    private fun createScanConfig(level: ThinkingLevel) = generationConfig {
-        temperature = 0.1f
-        maxOutputTokens = 8192
-        responseMimeType = "application/json"
-        responseSchema = scheduleSchema
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
-        }
-    }
-
-    private val primaryModel by lazy {
-        // Gemini 3.8 Flash (not Flash-Lite) with LOW thinking first for accurate timetable JSON.
-        // Never use MINIMAL on gemini-3.8-flash (throws HTTP 400).
-        Firebase.ai.generativeModel(
-            modelName = SCAN_FLASH_MODEL,
-            generationConfig = createScanConfig(ThinkingLevel.LOW)
-        )
-    }
-
-    private val retryModel by lazy {
-        // Retry stays on Gemini 3.8 Flash with MEDIUM thinking for dense/tricky grids.
-        Firebase.ai.generativeModel(
-            modelName = SCAN_FLASH_MODEL,
-            generationConfig = createScanConfig(ThinkingLevel.MEDIUM)
-        )
+    private val recognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
     suspend fun decodeScreenshots(uris: List<Uri>): List<Bitmap> = withContext(Dispatchers.IO) {
         uris.mapNotNull { uri -> decodeHighClarityBitmap(uri) }
     }
 
-    suspend fun extractSchedule(bitmaps: List<Bitmap>): ScheduleExtractionResult {
-        if (Firebase.auth.currentUser == null) {
-            throw IllegalStateException("Sign in to your DueToday account to scan schedules with Gemini.")
-        }
+    suspend fun extractSchedule(bitmaps: List<Bitmap>): ScheduleExtractionResult = withContext(Dispatchers.Default) {
         if (bitmaps.isEmpty()) {
             throw IllegalArgumentException("No readable screenshots were selected.")
         }
 
-        val requestContent = content {
-            text(EXTRACTION_PROMPT)
-            bitmaps.forEach { bitmap ->
-                image(bitmap)
+        val allSessions = mutableListOf<RawSessionDraft>()
+        val notes = LinkedHashSet<String>()
+
+        for (rawBitmap in bitmaps.take(5)) {
+            val enhanced = preprocessBitmapForOcr(rawBitmap)
+            try {
+                val visionText = recognizeTextOnDevice(enhanced)
+                val ocrLines = extractTightLinesFromMlKit(visionText)
+                val reconstructed = reconstructScheduleFromOcrLines(
+                    ocrLines = ocrLines,
+                    imageWidth = enhanced.width.toFloat(),
+                    imageHeight = enhanced.height.toFloat()
+                )
+                allSessions.addAll(reconstructed.first)
+                if (reconstructed.second.isNotBlank()) {
+                    notes.add(reconstructed.second)
+                }
+            } finally {
+                if (enhanced !== rawBitmap && !enhanced.isRecycled) {
+                    enhanced.recycle()
+                }
             }
         }
 
-        val attempts = listOf(
-            Triple("$SCAN_FLASH_MODEL (LOW)", primaryModel, PRIMARY_ATTEMPT_TIMEOUT_MS),
-            Triple("$SCAN_FLASH_MODEL (MEDIUM)", retryModel, RETRY_ATTEMPT_TIMEOUT_MS)
+        val finalized = finalizeSessions(
+            sessions = allSessions,
+            sourceHint = "On-Device OCR (Free)",
+            notes = notes.joinToString(" ").ifBlank {
+                if (allSessions.isNotEmpty()) {
+                    "Scanned 100% on-device with zero AI fees. Tap any class to fine-tune before importing."
+                } else {
+                    "No timetable grid could be read from this screenshot. Try cropping closer to the schedule table with weekday headers visible."
+                }
+            }
         )
+        finalized
+    }
 
-        var lastError: Exception? = null
-        var emptyResult: ScheduleExtractionResult? = null
-        for ((index, triple) in attempts.withIndex()) {
-            val (modelName, model, attemptTimeoutMs) = triple
-            try {
-                val jsonText = withTimeout(attemptTimeoutMs) {
-                    val buffer = StringBuilder()
-                    model.generateContentStream(requestContent).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            buffer.append(delta)
+    private suspend fun recognizeTextOnDevice(bitmap: Bitmap): Text =
+        suspendCancellableCoroutine { cont ->
+            val inputImage = InputImage.fromBitmap(bitmap, 0)
+            recognizer.process(inputImage)
+                .addOnSuccessListener { visionText ->
+                    if (cont.isActive) cont.resume(visionText)
+                }
+                .addOnFailureListener { err ->
+                    if (cont.isActive) cont.resumeWithException(err)
+                }
+        }
+
+    /**
+     * Enhances contrast and automatically inverts dark-mode screenshots to crisp dark-on-light
+     * grayscale so ML Kit reads tiny timetable room codes and time ranges with maximum accuracy.
+     */
+    private fun preprocessBitmapForOcr(src: Bitmap): Bitmap {
+        return try {
+            val srcW = src.width
+            val srcH = src.height
+            val scale = if (srcW in 1..1599) {
+                min(2048f / srcW.toFloat(), 2.0f)
+            } else {
+                1.0f
+            }
+            val working = if (scale > 1.05f) {
+                Bitmap.createScaledBitmap(
+                    src,
+                    (srcW * scale).roundToInt().coerceAtLeast(1),
+                    (srcH * scale).roundToInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                src.copy(Bitmap.Config.ARGB_8888, true) ?: return src
+            }
+
+            val w = working.width
+            val h = working.height
+            val pixels = IntArray(w * h)
+            working.getPixels(pixels, 0, w, 0, 0, w, h)
+
+            var lumSum = 0L
+            var sampleCount = 0L
+            var idx = 0
+            while (idx < pixels.size) {
+                val p = pixels[idx]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                lumSum += (299L * r + 587L * g + 114L * b) / 1000L
+                sampleCount += 1L
+                idx += 16
+            }
+            val isDark = sampleCount > 0 && (lumSum / sampleCount) < 118L
+
+            for (i in pixels.indices) {
+                val p = pixels[i]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                var lum = (0.299f * r + 0.587f * g + 0.114f * b)
+                if (isDark) lum = 255f - lum
+                val stretched = ((lum - 128f) * 1.4f + 134f).roundToInt().coerceIn(0, 255)
+                pixels[i] = (0xFF shl 24) or (stretched shl 16) or (stretched shl 8) or stretched
+            }
+            working.setPixels(pixels, 0, w, 0, 0, w, h)
+            working
+        } catch (e: Exception) {
+            Log.w(TAG, "Bitmap preprocessing fallback to original: ${e.message}")
+            src
+        }
+    }
+
+    /**
+     * Groups ML Kit word-level Elements into tight horizontal runs (gap <= 1.85 * lineHeight)
+     * so adjacent weekday columns on the same horizontal row never merge into one wide box.
+     */
+    private fun extractTightLinesFromMlKit(visionText: Text): List<OcrBoxLine> {
+        val elements = mutableListOf<OcrBoxLine>()
+        for (block in visionText.textBlocks) {
+            for (line in block.lines) {
+                if (line.elements.isNotEmpty()) {
+                    for (el in line.elements) {
+                        val rect = el.boundingBox ?: continue
+                        val txt = el.text.trim()
+                        if (txt.isEmpty() || rect.width() <= 0 || rect.height() <= 0) continue
+                        elements.add(
+                            OcrBoxLine(
+                                text = txt,
+                                x0 = rect.left.toFloat(),
+                                y0 = rect.top.toFloat(),
+                                x1 = rect.right.toFloat(),
+                                y1 = rect.bottom.toFloat()
+                            )
+                        )
+                    }
+                } else {
+                    val rect = line.boundingBox ?: continue
+                    val txt = line.text.trim()
+                    if (txt.isEmpty() || rect.width() <= 0 || rect.height() <= 0) continue
+                    elements.add(
+                        OcrBoxLine(
+                            text = txt,
+                            x0 = rect.left.toFloat(),
+                            y0 = rect.top.toFloat(),
+                            x1 = rect.right.toFloat(),
+                            y1 = rect.bottom.toFloat()
+                        )
+                    )
+                }
+            }
+        }
+        if (elements.isEmpty()) return emptyList()
+
+        elements.sortWith(compareBy<OcrBoxLine>({ it.y0 }, { it.x0 }))
+
+        data class WordRow(var cy: Float, var h: Float, val words: MutableList<OcrBoxLine>)
+        val rows = mutableListOf<WordRow>()
+        for (w in elements) {
+            var placed = false
+            val startIdx = max(0, rows.size - 12)
+            for (r in rows.lastIndex downTo startIdx) {
+                val row = rows[r]
+                if (abs(w.cy - row.cy) <= max(w.h, row.h) * 0.65f) {
+                    row.words.add(w)
+                    row.cy = (row.cy * (row.words.size - 1) + w.cy) / row.words.size
+                    row.h = max(row.h, w.h)
+                    placed = true
+                    break
+                }
+            }
+            if (!placed) {
+                rows.add(WordRow(w.cy, w.h, mutableListOf(w)))
+            }
+        }
+
+        val out = mutableListOf<OcrBoxLine>()
+        for (row in rows) {
+            row.words.sortBy { it.x0 }
+            var run = mutableListOf(row.words.first())
+            for (i in 1 until row.words.size) {
+                val prev = run.last()
+                val curr = row.words[i]
+                val gap = curr.x0 - prev.x1
+                val maxGap = max(20f, max(prev.h, curr.h) * 1.85f)
+                if (gap > maxGap) {
+                    out.add(mergeWordRun(run))
+                    run = mutableListOf(curr)
+                } else {
+                    run.add(curr)
+                }
+            }
+            out.add(mergeWordRun(run))
+        }
+        return out
+    }
+
+    private fun mergeWordRun(run: List<OcrBoxLine>): OcrBoxLine {
+        return OcrBoxLine(
+            text = run.joinToString(" ") { it.text },
+            x0 = run.minOf { it.x0 },
+            y0 = run.minOf { it.y0 },
+            x1 = run.maxOf { it.x1 },
+            y1 = run.maxOf { it.y1 }
+        )
+    }
+
+    private fun reconstructScheduleFromOcrLines(
+        ocrLines: List<OcrBoxLine>,
+        imageWidth: Float,
+        imageHeight: Float
+    ): Pair<List<RawSessionDraft>, String> {
+        if (ocrLines.isEmpty()) return Pair(emptyList(), "")
+
+        val dayCandidates = ocrLines.mapNotNull { line ->
+            val day = detectWeekdayExact(line.text) ?: return@mapNotNull null
+            day to line
+        }
+
+        // Find horizontal header row with the most distinct weekdays
+        var headerRow = emptyList<Pair<Int, OcrBoxLine>>()
+        for ((_, anchor) in dayCandidates) {
+            val tol = max(28f, anchor.h * 2.2f)
+            val band = dayCandidates.filter { abs(it.second.cy - anchor.cy) <= tol }
+            val unique = LinkedHashMap<Int, OcrBoxLine>()
+            for ((day, box) in band) {
+                val existing = unique[day]
+                if (existing == null || box.x0 < existing.x0) {
+                    unique[day] = box
+                }
+            }
+            if (unique.size > headerRow.size) {
+                headerRow = unique.entries.map { it.key to it.value }
+            }
+        }
+        headerRow = headerRow.sortedBy { it.second.cx }
+
+        val headerBottomY = if (headerRow.size >= 2) headerRow.maxOf { it.second.y1 } else 0f
+        val colSpacing = if (headerRow.size >= 2) {
+            (headerRow.last().second.cx - headerRow.first().second.cx) / max(1, headerRow.size - 1).toFloat()
+        } else {
+            imageWidth / 5f
+        }
+        val leftAxisCutoffX = if (headerRow.size >= 2) {
+            max(0f, headerRow.first().second.cx - colSpacing * 0.55f)
+        } else {
+            imageWidth * 0.14f
+        }
+
+        // Optional left-side time-axis ticks
+        val sideTimeSlots = mutableListOf<SideTimeSlot>()
+        for (line in ocrLines) {
+            if (line.y0 < headerBottomY - 10f) continue
+            if (line.cx <= leftAxisCutoffX) {
+                val range = parseTimeRangeFromText(line.text)
+                if (range != null) {
+                    sideTimeSlots.add(SideTimeSlot(line.cy, line.y0, range.startMin, range.endMin))
+                } else {
+                    val single = parseSingleTimeMinutes(line.text)
+                    if (single != null) {
+                        sideTimeSlots.add(SideTimeSlot(line.cy, line.y0, single, null))
+                    }
+                }
+            }
+        }
+        sideTimeSlots.sortBy { it.cy }
+        for (i in sideTimeSlots.indices) {
+            if (sideTimeSlots[i].endMin == null) {
+                val next = sideTimeSlots.getOrNull(i + 1)
+                sideTimeSlots[i].endMin = if (
+                    next != null &&
+                    next.startMin > sideTimeSlots[i].startMin &&
+                    next.startMin - sideTimeSlots[i].startMin <= 120
+                ) {
+                    next.startMin
+                } else {
+                    min(1439, sideTimeSlots[i].startMin + 45)
+                }
+            }
+        }
+
+        val sessions = mutableListOf<RawSessionDraft>()
+
+        if (headerRow.size >= 2) {
+            data class DayColumn(val day: Int, val left: Float, val right: Float, val lines: MutableList<OcrBoxLine>)
+            val columns = headerRow.mapIndexed { idx, (day, hdr) ->
+                val left = if (idx == 0) {
+                    max(leftAxisCutoffX, hdr.cx - colSpacing * 0.52f)
+                } else {
+                    (headerRow[idx - 1].second.cx + hdr.cx) / 2f
+                }
+                val right = if (idx == headerRow.lastIndex) {
+                    min(imageWidth, hdr.cx + colSpacing * 0.58f)
+                } else {
+                    (hdr.cx + headerRow[idx + 1].second.cx) / 2f
+                }
+                DayColumn(day, left, right, mutableListOf())
+            }
+
+            for (line in ocrLines) {
+                if (line.cy <= headerBottomY + 4f) continue
+                if (line.cx <= leftAxisCutoffX) continue
+                if ((line.x1 - line.x0) > colSpacing * 1.45f) continue
+                val col = columns.firstOrNull { line.cx >= it.left && line.cx <= it.right }
+                col?.lines?.add(line)
+            }
+
+            for (col in columns) {
+                if (col.lines.isEmpty()) continue
+                col.lines.sortWith(compareBy<OcrBoxLine>({ it.y0 }, { it.x0 }))
+                val sortedHeights = col.lines.map { it.h }.sorted()
+                val medianH = sortedHeights[sortedHeights.size / 2]
+                val cardGapThreshold = max(medianH * 1.35f, imageHeight * 0.018f)
+
+                val cards = mutableListOf<List<OcrBoxLine>>()
+                var current = mutableListOf<OcrBoxLine>()
+                var currentHasTime = false
+
+                for (line in col.lines) {
+                    val hasTime = parseTimeRangeFromText(line.text) != null
+                    val prev = current.lastOrNull()
+                    val gap = if (prev != null) line.y0 - prev.y1 else 0f
+                    if (current.isNotEmpty() && (gap > cardGapThreshold || (hasTime && currentHasTime))) {
+                        cards.add(current)
+                        current = mutableListOf()
+                        currentHasTime = false
+                    }
+                    current.add(line)
+                    if (hasTime) currentHasTime = true
+                }
+                if (current.isNotEmpty()) cards.add(current)
+
+                val splitCards = mutableListOf<List<OcrBoxLine>>()
+                for (card in cards) {
+                    val timeIndices = card.mapIndexedNotNull { idx, l ->
+                        if (parseTimeRangeFromText(l.text) != null) idx else null
+                    }
+                    if (timeIndices.size <= 1) {
+                        splitCards.add(card)
+                    } else {
+                        var startIdx = 0
+                        for (t in 0 until timeIndices.lastIndex) {
+                            var endIdx = timeIndices[t]
+                            while (
+                                endIdx + 1 < timeIndices[t + 1] &&
+                                (ROOM_EXACT_RE.matches(card[endIdx + 1].text) || TEACHER_LINE_RE.containsMatchIn(card[endIdx + 1].text))
+                            ) {
+                                endIdx += 1
+                            }
+                            splitCards.add(card.subList(startIdx, endIdx + 1))
+                            startIdx = endIdx + 1
+                        }
+                        if (startIdx < card.size) splitCards.add(card.subList(startIdx, card.size))
+                    }
+                }
+
+                for (card in splitCards) {
+                    val texts = card.map { it.text }
+                    var foundTime = texts.firstNotNullOfOrNull { parseTimeRangeFromText(it) }
+                    if (foundTime == null && sideTimeSlots.isNotEmpty()) {
+                        val cardTop = card.first().y0
+                        val cardCenter = (card.first().y0 + card.last().y1) / 2f
+                        val best = sideTimeSlots.minByOrNull { slot ->
+                            min(abs(slot.cy - cardCenter), abs(slot.y0 - cardTop))
+                        }
+                        if (best != null) {
+                            val dist = min(abs(best.cy - cardCenter), abs(best.y0 - cardTop))
+                            if (dist <= max(90f, imageHeight * 0.08f)) {
+                                foundTime = ParsedTimeRange(best.startMin, best.endMin ?: (best.startMin + 45), "")
+                            }
                         }
                     }
-                    buffer.toString()
-                }
-                if (jsonText.isBlank()) {
-                    throw IOException("Schedule scan returned an empty response. Please try again.")
-                }
-                val parsed = parseScheduleJson(jsonText)
-                if (parsed.classes.isEmpty() && index < attempts.lastIndex) {
-                    emptyResult = parsed
-                    Log.w(TAG, "Model ($modelName) found 0 classes; trying MEDIUM thinking retry.")
-                    continue
-                }
-                return parsed
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                Log.w(TAG, "Schedule scan attempt ${index + 1} ($modelName) timed out after ${attemptTimeoutMs}ms")
-                if (index == attempts.lastIndex) {
-                    if (emptyResult != null) return emptyResult
-                    throw e
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
-                Log.w(TAG, "Schedule scan attempt ${index + 1} ($modelName) failed: ${e.message}")
-                val isRetryable = !isDailyQuotaError(e) && isRetryableScanError(e)
-                if (!isRetryable || index == attempts.lastIndex) {
-                    if (emptyResult != null) return emptyResult
-                    throw formatFriendlyScanException(e)
+                    if (foundTime == null) continue
+
+                    val meta = extractCardMetadata(texts, foundTime.matchedText)
+                    if (meta.className.isBlank()) continue
+
+                    sessions.add(
+                        RawSessionDraft(
+                            className = meta.className,
+                            courseCode = meta.courseCode,
+                            location = meta.location,
+                            instructor = meta.instructor,
+                            daysOfWeek = listOf(col.day),
+                            startMinuteOfDay = foundTime.startMin,
+                            endMinuteOfDay = foundTime.endMin
+                        )
+                    )
                 }
             }
+
+            return Pair(sessions, "")
         }
 
-        if (emptyResult != null) return emptyResult
-        throw formatFriendlyScanException(lastError ?: IOException("Could not scan the schedule screenshot. Please try again."))
+        // Single-day / list fallback when no multi-column weekday header row was visible
+        val orderedLines = ocrLines
+            .sortedWith(compareBy<OcrBoxLine>({ it.y0 }, { it.x0 }))
+            .map { it.text }
+        return parseSequentialLines(orderedLines)
     }
 
-    private fun isQuotaError(error: Exception): Boolean {
-        val msg = (error.message.orEmpty() + " " + error.cause?.message.orEmpty()).lowercase()
-        return msg.contains("429") ||
-            msg.contains("quota") ||
-            msg.contains("rate limit") ||
-            msg.contains("too many requests") ||
-            msg.contains("resource exhausted") ||
-            msg.contains("resource_exhausted")
+    private fun parseSequentialLines(lines: List<String>): Pair<List<RawSessionDraft>, String> {
+        val sessions = mutableListOf<RawSessionDraft>()
+        var activeDay: Int? = null
+        var inferredMonFri = false
+        val pending = mutableListOf<String>()
+
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i].trim()
+            if (line.isEmpty()) {
+                i += 1
+                continue
+            }
+            val exactDay = detectWeekdayExact(line)
+            if (exactDay != null) {
+                activeDay = exactDay
+                pending.clear()
+                i += 1
+                continue
+            }
+            val timeMatch = parseTimeRangeFromText(line)
+            if (timeMatch != null) {
+                val inlineDays = extractDaysMentionedInLine(line)
+                var days = when {
+                    inlineDays.isNotEmpty() -> inlineDays
+                    activeDay != null -> listOf(activeDay)
+                    else -> emptyList()
+                }
+                if (days.isEmpty()) {
+                    for (p in pending) {
+                        val pd = extractDaysMentionedInLine(p)
+                        if (pd.isNotEmpty()) {
+                            days = pd
+                            break
+                        }
+                    }
+                }
+                if (days.isEmpty()) {
+                    days = listOf(1, 2, 3, 4, 5)
+                    inferredMonFri = true
+                }
+
+                val sameLineClean = line
+                    .replace(timeMatch.matchedText, " ")
+                    .replace(Regex("\\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|weds?|thurs?|thu|fri|sat|sun)\\b\\.?,?", RegexOption.IGNORE_CASE), " ")
+                    .trim()
+
+                val blockLines = mutableListOf<String>()
+                if (sameLineClean.isNotEmpty() && !NOISE_LINE_RE.matches(sameLineClean)) {
+                    blockLines.add(sameLineClean)
+                }
+                if (blockLines.isEmpty() && pending.isNotEmpty()) {
+                    blockLines.addAll(pending.takeLast(2))
+                } else if (pending.isNotEmpty() && (ROOM_EXACT_RE.matches(sameLineClean) || TEACHER_LINE_RE.containsMatchIn(sameLineClean))) {
+                    blockLines.addAll(0, pending.takeLast(2))
+                }
+
+                var consumedAhead = 0
+                for (k in 1..3) {
+                    if (i + k >= lines.size) break
+                    val next = lines[i + k].trim()
+                    if (detectWeekdayExact(next) != null || parseTimeRangeFromText(next) != null) break
+                    if (NOISE_LINE_RE.matches(next)) continue
+                    if (blockLines.isNotEmpty() && i + k + 1 < lines.size && parseTimeRangeFromText(lines[i + k + 1]) != null) {
+                        if (!ROOM_EXACT_RE.matches(next) && !TEACHER_LINE_RE.containsMatchIn(next)) break
+                    }
+                    blockLines.add(next)
+                    consumedAhead = k
+                }
+
+                val meta = extractCardMetadata(blockLines, timeMatch.matchedText)
+                if (meta.className.isNotBlank()) {
+                    sessions.add(
+                        RawSessionDraft(
+                            className = meta.className,
+                            courseCode = meta.courseCode,
+                            location = meta.location,
+                            instructor = meta.instructor,
+                            daysOfWeek = days,
+                            startMinuteOfDay = timeMatch.startMin,
+                            endMinuteOfDay = timeMatch.endMin
+                        )
+                    )
+                }
+                pending.clear()
+                i += 1 + consumedAhead
+                continue
+            }
+
+            if (!NOISE_LINE_RE.matches(line)) {
+                pending.add(line)
+                if (pending.size > 3) pending.removeAt(0)
+            }
+            i += 1
+        }
+
+        val note = if (inferredMonFri) {
+            "No weekday headers were visible, so classes defaulted to Mon–Fri. Tap any class to adjust days."
+        } else {
+            ""
+        }
+        return Pair(sessions, note)
     }
 
-    private fun isDailyQuotaError(error: Exception): Boolean {
-        val msg = (error.message.orEmpty() + " " + error.cause?.message.orEmpty()).lowercase()
-        return isQuotaError(error) && (
-            msg.contains("per day") ||
-                msg.contains("requestsperday") ||
-                msg.contains("free_tier_requests") ||
-                Regex("retry in \\d+h").containsMatchIn(msg)
-            )
-    }
+    private fun finalizeSessions(
+        sessions: List<RawSessionDraft>,
+        sourceHint: String,
+        notes: String
+    ): ScheduleExtractionResult {
+        data class GroupedClass(
+            val className: String,
+            var courseCode: String,
+            val location: String,
+            var instructor: String,
+            val daysSet: LinkedHashSet<Int>,
+            val startMin: Int,
+            val endMin: Int
+        )
 
-    private fun formatFriendlyScanException(error: Exception): Exception {
-        val raw = error.message.orEmpty().trim()
-        if (isDailyQuotaError(error)) {
-            val hm = Regex("retry in\\s+(\\d+)h(\\d+)m", RegexOption.IGNORE_CASE).find(raw)
-            val retryClause = if (hm != null) {
-                " Try again in about ${hm.groupValues[1]}h ${hm.groupValues[2]}m,"
+        val grouped = LinkedHashMap<String, GroupedClass>()
+        for (s in sessions) {
+            val cleanName = cleanCardTitle(s.className)
+            if (cleanName.length < 2) continue
+            val start = s.startMinuteOfDay.coerceIn(0, 1438)
+            val end = s.endMinuteOfDay.coerceIn(start + 5, 1439)
+            val validDays = s.daysOfWeek.filter { it in 1..7 }
+            if (validDays.isEmpty()) continue
+            val loc = s.location.trim()
+            val key = "${cleanName.lowercase()}|$start|$end|${loc.lowercase()}"
+            val existing = grouped[key]
+            if (existing != null) {
+                existing.daysSet.addAll(validDays)
+                if (existing.courseCode.isBlank() && s.courseCode.isNotBlank()) existing.courseCode = s.courseCode
+                if (existing.instructor.isBlank() && s.instructor.isNotBlank()) existing.instructor = s.instructor
             } else {
-                " Try again later,"
+                grouped[key] = GroupedClass(
+                    className = cleanName,
+                    courseCode = s.courseCode.trim(),
+                    location = loc,
+                    instructor = s.instructor.trim(),
+                    daysSet = LinkedHashSet(validDays),
+                    startMin = start,
+                    endMin = end
+                )
             }
-            return IOException(
-                "Gemini's free daily request limit has been reached across all available models.$retryClause or enable billing on your Firebase/Gemini project for higher daily limits.",
-                error
-            )
         }
-        if (isQuotaError(error)) {
-            return IOException(
-                "Gemini is temporarily rate-limited right now. Please try again in a minute.",
-                error
-            )
-        }
-        val cleaned = raw
-            .replace(Regex("\\[\\{\"@type\":\"type\\.googleapis\\.com[\\s\\S]*$", RegexOption.IGNORE_CASE), "")
-            .trim()
-        return if (cleaned.isNotEmpty() && cleaned != raw) IOException(cleaned, error) else error
-    }
 
-    private fun isRetryableScanError(error: Exception): Boolean {
-        if (error is JSONException) return true
-        val msg = (error.message.orEmpty() + " " + error.cause?.message.orEmpty()).lowercase()
-        if (msg.contains("app check") || Regex("\\b(?:400|401|403)\\b").containsMatchIn(msg)) {
-            return false
-        }
-        return msg.contains("high demand") ||
-            msg.contains("overloaded") ||
-            msg.contains("unavailable") ||
-            msg.contains("resource exhausted") ||
-            msg.contains("resource_exhausted") ||
-            msg.contains("503") ||
-            msg.contains("504") ||
-            msg.contains("429") ||
-            msg.contains("quota") ||
-            msg.contains("rate limit") ||
-            msg.contains("too many requests") ||
-            msg.contains("try again later") ||
-            msg.contains("empty response") ||
-            msg.contains("timed out") ||
-            msg.contains("parse") ||
-            msg.contains("stream")
+        val colorByName = LinkedHashMap<String, Int>()
+        val drafts = grouped.values.map { entry ->
+            val norm = entry.className.lowercase()
+            val colorIndex = colorByName.getOrPut(norm) {
+                abs(norm.hashCode() + colorByName.size) % 8
+            }
+            ExtractedClassDraft(
+                className = entry.className,
+                courseCode = entry.courseCode,
+                location = entry.location,
+                instructor = entry.instructor,
+                daysOfWeek = entry.daysSet.sorted().toSet(),
+                startMinuteOfDay = entry.startMin,
+                endMinuteOfDay = entry.endMin,
+                colorIndex = colorIndex,
+                selected = true
+            )
+        }.sortedWith(
+            compareBy<ExtractedClassDraft>(
+                { it.daysOfWeek.minOrNull() ?: 8 },
+                { it.startMinuteOfDay },
+                { it.className.lowercase() }
+            )
+        )
+
+        return ScheduleExtractionResult(
+            sourceHint = sourceHint,
+            notes = notes,
+            classes = drafts
+        )
     }
 
     /**
      * Decodes PNG, JPEG, WebP, and HEIC/HEIF screenshots (including Retina iPad / iOS screenshots)
-     * with exact proportional scaling up to [MAX_IMAGE_DIMENSION_PX] so dense desktop/tablet Alma
-     * text stays sharp without wasting resolution to power-of-2 downsampling.
+     * with exact proportional scaling up to [MAX_IMAGE_DIMENSION_PX].
      */
     private fun decodeHighClarityBitmap(uri: Uri): Bitmap? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -318,7 +715,6 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
             val srcHeight = boundsOptions.outHeight
             if (srcWidth <= 0 || srcHeight <= 0) return null
 
-            // Only apply power-of-2 sampleSize when the image is more than 2x larger than target
             var sampleSize = 1
             while ((srcWidth / (sampleSize * 2)) >= MAX_IMAGE_DIMENSION_PX ||
                 (srcHeight / (sampleSize * 2)) >= MAX_IMAGE_DIMENSION_PX
@@ -354,41 +750,256 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
     }
 
     companion object {
-        private const val EXTRACTION_PROMPT = """
-You are extracting a student's recurring school class schedule from screenshot(s) taken on a phone, iPad, tablet, or computer — commonly from Alma (getalma.com / HKAA / Hong Kong Adventist Academy) or another school student portal.
+        private val DAY_PATTERNS = listOf(
+            1 to Regex("\\b(?:monday|mon\\.?)\\b", RegexOption.IGNORE_CASE),
+            2 to Regex("\\b(?:tuesday|tues?\\.?)\\b", RegexOption.IGNORE_CASE),
+            3 to Regex("\\b(?:wednesday|weds?\\.?)\\b", RegexOption.IGNORE_CASE),
+            4 to Regex("\\b(?:thursday|thurs?\\.?|thu\\.?)\\b", RegexOption.IGNORE_CASE),
+            5 to Regex("\\b(?:friday|fri\\.?)\\b", RegexOption.IGNORE_CASE),
+            6 to Regex("\\b(?:saturday|sat\\.?)\\b", RegexOption.IGNORE_CASE),
+            7 to Regex("\\b(?:sunday|sun\\.?)\\b", RegexOption.IGNORE_CASE)
+        )
 
-IMPORTANT — HANDLING IPAD, TABLET, DESKTOP & PHONE SCREENSHOTS:
-- iPad/tablet and desktop screenshots often include browser tabs, URL bars, Alma left navigation sidebars, top headers, date pickers, or "Print / Today / Week" buttons. IGNORE all browser chrome and navigation UI and focus strictly on the schedule grid or period table.
-- Read EVERY column from left to right (Monday, Tuesday, Wednesday, Thursday, Friday — even if column headers include dates like "Mon 11/30" or are in a wide landscape grid) and EVERY row from top to bottom (Homeroom / H through P10 or the last visible period). Do not skip afternoon periods or the Friday column!
-- Alma weekly grids have period badges in the top-right corner of each card (e.g. H, P1, P2, P3, P4, P5, P6, P7, P8, P9, P10).
-  - SKIP empty/blank grey boxes that only show a period badge (like an empty P3, P5, P6, P7, or P10 box) with no class title or time.
-  - INCLUDE every populated class card (including Homeroom, Study Hall, Chapel, PE, Yearbook, STEM Lab, etc.).
-- If the screenshot shows a list/table view instead of a grid (common on narrow views or print views), still extract every row's class title, days, start/end times, room, and teacher.
+        private val TIME_RANGE_RE = Regex(
+            "(?:^|[^\\d:])(\\d{1,2})(?::(\\d{2}))?\\s*(a\\.?m\\.?|p\\.?m\\.?)?\\s*(?:-|–|—|~|\\bto\\b)\\s*(\\d{1,2})(?::(\\d{2}))?\\s*(a\\.?m\\.?|p\\.?m\\.?)?(?=$|[^\\d:])",
+            RegexOption.IGNORE_CASE
+        )
 
-FIELD EXTRACTION RULES:
-1. className: The main bold class title (e.g. "Homeroom Access G10 Sky", "Biology B", "AP Chinese I", "English II", "Study Hall T05B", "PE Volleyball Boys", "Algebra II", "Religion G10 B", "US History A", "HS STEM Lab A", "Yearbook HS"). Ignore trailing semester tags like "S1, S2" or "Q1-Q4".
-2. courseCode: The period badge or block/course code if visible (e.g. "H", "P1", "P2", "P4", "Block A").
-3. location: The room/building next to the location pin icon (e.g. "C209", "LB 101", "C204", "Gym", "Church", "Computer Lab").
-4. instructor: The teacher/instructor name (e.g. "Joy Kuttappan (Joy)", "Sasikala Narayan (Shashi)", "Diane Whitley (Whitley)").
-5. daysOfWeek: ISO weekday integers (1=Monday, 2=Tuesday, 3=Wednesday, 4=Thursday, 5=Friday, 6=Saturday, 7=Sunday).
-   - Group identical className + start time + end time + location + instructor across multiple weekday columns into one entry with all matching daysOfWeek.
-   - If the SAME class meets at a DIFFERENT time or room on another day (for example, English II at 10:55-11:40am Mon-Thu AND 8:15-9:00am Fri; or Yearbook HS at 4:00-4:45pm Thu AND 10:05-10:50am Fri), emit SEPARATE entries for each distinct time/room slot!
-   - If the screenshot shows a single daily period list without any weekday header, default to [1, 2, 3, 4, 5] and note that briefly in notes.
-   - If multiple screenshots overlap (for example top half + bottom half of an iPad page), merge and deduplicate identical class/day/time entries.
-6. Times in 24-hour integers (startHour 0..23, startMinute 0..59, endHour 0..23, endMinute 0..59):
-   - Convert shorthand Alma ranges accurately:
-     - "8 - 8:10am" -> 8:00 to 8:10
-     - "8:15 - 9am" -> 8:15 to 9:00
-     - "9:05 - 9:50am" -> 9:05 to 9:50
-     - "11:45am - 12:35pm" -> 11:45 to 12:35
-     - "1:30 - 2:15pm" -> 13:30 to 14:15
-     - "2:20 - 3:05pm" -> 14:20 to 15:05
-     - "3:10 - 3:55pm" -> 15:10 to 15:55
-     - "4 - 4:45pm" -> 16:00 to 16:45
-   - For school classes where AM/PM is omitted, infer school-day hours (7:00-11:59 = AM, 12:00-17:59 = PM, so 1:30 - 2:15 = 13:30 - 14:15).
-   - Ensure end time is strictly after start time.
-7. Only include classes actually visible in the screenshot(s). If the image does not show a readable class schedule, return an empty classes list and explain briefly in notes.
-"""
+        private val SINGLE_TIME_RE = Regex(
+            "(?:^|[^\\d:])(\\d{1,2}):(\\d{2})\\s*(a\\.?m\\.?|p\\.?m\\.?)?(?=$|[^\\d:])",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val PERIOD_ONLY_RE = Regex(
+            "^(?:p(?:eriod)?\\s*\\d{1,2}|block\\s*[a-z0-9]{1,2}|hr|h|homeroom\\s*#?\\d*|\\d{1,2})$",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val PERIOD_PREFIX_RE = Regex(
+            "^(?:(?:period|per\\.?|p)\\s*(\\d{1,2})|(?:block|blk\\.?)\\s*([a-z0-9]{1,2}))\\b[\\s:.\\-|]*",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val TEACHER_LINE_RE = Regex(
+            "^(?:mr\\.?|mrs\\.?|ms\\.?|miss|dr\\.?|prof\\.?|coach|pastor|teacher)\\s+[a-z]",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val ROOM_EXACT_RE = Regex(
+            "^(?:(?:rm\\.?|room|bldg\\.?|building|lab|hall|studio|court|field|gym|library|auditorium|chapel|cafeteria|commons|theatre|theater)\\b.*|(?:[A-Z]{1,3}[\\s-]?\\d{2,4}[A-Z]?)|(?:\\d{3,4}[A-Z]?))$",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val TRAILING_ROOM_RE = Regex(
+            "(?:\\s*[-–|•,]\\s*|\\s+)(?:(?:rm\\.?|room)\\s+)?([A-Z]{1,3}[\\s-]?\\d{2,4}[A-Z]?|Gym|Library|Lab\\s*\\d*|Chapel|Auditorium)$",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val NOISE_LINE_RE = Regex(
+            "^(?:alma|getalma|canvas|schedule|timetable|weekly schedule|my schedule|week of|today|prev|next|print|export|calendar|classes|courses|dashboard|settings|help|logout|sign out|menu|home|all day|no classes|free period|unscheduled|break|recess|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\s+\\d{1,2}(?:\\s*[-–]\\s*\\d{1,2})?)$",
+            RegexOption.IGNORE_CASE
+        )
+
+        private data class CardMeta(
+            val className: String,
+            val courseCode: String,
+            val location: String,
+            val instructor: String
+        )
+
+        private fun normalizeMeridiem(raw: String?): String {
+            if (raw.isNullOrBlank()) return ""
+            return when (raw.lowercase().replace(".", "")) {
+                "am" -> "am"
+                "pm" -> "pm"
+                else -> ""
+            }
+        }
+
+        private fun to24Hour(hour: Int, meridiem: String): Int? {
+            if (hour !in 0..23) return null
+            return when (meridiem) {
+                "am" -> if (hour == 12) 0 else if (hour <= 12) hour else null
+                "pm" -> if (hour == 12) 12 else if (hour in 1..11) hour + 12 else if (hour <= 23) hour else null
+                else -> hour
+            }
+        }
+
+        private fun parseTimeRangeFromText(text: String): ParsedTimeRange? {
+            if (text.isBlank()) return null
+            val cleaned = text
+                .replace(Regex("(\\d);(\\d{2})"), "$1:$2")
+                .replace(Regex("(\\d{1,2})\\.(\\d{2})\\s*(am|pm)", RegexOption.IGNORE_CASE), "$1:$2$3")
+                .replace('|', ' ')
+            val m = TIME_RANGE_RE.find(cleaned) ?: return null
+            val rawH1 = m.groupValues[1].toIntOrNull() ?: return null
+            val min1Str = m.groupValues[2]
+            val min1 = if (min1Str.isEmpty()) 0 else min1Str.toIntOrNull() ?: return null
+            var mer1 = normalizeMeridiem(m.groupValues[3])
+            val rawH2 = m.groupValues[4].toIntOrNull() ?: return null
+            val min2Str = m.groupValues[5]
+            val min2 = if (min2Str.isEmpty()) 0 else min2Str.toIntOrNull() ?: return null
+            var mer2 = normalizeMeridiem(m.groupValues[6])
+
+            if (min1 > 59 || min2 > 59 || rawH1 > 23 || rawH2 > 23) return null
+            if (min1Str.isEmpty() && min2Str.isEmpty() && mer1.isEmpty() && mer2.isEmpty()) return null
+
+            if (mer1.isEmpty() && mer2.isNotEmpty()) {
+                mer1 = if (mer2 == "pm" && rawH1 in 7..11 && rawH2 == 12) "am" else mer2
+            } else if (mer1.isNotEmpty() && mer2.isEmpty()) {
+                mer2 = if (mer1 == "am" && rawH1 >= 10 && rawH2 <= 5) "pm" else mer1
+            }
+
+            var h1 = to24Hour(rawH1, mer1) ?: return null
+            var h2 = to24Hour(rawH2, mer2) ?: return null
+
+            if (mer1.isEmpty() && mer2.isEmpty()) {
+                if (h1 in 1..6 && h2 in 1..7) {
+                    h1 += 12
+                    h2 += 12
+                } else if (h1 in 11..13 && h2 in 1..6) {
+                    h2 += 12
+                }
+            }
+
+            val startMin = h1 * 60 + min1
+            var endMin = h2 * 60 + min2
+            if (endMin <= startMin && h2 < 12 && h2 + 12 <= 23) {
+                endMin = (h2 + 12) * 60 + min2
+            }
+            if (endMin <= startMin || endMin - startMin > 360) return null
+            return ParsedTimeRange(startMin, endMin, m.value.trim())
+        }
+
+        private fun parseSingleTimeMinutes(text: String): Int? {
+            val m = SINGLE_TIME_RE.find(text) ?: return null
+            val rawH = m.groupValues[1].toIntOrNull() ?: return null
+            val min = m.groupValues[2].toIntOrNull() ?: return null
+            val mer = normalizeMeridiem(m.groupValues[3])
+            if (min > 59 || rawH > 23) return null
+            var h = to24Hour(rawH, mer) ?: return null
+            if (mer.isEmpty() && h in 1..6) h += 12
+            return h * 60 + min
+        }
+
+        private fun detectWeekdayExact(text: String): Int? {
+            val cleaned = text.trim()
+                .replace(Regex("[^a-zA-Z\\s.,/0-9-]"), " ")
+                .replace(Regex("\\s+"), " ")
+            if (cleaned.isEmpty() || cleaned.length > 28) return null
+            for ((day, re) in DAY_PATTERNS) {
+                if (re.containsMatchIn(cleaned)) {
+                    val stripped = cleaned
+                        .replace(re, "")
+                        .replace(Regex("\\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\b", RegexOption.IGNORE_CASE), "")
+                        .replace(Regex("[\\d/.,\\-\\s]"), "")
+                    if (stripped.length <= 2) return day
+                }
+            }
+            return null
+        }
+
+        private fun extractDaysMentionedInLine(text: String): List<Int> {
+            val found = linkedSetOf<Int>()
+            if (Regex("\\b(?:mon\\s*[-–to]+\\s*fri|m\\s*[-–]\\s*f|weekdays?|daily|every\\s*day)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+                found.addAll(listOf(1, 2, 3, 4, 5))
+            }
+            if (Regex("\\b(?:mon\\s*[-–to]+\\s*thu)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+                found.addAll(listOf(1, 2, 3, 4))
+            }
+            for ((day, re) in DAY_PATTERNS) {
+                if (re.containsMatchIn(text)) found.add(day)
+            }
+            if (Regex("\\bMWF\\b").containsMatchIn(text)) found.addAll(listOf(1, 3, 5))
+            if (Regex("\\b(?:TTh|TuTh|TR)\\b").containsMatchIn(text)) found.addAll(listOf(2, 4))
+            return found.sorted()
+        }
+
+        private fun cleanCardTitle(raw: String): String {
+            return raw
+                .replace(TIME_RANGE_RE, " ")
+                .replace(Regex("^[\\s•·\\-–—|:;,]+"), "")
+                .replace(Regex("[\\s•·\\-–—|:;,]+$"), "")
+                .replace(Regex("\\s{2,}"), " ")
+                .trim()
+        }
+
+        private fun extractCardMetadata(lines: List<String>, timeMatchText: String): CardMeta {
+            var className = ""
+            var courseCode = ""
+            var location = ""
+            var instructor = ""
+            val candidates = mutableListOf<String>()
+
+            for (rawLine in lines) {
+                var line = rawLine.trim()
+                if (line.isEmpty()) continue
+                if (timeMatchText.isNotEmpty()) {
+                    line = line.replace(timeMatchText, " ").trim()
+                }
+                line = line.replace(TIME_RANGE_RE, " ").replace(Regex("\\s{2,}"), " ").trim()
+                if (line.isEmpty() || NOISE_LINE_RE.matches(line)) continue
+
+                if (PERIOD_ONLY_RE.matches(line)) {
+                    if (courseCode.isEmpty()) courseCode = line.uppercase()
+                    continue
+                }
+
+                val prefix = PERIOD_PREFIX_RE.find(line)
+                if (prefix != null) {
+                    if (courseCode.isEmpty()) {
+                        val pNum = prefix.groupValues[1]
+                        val blk = prefix.groupValues[2]
+                        courseCode = if (pNum.isNotEmpty()) "P$pNum" else "Block ${blk.uppercase()}"
+                    }
+                    line = line.substring(prefix.range.last + 1).trim()
+                    if (line.isEmpty()) continue
+                }
+
+                if (TEACHER_LINE_RE.containsMatchIn(line)) {
+                    if (instructor.isEmpty()) instructor = line
+                    continue
+                }
+
+                if (ROOM_EXACT_RE.matches(line) && line.length <= 28) {
+                    if (location.isEmpty()) location = line
+                    continue
+                }
+
+                val trailingRoom = TRAILING_ROOM_RE.find(line)
+                if (trailingRoom != null && line.length > trailingRoom.value.length + 2) {
+                    if (location.isEmpty()) location = trailingRoom.groupValues[1].trim()
+                    line = line.substring(0, trailingRoom.range.first).trim()
+                }
+
+                val cleaned = cleanCardTitle(line)
+                if (cleaned.length >= 2 && cleaned.any { it.isLetter() }) {
+                    candidates.add(cleaned)
+                }
+            }
+
+            if (candidates.isNotEmpty()) {
+                className = candidates.first()
+                for (i in 1 until candidates.size) {
+                    val extra = candidates[i]
+                    if (location.isEmpty() &&
+                        (extra.any { it.isDigit() } || Regex("\\b(?:room|lab|hall|gym|wing|floor|building)\\b", RegexOption.IGNORE_CASE).containsMatchIn(extra)) &&
+                        extra.length <= 32
+                    ) {
+                        location = extra
+                    } else if (instructor.isEmpty() &&
+                        Regex("^[A-Z][a-z]+(?:\\s+[A-Z][a-z.'-]+){1,2}$").matches(extra) &&
+                        extra.length <= 32
+                    ) {
+                        instructor = extra
+                    } else if (className.length < 18 && extra.length <= 24 && !Regex("\\b(?:am|pm)\\b", RegexOption.IGNORE_CASE).containsMatchIn(extra)) {
+                        className = "$className $extra"
+                    }
+                }
+            }
+
+            return CardMeta(className, courseCode, location, instructor)
+        }
 
         fun parseScheduleJson(jsonString: String): ScheduleExtractionResult {
             val root = JSONObject(jsonString)
@@ -417,7 +1028,6 @@ FIELD EXTRACTION RULES:
 
                     if (startHour !in 0..23 || endHour !in 0..23) continue
 
-                    // Fix occasional 12-hour PM omissions on afternoon school classes (e.g. 1:30-2:15 -> 13:30-14:15)
                     if (startHour in 1..6 && endHour in 1..7) {
                         startHour += 12
                         endHour += 12

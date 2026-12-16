@@ -31,8 +31,8 @@ const FLASH_38_MODEL = 'gemini-3.8-flash';
 const FREE_LITE_MODEL = 'gemini-3.5-flash-lite';
 const PRIMARY_TIMEOUT_MS = 28000;
 const FALLBACK_TIMEOUT_MS = 20000;
-const SCAN_PRIMARY_TIMEOUT_MS = 25000;
-const SCAN_FALLBACK_TIMEOUT_MS = 20000;
+const SCAN_PRIMARY_TIMEOUT_MS = 45000;
+const SCAN_FALLBACK_TIMEOUT_MS = 45000;
 const DAILY_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
 const modelQuotaCooldownUntil = new Map();
 
@@ -404,14 +404,24 @@ Rules:
 
 const SCHEDULE_EXTRACTION_PROMPT = `You are extracting a student's recurring school class schedule from screenshot(s) taken on a phone, iPad, tablet, or computer — commonly from Alma (getalma.com / HKAA) or another school student portal.
 
-IMPORTANT:
-- Ignore browser tabs, URL bars, sidebars, and headers — focus strictly on the schedule grid or period table.
-- Read EVERY weekday column (Monday through Friday/Sunday) and EVERY row/period from top to bottom.
-- Skip empty/blank grey boxes that only show a period badge with no class title or time.
-- Include every populated class card (including Homeroom, Study Hall, Chapel, PE, Labs, Yearbook, etc.).
-- Group identical className + start/end time + location + instructor across multiple weekdays into one entry with all matching daysOfWeek (1=Mon..7=Sun).
-- If the same class meets at a different time or room on another day, emit separate entries for each distinct slot.
-- Use 24-hour times (startHour 0..23, startMinute 0..59, endHour 0..23, endMinute 0..59). Infer school-day hours if AM/PM is omitted (7:00-11:59 = AM, 12:00-17:59 = PM).`;
+ACCURACY-FIRST VERIFICATION PROCEDURE (follow every step carefully):
+1. Ignore browser tabs, URL bars, sidebars, navigation menus, and page headers — focus strictly on the schedule grid or period table.
+2. Read the weekday column headers left-to-right FIRST (Monday=1, Tuesday=2, Wednesday=3, Thursday=4, Friday=5, Saturday=6, Sunday=7). Trace EVERY column individually from top to bottom before grouping so NO class is ever shifted into the wrong weekday column.
+3. Read the exact start and end time printed on each class card or on its aligned row/time axis. Never guess or round minutes when exact times are visible.
+   Convert shorthand school/Alma ranges accurately to 24-hour integers (startHour 0..23, startMinute 0..59, endHour 0..23, endMinute 0..59):
+   - "8 - 8:10am" -> 8:00 to 8:10
+   - "8:15 - 9am" -> 8:15 to 9:00
+   - "9:05 - 9:50am" -> 9:05 to 9:50
+   - "11:45am - 12:35pm" -> 11:45 to 12:35
+   - "1:30 - 2:15pm" -> 13:30 to 14:15
+   - "2:20 - 3:05pm" -> 14:20 to 15:05
+   - "3:10 - 3:55pm" -> 15:10 to 15:55
+   - "4 - 4:45pm" -> 16:00 to 16:45
+   - If AM/PM is omitted on school classes, infer school-day hours (7:00-11:59 = AM, 12:00-17:59 = PM).
+4. Skip empty/blank grey boxes that only show a period badge with no class title or time.
+5. Include EVERY populated class card (including Homeroom, Advisory, Study Hall, Chapel, PE, Labs, Yearbook, Lunch if listed as a class, etc.) with its exact className, courseCode/period, room/location, and instructor if visible.
+6. Only group entries across multiple weekdays when className, start time, end time, AND location are identical. If the same class meets at a DIFFERENT time or room on another day (for example Friday has different period times), emit SEPARATE entries for each distinct slot.
+7. If multiple screenshots overlap (e.g. top half + bottom half of a page), merge and deduplicate identical class/day/time entries. Double-check every cell in the grid before returning JSON so nothing is missed or duplicated.`;
 
 const SCHEDULE_RESPONSE_SCHEMA = {
   type: 'object',
@@ -1814,15 +1824,18 @@ export async function extractScheduleFromAttachments(attachments) {
 
   const runScan = async (modelName, thinkingLevel, timeoutMs) => {
     await ensureFirebaseAiReady();
+    const generationConfig = {
+      temperature: 0.0,
+      maxOutputTokens: 8192,
+      responseMimeType: 'application/json',
+      responseSchema: SCHEDULE_RESPONSE_SCHEMA
+    };
+    if (thinkingLevel) {
+      generationConfig.thinkingConfig = { thinkingLevel };
+    }
     const model = createGenerativeModel({
       model: modelName,
-      generationConfig: {
-        temperature: 0.1,
-        maxOutputTokens: 8192,
-        responseMimeType: 'application/json',
-        responseSchema: SCHEDULE_RESPONSE_SCHEMA,
-        thinkingConfig: { thinkingLevel }
-      }
+      generationConfig
     });
     return withTimeoutPromise(
       async () => {
@@ -1841,11 +1854,12 @@ export async function extractScheduleFromAttachments(attachments) {
     );
   };
 
-  // Schedule scanner tries Gemini 3.8 Flash first, with Gemini 2.5 Flash fallback.
+  // High-accuracy schedule scanner: Gemini 3.8 Flash (MEDIUM thinking, temp 0.0) first,
+  // falling back to Gemini 4 Hydrogen (MEDIUM thinking) and Gemini 2.5 Flash (no thinkingLevel).
   const attempts = [
-    { model: FLASH_38_MODEL, thinkingLevel: 'LOW', timeoutMs: SCAN_PRIMARY_TIMEOUT_MS },
-    { model: 'gemini-2.5-flash', thinkingLevel: 'LOW', timeoutMs: SCAN_FALLBACK_TIMEOUT_MS },
-    { model: FLASH_38_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: SCAN_FALLBACK_TIMEOUT_MS }
+    { model: FLASH_38_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: SCAN_PRIMARY_TIMEOUT_MS },
+    { model: HYDROGEN_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: SCAN_FALLBACK_TIMEOUT_MS },
+    { model: 'gemini-2.5-flash', thinkingLevel: null, timeoutMs: SCAN_FALLBACK_TIMEOUT_MS }
   ];
 
   let lastErr = null;

@@ -8,7 +8,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=30';
-import { resizeImageFileToAttachment } from './ai.js?v=90';
+import { resizeImageFileToAttachment } from './ai.js?v=92';
 import {
   buildReminderPayloadFromDraft,
   formatScheduleSummary,
@@ -833,18 +833,30 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
   return createModalShell(isEdit ? 'Edit Note' : 'New Note / Reminder', onClose, body, footer);
 }
 
-export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
+export function renderScheduleScanModal({
+  onClose,
+  onExtract,
+  onParseText,
+  onParseIcs,
+  onSaveDrafts
+}) {
+  let mode = 'screenshot'; // 'screenshot' | 'exact'
   let attachments = [];
   let drafts = [];
   let metaNote = '';
   let sourceHint = '';
   let scanning = false;
   let saving = false;
+  let editingDraftId = null;
 
   const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
   const previewHost = el('div', { className: 'ai-attach-strip' });
   const resultsHost = el('div', { className: 'stack-sm' });
-  const statusEl = el('p', { className: 'muted', style: { margin: '0', fontSize: '13.5px' } }, 'Upload 1–5 screenshots of your Alma or school timetable.');
+  const statusEl = el(
+    'p',
+    { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
+    'Upload 1–5 screenshots of your school timetable for free on-device scanning, or switch to Paste / .ics for 100% exact import.'
+  );
 
   const showError = (msg) => {
     errorBox.replaceChildren(el('span', {}, msg));
@@ -867,7 +879,7 @@ export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
       const slots = Math.max(0, 5 - attachments.length);
       for (const file of files.slice(0, slots)) {
         try {
-          attachments.push(await resizeImageFileToAttachment(file, 1536, 0.82));
+          attachments.push(await resizeImageFileToAttachment(file, 2048, 0.92));
         } catch (err) {
           showError(err?.message || 'Could not read image.');
         }
@@ -876,6 +888,77 @@ export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
       syncButtons();
     }
   });
+
+  const icsInput = el('input', {
+    type: 'file',
+    accept: '.ics,text/calendar',
+    style: { display: 'none' },
+    onChange: async (e) => {
+      clearError();
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const result = onParseIcs ? onParseIcs(text) : { classes: [] };
+        sourceHint = result.sourceHint || '.ics Calendar';
+        metaNote = result.notes || '';
+        drafts = result.classes || [];
+        editingDraftId = null;
+        if (!drafts.length) {
+          showError(metaNote || 'No recurring timed classes were found in this .ics file.');
+          statusEl.textContent = 'No classes found in .ics file.';
+        } else {
+          statusEl.textContent = `Imported ${drafts.length} exact class ${drafts.length === 1 ? 'slot' : 'slots'} from ${file.name}.`;
+        }
+      } catch (err) {
+        showError(err?.message || 'Could not read .ics file.');
+      }
+      renderResults();
+      syncButtons();
+    }
+  });
+
+  const pasteArea = el('textarea', {
+    className: 'textarea',
+    rows: 6,
+    placeholder:
+      'Open Alma or your school timetable, press Ctrl+A then Ctrl+C, and paste here — or paste lines like:\nMon, Wed, Fri 9:05 - 9:50am AP Biology C209\nTue, Thu 1:30 - 2:15pm English II Room 204'
+  });
+
+  const parseTextBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-secondary btn-sm',
+      onClick: () => {
+        clearError();
+        const raw = pasteArea.value.trim();
+        if (!raw) {
+          showError('Paste your schedule text from Alma, a webpage, or spreadsheet first.');
+          return;
+        }
+        const result = onParseText ? onParseText(raw) : { classes: [] };
+        sourceHint = result.sourceHint || 'Exact Import';
+        metaNote = result.notes || '';
+        drafts = result.classes || [];
+        editingDraftId = null;
+        if (!drafts.length) {
+          showError(
+            metaNote ||
+              'No class time ranges were detected. Include times like "8:15 - 9am" or "13:30 - 14:15" alongside each class.'
+          );
+          statusEl.textContent = 'Could not detect classes in pasted text.';
+        } else {
+          statusEl.textContent = `Parsed ${drafts.length} exact class ${drafts.length === 1 ? 'slot' : 'slots'} (${sourceHint}). Tap Edit to tweak any slot.`;
+        }
+        renderResults();
+        syncButtons();
+      }
+    },
+    icon('check', 16),
+    'Parse Pasted Schedule'
+  );
 
   const scanBtn = el(
     'button',
@@ -888,22 +971,30 @@ export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
         clearError();
         scanning = true;
         drafts = [];
+        editingDraftId = null;
         renderResults();
         syncButtons();
-        statusEl.textContent = 'Scanning schedule screenshots with Gemini…';
+        statusEl.textContent = 'Scanning schedule screenshots locally on your device…';
         try {
-          const result = await onExtract(attachments);
-          sourceHint = result.sourceHint || '';
+          const result = await onExtract(attachments, {
+            onProgress: (msg) => {
+              if (msg) statusEl.textContent = msg;
+            }
+          });
+          sourceHint = result.sourceHint || 'On-Device OCR';
           metaNote = result.notes || '';
           drafts = result.classes || [];
           if (!drafts.length) {
-            showError(metaNote || 'No classes were detected. Try a clearer or closer screenshot of your timetable.');
-            statusEl.textContent = 'Try another screenshot or adjust the crop.';
+            showError(
+              metaNote ||
+                'No classes were detected in this screenshot. Try a sharper crop or use the "Paste / .ics (100% Exact)" tab.'
+            );
+            statusEl.textContent = 'Try a closer screenshot or switch to Paste / .ics.';
           } else {
-            statusEl.textContent = `Found ${drafts.length} class ${drafts.length === 1 ? 'slot' : 'slots'}${sourceHint ? ` (${sourceHint})` : ''}. Uncheck any you don't want to import.`;
+            statusEl.textContent = `Found ${drafts.length} class ${drafts.length === 1 ? 'slot' : 'slots'} (${sourceHint}). Tap Edit on any class to fine-tune before importing.`;
           }
         } catch (err) {
-          showError(err?.message || 'Schedule scan failed. Please try again.');
+          showError(err?.message || 'Schedule scan failed. Try the "Paste / .ics (100% Exact)" tab.');
           statusEl.textContent = 'Scan failed.';
         } finally {
           scanning = false;
@@ -912,8 +1003,8 @@ export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
         }
       }
     },
-    icon('sparkle', 16),
-    'Scan with Gemini'
+    icon('scan', 16),
+    'Scan Screenshots (Free)'
   );
 
   const importBtn = el(
@@ -942,9 +1033,90 @@ export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
     'Import Classes'
   );
 
+  const screenshotPanel = el(
+    'div',
+    { className: 'stack-sm' },
+    fileInput,
+    el(
+      'div',
+      { className: 'row-wrap' },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-tonal btn-sm',
+          onClick: () => fileInput.click()
+        },
+        icon('image', 16),
+        'Choose Screenshots (up to 5)'
+      ),
+      scanBtn
+    ),
+    previewHost
+  );
+
+  const exactPanel = el(
+    'div',
+    { className: 'stack-sm', style: { display: 'none' } },
+    icsInput,
+    el(
+      'div',
+      { className: 'row-wrap' },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-tonal btn-sm',
+          onClick: () => icsInput.click()
+        },
+        icon('upload', 16),
+        'Upload .ics Calendar File'
+      ),
+      parseTextBtn
+    ),
+    pasteArea
+  );
+
+  const screenshotTabBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'admin-seg-btn active',
+      onClick: () => switchMode('screenshot')
+    },
+    icon('scan', 15),
+    'Screenshot Scan (Free)'
+  );
+
+  const exactTabBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'admin-seg-btn',
+      onClick: () => switchMode('exact')
+    },
+    icon('copy', 15),
+    'Paste / .ics (100% Exact)'
+  );
+
+  function switchMode(nextMode) {
+    mode = nextMode;
+    clearError();
+    screenshotPanel.style.display = mode === 'screenshot' ? '' : 'none';
+    exactPanel.style.display = mode === 'exact' ? '' : 'none';
+    screenshotTabBtn.classList.toggle('active', mode === 'screenshot');
+    exactTabBtn.classList.toggle('active', mode === 'exact');
+    if (!drafts.length) {
+      statusEl.textContent =
+        mode === 'screenshot'
+          ? 'Upload 1–5 timetable screenshots for free on-device OCR scanning (no AI billing).'
+          : 'Copy your timetable directly from Alma or upload a .ics calendar file for 100% zero-typo accuracy.';
+    }
+  }
+
   function syncButtons() {
     scanBtn.disabled = scanning || saving || !attachments.length;
-    scanBtn.textContent = scanning ? 'Scanning…' : 'Scan with Gemini';
+    scanBtn.textContent = scanning ? 'Scanning…' : 'Scan Screenshots (Free)';
     const selectedCount = drafts.filter((d) => d.selected).length;
     importBtn.disabled = saving || scanning || selectedCount === 0;
     importBtn.textContent = saving ? 'Importing…' : selectedCount > 0 ? `Import (${selectedCount})` : 'Import Classes';
@@ -985,10 +1157,107 @@ export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
     if (!drafts.length) return;
     const list = el('div', { className: 'scan-draft-list' });
     for (const draft of drafts) {
+      const isEditing = editingDraftId === draft.id;
       const daysLabel = draft.daysOfWeek.map((d) => shortDayLabel(d)).join(', ');
       const meta = [daysLabel, formatTimeRange(draft.startMinuteOfDay, draft.endMinuteOfDay)];
       if (draft.location) meta.push(draft.location);
       if (draft.instructor) meta.push(draft.instructor);
+
+      if (isEditing) {
+        const nameInput = el('input', {
+          className: 'input',
+          type: 'text',
+          value: draft.className,
+          placeholder: 'Class name',
+          onInput: (e) => {
+            draft.className = e.target.value;
+          }
+        });
+        const locInput = el('input', {
+          className: 'input',
+          type: 'text',
+          value: draft.location || '',
+          placeholder: 'Room / location',
+          onInput: (e) => {
+            draft.location = e.target.value;
+          }
+        });
+        const startInput = el('input', {
+          className: 'input',
+          type: 'time',
+          value: minuteToInputTime(draft.startMinuteOfDay),
+          onChange: (e) => {
+            const parsed = inputTimeToMinute(e.target.value);
+            if (parsed != null) draft.startMinuteOfDay = parsed;
+          }
+        });
+        const endInput = el('input', {
+          className: 'input',
+          type: 'time',
+          value: minuteToInputTime(draft.endMinuteOfDay),
+          onChange: (e) => {
+            const parsed = inputTimeToMinute(e.target.value);
+            if (parsed != null) draft.endMinuteOfDay = parsed;
+          }
+        });
+        const dayChipRow = el(
+          'div',
+          { className: 'row-wrap', style: { gap: '6px' } },
+          ...[1, 2, 3, 4, 5, 6, 7].map((dayNum) => {
+            const active = draft.daysOfWeek.includes(dayNum);
+            return el(
+              'button',
+              {
+                type: 'button',
+                className: `chip${active ? ' active' : ''}`,
+                onClick: () => {
+                  const set = new Set(draft.daysOfWeek);
+                  if (set.has(dayNum)) {
+                    if (set.size > 1) set.delete(dayNum);
+                  } else {
+                    set.add(dayNum);
+                  }
+                  draft.daysOfWeek = Array.from(set).sort((a, b) => a - b);
+                  renderResults();
+                }
+              },
+              shortDayLabel(dayNum)
+            );
+          })
+        );
+        list.appendChild(
+          el(
+            'div',
+            { className: 'card-subtle stack-sm' },
+            el(
+              'div',
+              { className: 'row-between' },
+              el('strong', { style: { fontSize: '13.5px' } }, 'Edit Class'),
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-primary btn-sm',
+                  onClick: () => {
+                    draft.className = (draft.className || '').trim() || 'Untitled Class';
+                    draft.location = (draft.location || '').trim();
+                    if (draft.endMinuteOfDay <= draft.startMinuteOfDay) {
+                      draft.endMinuteOfDay = Math.min(1439, draft.startMinuteOfDay + 45);
+                    }
+                    editingDraftId = null;
+                    renderResults();
+                  }
+                },
+                'Done'
+              )
+            ),
+            el('div', { className: 'form-grid-2' }, nameInput, locInput),
+            el('div', { className: 'form-grid-2' }, startInput, endInput),
+            dayChipRow
+          )
+        );
+        continue;
+      }
 
       list.appendChild(
         el(
@@ -1017,6 +1286,21 @@ export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
             el('strong', { className: 'item-title' }, draft.className),
             draft.courseCode ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, draft.courseCode) : null,
             el('div', { className: 'item-meta' }, meta.join(' • '))
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-ghost btn-sm',
+              'aria-label': `Edit ${draft.className}`,
+              onClick: (e) => {
+                e.stopPropagation();
+                editingDraftId = draft.id;
+                renderResults();
+              }
+            },
+            icon('edit', 14),
+            'Edit'
           )
         )
       );
@@ -1024,30 +1308,18 @@ export function renderScheduleScanModal({ onClose, onExtract, onSaveDrafts }) {
     resultsHost.appendChild(list);
   }
 
+  const segmentedBar = el('div', { className: 'admin-seg-tabs', role: 'tablist' }, screenshotTabBtn, exactTabBtn);
+
   const body = [
+    segmentedBar,
     errorBox,
     statusEl,
-    fileInput,
-    el(
-      'div',
-      { className: 'row-wrap' },
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-tonal btn-sm',
-          onClick: () => fileInput.click()
-        },
-        icon('image', 16),
-        'Choose Screenshots (up to 5)'
-      ),
-      scanBtn
-    ),
-    previewHost,
+    screenshotPanel,
+    exactPanel,
     resultsHost
   ];
 
-  return createModalShell('Scan Schedule with Gemini', onClose, body, [
+  return createModalShell('Scan & Import Schedule', onClose, body, [
     el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
     importBtn
   ]);
