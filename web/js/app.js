@@ -171,7 +171,26 @@ import {
   isNoteReminderPast
 } from './note-reminder.js?v=1';
 
-const WEB_APP_VERSION = 'v124';
+const FALLBACK_WEB_APP_VERSION = 'v125';
+
+function parseWebVersionNumber(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
+  const match = String(raw || '').trim().match(/^v?(\d+)$/i);
+  return match ? Number(match[1]) : 0;
+}
+
+function readInitialWebVersion() {
+  try {
+    const meta = document.querySelector('meta[name="duetoday-web-version"]');
+    const num = parseWebVersionNumber(meta?.getAttribute('content'));
+    if (num > 0) return `v${num}`;
+  } catch {
+    // Fall back to baseline version
+  }
+  return FALLBACK_WEB_APP_VERSION;
+}
+
+const INITIAL_WEB_APP_VERSION = readInitialWebVersion();
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -199,6 +218,9 @@ const state = {
   activeTab: 'today',
   theme: loadSavedTheme(),
   customTheme: loadCustomThemePalette(loadSavedTheme()),
+  webVersion: INITIAL_WEB_APP_VERSION,
+  webVersionInfo: null,
+  availableWebVersion: null,
   buildInfo: null,
 
   // Synced Firestore workspace data
@@ -669,6 +691,37 @@ function isGenuineWaitingServiceWorker(waitingWorker) {
   return true;
 }
 
+let promptedWebVersion = '';
+
+function getDisplayedWebVersion() {
+  return state.webVersion || INITIAL_WEB_APP_VERSION;
+}
+
+function getWebUpdateToastMessage(nextVersion = '') {
+  const current = getDisplayedWebVersion();
+  const target = nextVersion || state.availableWebVersion || '';
+  if (target && target !== current) {
+    return `Web update ready (${current} → ${target}) — Refresh`;
+  }
+  return 'Web update available — Refresh';
+}
+
+function promptWebVersionUpdate(nextVersion) {
+  if (!nextVersion || swUpdateApplying || swReloadTriggered) return;
+  if (promptedWebVersion === nextVersion && swUpdateToastShown) return;
+  promptedWebVersion = nextVersion;
+  swUpdateToastShown = true;
+  showToast(getWebUpdateToastMessage(nextVersion), {
+    actionLabel: 'Refresh',
+    durationMs: 0,
+    onAction: () => {
+      if (swUpdateApplying) return;
+      swUpdateApplying = true;
+      checkForAppUpdate({ silent: false, forceReload: true });
+    }
+  });
+}
+
 function promptServiceWorkerUpdate(waitingWorker) {
   if (swUpdateApplying || swReloadTriggered) return;
   if (!isGenuineWaitingServiceWorker(waitingWorker)) return;
@@ -677,7 +730,7 @@ function promptServiceWorkerUpdate(waitingWorker) {
   pendingSwWaitingWorker = waitingWorker;
   if (swUpdateToastShown) return;
   swUpdateToastShown = true;
-  showToast('Update available — Refresh', {
+  showToast(getWebUpdateToastMessage(), {
     actionLabel: 'Refresh',
     durationMs: 0,
     onAction: () => {
@@ -723,7 +776,9 @@ function registerServiceWorker() {
         swRegistration = reg;
         lastSwUpdateCheckMs = Date.now();
         if (reg.waiting && isGenuineWaitingServiceWorker(reg.waiting)) {
-          promptServiceWorkerUpdate(reg.waiting);
+          fetchWebVersionInfo({ checkForUpdate: true }).finally(() => {
+            promptServiceWorkerUpdate(reg.waiting);
+          });
         }
         reg.addEventListener('updatefound', () => {
           const installing = reg.installing;
@@ -732,7 +787,9 @@ function registerServiceWorker() {
             if (installing.state === 'installed' && navigator.serviceWorker.controller) {
               const candidate = reg.waiting || installing;
               if (isGenuineWaitingServiceWorker(candidate)) {
-                promptServiceWorkerUpdate(candidate);
+                fetchWebVersionInfo({ checkForUpdate: true }).finally(() => {
+                  promptServiceWorkerUpdate(candidate);
+                });
               }
             }
           });
@@ -753,7 +810,7 @@ function registerServiceWorker() {
 
 async function checkForAppUpdate({ silent = false, forceReload = false } = {}) {
   const now = Date.now();
-  if (silent && now - lastSwUpdateCheckMs < SW_UPDATE_THROTTLE_MS) return;
+  if (silent && !forceReload && now - lastSwUpdateCheckMs < SW_UPDATE_THROTTLE_MS) return;
   lastSwUpdateCheckMs = now;
 
   try {
@@ -778,10 +835,13 @@ async function checkForAppUpdate({ silent = false, forceReload = false } = {}) {
       }
       await purgeStaleFirestoreIndexedDb().catch(() => {});
       const nextUrl = new URL(window.location.href);
-      nextUrl.searchParams.set('v', `${WEB_APP_VERSION}_${Date.now()}`);
+      const targetVer = state.availableWebVersion || getDisplayedWebVersion();
+      nextUrl.searchParams.set('v', `${targetVer}_${Date.now()}`);
       window.location.replace(nextUrl.toString());
       return;
     }
+
+    await fetchWebVersionInfo({ checkForUpdate: true });
 
     if ('serviceWorker' in navigator) {
       const reg = swRegistration || (await navigator.serviceWorker.getRegistration());
@@ -797,6 +857,49 @@ async function checkForAppUpdate({ silent = false, forceReload = false } = {}) {
     if (forceReload) {
       window.location.reload();
     }
+  }
+}
+
+function isValidWebVersionInfo(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  return parseWebVersionNumber(data.versionNumber || data.version) > 0;
+}
+
+async function fetchWebVersionInfo({ checkForUpdate = false } = {}) {
+  try {
+    const res = await fetch(`./web-version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const parsed = await res.json();
+    if (!isValidWebVersionInfo(parsed)) return null;
+
+    const remoteNum = parseWebVersionNumber(parsed.versionNumber || parsed.version);
+    const remoteVersion = `v${remoteNum}`;
+    const currentNum = parseWebVersionNumber(state.webVersion || INITIAL_WEB_APP_VERSION);
+    const initialNum = parseWebVersionNumber(INITIAL_WEB_APP_VERSION);
+    state.webVersionInfo = parsed;
+
+    const hasNewerVersion = remoteNum > currentNum;
+    const bootedFromOlderCachedShell =
+      !checkForUpdate &&
+      remoteNum > initialNum &&
+      'serviceWorker' in navigator &&
+      Boolean(navigator.serviceWorker.controller);
+
+    if (checkForUpdate && hasNewerVersion) {
+      const changed = state.availableWebVersion !== remoteVersion;
+      state.availableWebVersion = remoteVersion;
+      promptWebVersionUpdate(remoteVersion);
+      if (changed) render();
+    } else if (bootedFromOlderCachedShell) {
+      state.availableWebVersion = remoteVersion;
+      promptWebVersionUpdate(remoteVersion);
+    } else if (remoteNum > currentNum) {
+      state.webVersion = remoteVersion;
+      render();
+    }
+    return parsed;
+  } catch {
+    return null;
   }
 }
 
@@ -3355,7 +3458,7 @@ function render() {
         authBusy: state.authBusy,
         authError: state.authError,
         buildInfo: state.buildInfo,
-        appVersion: WEB_APP_VERSION,
+        appVersion: getDisplayedWebVersion(),
         theme: state.theme,
         animateEnter,
         onToggleTheme: toggleTheme,
@@ -5420,7 +5523,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
           el(
             'div',
             { className: 'account-card-badges' },
-            el('span', { className: 'badge', title: 'Web app version' }, `Web ${WEB_APP_VERSION}`),
+            el('span', { className: 'badge', title: 'Web app version' }, `Web ${getDisplayedWebVersion()}`),
             hasPasswordLogin
               ? el('span', { className: 'badge badge-primary', title: 'You can sign in with Gmail & password on school Wi-Fi' }, 'Email Login Ready')
               : null,
@@ -5465,7 +5568,9 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
               onClick: () => checkForAppUpdate({ silent: false, forceReload: true })
             },
             icon('refresh', 16),
-            'Update Web App'
+            state.availableWebVersion && state.availableWebVersion !== getDisplayedWebVersion()
+              ? `Update Web (${state.availableWebVersion})`
+              : 'Update Web App'
           ),
           el(
             'button',
@@ -5989,10 +6094,10 @@ function renderDataAndPrivacyAccountCard() {
       ),
       el(
         'span',
-        { className: 'mono muted', style: { fontSize: '12px' }, title: 'Installed DueToday web app version' },
+        { className: 'mono muted', style: { fontSize: '12px' }, title: 'Installed DueToday web and Android versions' },
         state.buildInfo?.versionName
-          ? `DueToday Web ${WEB_APP_VERSION} · Android v${state.buildInfo.versionName}${state.buildInfo.commitSha ? ` (${String(state.buildInfo.commitSha).slice(0, 7)})` : ''}`
-          : `DueToday Web ${WEB_APP_VERSION}`
+          ? `DueToday Web ${getDisplayedWebVersion()} · Android v${state.buildInfo.versionName}${state.buildInfo.commitSha ? ` (${String(state.buildInfo.commitSha).slice(0, 7)})` : ''}`
+          : `DueToday Web ${getDisplayedWebVersion()}`
       )
     )
   );
@@ -6571,6 +6676,7 @@ async function bootstrap() {
   applyTheme(state.theme);
   bindViewportMetrics();
   registerServiceWorker();
+  fetchWebVersionInfo({ checkForUpdate: false });
   fetchBuildInfo();
 
   let fbResult = { ready: false };

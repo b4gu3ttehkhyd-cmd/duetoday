@@ -1,11 +1,12 @@
-const CACHE_NAME = 'duetoday-shell-v160';
+const CACHE_NAME = 'duetoday-shell-v125';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './privacy.html',
   './terms.html',
-  './styles.css?v=132',
-  './js/app.js?v=158',
+  './styles.css?v=133',
+  './js/canonical-redirect.js?v=1',
+  './js/app.js?v=159',
   './js/privacy-theme.js?v=1',
   './js/schedule-scanner.js?v=1',
   './js/scroll-reveal.js?v=1',
@@ -29,7 +30,9 @@ const APP_SHELL_ASSETS = [
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',
-  './icons/apple-touch-icon.png'
+  './icons/icon-512.png',
+  './icons/apple-touch-icon.png',
+  './icons/og-share.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -87,12 +90,15 @@ self.addEventListener('fetch', (event) => {
   // Never intercept other cross-origin Firebase, Google Auth, or API requests
   if (url.origin !== self.location.origin) return;
 
-  // Never cache APK downloads, dynamic build metadata, Canvas proxy calls, or runtime Firebase config
+  // Never cache APK downloads, dynamic version/build metadata, SEO crawl files, Canvas proxy calls, or runtime Firebase config
   if (
     url.pathname.startsWith('/canvas-proxy') ||
     url.pathname.endsWith('.apk') ||
     url.pathname.endsWith('build-info.json') ||
-    url.pathname.endsWith('firebase-config.json')
+    url.pathname.endsWith('web-version.json') ||
+    url.pathname.endsWith('firebase-config.json') ||
+    url.pathname.endsWith('robots.txt') ||
+    url.pathname.endsWith('sitemap.xml')
   ) {
     return;
   }

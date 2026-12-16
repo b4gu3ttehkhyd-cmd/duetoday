@@ -289,7 +289,11 @@ jobs:
           ANDROID_MODE: ${{ steps.android_plan.outputs.mode }}
           ANDROID_SUMMARY: ${{ steps.android_plan.outputs.summary }}
           PRESERVED_OUTPUT_DIR: /tmp/preserved-android-release
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
           COMMIT_SHA: ${{ github.sha }}
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
           CANVAS_PROXY_URL: ${{ secrets.CANVAS_PROXY_URL }}
@@ -303,6 +307,8 @@ jobs:
           mkdir -p pages-dist/downloads
           cp -r web/. pages-dist/
           touch pages-dist/.nojekyll
+
+          STAGE_DIR=pages-dist python3 .github/scripts/compute_web_version.py
 
           if [ "$BUILD_ANDROID" = "true" ]; then
             SHORT_SHA="${COMMIT_SHA:0:7}"
@@ -396,14 +402,16 @@ jobs:
                   f'{build_info.get("sizeBytes")} bytes, sha256={str(build_info.get("sha256") or "")[:12]}...)'
               )
 
+          web_ver = json.load(open('pages-dist/web-version.json', encoding='utf-8')) if os.path.isfile('pages-dist/web-version.json') else {}
+
           summary_path = (os.environ.get('GITHUB_STEP_SUMMARY') or '').strip()
           if summary_path:
               with open(summary_path, 'a', encoding='utf-8') as sf:
                   sf.write('## DueToday Deploy Summary\n\n')
+                  sf.write(f'- **Published Web version:** `{web_ver.get("version", "unknown")}` (changed=`{web_ver.get("webChanged", True)}`, SW cache `{web_ver.get("swCacheName", "")}`)\n')
                   sf.write(f'- **Android release action:** `{android_mode}` — {android_summary}\n')
                   sf.write(f'- **Published Android version:** `v{build_info.get("versionName")}` (`{str(build_info.get("commitSha") or "")[:7]}`)\n')
                   sf.write(f'- **Published APK:** `{build_info.get("apkFilename")}` ({build_info.get("sizeBytes")} bytes, SHA-256 `{str(build_info.get("sha256") or "")[:16]}...`)\n')
-                  sf.write('- **Web app:** Staged and deploying to GitHub Pages.\n')
 
           database_id = ''
           xml_path = 'app/src/main/res/values/firebase_applet_config.xml'
@@ -457,8 +465,13 @@ jobs:
           PY
 
           ls -la pages-dist/downloads
+          test -s pages-dist/web-version.json
+          test -s pages-dist/robots.txt
+          test -s pages-dist/sitemap.xml
+          test -s pages-dist/icons/og-share.png
           test -s pages-dist/downloads/build-info.json
           test -s pages-dist/downloads/DueToday.apk
+          cat pages-dist/web-version.json
           cat pages-dist/downloads/build-info.json
 
       - name: Upload GitHub Pages artifact

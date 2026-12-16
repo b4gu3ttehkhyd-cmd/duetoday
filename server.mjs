@@ -55,12 +55,15 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
   '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
   '.apk': 'application/vnd.android.package-archive'
 };
 
 const DEFAULT_DOWNLOADS_UPSTREAM_BASE = 'https://b4gu3ttehkhyd-cmd.github.io/duetoday';
 const SAFE_APK_FILENAME_RE = /^DueToday(?:-[0-9a-f]{7,40})?\.apk$/;
 const BUILD_INFO_CACHE_TTL_MS = 5 * 60 * 1000;
+const WEB_VERSION_CACHE_TTL_MS = 60 * 1000;
+const WEB_VERSION_FORCE_COOLDOWN_MS = 10 * 1000;
 
 let cachedJwks = null;
 let cachedJwksExpiresAtMs = 0;
@@ -70,6 +73,9 @@ let cachedOAuthToken = '';
 let cachedOAuthTokenExpMs = 0;
 let cachedBuildInfo = null;
 let cachedBuildInfoExpiresAtMs = 0;
+let cachedUpstreamWebVersion = null;
+let cachedUpstreamWebVersionExpiresAtMs = 0;
+let lastWebVersionFetchAtMs = 0;
 
 function getDownloadsUpstreamBase() {
   const raw = String(process.env.DUETODAY_DOWNLOADS_ORIGIN || DEFAULT_DOWNLOADS_UPSTREAM_BASE).trim().replace(/\/+$/, '');
@@ -125,6 +131,90 @@ async function fetchUpstreamBuildInfo() {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+function parseWebVersionNumber(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
+  const match = String(raw || '').trim().match(/^v?(\d+)$/i);
+  return match ? Number(match[1]) : 0;
+}
+
+function isValidWebVersionPayload(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  const num = parseWebVersionNumber(data.versionNumber || data.version);
+  return num > 0;
+}
+
+function readLocalWebVersion() {
+  const localVerPath = path.join(WEB_ROOT, 'web-version.json');
+  try {
+    if (fs.existsSync(localVerPath)) {
+      const parsed = JSON.parse(fs.readFileSync(localVerPath, 'utf8'));
+      if (isValidWebVersionPayload(parsed)) return parsed;
+    }
+  } catch {
+    // Fall back to baseline
+  }
+  return {
+    version: 'v125',
+    versionNumber: 125,
+    swCacheName: 'duetoday-shell-v125'
+  };
+}
+
+async function fetchUpstreamWebVersion(forceRefresh = false) {
+  const now = Date.now();
+  const canForce = forceRefresh && now - lastWebVersionFetchAtMs >= WEB_VERSION_FORCE_COOLDOWN_MS;
+  if (!canForce && cachedUpstreamWebVersion && now < cachedUpstreamWebVersionExpiresAtMs) {
+    return cachedUpstreamWebVersion;
+  }
+  lastWebVersionFetchAtMs = now;
+  const upstreamUrl = `${getDownloadsUpstreamBase()}/web-version.json`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3500);
+  try {
+    const res = await fetch(upstreamUrl, {
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-cache',
+        'User-Agent': 'DueToday-Server/1.0 (+https://duetodays.com/)'
+      },
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      return cachedUpstreamWebVersion || null;
+    }
+    const parsed = await res.json();
+    if (!isValidWebVersionPayload(parsed)) {
+      return cachedUpstreamWebVersion || null;
+    }
+    cachedUpstreamWebVersion = parsed;
+    cachedUpstreamWebVersionExpiresAtMs = now + WEB_VERSION_CACHE_TTL_MS;
+    return cachedUpstreamWebVersion;
+  } catch {
+    return cachedUpstreamWebVersion || null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function resolveWebVersionInfo(forceRefresh = false) {
+  const local = readLocalWebVersion();
+  const localNum = parseWebVersionNumber(local.versionNumber || local.version);
+  const upstream = await fetchUpstreamWebVersion(forceRefresh);
+  const upstreamNum = upstream ? parseWebVersionNumber(upstream.versionNumber || upstream.version) : 0;
+  if (upstream && upstreamNum >= localNum) {
+    return {
+      ...upstream,
+      versionNumber: upstreamNum,
+      version: `v${upstreamNum}`
+    };
+  }
+  return {
+    ...local,
+    versionNumber: localNum || 125,
+    version: `v${localNum || 125}`
+  };
 }
 
 function base64UrlEncodeBytes(bytes) {
@@ -764,6 +854,34 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const hostNoPort = rawHost.replace(/:\d+$/, '');
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+
+  // Enforce canonical https://duetodays.com for www or plain-HTTP requests (never affects localhost or *.run.app previews)
+  if (
+    pathname !== '/canvas-proxy' &&
+    !pathname.startsWith('/canvas-proxy/') &&
+    (hostNoPort === 'www.duetodays.com' || (hostNoPort === 'duetodays.com' && forwardedProto === 'http'))
+  ) {
+    const cleanPath = pathname === '/index.html' ? '/' : parsedUrl.pathname;
+    const location = `https://duetodays.com${cleanPath}${parsedUrl.search || ''}`;
+    res.writeHead(301, {
+      Location: location,
+      'Cache-Control': 'public, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer'
+    });
+    res.end();
+    return;
+  }
+
   // Same-origin hardened Canvas LMS & App Check proxy for Cloud Run / custom domain
   if (pathname === '/canvas-proxy' || pathname.startsWith('/canvas-proxy/')) {
     const subPathname = pathname.slice('/canvas-proxy'.length) || '/';
@@ -787,6 +905,43 @@ const server = http.createServer(async (req, res) => {
   if (pathname === '/firebase-config.json') {
     sendJson(res, 200, buildFirebaseWebConfig(), isHead);
     return;
+  }
+
+  if (pathname === '/web-version.json') {
+    const forceRefresh = parsedUrl.searchParams.has('t') || parsedUrl.searchParams.has('refresh');
+    const resolvedVer = await resolveWebVersionInfo(forceRefresh);
+    sendJson(res, 200, resolvedVer, isHead);
+    return;
+  }
+
+  if (pathname === '/sw.js') {
+    const swPath = path.join(WEB_ROOT, 'sw.js');
+    if (fs.existsSync(swPath)) {
+      try {
+        let swBody = fs.readFileSync(swPath, 'utf8');
+        const resolvedVer = await resolveWebVersionInfo(false);
+        const safeCacheName =
+          typeof resolvedVer?.swCacheName === 'string' && /^[a-z0-9._-]{4,64}$/i.test(resolvedVer.swCacheName)
+            ? resolvedVer.swCacheName
+            : '';
+        if (safeCacheName) {
+          swBody = swBody.replace(/(const\s+CACHE_NAME\s*=\s*')[^']*(')/, `$1${safeCacheName}$2`);
+        }
+        const buf = Buffer.from(swBody, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Content-Length': buf.length,
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer',
+          'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
+        });
+        res.end(isHead ? undefined : buf);
+        return;
+      } catch {
+        // Fall through to static file serving
+      }
+    }
   }
 
   const normalizedRel = pathname === '/' ? '/index.html' : pathname;
@@ -856,6 +1011,32 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
     res.end('Not Found');
     return;
+  }
+
+  if (fileToServe === path.join(WEB_ROOT, 'index.html')) {
+    try {
+      let html = fs.readFileSync(fileToServe, 'utf8');
+      const resolvedVer = await resolveWebVersionInfo(false);
+      if (typeof resolvedVer?.version === 'string' && /^v\d+$/.test(resolvedVer.version)) {
+        html = html.replace(
+          /(<meta\s+name="duetoday-web-version"\s+content=")[^"]*("\s*\/?>)/i,
+          `$1${resolvedVer.version}$2`
+        );
+      }
+      const buf = Buffer.from(html, 'utf8');
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Length': buf.length,
+        'Cache-Control': 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
+      });
+      res.end(isHead ? undefined : buf);
+      return;
+    } catch {
+      // Fall through to standard static serving
+    }
   }
 
   serveFile(res, fileToServe, isHead);

@@ -111,6 +111,10 @@ def classify_path(raw_path: str) -> str:
 
     lower = path.lower()
 
+    # 0. Web-only helper scripts under .github/scripts/ that never affect Android APKs
+    if path == '.github/scripts/compute_web_version.py':
+        return 'non-android'
+
     # 1. Explicit Android paths always win
     if path in ANDROID_EXACT_FILES or any(path.startswith(p) for p in ANDROID_PREFIXES):
         return 'android'
