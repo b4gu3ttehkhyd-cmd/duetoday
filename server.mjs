@@ -59,15 +59,29 @@ function buildFirebaseWebConfig() {
     if (fs.existsSync(appletConfigPath)) {
       const parsed = JSON.parse(fs.readFileSync(appletConfigPath, 'utf-8'));
       if (parsed && parsed.apiKey && parsed.projectId) {
+        const isProdProject = parsed.projectId === 'gen-lang-client-0478206806';
+        const resolvedDbId =
+          (process.env.FIRESTORE_DATABASE_ID || '').trim() ||
+          readDatabaseIdFromXml() ||
+          (isProdProject
+            ? 'ai-studio-android-duetoday-35bd3707-3e5f-4150-9d57-74cf43f3b6eb'
+            : parsed.firestoreDatabaseId || parsed.databaseId || '');
+        const defaultWebAppId = isProdProject ? '1:657237958495:web:4a1b433d3a59917ebd60ea' : '';
+        const defaultRecaptchaEnterpriseKey = isProdProject
+          ? '6LdC5UMuAAAAAMbjVkR4_AnJxxZirobLebtam8-p'
+          : '';
         return {
-          apiKey: parsed.apiKey,
+          apiKey: (process.env.FIREBASE_WEB_API_KEY || '').trim() || parsed.apiKey,
           authDomain: parsed.authDomain || `${parsed.projectId}.firebaseapp.com`,
           projectId: parsed.projectId,
           storageBucket: parsed.storageBucket || '',
           messagingSenderId: parsed.messagingSenderId || '',
           appId: parsed.appId || '',
-          webAppId: parsed.webAppId || parsed.appId || '',
-          databaseId: parsed.firestoreDatabaseId || parsed.databaseId || readDatabaseIdFromXml(),
+          webAppId: (process.env.FIREBASE_WEB_APP_ID || '').trim() || parsed.webAppId || defaultWebAppId || parsed.appId || '',
+          recaptchaSiteKey: (process.env.RECAPTCHA_V3_SITE_KEY || '').trim() || parsed.recaptchaSiteKey || '',
+          recaptchaEnterpriseSiteKey:
+            (process.env.RECAPTCHA_ENTERPRISE_SITE_KEY || '').trim() || defaultRecaptchaEnterpriseKey,
+          databaseId: resolvedDbId === '(default)' ? '' : resolvedDbId,
           canvasProxyUrl:
             process.env.CANVAS_PROXY_URL || 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev'
         };

@@ -17,7 +17,10 @@
  */
 
 const DEFAULT_ALLOWED_ORIGINS = [
-  'https://b4gu3ttehkhyd-cmd.github.io'
+  'https://b4gu3ttehkhyd-cmd.github.io',
+  'https://duetoday-657237958495.europe-west1.run.app',
+  'https://duetodays.com',
+  'https://www.duetodays.com'
 ];
 
 const DEFAULT_ALLOWED_CANVAS_HOSTS = [
