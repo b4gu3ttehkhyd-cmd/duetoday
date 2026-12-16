@@ -1007,7 +1007,7 @@ fun AssignmentDetailScreen(
                             }
                         }
 
-                        // Secondary Integration Row: Focus + Ask Gemini
+                        // Secondary Integration Row: Focus
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1030,26 +1030,6 @@ fun AssignmentDetailScreen(
                                 )
                                 Text(
                                     text = stringResource(R.string.detail_start_focus),
-                                    maxLines = 1
-                                )
-                            }
-
-                            LiquidGlassButton(
-                                onClick = onAskGemini,
-                                primary = false,
-                                minHeight = 48.dp,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("detail_ask_gemini_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.note_detail_ask_gemini),
                                     maxLines = 1
                                 )
                             }

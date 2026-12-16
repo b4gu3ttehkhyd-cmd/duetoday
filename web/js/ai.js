@@ -1841,9 +1841,10 @@ export async function extractScheduleFromAttachments(attachments) {
     );
   };
 
-  // Schedule scanner uses Gemini 3.8 Flash so it stays fast and accurate.
+  // Schedule scanner tries Gemini 3.8 Flash first, with Gemini 2.5 Flash fallback.
   const attempts = [
     { model: FLASH_38_MODEL, thinkingLevel: 'LOW', timeoutMs: SCAN_PRIMARY_TIMEOUT_MS },
+    { model: 'gemini-2.5-flash', thinkingLevel: 'LOW', timeoutMs: SCAN_FALLBACK_TIMEOUT_MS },
     { model: FLASH_38_MODEL, thinkingLevel: 'MEDIUM', timeoutMs: SCAN_FALLBACK_TIMEOUT_MS }
   ];
 

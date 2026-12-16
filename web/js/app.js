@@ -86,8 +86,8 @@ import {
   updateShowCompletedPref,
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
-} from './firebase.js?v=89';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=86';
+} from './firebase.js?v=90';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=87';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -102,19 +102,12 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=95';
+} from './modals.js?v=97';
 import {
-  buildAnnouncementHelpPrompt,
-  buildAssignmentHelpPrompt,
-  buildNoteHelpPrompt,
   extractScheduleFromAttachments,
   normalizeAiModelChoice,
   normalizeAiSourceMode
-} from './ai.js?v=90';
-import {
-  GEMINI_WEB_URL,
-  renderGeminiTab
-} from './gemini-tab.js?v=97';
+} from './ai.js?v=91';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -126,7 +119,7 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=54';
+} from './canvas.js?v=55';
 import { renderCanvasConnectModal } from './canvas-modal.js?v=56';
 import {
   FOCUS_MODES,
@@ -151,16 +144,16 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=108';
-import { renderNoteDetailScreen } from './note-detail.js?v=4';
-import { renderAssignmentDetailScreen } from './assignment-detail.js?v=3';
+} from './theme-studio.js?v=109';
+import { renderNoteDetailScreen } from './note-detail.js?v=5';
+import { renderAssignmentDetailScreen } from './assignment-detail.js?v=4';
 import {
   formatNoteScheduleSummary,
   isDailyRecurringNote,
   isNoteReminderPast
 } from './note-reminder.js?v=1';
 
-const WEB_APP_VERSION = 'v119';
+const WEB_APP_VERSION = 'v120';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -2224,14 +2217,12 @@ async function refreshAdminPresence({ silent = false } = {}) {
 
 async function refreshAdminPanel({ silent = false } = {}) {
   if (!isAdminUser(state.user)) return;
-  await Promise.allSettled([
-    refreshAdminAiRequests({ silent }),
-    refreshAdminPresence({ silent: true })
-  ]);
+  await refreshAdminPresence({ silent });
 }
 
 function openAdminAiModal() {
   if (!isAdminUser(state.user)) return;
+  state.adminModalTab = 'presence';
   openModal({ type: 'adminAi' });
   refreshAdminPanel({ silent: false });
 }
@@ -2299,28 +2290,25 @@ async function handleAutoUnlockWithReceipt({
   render();
 }
 
-function handleAskGeminiAboutItem(item, course) {
-  const cid = String(course?.courseId ?? course?.docId ?? item?.courseId ?? '').trim();
-  const prompt = buildAssignmentHelpPrompt(item, course, Date.now(), {
-    isGradeExcluded: Boolean(cid && state.excludedGradeCourseIds.has(cid))
-  });
-  state.geminiDraft = prompt;
-  openGeminiOverlay({ autoFocus: false });
-  showToast('Prompt ready! Tap "Copy & Open Gemini" to paste into gemini.google.com.');
-}
-
-function handleAskGeminiAboutAnnouncement(announcement) {
-  if (!announcement) return;
-  state.geminiDraft = buildAnnouncementHelpPrompt(announcement);
-  openGeminiOverlay({ autoFocus: false });
-  showToast('Prompt ready! Tap "Copy & Open Gemini" to paste into gemini.google.com.');
-}
-
-function handleAskGeminiAboutNote(note) {
-  if (!note) return;
-  state.geminiDraft = buildNoteHelpPrompt(note);
-  openGeminiOverlay({ autoFocus: false });
-  showToast('Prompt ready! Tap "Copy & Open Gemini" to paste into gemini.google.com.');
+function handleReturnToMainWebsite() {
+  if (pendingGeminiCloseTimer) {
+    clearTimeout(pendingGeminiCloseTimer);
+    pendingGeminiCloseTimer = null;
+  }
+  if (pendingNoteDetailCloseTimer) {
+    clearTimeout(pendingNoteDetailCloseTimer);
+    pendingNoteDetailCloseTimer = null;
+  }
+  if (pendingItemDetailCloseTimer) {
+    clearTimeout(pendingItemDetailCloseTimer);
+    pendingItemDetailCloseTimer = null;
+  }
+  landingAnimDone = false;
+  state.geminiOpen = false;
+  state.detailNoteDocId = null;
+  clearDetailItemState();
+  state.showLanding = true;
+  render();
 }
 
 async function setAnnouncementReadState(announcement, nextRead) {
@@ -2949,7 +2937,6 @@ function getDesktopRailSliderTrack() {
   if (!persistentDesktopRailSlider) {
     const btnMap = new Map();
     let focusDot = null;
-    let geminiDot = null;
     const track = el(
       'div',
       {
@@ -2983,53 +2970,22 @@ function getDesktopRailSliderTrack() {
         );
         btnMap.set(tab.id, btn);
         return btn;
-      }),
-      (() => {
-        geminiDot = el('span', {
-          className: 'rail-dot',
-          'aria-label': 'Gemini Live active',
-          style: { display: 'none' }
-        });
-        const geminiBtn = el(
-          'button',
-          {
-            type: 'button',
-            role: 'tab',
-            'aria-selected': 'false',
-            className: 'rail-btn rail-btn-ai',
-            onClick: () => openGeminiOverlay({ autoFocus: !track.classList.contains('is-dragging') })
-          },
-          icon('sparkle', 19),
-          el('span', { className: 'rail-btn-label' }, 'Ask Gemini'),
-          geminiDot
-        );
-        btnMap.set('gemini', geminiBtn);
-        return geminiBtn;
-      })()
+      })
     );
-    persistentDesktopRailSlider = { track, btnMap, focusDot, geminiDot };
+    persistentDesktopRailSlider = { track, btnMap, focusDot };
   }
 
-  const { track, btnMap, focusDot, geminiDot } = persistentDesktopRailSlider;
+  const { track, btnMap, focusDot } = persistentDesktopRailSlider;
   track.classList.remove('is-inactive');
   for (const tab of TABS) {
     const btn = btnMap.get(tab.id);
     if (!btn) continue;
-    const isActive = !state.geminiOpen && state.activeTab === tab.id;
+    const isActive = state.activeTab === tab.id;
     btn.classList.toggle('active', isActive);
     btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
   }
-  const geminiBtn = btnMap.get('gemini');
-  if (geminiBtn) {
-    const isGeminiActive = Boolean(state.geminiOpen);
-    geminiBtn.classList.toggle('active', isGeminiActive);
-    geminiBtn.setAttribute('aria-selected', isGeminiActive ? 'true' : 'false');
-  }
   if (focusDot) {
     focusDot.style.display = state.focus?.isRunning ? '' : 'none';
-  }
-  if (geminiDot) {
-    geminiDot.style.display = 'none';
   }
   return track;
 }
@@ -3081,35 +3037,6 @@ function renderWorkspaceShell(navAnim) {
           el('span', { className: 'rail-user-name' }, railName),
           railEmail ? el('span', { className: 'rail-user-email' }, railEmail) : null
         )
-      ),
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'rail-btn',
-          onClick: () => {
-            if (pendingGeminiCloseTimer) {
-              clearTimeout(pendingGeminiCloseTimer);
-              pendingGeminiCloseTimer = null;
-            }
-            if (pendingNoteDetailCloseTimer) {
-              clearTimeout(pendingNoteDetailCloseTimer);
-              pendingNoteDetailCloseTimer = null;
-            }
-            if (pendingItemDetailCloseTimer) {
-              clearTimeout(pendingItemDetailCloseTimer);
-              pendingItemDetailCloseTimer = null;
-            }
-            landingAnimDone = false;
-            state.geminiOpen = false;
-            state.detailNoteDocId = null;
-            clearDetailItemState();
-            state.showLanding = true;
-            render();
-          }
-        },
-        icon('download', 18),
-        'Get App / APK'
       ),
       el(
         'button',
@@ -3197,32 +3124,11 @@ function renderWorkspaceShell(navAnim) {
     scrollContainer: main
   });
 
-  let geminiOverlay = null;
-  if (state.geminiOpen) {
-    const inner = el('div', { className: 'gemini-overlay-inner' });
-    renderGeminiTab(inner, {
-      state,
-      onBack: closeGeminiOverlay,
-      onDraftChange: (val) => {
-        state.geminiDraft = val;
-      },
-      onToast: showToast
-    });
-    geminiOverlay = el(
-      'div',
-      {
-        className: `gemini-overlay${navAnim === 'gemini-in' ? ' is-entering' : ''}`,
-        role: 'dialog',
-        'aria-label': 'Gemini Study Hub'
-      },
-      inner
-    );
-  }
-
+  const geminiOverlay = null;
   const screenDock = null;
 
   let noteDetailOverlay = null;
-  if (state.detailNoteDocId && !state.geminiOpen) {
+  if (state.detailNoteDocId) {
     const detailNote = state.notes.find((n) => n.docId === state.detailNoteDocId) || null;
     if (!detailNote) {
       state.detailNoteDocId = null;
@@ -3242,7 +3148,6 @@ function renderWorkspaceShell(navAnim) {
         },
         onDelete: requestDeleteNote,
         onStartFocus: handleStartFocusForNote,
-        onAskGemini: handleAskGeminiAboutNote,
         onCopy: async (text) => {
           try {
             if (navigator.clipboard?.writeText) {
@@ -3292,7 +3197,6 @@ function renderWorkspaceShell(navAnim) {
         onRefreshSubmission: (targetItem) => refreshAssignmentSubmissionWeb(targetItem, { silent: false }),
         onBack: closeAssignmentDetailScreen,
         onToggleComplete: requestToggleItem,
-        onAskGemini: handleAskGeminiAboutItem,
         onStartFocus: handleStartFocusForItem,
         onCopy: async (text) => {
           try {
@@ -3323,19 +3227,7 @@ function renderWorkspaceShell(navAnim) {
 }
 
 function renderMobileFab() {
-  if (state.geminiOpen || state.detailNoteDocId || state.detailItemKey) return null;
-  if (state.activeTab === 'today' || state.activeTab === 'due') {
-    return el(
-      'button',
-      {
-        type: 'button',
-        className: 'fab-extended',
-        onClick: openGeminiOverlay
-      },
-      icon('sparkle', 20),
-      el('span', {}, 'Ask Gemini')
-    );
-  }
+  if (state.detailNoteDocId || state.detailItemKey) return null;
   if (state.activeTab === 'classes') {
     return el(
       'button',
@@ -3476,30 +3368,6 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
           ),
           el('div', { className: 'progress-track' }, progressFillEl)
         )
-      ),
-      sIdx++,
-      shouldStagger
-    ),
-    staggerNode(
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'ai-promo-card',
-          onClick: openGeminiOverlay
-        },
-        el(
-          'div',
-          { className: 'row-gap', style: { gap: '12px' } },
-          el('div', { className: 'platform-icon-box' }, icon('sparkle', 22)),
-          el(
-            'div',
-            { className: 'stack-sm', style: { gap: '2px' } },
-            el('strong', { className: 'heading-sm' }, 'Ask Gemini about your coursework'),
-            el('span', { className: 'muted', style: { fontSize: '13px' } }, 'Plan today around your classes, grades & Canvas deadlines.')
-          )
-        ),
-        el('span', { className: 'badge badge-primary' }, 'Open')
       ),
       sIdx++,
       shouldStagger
@@ -4806,6 +4674,67 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
       sIdx++,
       shouldStagger
     ),
+    isAdminUser(state.user)
+      ? staggerNode(
+          (() => {
+            const onlineCount = (state.adminPresenceUsers || []).filter((u) => Boolean(u.online)).length;
+            const totalTracked = (state.adminPresenceUsers || []).length;
+            return el(
+              'div',
+              { className: 'card stack-md' },
+              el(
+                'div',
+                { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+                el(
+                  'div',
+                  { className: 'row-gap', style: { gap: '8px' } },
+                  icon('shield', 18),
+                  el('h2', { className: 'heading-md' }, 'Admin Console')
+                ),
+                el(
+                  'span',
+                  { className: onlineCount > 0 ? 'badge badge-tertiary' : 'badge badge-neutral' },
+                  state.adminPresenceLoading && !totalTracked
+                    ? 'Checking…'
+                    : `${onlineCount} Online`
+                )
+              ),
+              el(
+                'p',
+                { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
+                'See who is currently online across Web, iPhone PWA, and Android.'
+              ),
+              el(
+                'div',
+                { className: 'row-wrap', style: { gap: '8px' } },
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-primary btn-sm',
+                    onClick: openAdminAiModal
+                  },
+                  icon('shield', 16),
+                  'View Online Users'
+                ),
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-outline btn-sm',
+                    disabled: state.adminPresenceLoading,
+                    onClick: () => refreshAdminPresence({ silent: false })
+                  },
+                  icon('refresh', 16),
+                  state.adminPresenceLoading ? 'Refreshing…' : 'Refresh'
+                )
+              )
+            );
+          })(),
+          sIdx++,
+          shouldStagger
+        )
+      : null,
     staggerNode(
       el(
         'div',
@@ -4850,6 +4779,22 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
             icon(state.theme === 'dark' ? 'sun' : 'moon', 16),
             state.theme === 'dark' ? 'Light Mode' : 'Dark Mode'
           )
+        ),
+        el(
+          'div',
+          { className: 'switch-row' },
+          el(
+            'div',
+            { className: 'stack-sm', style: { gap: '2px' } },
+            el('strong', { style: { fontSize: '14.5px' } }, 'Main Website'),
+            el('span', { className: 'muted', style: { fontSize: '13px' } }, 'Return to the DueToday home page and platform downloads')
+          ),
+          el(
+            'button',
+            { type: 'button', className: 'btn btn-outline btn-sm', onClick: handleReturnToMainWebsite },
+            icon('globe', 16),
+            'Back to Main Website'
+          )
         )
       ),
       sIdx++,
@@ -4865,7 +4810,6 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
       sIdx++,
       shouldStagger
     ),
-    staggerNode(renderAiSubscriptionAccountCard(), sIdx++, shouldStagger),
     staggerNode(renderCanvasAccountCard(), sIdx++, shouldStagger),
     staggerNode(
       el(
@@ -5055,8 +4999,7 @@ function renderModal() {
       renderAnnouncementDetailModal({
         announcement: state.modal.announcement,
         onClose: closeModal,
-        onToggleRead: handleToggleAnnouncementRead,
-        onAskGemini: handleAskGeminiAboutAnnouncement
+        onToggleRead: handleToggleAnnouncementRead
       })
     );
   } else if (state.modal.type === 'allAnnouncements') {
@@ -5329,49 +5272,6 @@ function renderModal() {
   }
 }
 
-function renderAiSubscriptionAccountCard() {
-  return el(
-    'div',
-    { className: 'card stack-md' },
-    el(
-      'div',
-      { className: 'row-between', style: { gap: '8px', flexWrap: 'wrap' } },
-      el('h2', { className: 'heading-md' }, 'Gemini Study Launcher'),
-      el('span', { className: 'badge badge-tertiary' }, 'Free · Your Account')
-    ),
-    el(
-      'p',
-      { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
-      'DueToday prepares study prompts from your Canvas coursework locally and opens official gemini.google.com using your own Google account—completely free with no packs or request limits.'
-    ),
-    el(
-      'div',
-      { className: 'row-wrap', style: { gap: '8px' } },
-      el(
-        'a',
-        {
-          href: GEMINI_WEB_URL,
-          target: '_blank',
-          rel: 'noopener noreferrer',
-          className: 'btn btn-primary btn-sm'
-        },
-        icon('external', 15),
-        'Open gemini.google.com'
-      ),
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-tonal btn-sm',
-          onClick: () => openGeminiOverlay({ autoFocus: false })
-        },
-        icon('sparkle', 15),
-        'Open Study Hub'
-      )
-    )
-  );
-}
-
 /* ---------- BOOTSTRAP ---------- */
 
 function bindViewportMetrics() {
@@ -5618,7 +5518,7 @@ async function bootstrap() {
           attachWorkspaceSubscription(user);
           startCanvasAutoSyncLoop({ triggerIfStale: true });
           if (isAdminUser(user)) {
-            refreshAdminAiRequests({ silent: true });
+            refreshAdminPresence({ silent: true });
           }
         } catch (setupErr) {
           console.warn('Workspace startup warning:', setupErr?.message || setupErr);

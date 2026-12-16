@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
@@ -86,6 +87,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import com.example.R
 import com.example.auth.currentUserHasPasswordLogin
 import com.example.auth.linkPasswordToCurrentAccount
+import com.example.data.cloud.isAdminAiEmail
 import com.example.data.repository.CloudSyncStatus
 import com.example.data.security.ConnectionMode
 import com.example.reminders.ClassReminderScheduler
@@ -435,90 +437,88 @@ fun AccountCoursesScreen(
             }
         }
 
-        // Free Official Gemini Study Browser Card
-        item(key = "gemini_ai_subscription_card", contentType = "settings_card") {
-            val toolbarColorArgb = MaterialTheme.colorScheme.surface.toArgb()
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .tabStaggeredEntrance(2)
-                    .liquidGlassSurface(
-                        shape = RoundedCornerShape(26.dp),
-                        style = GlassSurfaceStyle.CARD,
-                        cornerRadiusDp = 26.dp
-                    )
-                    .padding(18.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+        if (isAdminAiEmail(uiState.signedInEmail)) {
+            item(key = "admin_presence_console_card", contentType = "settings_card") {
+                val onlineCount = remember(geminiState.adminPresenceUsers) {
+                    geminiState.adminPresenceUsers.count { it.online }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tabStaggeredEntrance(2)
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(26.dp),
+                            style = GlassSurfaceStyle.ACCENT_CARD,
+                            cornerRadiusDp = 26.dp,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            elevation = 8.dp
+                        )
+                        .padding(18.dp)
+                        .testTag("account_admin_console_card")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "Gemini Study Browser",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AdminPanelSettings,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Admin Console",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (onlineCount > 0) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                }
+                            ) {
+                                Text(
+                                    text = "$onlineCount Online",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (onlineCount > 0) {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer
-                        ) {
-                            Text(
-                                text = "Free · Your Account",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
 
-                    Text(
-                        text = "Opens official gemini.google.com directly inside DueToday's in-app Chrome tab using your own Google account—no subscriptions or request caps.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                        Text(
+                            text = "See who is currently online across Web, iPhone PWA, and Android.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
                         Button(
-                            onClick = { openGeminiInAppBrowser(context, toolbarColorArgb) },
-                            modifier = Modifier.weight(1.2f),
+                            onClick = onOpenAdminAiDialog,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("account_open_admin_console_button"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.OpenInBrowser,
+                                imageVector = Icons.Outlined.AdminPanelSettings,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Open Gemini")
-                        }
-                        FilledTonalButton(
-                            onClick = onOpenGeminiHelper,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Prompt Hub")
+                            Text("View Online Users")
                         }
                     }
                 }

@@ -361,23 +361,6 @@ fun AnnouncementDetailSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
             Spacer(modifier = Modifier.height(16.dp))
 
-            Button(
-                onClick = onAskGemini,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("announcement_ask_gemini_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.AutoAwesome,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.announcements_ask_gemini))
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)

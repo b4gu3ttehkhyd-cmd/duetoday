@@ -1,23 +1,22 @@
-const CACHE_NAME = 'duetoday-shell-v144';
+const CACHE_NAME = 'duetoday-shell-v146';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './privacy.html',
-  './styles.css?v=122',
-  './js/app.js?v=142',
+  './styles.css?v=123',
+  './js/app.js?v=144',
   './js/liquid-glass-nav.js?v=114',
-  './js/theme-studio.js?v=108',
-  './js/ai.js?v=90',
-  './js/canvas.js?v=54',
+  './js/theme-studio.js?v=109',
+  './js/ai.js?v=91',
+  './js/canvas.js?v=55',
   './js/canvas-modal.js?v=56',
   './js/focus-tab.js?v=57',
-  './js/gemini-tab.js?v=97',
-  './js/assignment-detail.js?v=3',
-  './js/note-detail.js?v=4',
+  './js/assignment-detail.js?v=4',
+  './js/note-detail.js?v=5',
   './js/note-reminder.js?v=1',
-  './js/landing.js?v=86',
-  './js/modals.js?v=95',
-  './js/firebase.js?v=89',
+  './js/landing.js?v=87',
+  './js/modals.js?v=97',
+  './js/firebase.js?v=90',
   './js/formatters.js?v=30',
   './js/dom.js?v=86',
   './manifest.webmanifest',
@@ -82,8 +81,9 @@ self.addEventListener('fetch', (event) => {
   // Never intercept other cross-origin Firebase, Google Auth, or API requests
   if (url.origin !== self.location.origin) return;
 
-  // Never cache APK downloads, dynamic build metadata, or runtime Firebase config
+  // Never cache APK downloads, dynamic build metadata, Canvas proxy calls, or runtime Firebase config
   if (
+    url.pathname.startsWith('/canvas-proxy') ||
     url.pathname.endsWith('.apk') ||
     url.pathname.endsWith('build-info.json') ||
     url.pathname.endsWith('firebase-config.json')

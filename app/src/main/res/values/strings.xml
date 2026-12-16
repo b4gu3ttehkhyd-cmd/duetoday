@@ -641,7 +641,7 @@
     <string name="ai_admin_button">Admin</string>
     <string name="ai_admin_button_count">Admin (%1$d)</string>
     <string name="ai_admin_dialog_title">Admin Console</string>
-    <string name="ai_admin_dialog_subtitle">See who is currently online and manage student AlipayHK AI requests.</string>
+    <string name="ai_admin_dialog_subtitle">See who is currently online across Web, iPhone PWA, and Android.</string>
     <string name="ai_admin_refresh">Refresh</string>
     <string name="ai_admin_tab_presence">Active Users</string>
     <string name="ai_admin_tab_requests">AI Requests</string>

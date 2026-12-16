@@ -646,7 +646,7 @@ class MainViewModel(
                 scheduleWorkspaceAutoSync(delayMillis = 1_200L)
             }
             if (isAdminAiEmail(signedInEmail)) {
-                refreshAdminAiRequests(silent = true)
+                refreshAdminPresence(silent = true)
             }
         }
         viewModelScope.launch {
@@ -2177,7 +2177,6 @@ class MainViewModel(
 
     fun refreshAdminPanel() {
         if (!isAdminAiEmail(signedInEmail)) return
-        refreshAdminAiRequests(silent = false)
         refreshAdminPresence(silent = false)
     }
 

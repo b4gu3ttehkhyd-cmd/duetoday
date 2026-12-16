@@ -104,7 +104,8 @@ export function normalizeProxyUrl(rawInput) {
   const clean = String(rawInput || '').trim().replace(/\/+$/, '');
   if (!clean) return '';
   try {
-    const u = new URL(clean);
+    const baseOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    const u = clean.startsWith('/') && baseOrigin ? new URL(clean, baseOrigin) : new URL(clean);
     if (u.protocol !== 'https:' && u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') {
       return '';
     }

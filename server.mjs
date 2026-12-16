@@ -1,6 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -8,6 +9,32 @@ const __dirname = path.dirname(__filename);
 const WEB_ROOT = path.resolve(__dirname, 'web');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
+
+const DUETODAY_DEFAULT_PROJECT_ID = 'gen-lang-client-0478206806';
+const DUETODAY_DEFAULT_PROJECT_NUMBER = '657237958495';
+const GOOGLE_SECURETOKEN_JWKS_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const FIREBASE_APP_CHECK_AUDIENCE =
+  'https://firebaseappcheck.googleapis.com/google.firebase.appcheck.v1.TokenExchangeService';
+const METADATA_BASE_URL = 'http://metadata.google.internal/computeMetadata/v1';
+
+const DEFAULT_ALLOWED_CANVAS_HOSTS = ['hkaa.instructure.com'];
+
+const ALLOWED_CANVAS_PATH_PATTERNS = [
+  /^\/api\/v1\/users\/self$/,
+  /^\/api\/v1\/users\/self\/enrollments$/,
+  /^\/api\/v1\/users\/self\/todo$/,
+  /^\/api\/v1\/users\/self\/missing_submissions$/,
+  /^\/api\/v1\/users\/self\/upcoming_events$/,
+  /^\/api\/v1\/courses$/,
+  /^\/api\/v1\/courses\/\d+\/assignments$/,
+  /^\/api\/v1\/courses\/\d+\/students\/submissions$/,
+  /^\/api\/v1\/courses\/\d+\/assignments\/\d+\/submissions\/self$/,
+  /^\/api\/v1\/planner\/items$/,
+  /^\/api\/v1\/announcements$/,
+  /^\/feeds\/calendars\/[A-Za-z0-9_.\-]+\.ics$/
+];
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -28,6 +55,523 @@ const MIME_TYPES = {
   '.apk': 'application/vnd.android.package-archive'
 };
 
+let cachedJwks = null;
+let cachedJwksExpiresAtMs = 0;
+let cachedSaFingerprint = '';
+let cachedSaCryptoKey = null;
+let cachedOAuthToken = '';
+let cachedOAuthTokenExpMs = 0;
+
+function base64UrlEncodeBytes(bytes) {
+  return Buffer.from(bytes)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+function base64UrlEncodeJson(obj) {
+  return base64UrlEncodeBytes(Buffer.from(JSON.stringify(obj), 'utf-8'));
+}
+
+function base64UrlDecodeToBytes(b64url) {
+  const normalized = String(b64url || '').replace(/-/g, '+').replace(/_/g, '/');
+  const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+  return new Uint8Array(Buffer.from(normalized + pad, 'base64'));
+}
+
+function base64UrlDecodeJson(b64url) {
+  return JSON.parse(Buffer.from(base64UrlDecodeToBytes(b64url)).toString('utf-8'));
+}
+
+function getAllowedCanvasHosts() {
+  const configured = String(process.env.ALLOWED_CANVAS_HOSTS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return configured.length > 0 ? configured : DEFAULT_ALLOWED_CANVAS_HOSTS;
+}
+
+function isAllowedCanvasHost(rawHost) {
+  if (!rawHost || typeof rawHost !== 'string') return false;
+  const host = rawHost.trim().toLowerCase();
+  if (host.length < 4 || host.length > 200) return false;
+  if (!/^[a-z0-9.-]+$/.test(host)) return false;
+  if (!host.includes('.') || host.startsWith('.') || host.endsWith('.') || host.includes('..')) return false;
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return false;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false;
+  if (getAllowedCanvasHosts().includes(host)) return true;
+  // Allow standard Instructure Canvas subdomains (e.g. school.instructure.com)
+  return /^[a-z0-9-]+\.instructure\.com$/.test(host);
+}
+
+async function fetchGoogleSecureTokenJwks(forceRefresh = false) {
+  if (!forceRefresh && cachedJwks && Date.now() < cachedJwksExpiresAtMs) {
+    return cachedJwks;
+  }
+  const res = await fetch(GOOGLE_SECURETOKEN_JWKS_URL, {
+    method: 'GET',
+    headers: { Accept: 'application/json' }
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Google JWKS (HTTP ${res.status})`);
+  }
+  const json = await res.json();
+  const keys = Array.isArray(json?.keys) ? json.keys : [];
+  if (!keys.length) {
+    throw new Error('Google JWKS response contained no keys');
+  }
+  const cc = res.headers.get('cache-control') || '';
+  const match = cc.match(/max-age=(\d+)/i);
+  const maxAgeSec = match ? Math.max(60, Math.min(86400, Number(match[1]))) : 3600;
+  cachedJwks = keys;
+  cachedJwksExpiresAtMs = Date.now() + maxAgeSec * 1000;
+  return keys;
+}
+
+async function verifyFirebaseIdToken(idToken, expectedProjectId) {
+  const parts = String(idToken || '').trim().split('.');
+  if (parts.length !== 3) {
+    throw new Error('Malformed Firebase ID token.');
+  }
+  let header;
+  let payload;
+  try {
+    header = base64UrlDecodeJson(parts[0]);
+    payload = base64UrlDecodeJson(parts[1]);
+  } catch {
+    throw new Error('Unreadable Firebase ID token payload.');
+  }
+
+  if (header?.alg !== 'RS256' || typeof header?.kid !== 'string' || !header.kid.trim()) {
+    throw new Error('Unsupported Firebase ID token algorithm or missing kid.');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIssuer = `https://securetoken.google.com/${expectedProjectId}`;
+  if (payload?.aud !== expectedProjectId) {
+    throw new Error('Firebase ID token project audience mismatch.');
+  }
+  if (payload?.iss !== expectedIssuer) {
+    throw new Error('Firebase ID token issuer mismatch.');
+  }
+  if (typeof payload?.sub !== 'string' || !payload.sub.trim() || payload.sub.length > 128) {
+    throw new Error('Firebase ID token subject (uid) is missing.');
+  }
+  if (typeof payload?.exp !== 'number' || payload.exp <= nowSec - 30) {
+    throw new Error('Firebase ID token has expired.');
+  }
+  if (typeof payload?.iat !== 'number' || payload.iat > nowSec + 300) {
+    throw new Error('Firebase ID token issued-at timestamp is invalid.');
+  }
+
+  let keys = await fetchGoogleSecureTokenJwks(false);
+  let jwk = keys.find((k) => k?.kid === header.kid);
+  if (!jwk) {
+    keys = await fetchGoogleSecureTokenJwks(true);
+    jwk = keys.find((k) => k?.kid === header.kid);
+  }
+  if (!jwk) {
+    throw new Error('Signing key for Firebase ID token was not found.');
+  }
+
+  const publicKey = await crypto.webcrypto.subtle.importKey(
+    'jwk',
+    jwk,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['verify']
+  );
+  const signingInputBytes = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
+  const signatureBytes = base64UrlDecodeToBytes(parts[2]);
+  const valid = await crypto.webcrypto.subtle.verify(
+    'RSASSA-PKCS1-v1_5',
+    publicKey,
+    signatureBytes,
+    signingInputBytes
+  );
+  if (!valid) {
+    throw new Error('Invalid Firebase ID token signature.');
+  }
+  return { uid: payload.sub };
+}
+
+function isAllowedFirebaseAppId(appId, projectId) {
+  const clean = String(appId || '').trim();
+  if (!/^1:\d+:(web|android):[a-fA-F0-9]+$/.test(clean)) return false;
+  if (projectId === DUETODAY_DEFAULT_PROJECT_ID) {
+    return (
+      clean.startsWith(`1:${DUETODAY_DEFAULT_PROJECT_NUMBER}:web:`) ||
+      clean.startsWith(`1:${DUETODAY_DEFAULT_PROJECT_NUMBER}:android:`)
+    );
+  }
+  return true;
+}
+
+function parseServiceAccountFromEnv() {
+  const raw = String(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+  if (!raw) return null;
+  const parsed = JSON.parse(raw);
+  const projectId = String(parsed?.project_id || '').trim();
+  const clientEmail = String(parsed?.client_email || '').trim();
+  const privateKeyPem = String(parsed?.private_key || '').replace(/\\n/g, '\n').trim();
+  if (!projectId || !clientEmail || !privateKeyPem) {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is missing project_id, client_email, or private_key.');
+  }
+  return { projectId, clientEmail, privateKeyPem };
+}
+
+async function importServiceAccountPrivateKey(sa) {
+  const fingerprint = `${sa.projectId}:${sa.clientEmail}:${sa.privateKeyPem.length}`;
+  if (cachedSaCryptoKey && cachedSaFingerprint === fingerprint) {
+    return cachedSaCryptoKey;
+  }
+  const pemBody = sa.privateKeyPem
+    .replace(/-----BEGIN [A-Z ]+-----/g, '')
+    .replace(/-----END [A-Z ]+-----/g, '')
+    .replace(/\s+/g, '');
+  const der = Buffer.from(pemBody, 'base64');
+  const key = await crypto.webcrypto.subtle.importKey(
+    'pkcs8',
+    der,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  cachedSaCryptoKey = key;
+  cachedSaFingerprint = fingerprint;
+  return key;
+}
+
+async function signRs256Jwt(payload, cryptoKey) {
+  const headerSegment = base64UrlEncodeJson({ alg: 'RS256', typ: 'JWT' });
+  const payloadSegment = base64UrlEncodeJson(payload);
+  const signingInput = `${headerSegment}.${payloadSegment}`;
+  const sigBuf = await crypto.webcrypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5',
+    cryptoKey,
+    new TextEncoder().encode(signingInput)
+  );
+  const sigSegment = base64UrlEncodeBytes(new Uint8Array(sigBuf));
+  return `${signingInput}.${sigSegment}`;
+}
+
+async function getServiceAccountAccessToken(sa, cryptoKey) {
+  if (cachedOAuthToken && Date.now() + 120_000 < cachedOAuthTokenExpMs) {
+    return cachedOAuthToken;
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  const assertion = await signRs256Jwt(
+    {
+      iss: sa.clientEmail,
+      sub: sa.clientEmail,
+      aud: GOOGLE_OAUTH_TOKEN_URL,
+      scope: 'https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/firebase',
+      iat: nowSec,
+      exp: nowSec + 3600
+    },
+    cryptoKey
+  );
+  const body = new URLSearchParams({
+    grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+    assertion
+  });
+  const res = await fetch(GOOGLE_OAUTH_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json?.access_token) {
+    throw new Error(json?.error_description || json?.error || `HTTP ${res.status}`);
+  }
+  cachedOAuthToken = String(json.access_token);
+  cachedOAuthTokenExpMs = Date.now() + (Number(json.expires_in) || 3600) * 1000;
+  return cachedOAuthToken;
+}
+
+async function getCloudRunMetadataCredentials() {
+  const headers = { 'Metadata-Flavor': 'Google' };
+  const [tokenRes, emailRes] = await Promise.all([
+    fetch(`${METADATA_BASE_URL}/instance/service-accounts/default/token`, { headers }),
+    fetch(`${METADATA_BASE_URL}/instance/service-accounts/default/email`, { headers })
+  ]);
+  if (!tokenRes.ok || !emailRes.ok) {
+    return null;
+  }
+  const tokenJson = await tokenRes.json().catch(() => ({}));
+  const email = (await emailRes.text()).trim();
+  if (!tokenJson?.access_token || !email) return null;
+  return { accessToken: String(tokenJson.access_token), clientEmail: email };
+}
+
+function parseExpireTimeMillis(token, ttlRaw) {
+  const ttlSec = parseFloat(String(ttlRaw || '').replace(/s$/i, ''));
+  if (Number.isFinite(ttlSec) && ttlSec > 0) {
+    return Date.now() + Math.floor(ttlSec * 1000);
+  }
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length >= 2) {
+      const payload = base64UrlDecodeJson(parts[1]);
+      if (payload?.exp) return Number(payload.exp) * 1000;
+    }
+  } catch {
+    // Ignore
+  }
+  return Date.now() + 55 * 60 * 1000;
+}
+
+function readRequestBody(req, maxBytes = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error('Request body too large.'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
+    req.on('error', reject);
+  });
+}
+
+async function handleAppCheckTokenProxy(req, res) {
+  const authHeader = String(req.headers.authorization || '').trim();
+  if (!authHeader.startsWith('Bearer ') || authHeader.length < 20) {
+    sendJson(res, 401, { error: 'Missing Firebase Auth Bearer token.' });
+    return;
+  }
+  const firebaseIdToken = authHeader.slice('Bearer '.length).trim();
+
+  let body;
+  try {
+    body = JSON.parse(await readRequestBody(req));
+  } catch {
+    sendJson(res, 400, { error: 'Request body must be valid JSON.' });
+    return;
+  }
+
+  const projectId = String(process.env.FIREBASE_PROJECT_ID || DUETODAY_DEFAULT_PROJECT_ID).trim();
+  const appId = String(body?.appId || '').trim();
+  if (!isAllowedFirebaseAppId(appId, projectId)) {
+    sendJson(res, 400, { error: 'Invalid or disallowed Firebase appId.' });
+    return;
+  }
+
+  try {
+    await verifyFirebaseIdToken(firebaseIdToken, projectId);
+  } catch (err) {
+    sendJson(res, 401, { error: `Unauthorized: ${err.message}` });
+    return;
+  }
+
+  try {
+    let accessToken = '';
+    let customToken = '';
+    let targetProjectId = projectId;
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const sa = parseServiceAccountFromEnv();
+    if (sa) {
+      targetProjectId = sa.projectId;
+      const cryptoKey = await importServiceAccountPrivateKey(sa);
+      customToken = await signRs256Jwt(
+        {
+          iss: sa.clientEmail,
+          sub: sa.clientEmail,
+          aud: FIREBASE_APP_CHECK_AUDIENCE,
+          iat: nowSec,
+          exp: nowSec + 300,
+          app_id: appId
+        },
+        cryptoKey
+      );
+      accessToken = await getServiceAccountAccessToken(sa, cryptoKey);
+    } else {
+      const meta = await getCloudRunMetadataCredentials().catch(() => null);
+      if (!meta) {
+        sendJson(res, 503, { error: 'App Check custom signing credentials not configured on server.' });
+        return;
+      }
+      accessToken = meta.accessToken;
+      const signUrl = `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(meta.clientEmail)}:signJwt`;
+      const jwtPayload = JSON.stringify({
+        iss: meta.clientEmail,
+        sub: meta.clientEmail,
+        aud: FIREBASE_APP_CHECK_AUDIENCE,
+        iat: nowSec,
+        exp: nowSec + 300,
+        app_id: appId
+      });
+      const signRes = await fetch(signUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ payload: jwtPayload })
+      });
+      const signJson = await signRes.json().catch(() => ({}));
+      if (!signRes.ok || !signJson?.signedJwt) {
+        sendJson(res, 503, {
+          error: signJson?.error?.message || `IAM signJwt unavailable (HTTP ${signRes.status})`
+        });
+        return;
+      }
+      customToken = String(signJson.signedJwt);
+    }
+
+    const safeProjectId = encodeURIComponent(targetProjectId);
+    const safeAppId = encodeURIComponent(appId).replace(/%3A/gi, ':');
+    const exchangeUrl = `https://firebaseappcheck.googleapis.com/v1/projects/${safeProjectId}/apps/${safeAppId}:exchangeCustomToken`;
+    const exchangeRes = await fetch(exchangeUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ customToken })
+    });
+    const exchangeJson = await exchangeRes.json().catch(() => ({}));
+    if (!exchangeRes.ok || !exchangeJson?.token) {
+      sendJson(res, 502, {
+        error: exchangeJson?.error?.message || `App Check exchange failed (HTTP ${exchangeRes.status})`
+      });
+      return;
+    }
+
+    const token = String(exchangeJson.token).trim();
+    const ttl = String(exchangeJson.ttl || '3600s');
+    const expireTimeMillis = parseExpireTimeMillis(token, ttl);
+    sendJson(res, 200, { token, ttl, expireTimeMillis });
+  } catch (err) {
+    sendJson(res, 500, { error: `App Check minting error: ${err.message}` });
+  }
+}
+
+async function handleCanvasProxyRequest(req, res, subPathname, search, method) {
+  const isHead = method === 'HEAD';
+
+  if (subPathname === '/health') {
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        service: 'duetoday-cloudrun-canvas-proxy',
+        canvasAuthHeader: true,
+        allowedCanvasHosts: getAllowedCanvasHosts()
+      },
+      isHead
+    );
+    return;
+  }
+
+  if (subPathname === '/appcheck-token') {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Use POST for /appcheck-token.' });
+      return;
+    }
+    await handleAppCheckTokenProxy(req, res);
+    return;
+  }
+
+  if (method !== 'GET') {
+    sendJson(res, 405, { error: 'Only GET requests are allowed for Canvas proxy routes.' });
+    return;
+  }
+
+  const firebaseAuthHeader = String(req.headers['x-firebase-auth'] || '').trim();
+  const firebaseIdToken = firebaseAuthHeader.startsWith('Bearer ')
+    ? firebaseAuthHeader.slice('Bearer '.length).trim()
+    : firebaseAuthHeader;
+  if (!firebaseIdToken || firebaseIdToken.length < 20) {
+    sendJson(res, 401, { error: 'Sign in to DueToday before syncing Canvas.' });
+    return;
+  }
+
+  const expectedProjectId = String(process.env.FIREBASE_PROJECT_ID || DUETODAY_DEFAULT_PROJECT_ID).trim();
+  try {
+    await verifyFirebaseIdToken(firebaseIdToken, expectedProjectId);
+  } catch (err) {
+    sendJson(res, 401, { error: `Firebase sign-in verification failed: ${err.message}` });
+    return;
+  }
+
+  const canvasHost = String(req.headers['x-canvas-host'] || '').trim().toLowerCase();
+  if (!isAllowedCanvasHost(canvasHost)) {
+    sendJson(res, 403, { error: `Canvas host "${canvasHost || 'missing'}" is not on the approved school allowlist.` });
+    return;
+  }
+
+  const pathAllowed = ALLOWED_CANVAS_PATH_PATTERNS.some((rx) => rx.test(subPathname));
+  if (!pathAllowed) {
+    sendJson(res, 403, { error: 'Endpoint path is not allowlisted.' });
+    return;
+  }
+
+  const targetUrl = `https://${canvasHost}${subPathname}${search || ''}`;
+  const forwardHeaders = {
+    Accept: String(req.headers.accept || 'application/json'),
+    'Cache-Control': 'no-cache, no-store',
+    'User-Agent': 'DueToday-Planner/1.0 (+https://duetodays.com/)'
+  };
+  const auth = String(req.headers.authorization || '').trim();
+  if (auth && auth.startsWith('Bearer ')) {
+    forwardHeaders.Authorization = auth;
+  }
+
+  try {
+    let upstream = await fetch(targetUrl, {
+      method: 'GET',
+      headers: forwardHeaders,
+      redirect: 'manual'
+    });
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      const location = upstream.headers.get('location') || '';
+      try {
+        const redirected = new URL(location, targetUrl);
+        if (
+          redirected.protocol === 'https:' &&
+          redirected.hostname.toLowerCase() === canvasHost &&
+          ALLOWED_CANVAS_PATH_PATTERNS.some((rx) => rx.test(redirected.pathname))
+        ) {
+          upstream = await fetch(redirected.toString(), {
+            method: 'GET',
+            headers: forwardHeaders,
+            redirect: 'manual'
+          });
+        } else {
+          sendJson(res, 502, { error: 'Blocked cross-domain Canvas redirect.' });
+          return;
+        }
+      } catch {
+        sendJson(res, 502, { error: 'Invalid Canvas redirect response.' });
+        return;
+      }
+    }
+
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.writeHead(upstream.status, {
+      'Content-Type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
+      'Content-Length': buf.length,
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      Pragma: 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer'
+    });
+    res.end(buf);
+  } catch (err) {
+    sendJson(res, 502, { error: `Could not reach ${canvasHost}: ${err.message}` });
+  }
+}
+
 function readDatabaseIdFromXml() {
   try {
     const xmlPath = path.resolve(__dirname, 'app', 'src', 'main', 'res', 'values', 'firebase_applet_config.xml');
@@ -47,7 +591,11 @@ function buildFirebaseWebConfig() {
     try {
       const parsed = JSON.parse(fs.readFileSync(staticPath, 'utf-8'));
       if (parsed && parsed.apiKey && parsed.projectId) {
-        return parsed;
+        return {
+          ...parsed,
+          canvasProxyUrl: process.env.CANVAS_PROXY_URL || '/canvas-proxy',
+          appCheckWorkerUrl: process.env.APP_CHECK_WORKER_URL || '/canvas-proxy'
+        };
       }
     } catch {
       // Fall through to applet config
@@ -59,7 +607,7 @@ function buildFirebaseWebConfig() {
     if (fs.existsSync(appletConfigPath)) {
       const parsed = JSON.parse(fs.readFileSync(appletConfigPath, 'utf-8'));
       if (parsed && parsed.apiKey && parsed.projectId) {
-        const isProdProject = parsed.projectId === 'gen-lang-client-0478206806';
+        const isProdProject = parsed.projectId === DUETODAY_DEFAULT_PROJECT_ID;
         const resolvedDbId =
           (process.env.FIRESTORE_DATABASE_ID || '').trim() ||
           readDatabaseIdFromXml() ||
@@ -77,13 +625,18 @@ function buildFirebaseWebConfig() {
           storageBucket: parsed.storageBucket || '',
           messagingSenderId: parsed.messagingSenderId || '',
           appId: parsed.appId || '',
-          webAppId: (process.env.FIREBASE_WEB_APP_ID || '').trim() || parsed.webAppId || defaultWebAppId || parsed.appId || '',
+          webAppId:
+            (process.env.FIREBASE_WEB_APP_ID || '').trim() ||
+            parsed.webAppId ||
+            defaultWebAppId ||
+            parsed.appId ||
+            '',
           recaptchaSiteKey: (process.env.RECAPTCHA_V3_SITE_KEY || '').trim() || parsed.recaptchaSiteKey || '',
           recaptchaEnterpriseSiteKey:
             (process.env.RECAPTCHA_ENTERPRISE_SITE_KEY || '').trim() || defaultRecaptchaEnterpriseKey,
           databaseId: resolvedDbId === '(default)' ? '' : resolvedDbId,
-          canvasProxyUrl:
-            process.env.CANVAS_PROXY_URL || 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev'
+          canvasProxyUrl: process.env.CANVAS_PROXY_URL || '/canvas-proxy',
+          appCheckWorkerUrl: process.env.APP_CHECK_WORKER_URL || '/canvas-proxy'
         };
       }
     }
@@ -100,6 +653,7 @@ function sendJson(res, statusCode, payload, isHead = false) {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
     'Content-Length': Buffer.byteLength(body)
   });
   res.end(isHead ? undefined : body);
@@ -131,24 +685,39 @@ function serveFile(res, filePath, isHead = false) {
   stream.pipe(res);
 }
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const method = (req.method || 'GET').toUpperCase();
-  if (method !== 'GET' && method !== 'HEAD') {
-    res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' });
-    res.end('Method Not Allowed');
-    return;
-  }
-  const isHead = method === 'HEAD';
 
+  let parsedUrl;
   let pathname;
   try {
-    const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     pathname = decodeURIComponent(parsedUrl.pathname);
   } catch {
     res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Bad Request');
     return;
   }
+
+  // Same-origin hardened Canvas LMS & App Check proxy for Cloud Run / custom domain
+  if (pathname === '/canvas-proxy' || pathname.startsWith('/canvas-proxy/')) {
+    const subPathname = pathname.slice('/canvas-proxy'.length) || '/';
+    try {
+      await handleCanvasProxyRequest(req, res, subPathname, parsedUrl.search, method);
+    } catch (err) {
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: err?.message || 'Proxy error.' });
+      }
+    }
+    return;
+  }
+
+  if (method !== 'GET' && method !== 'HEAD') {
+    res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' });
+    res.end('Method Not Allowed');
+    return;
+  }
+  const isHead = method === 'HEAD';
 
   if (pathname === '/firebase-config.json') {
     sendJson(res, 200, buildFirebaseWebConfig(), isHead);
@@ -206,5 +775,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`DueToday web dev server listening on http://${HOST}:${PORT}`);
+  console.log(`DueToday web server listening on http://${HOST}:${PORT}`);
 });

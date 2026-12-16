@@ -306,7 +306,7 @@ export function renderNoteDetailScreen({
     ),
     el(
       'div',
-      { className: 'grid-2 detail-anim-stagger', style: { '--stagger-i': '5' } },
+      { className: 'stack-sm detail-anim-stagger', style: { '--stagger-i': '5' } },
       el(
         'button',
         {
@@ -316,16 +316,6 @@ export function renderNoteDetailScreen({
         },
         icon('timer', 17),
         'Focus (25m)'
-      ),
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-outline',
-          onClick: () => onAskGemini(note)
-        },
-        icon('sparkle', 17),
-        'Ask Gemini'
       )
     )
   );

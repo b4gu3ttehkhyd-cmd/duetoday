@@ -415,7 +415,6 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
   const draft = {
     title: note?.title || '',
     body: note?.body || '',
-    smartPhrase: '',
     reminderEnabled: hasInitialReminder,
     repeatDaily: initialDaily,
     startDateStr: toDateInputValue(initialStartAnchor),
@@ -445,47 +444,6 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
     value: draft.body,
     onInput: (e) => { draft.body = e.target.value; }
   });
-
-  const smartInput = el('input', {
-    className: 'input',
-    type: 'text',
-    placeholder: 'e.g. remind me at jan 1 to jan 12 every 7am',
-    value: draft.smartPhrase
-  });
-
-  const applySmartBtn = el(
-    'button',
-    {
-      type: 'button',
-      className: 'btn btn-tonal btn-sm',
-      disabled: true,
-      style: { flexShrink: '0' }
-    },
-    'Apply'
-  );
-
-  const smartStatusLine = el('div', {
-    className: 'note-smart-status muted',
-    style: { fontSize: '12px', lineHeight: '1.4', minHeight: '16px' }
-  });
-
-  const smartExampleBtn = el(
-    'button',
-    {
-      type: 'button',
-      className: 'chip',
-      style: { fontSize: '12px', alignSelf: 'flex-start' },
-      onClick: () => {
-        draft.smartPhrase = 'remind me at jan 1 to jan 12 every 7am';
-        smartInput.value = draft.smartPhrase;
-        const parsed = parseNaturalReminderPhrase(draft.smartPhrase);
-        if (parsed) applyParsedReminder(parsed);
-        refreshReminderUi();
-      }
-    },
-    icon('sparkle', 13),
-    'Try: Jan 1 to Jan 12 every 7am'
-  );
 
   const reminderSwitch = el('button', {
     type: 'button',
@@ -604,32 +562,7 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
     summaryPill
   );
 
-  function applyParsedReminder(parsed) {
-    draft.reminderEnabled = true;
-    draft.repeatDaily = parsed.recurrence === 'DAILY';
-    const anchor = parsed.startMillis ?? parsed.remindAtMillis;
-    draft.startDateStr = toDateInputValue(anchor);
-    draft.endDateStr = parsed.endMillis != null ? toDateInputValue(parsed.endMillis) : '';
-    draft.timeStr = toTimeInputValue(parsed.minuteOfDay);
-    startDateInput.value = draft.startDateStr;
-    endDateInput.value = draft.endDateStr;
-    timeInput.value = draft.timeStr;
-  }
-
   function refreshReminderUi() {
-    const parsedSmart = parseNaturalReminderPhrase(draft.smartPhrase);
-    applySmartBtn.disabled = !parsedSmart;
-    if (!draft.smartPhrase.trim()) {
-      smartStatusLine.textContent = 'Type a phrase like "jan 1 to jan 12 every 7am" or "tomorrow 8am".';
-      smartStatusLine.style.color = 'var(--muted)';
-    } else if (parsedSmart) {
-      smartStatusLine.textContent = `Parsed: ${parsedSmart.previewLabel}`;
-      smartStatusLine.style.color = 'var(--primary)';
-    } else {
-      smartStatusLine.textContent = 'Try formats like "jan 1 to jan 12 every 7am", "every day 8pm", or "in 2 hours".';
-      smartStatusLine.style.color = 'var(--muted)';
-    }
-
     reminderSwitch.classList.toggle('on', draft.reminderEnabled);
     reminderSwitch.setAttribute('aria-checked', String(draft.reminderEnabled));
 
@@ -661,29 +594,6 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
       summaryPill.appendChild(document.createTextNode(label || 'Reminder active'));
     }
   }
-
-  smartInput.addEventListener('input', (e) => {
-    draft.smartPhrase = e.target.value;
-    refreshReminderUi();
-  });
-
-  smartInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      const parsed = parseNaturalReminderPhrase(draft.smartPhrase);
-      if (parsed) {
-        e.preventDefault();
-        applyParsedReminder(parsed);
-        refreshReminderUi();
-      }
-    }
-  });
-
-  applySmartBtn.addEventListener('click', () => {
-    const parsed = parseNaturalReminderPhrase(draft.smartPhrase);
-    if (!parsed) return;
-    applyParsedReminder(parsed);
-    refreshReminderUi();
-  });
 
   const presetRow = el(
     'div',
@@ -822,12 +732,6 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
           showError('Please enter a title for your note.');
           return;
         }
-        if (!draft.reminderEnabled && draft.smartPhrase.trim()) {
-          const autoParsed = parseNaturalReminderPhrase(draft.smartPhrase);
-          if (autoParsed) {
-            applyParsedReminder(autoParsed);
-          }
-        }
         const reminderPayload = buildReminderPayloadFromDraft({
           enabled: draft.reminderEnabled,
           repeatDaily: draft.repeatDaily,
@@ -877,14 +781,6 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
         el('span', { style: { fontWeight: '700', fontSize: '14.5px' } }, 'Reminder')
       ),
       reminderSwitch
-    ),
-    el(
-      'div',
-      { className: 'stack-sm', style: { gap: '6px' } },
-      el('label', { className: 'field-label', style: { margin: '0' } }, 'Quick Smart Schedule'),
-      el('div', { className: 'row-gap', style: { gap: '8px' } }, smartInput, applySmartBtn),
-      smartStatusLine,
-      smartExampleBtn
     ),
     presetRow,
     scheduleDetailsBox
@@ -1754,23 +1650,6 @@ export function renderAnnouncementDetailModal({
   ];
 
   const footer = [];
-  if (onAskGemini) {
-    footer.push(
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-secondary btn-sm',
-          onClick: () => {
-            onClose();
-            onAskGemini(announcement);
-          }
-        },
-        icon('sparkle', 16),
-        'Summarize with Gemini'
-      )
-    );
-  }
   if (hasValidUrl) {
     footer.push(
       el(
@@ -2574,55 +2453,11 @@ export function renderAdminAiModal({
   }
 
   const presenceSection = el('div', { className: 'stack-sm' }, presenceSummaryRow, presenceHost);
-  const requestsSection = el('div', { className: 'stack-sm' }, summaryRow, listHost);
-
-  const presenceTabBtn = el(
-    'button',
-    {
-      type: 'button',
-      className: `admin-seg-btn ${currentTab === 'presence' ? 'active' : ''}`,
-      onClick: () => switchTab('presence')
-    },
-    el('span', {
-      className: `admin-presence-dot ${onlineUsers.length > 0 ? 'is-online' : 'is-offline'}`,
-      style: { width: '7px', height: '7px' },
-      'aria-hidden': 'true'
-    }),
-    `Active Users (${onlineUsers.length})`
-  );
-
-  const attentionTotal = pendingCount + autoNeedsCheckCount;
-  const requestsTabBtn = el(
-    'button',
-    {
-      type: 'button',
-      className: `admin-seg-btn ${currentTab === 'requests' ? 'active' : ''}`,
-      onClick: () => switchTab('requests')
-    },
-    attentionTotal > 0 ? `AI Requests (${attentionTotal})` : `AI Requests (${requests.length})`
-  );
-
-  const syncTabVisibility = () => {
-    presenceSection.style.display = currentTab === 'presence' ? '' : 'none';
-    requestsSection.style.display = currentTab === 'requests' ? '' : 'none';
-    presenceTabBtn.classList.toggle('active', currentTab === 'presence');
-    requestsTabBtn.classList.toggle('active', currentTab === 'requests');
-  };
-
-  const switchTab = (tab) => {
-    currentTab = tab;
-    onTabChange?.(tab);
-    syncTabVisibility();
-  };
-
-  syncTabVisibility();
-
-  const segmentedBar = el('div', { className: 'admin-seg-tabs', role: 'tablist' }, presenceTabBtn, requestsTabBtn);
 
   return createModalShell(
-    'Admin Console',
+    'Admin Console — Active Users',
     onClose,
-    [segmentedBar, presenceSection, requestsSection],
+    [presenceSection],
     [el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onClose }, 'Close')]
   );
 }

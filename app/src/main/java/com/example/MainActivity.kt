@@ -803,7 +803,6 @@ fun DueTodayApp(
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val useNavigationRail = maxWidth >= 600.dp
                     val fabMode = when (uiState.selectedTab) {
-                        AppTab.TODAY, AppTab.DUE_DATES -> FabMode.GEMINI
                         AppTab.CLASSES -> FabMode.ADD_CLASS
                         AppTab.NOTES -> FabMode.ADD_NOTE
                         else -> FabMode.NONE
@@ -1224,25 +1223,6 @@ fun DueTodayApp(
         )
     }
 
-    // Full-screen Gemini Study Helper Overlay (automatically synced with live coursework)
-    AnimatedVisibility(
-        visible = geminiState.isOpen,
-        enter = fadeIn(tween(400, easing = DueTodayMotion.EaseElegant)) +
-            slideInVertically(tween(440, easing = DueTodayMotion.EaseElegant)) { it / 12 },
-        exit = fadeOut(tween(260, easing = DueTodayMotion.EaseInOutStandard)) +
-            slideOutVertically(tween(300, easing = DueTodayMotion.EaseInOutStandard)) { it / 12 }
-    ) {
-        BackHandler {
-            viewModel.closeGeminiHelper()
-        }
-        GeminiStudyScreen(
-            mainUiState = uiState,
-            geminiState = geminiState,
-            onDismiss = { viewModel.closeGeminiHelper() },
-            onDraftPromptChange = { viewModel.updateGeminiDraftPrompt(it) }
-        )
-    }
-
     // Full-screen Samsung One UI Widget Studio Overlay
     AnimatedVisibility(
         visible = showWidgetStudio,
@@ -1259,6 +1239,27 @@ fun DueTodayApp(
             focusState = focusState,
             onExcludedGradeCoursesChange = { viewModel.setExcludedGradeCourseIds(it) },
             onDismiss = { showWidgetStudio = false }
+        )
+    }
+
+    if (geminiState.showAdminAiDialog) {
+        AdminAiAccessDialog(
+            requests = geminiState.adminAiRequests,
+            presenceUsers = geminiState.adminPresenceUsers,
+            isLoading = geminiState.adminAiLoading,
+            isPresenceLoading = geminiState.adminPresenceLoading,
+            busyStudentUid = geminiState.adminAiBusyUid,
+            errorMessage = geminiState.adminAiError,
+            presenceErrorMessage = geminiState.adminPresenceError,
+            needsEmailVerification = geminiState.adminNeedsEmailVerification,
+            verificationEmailSent = geminiState.adminVerificationEmailSent,
+            isSendingVerificationEmail = geminiState.adminSendingVerificationEmail,
+            onSendVerificationEmail = { viewModel.sendAdminVerificationEmail() },
+            onRefresh = { viewModel.refreshAdminPanel() },
+            onApprovePlan = { _, _ -> },
+            onResetUsage = { _ -> },
+            onRevokeAccess = { _ -> },
+            onDismiss = { viewModel.closeAdminAiDialog() }
         )
     }
 

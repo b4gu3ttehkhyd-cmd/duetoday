@@ -270,7 +270,7 @@ export function renderLandingHub({
             el(
               'p',
               { className: 'hero-subtitle' },
-              'DueToday brings your Canvas coursework, weekly timetable, live grades, focus timer, and AI study assistant together — synced in real time across your phone, tablet, and browser.'
+              'DueToday brings your Canvas coursework, weekly timetable, live grades, focus timer, and study notes together — synced in real time across your phone, tablet, and browser.'
             ),
             el('div', { className: 'hero-cta-row' }, ...heroCtas),
             heroSecondaryLinks.length
@@ -359,8 +359,8 @@ function renderHeroPreviewWindow() {
         el(
           'span',
           { className: 'row-gap', style: { gap: '7px' } },
-          icon('sparkle', 15),
-          'Gemini Study Helper grounded in your schedule'
+          icon('scan', 15),
+          'Timetable screenshot scanner & live Canvas grades'
         ),
         el('span', { className: 'mono', style: { fontSize: '10.5px', opacity: '0.85' } }, 'Ready')
       )
@@ -404,10 +404,10 @@ function renderFeaturesSection() {
       desc: 'Organize lectures and labs by day with live "Starting soon" status badges — or upload a schedule screenshot to import sessions automatically.'
     },
     {
-      iconName: 'sparkle',
+      iconName: 'check',
       tone: '',
-      title: 'Context-Aware Gemini Helper',
-      desc: 'Ask study questions with your courses and deadlines already in context, attach photos or PDFs, and save helpful replies straight to Notes.'
+      title: 'Live Grades & Teacher Feedback',
+      desc: 'Track current course scores, recent graded work, and instructor submission comments from Canvas in one clean view — with per-course controls.'
     },
     {
       iconName: 'timer',
@@ -468,7 +468,7 @@ function renderWorkflowSection() {
     {
       num: '03',
       title: 'Plan, Focus & Sync Anywhere',
-      desc: 'Check off assignments, run Pomodoro study blocks, and ask Gemini for help — every change syncs immediately to Android, iOS, and Web.'
+      desc: 'Check off assignments, run Pomodoro study blocks, and track live grades — every change syncs immediately to Android, iOS, and Web.'
     }
   ];
 
@@ -551,7 +551,7 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename }) {
         el(
           'p',
           { className: 'muted', style: { margin: '0', fontSize: '13.5px', maxWidth: '340px' } },
-          'A calm academic planner uniting Canvas LMS deadlines, schedules, live grades, focus sessions, and AI study assistance.'
+          'A calm academic planner uniting Canvas LMS deadlines, schedules, live grades, focus sessions, and study notes.'
         )
       ),
       el(
@@ -602,7 +602,7 @@ function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLa
       el(
         'p',
         { className: 'muted', style: { margin: '0', fontSize: '14px' } },
-        'Full native Android app with Canvas API sync, Google Calendar & Tasks integration, AI Study Coach, and local deadline notifications.'
+        'Full native Android app with Canvas API sync, home screen widgets, timetable screenshot scanning, and local deadline notifications.'
       )
     ),
     el('div', { className: 'meta-strip' }, ...metaItems.map((m) => el('span', { className: 'badge badge-neutral' }, m))),

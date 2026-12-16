@@ -140,14 +140,6 @@ fun AddEditNoteSheet(
         mutableStateOf(if (initialRecurring) editingNote?.reminderEndMillis else null)
     }
 
-    var smartPhrase by remember(editingNote) { mutableStateOf("") }
-    var smartPhraseError by remember { mutableStateOf(false) }
-    var lastAppliedPhrase by remember { mutableStateOf("") }
-
-    val parsedSmart: ParsedNoteReminder? = remember(smartPhrase) {
-        if (smartPhrase.isBlank()) null else NoteReminderSchedule.parseNaturalReminderPhrase(smartPhrase)
-    }
-
     var datePickerTarget by remember { mutableStateOf<NoteDateTarget?>(null) }
     var showTimePicker by remember { mutableStateOf(false) }
     var permissionWarning by remember { mutableStateOf(false) }
@@ -170,29 +162,6 @@ fun AddEditNoteSheet(
         } else {
             permissionWarning = false
             reminderEnabled = true
-        }
-    }
-
-    fun applyParsedReminder(parsed: ParsedNoteReminder, sourcePhrase: String) {
-        enableReminderWithPermissionCheck()
-        val isDaily = NoteReminderSchedule.isDailyRecurrence(parsed.recurrence)
-        repeatDaily = isDaily
-        remindAtMillis = if (isDaily) {
-            parsed.startMillis ?: parsed.remindAtMillis
-        } else {
-            parsed.remindAtMillis
-        }
-        reminderEndMillis = if (isDaily) parsed.endMillis else null
-        smartPhraseError = false
-        lastAppliedPhrase = sourcePhrase.trim()
-    }
-
-    fun tryApplySmartPhrase() {
-        val parsed = parsedSmart
-        if (parsed != null) {
-            applyParsedReminder(parsed, smartPhrase)
-        } else if (smartPhrase.isNotBlank()) {
-            smartPhraseError = true
         }
     }
 
@@ -361,90 +330,6 @@ fun AddEditNoteSheet(
                             accentColor = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.testTag("note_reminder_switch")
                         )
-                    }
-
-                    // Natural-language quick reminder phrase box (works anytime and auto-enables reminder!)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = smartPhrase,
-                                onValueChange = {
-                                    smartPhrase = it
-                                    smartPhraseError = false
-                                },
-                                label = { Text(stringResource(R.string.note_smart_reminder_label)) },
-                                placeholder = { Text(stringResource(R.string.note_smart_reminder_placeholder)) },
-                                singleLine = true,
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = { tryApplySmartPhrase() }),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("note_smart_reminder_input")
-                            )
-
-                            val alreadyApplied = smartPhrase.trim().isNotEmpty() &&
-                                smartPhrase.trim() == lastAppliedPhrase &&
-                                reminderEnabled
-                            FilledTonalButton(
-                                onClick = { tryApplySmartPhrase() },
-                                enabled = parsedSmart != null,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .height(52.dp)
-                                    .testTag("note_smart_reminder_apply")
-                            ) {
-                                Text(
-                                    text = if (alreadyApplied) {
-                                        stringResource(R.string.note_smart_reminder_applied)
-                                    } else {
-                                        stringResource(R.string.note_smart_reminder_apply)
-                                    }
-                                )
-                            }
-                        }
-
-                        if (smartPhrase.isBlank() && !reminderEnabled) {
-                            FilterChip(
-                                selected = false,
-                                onClick = {
-                                    val sample = "remind me at jan 1 to jan 12 every 7am"
-                                    smartPhrase = sample
-                                    NoteReminderSchedule.parseNaturalReminderPhrase(sample)?.let {
-                                        applyParsedReminder(it, sample)
-                                    }
-                                },
-                                label = { Text(stringResource(R.string.note_smart_reminder_example)) },
-                                modifier = Modifier.testTag("note_smart_reminder_example_chip")
-                            )
-                        } else if (parsedSmart != null) {
-                            Text(
-                                text = stringResource(R.string.note_smart_reminder_ready, parsedSmart.previewLabel),
-                                style = MonoBadgeStyle,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                        } else if (smartPhraseError || smartPhrase.trim().length >= 5) {
-                            Text(
-                                text = stringResource(R.string.note_smart_reminder_unrecognized),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (smartPhraseError) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
                     }
 
                     if (permissionWarning) {
@@ -830,27 +715,10 @@ fun AddEditNoteSheet(
                         if (trimmed.isEmpty()) {
                             validationError = "Enter a title for your note or task."
                         } else {
-                            // If user typed a smart phrase but tapped Save directly without tapping Apply,
-                            // apply it automatically so their reminder isn't lost.
-                            var effectiveEnabled = reminderEnabled
-                            var effectiveDaily = repeatDaily
-                            var effectiveRemind = remindAtMillis
-                            var effectiveEnd = reminderEndMillis
-                            val pendingSmart = parsedSmart
-                            if (pendingSmart != null &&
-                                smartPhrase.trim().isNotEmpty() &&
-                                smartPhrase.trim() != lastAppliedPhrase &&
-                                !reminderEnabled
-                            ) {
-                                effectiveEnabled = true
-                                effectiveDaily = NoteReminderSchedule.isDailyRecurrence(pendingSmart.recurrence)
-                                effectiveRemind = if (effectiveDaily) {
-                                    pendingSmart.startMillis ?: pendingSmart.remindAtMillis
-                                } else {
-                                    pendingSmart.remindAtMillis
-                                }
-                                effectiveEnd = if (effectiveDaily) pendingSmart.endMillis else null
-                            }
+                            val effectiveEnabled = reminderEnabled
+                            val effectiveDaily = repeatDaily
+                            val effectiveRemind = remindAtMillis
+                            val effectiveEnd = reminderEndMillis
 
                             val finalCal = Calendar.getInstance().apply { timeInMillis = effectiveRemind }
                             val finalMinute = finalCal.get(Calendar.HOUR_OF_DAY) * 60 + finalCal.get(Calendar.MINUTE)

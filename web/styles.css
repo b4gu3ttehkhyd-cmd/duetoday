@@ -8922,11 +8922,8 @@ body:not(.no-webgl) #app-root :where(
   .day-strip,
   .btn-outline,
   .btn-tonal,
-  .btn-primary,
-  .btn-secondary,
   .icon-btn,
   .focus-side-btn,
-  .focus-play-btn,
   .chip,
   .ai-model-pill,
   .ai-prompt-pill,
@@ -8941,10 +8938,27 @@ body:not(.no-webgl) #app-root :where(
   box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.42);
 }
 
-/* Preserve luminous accent shadow on primary interactive WebGL glass buttons */
+/* Preserve solid high-contrast surfaces on primary and secondary buttons in WebGL mode */
 body:not(.no-webgl) #app-root :is(.btn-primary, .focus-play-btn) {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--primary) 94%, #ffffff 6%) 0%,
+    var(--primary) 100%
+  );
   color: var(--on-primary);
+  border: 1px solid color-mix(in srgb, var(--primary) 72%, rgba(255, 255, 255, 0.48));
   box-shadow: 0 12px 30px -8px color-mix(in srgb, var(--primary) 28%, transparent);
+}
+
+body:not(.no-webgl) #app-root .btn-secondary {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--secondary) 92%, #ffffff 8%) 0%,
+    var(--secondary) 100%
+  );
+  color: var(--on-secondary);
+  border: 1px solid color-mix(in srgb, var(--secondary) 68%, rgba(255, 255, 255, 0.36));
+  box-shadow: 0 10px 24px -8px color-mix(in srgb, var(--secondary) 26%, transparent);
 }
 
 /* Preserve semantic tint wash on WebGL Liquid Glass grade highlight card */

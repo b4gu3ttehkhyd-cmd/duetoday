@@ -2,13 +2,13 @@ import { el, icon } from './dom.js?v=86';
 import { notifyLiquidGlassLayout, setLiquidGlassPalette } from './liquid-glass-nav.js?v=114';
 
 const STORAGE_KEY = 'duetoday_color_studio_v1';
-const COLLAPSE_STORAGE_KEY = 'duetoday_color_studio_collapsed_v1';
+const COLLAPSE_STORAGE_KEY = 'duetoday_color_studio_collapsed_v2';
 
 function loadStudioCollapsed() {
   try {
-    return localStorage.getItem(COLLAPSE_STORAGE_KEY) === '1';
+    return localStorage.getItem(COLLAPSE_STORAGE_KEY) !== '0';
   } catch (_) {
-    return false;
+    return true;
   }
 }
 

@@ -463,7 +463,7 @@ export function renderAssignmentDetailScreen({
     ),
     el(
       'div',
-      { className: 'grid-2 detail-anim-stagger', style: { '--stagger-i': String(cardStagger++) } },
+      { className: 'stack-sm detail-anim-stagger', style: { '--stagger-i': String(cardStagger++) } },
       el(
         'button',
         {
@@ -473,16 +473,6 @@ export function renderAssignmentDetailScreen({
         },
         icon('timer', 17),
         'Focus (25m)'
-      ),
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-outline',
-          onClick: () => onAskGemini?.(item, course)
-        },
-        icon('sparkle', 17),
-        'Ask Gemini'
       )
     )
   );

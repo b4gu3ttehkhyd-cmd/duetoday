@@ -2902,7 +2902,10 @@ function initWebAppCheckForApp(targetApp, appCheckMod, config) {
               } catch (workerErr) {
                 const detail = String(workerErr?.message || workerErr || 'Worker App Check failed').slice(0, 260);
                 recordWebAppCheckError(detail);
-                throw workerErr;
+                if (!recaptchaEnterpriseSiteKey && !recaptchaSiteKey) {
+                  throw workerErr;
+                }
+                console.warn('Worker App Check unavailable, falling back to reCAPTCHA:', detail);
               }
             }
 
@@ -3183,7 +3186,11 @@ export async function initFirebase() {
     : fsMod.getFirestore(appInstance);
 
   aiInstance = null;
-  loadedCanvasProxyUrl = String(config.canvasProxyUrl || DEFAULT_CANVAS_PROXY_URL).trim().replace(/\/+$/, '');
+  const rawProxy = String(config.canvasProxyUrl || DEFAULT_CANVAS_PROXY_URL).trim().replace(/\/+$/, '');
+  loadedCanvasProxyUrl =
+    rawProxy.startsWith('/') && typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}${rawProxy}`
+      : rawProxy;
 
   // Run one-time stale App Check throttle IDB purge before loading firebase-app-check.js
   // so browsers previously trapped in a 24-hour appCheck/throttled lockout recover immediately.
