@@ -1,4 +1,9 @@
 import { el, icon } from './dom.js?v=86';
+import {
+  computeSliderWheelStepFraction,
+  normalizeWheelDelta,
+  stepCriticallyDamped
+} from './wheel-scroll.js?v=1';
 
 /**
  * Liquid Optics Fullscreen WebGL Engine + Persistent Floating Bottom Navigation Dock
@@ -1091,6 +1096,13 @@ function createLiquidGlassNavController(tabs) {
   let lastClientX = 0;
   let activePointerId = null;
 
+  let dockWheelActive = false;
+  let dockWheelSettling = false;
+  let dockWheelTargetX = 5;
+  let dockWheelSettleAt = 0;
+  let dockWheelLastReducedAt = 0;
+  let dockWheelReducedAccum = 0;
+
   let isLightMode = false;
   let scrollPhase = 0;
   let bgDirty = true;
@@ -1175,11 +1187,54 @@ function createLiquidGlassNavController(tabs) {
     const dockW = dock.clientWidth;
     if (dockW < 20) return false;
 
+    const nowMs = performance.now();
     if (reduceMotion) {
       x = tx;
       w = tw;
       vx = 0;
       vw = 0;
+      dockWheelActive = false;
+      dockWheelSettling = false;
+    } else if (dockWheelActive && !dragging) {
+      const avgStep = getDockAvgStep();
+      const prevX = x;
+      x = stepCriticallyDamped(x, dockWheelTargetX, dt, 13, avgStep * 3.4);
+      vx = Math.max(-avgStep * 3.4, Math.min(avgStep * 3.4, (x - prevX) / Math.max(0.004, dt)));
+
+      const nearest = findDockClosestIndex(x + w * 0.5);
+      const nearestBtn = tabButtons[nearest];
+      if (nearestBtn && nearestBtn.offsetWidth >= 4) {
+        w = stepCriticallyDamped(w, nearestBtn.offsetWidth, dt, 14);
+      }
+      if (nearest !== activeIdx && tabs[nearest]) {
+        activeIdx = nearest;
+        tabButtons.forEach((btn, i) => {
+          btn.setAttribute('aria-selected', i === activeIdx ? 'true' : 'false');
+          btn.classList.toggle('is-active', i === activeIdx);
+        });
+        if (typeof onSelectCb === 'function') {
+          onSelectCb(tabs[nearest].id);
+        }
+      }
+
+      if (nowMs >= dockWheelSettleAt && Math.abs(dockWheelTargetX - x) < 1.2) {
+        dockWheelActive = false;
+        dockWheelSettling = true;
+        measureTabGeometry(false);
+      }
+    } else if (dockWheelSettling && !dragging) {
+      const avgStep = getDockAvgStep();
+      const prevX = x;
+      x = stepCriticallyDamped(x, tx, dt, 14, avgStep * 4.0);
+      w = stepCriticallyDamped(w, tw, dt, 14);
+      vx = Math.max(-avgStep * 4.0, Math.min(avgStep * 4.0, (x - prevX) / Math.max(0.004, dt)));
+      vw = 0;
+      if (Math.abs(tx - x) < 0.25 && Math.abs(tw - w) < 0.25) {
+        x = tx;
+        w = tw;
+        vx = 0;
+        dockWheelSettling = false;
+      }
     } else {
       const ax = (tx - x) * CFG.stiffness - vx * CFG.damping;
       vx += ax * dt;
@@ -1215,6 +1270,8 @@ function createLiquidGlassNavController(tabs) {
 
     return (
       dragging ||
+      dockWheelActive ||
+      dockWheelSettling ||
       Math.abs(tx - x) > 0.12 ||
       Math.abs(vx) > 0.25 ||
       Math.abs(tw - w) > 0.12
@@ -1311,8 +1368,109 @@ function createLiquidGlassNavController(tabs) {
     }
   }
 
+  function getDockBounds() {
+    const first = tabButtons[0];
+    const last = tabButtons[tabButtons.length - 1];
+    if (!first || !last || first.offsetWidth < 4 || last.offsetWidth < 4) return null;
+    const minX = first.offsetLeft + 5;
+    const maxX = last.offsetLeft + 5;
+    return {
+      minX,
+      maxX,
+      avgStep: Math.max(24, (maxX - minX) / Math.max(1, tabButtons.length - 1))
+    };
+  }
+
+  function getDockAvgStep() {
+    return getDockBounds()?.avgStep || 64;
+  }
+
+  function findDockClosestIndex(bubbleCenter) {
+    let best = activeIdx;
+    let bestDist = Infinity;
+    tabButtons.forEach((btn, i) => {
+      const center = btn.offsetLeft + btn.offsetWidth * 0.5 + 5;
+      const dist = Math.abs(bubbleCenter - center);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    });
+    return best;
+  }
+
+  function cancelDockWheel() {
+    dockWheelActive = false;
+    dockWheelSettling = false;
+    dockWheelReducedAccum = 0;
+  }
+
+  dock.addEventListener(
+    'wheel',
+    (e) => {
+      if (dragging || e.defaultPrevented || e.ctrlKey) return;
+      if (!initializedGeom && !measureTabGeometry(true)) return;
+      const bounds = getDockBounds();
+      if (!bounds) return;
+
+      const normPx = normalizeWheelDelta(e, 'x');
+      if (!normPx) return;
+
+      const atEnd =
+        activeIdx >= tabs.length - 1 &&
+        x >= bounds.maxX - 1.2 &&
+        (!dockWheelActive || dockWheelTargetX >= bounds.maxX - 0.5);
+      const atStart =
+        activeIdx <= 0 &&
+        x <= bounds.minX + 1.2 &&
+        (!dockWheelActive || dockWheelTargetX <= bounds.minX + 0.5);
+      if ((normPx > 0 && atEnd) || (normPx < 0 && atStart)) {
+        cancelDockWheel();
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const stepFrac = computeSliderWheelStepFraction(normPx);
+      if (!stepFrac) return;
+
+      if (reduceMotion) {
+        const now = performance.now();
+        if ((dockWheelReducedAccum > 0 && stepFrac < 0) || (dockWheelReducedAccum < 0 && stepFrac > 0)) {
+          dockWheelReducedAccum = 0;
+        }
+        dockWheelReducedAccum += stepFrac;
+        if (Math.abs(dockWheelReducedAccum) < 0.45) return;
+        if (now - dockWheelLastReducedAt < 240) {
+          dockWheelReducedAccum = 0;
+          return;
+        }
+        const dir = dockWheelReducedAccum > 0 ? 1 : -1;
+        dockWheelReducedAccum = 0;
+        dockWheelLastReducedAt = now;
+        selectByIndex(activeIdx + dir, true);
+        return;
+      }
+
+      if (!dockWheelActive) {
+        dockWheelTargetX = x;
+      }
+      dockWheelSettling = false;
+      dockWheelActive = true;
+      const maxLead = bounds.avgStep * 0.72;
+      const rawNext = dockWheelTargetX + stepFrac * bounds.avgStep;
+      const leadClamped = Math.max(x - maxLead, Math.min(x + maxLead, rawNext));
+      dockWheelTargetX = Math.max(bounds.minX, Math.min(bounds.maxX, leadClamped));
+      dockWheelSettleAt = performance.now() + 150;
+      wake();
+    },
+    { passive: false }
+  );
+
   dock.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    cancelDockWheel();
     dragging = true;
     pointerMoved = false;
     activePointerId = e.pointerId;
@@ -1404,14 +1562,17 @@ function createLiquidGlassNavController(tabs) {
     btn.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
+        cancelDockWheel();
         selectByIndex(idx, true);
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
+        cancelDockWheel();
         const next = (idx + 1) % tabs.length;
         tabButtons[next].focus();
         selectByIndex(next, true);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
+        cancelDockWheel();
         const prev = (idx - 1 + tabs.length) % tabs.length;
         tabButtons[prev].focus();
         selectByIndex(prev, true);
@@ -1422,7 +1583,7 @@ function createLiquidGlassNavController(tabs) {
   if (typeof ResizeObserver !== 'undefined') {
     new ResizeObserver(() => {
       bgDirty = true;
-      if (measureTabGeometry(false) && !dragging) {
+      if (measureTabGeometry(false) && !dragging && !dockWheelActive && !dockWheelSettling) {
         x = tx;
         w = tw;
       }
@@ -1535,6 +1696,7 @@ export function getLiquidGlassBottomNav({
  * ============================================================================ */
 
 const sliderMemory = new Map();
+const sliderWheelMemory = new Map();
 let activeSliderDrag = null;
 let globalSliderListenersBound = false;
 
@@ -1661,6 +1823,9 @@ function attachLiquidGlassSlider(track) {
   let dragVelocity = 0;
   let hoverIdx = activeIdx;
   let suppressClickUntil = 0;
+  let wheelSettling = false;
+  let reducedWheelAccum = 0;
+  let reducedWheelLastStepAt = 0;
 
   function primaryClient(e) {
     return isVertical ? e.clientY : e.clientX;
@@ -1876,6 +2041,33 @@ function attachLiquidGlassSlider(track) {
     return true;
   }
 
+  function getUnlockedSliderRange() {
+    let firstIdx = -1;
+    let lastIdx = -1;
+    for (let i = 0; i < buttons.length; i++) {
+      if (buttons[i].dataset.locked === '1') continue;
+      if (firstIdx === -1) firstIdx = i;
+      lastIdx = i;
+    }
+    if (firstIdx === -1 || lastIdx <= firstIdx) return null;
+    const firstG = getButtonGeom(firstIdx);
+    const lastG = getButtonGeom(lastIdx);
+    if (!firstG || !lastG) return null;
+    return {
+      firstIdx,
+      lastIdx,
+      minPos: firstG.start,
+      maxPos: lastG.start,
+      avgStep: Math.max(24, (lastG.start - firstG.start) / Math.max(1, lastIdx - firstIdx))
+    };
+  }
+
+  function clearWheelState() {
+    sliderWheelMemory.delete(sliderId);
+    wheelSettling = false;
+    reducedWheelAccum = 0;
+  }
+
   function tick(now) {
     raf = 0;
     if (!track.isConnected) return;
@@ -1883,7 +2075,91 @@ function attachLiquidGlassSlider(track) {
     const dt = Math.min(0.032, Math.max(0.004, (now - lastTs) / 1000));
     lastTs = now;
 
-    if (!dragging) {
+    const wheelMem = sliderWheelMemory.get(sliderId);
+
+    if (dragging) {
+      dragVelocity *= 0.78;
+    } else if (wheelMem && wheelMem.active) {
+      if (reduceMotion) {
+        clearWheelState();
+        x = tx;
+        w = tw;
+        vx = 0;
+        vw = 0;
+      } else {
+        const range = getUnlockedSliderRange();
+        const avgStep = range ? range.avgStep : 48;
+        const prevX = x;
+        const clampedTarget = range
+          ? Math.max(range.minPos, Math.min(range.maxPos, wheelMem.targetPos))
+          : wheelMem.targetPos;
+        wheelMem.targetPos = clampedTarget;
+
+        x = stepCriticallyDamped(x, clampedTarget, dt, 13, avgStep * 3.4);
+        vx = Math.max(-avgStep * 3.4, Math.min(avgStep * 3.4, (x - prevX) / dt));
+        vw = 0;
+
+        const nearest = findClosestButtonIndex(x + w * 0.5);
+        const nearestGeom = getButtonGeom(nearest);
+        if (nearestGeom) {
+          w = stepCriticallyDamped(w, nearestGeom.size, dt, 14);
+        }
+
+        if (nearest !== wheelMem.lastTriggeredIdx) {
+          const targetBtn = buttons[nearest];
+          const isLocked = Boolean(targetBtn && targetBtn.dataset.locked === '1');
+          if (targetBtn && !isLocked) {
+            wheelMem.lastTriggeredIdx = nearest;
+            activeIdx = nearest;
+            tx = nearestGeom ? nearestGeom.start : tx;
+            tw = nearestGeom ? nearestGeom.size : tw;
+            saveState(nearest);
+            targetBtn.click();
+          }
+        }
+
+        if (now >= wheelMem.settleAt && Math.abs(clampedTarget - x) < 1.2) {
+          const snappedIdx = findClosestButtonIndex(x + w * 0.5);
+          const snappedBtn = buttons[snappedIdx];
+          const isLocked = Boolean(snappedBtn && snappedBtn.dataset.locked === '1');
+          const settleIdx = isLocked ? activeIdx : snappedIdx;
+          const g = getButtonGeom(settleIdx);
+          if (g) {
+            tx = g.start;
+            tw = g.size;
+          }
+          sliderWheelMemory.delete(sliderId);
+          wheelSettling = true;
+          if (settleIdx !== activeIdx && snappedBtn && !isLocked) {
+            activeIdx = settleIdx;
+            saveState(settleIdx);
+            snappedBtn.click();
+          }
+        }
+      }
+    } else if (wheelSettling) {
+      if (reduceMotion) {
+        x = tx;
+        w = tw;
+        vx = 0;
+        vw = 0;
+        wheelSettling = false;
+      } else {
+        const range = getUnlockedSliderRange();
+        const avgStep = range ? range.avgStep : 48;
+        const prevX = x;
+        x = stepCriticallyDamped(x, tx, dt, 14, avgStep * 4.0);
+        w = stepCriticallyDamped(w, tw, dt, 14);
+        vx = Math.max(-avgStep * 4.0, Math.min(avgStep * 4.0, (x - prevX) / dt));
+        vw = 0;
+        if (Math.abs(tx - x) < 0.25 && Math.abs(tw - w) < 0.25) {
+          x = tx;
+          w = tw;
+          vx = 0;
+          wheelSettling = false;
+        }
+      }
+    } else {
       if (reduceMotion) {
         x = tx;
         w = tw;
@@ -1897,15 +2173,16 @@ function attachLiquidGlassSlider(track) {
         vw += aw * dt;
         w += vw * dt;
       }
-    } else {
-      dragVelocity *= 0.78;
     }
 
     applyThumbTransform();
     saveState(dragging ? hoverIdx : activeIdx);
 
+    const activeWheelAfter = sliderWheelMemory.get(sliderId);
     const moving =
       dragging ||
+      Boolean(activeWheelAfter && activeWheelAfter.active) ||
+      wheelSettling ||
       Math.abs(tx - x) > 0.25 ||
       Math.abs(tw - w) > 0.25 ||
       Math.abs(vx) > 0.8 ||
@@ -1929,6 +2206,93 @@ function attachLiquidGlassSlider(track) {
     raf = requestAnimationFrame(tick);
   }
 
+  function handleSliderWheel(e) {
+    if (!track.isConnected || dragging || track.dataset.lgDisabled === '1') return false;
+    if (e.defaultPrevented || e.ctrlKey) return false;
+    if (!initialized && !measureTarget(false)) return false;
+
+    const range = getUnlockedSliderRange();
+    if (!range) return false;
+
+    const normPx = normalizeWheelDelta(e, isVertical ? 'y' : 'x');
+    if (!normPx) return false;
+
+    const existing = sliderWheelMemory.get(sliderId);
+    const atEnd =
+      activeIdx >= range.lastIdx &&
+      x >= range.maxPos - 1.2 &&
+      (!existing?.active || existing.targetPos >= range.maxPos - 0.5);
+    const atStart =
+      activeIdx <= range.firstIdx &&
+      x <= range.minPos + 1.2 &&
+      (!existing?.active || existing.targetPos <= range.minPos + 0.5);
+
+    // Release wheel at start/end so the page or container scrolls normally instead of trapping the wheel
+    if ((normPx > 0 && atEnd) || (normPx < 0 && atStart)) {
+      clearWheelState();
+      return false;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const stepFrac = computeSliderWheelStepFraction(normPx);
+    if (!stepFrac) return true;
+
+    if (reduceMotion) {
+      const now = performance.now();
+      if ((reducedWheelAccum > 0 && stepFrac < 0) || (reducedWheelAccum < 0 && stepFrac > 0)) {
+        reducedWheelAccum = 0;
+      }
+      reducedWheelAccum += stepFrac;
+      if (Math.abs(reducedWheelAccum) < 0.45) return true;
+      if (now - reducedWheelLastStepAt < 240) {
+        reducedWheelAccum = 0;
+        return true;
+      }
+      const dir = reducedWheelAccum > 0 ? 1 : -1;
+      reducedWheelAccum = 0;
+      reducedWheelLastStepAt = now;
+
+      let nextIdx = activeIdx + dir;
+      while (nextIdx >= range.firstIdx && nextIdx <= range.lastIdx && buttons[nextIdx]?.dataset.locked === '1') {
+        nextIdx += dir;
+      }
+      if (nextIdx >= range.firstIdx && nextIdx <= range.lastIdx && nextIdx !== activeIdx) {
+        saveState(activeIdx);
+        buttons[nextIdx].click();
+      }
+      return true;
+    }
+
+    let mem = existing;
+    if (!mem || !mem.active) {
+      mem = {
+        active: true,
+        targetPos: x,
+        settleAt: 0,
+        lastTriggeredIdx: activeIdx
+      };
+      sliderWheelMemory.set(sliderId, mem);
+    }
+
+    wheelSettling = false;
+    track.classList.remove('is-inactive');
+
+    // Proportional capped glide with bounded lead so one scroll never jumps to start/end
+    const maxLead = range.avgStep * 0.72;
+    const rawNext = mem.targetPos + stepFrac * range.avgStep;
+    const leadClamped = Math.max(x - maxLead, Math.min(x + maxLead, rawNext));
+    mem.targetPos = Math.max(range.minPos, Math.min(range.maxPos, leadClamped));
+    mem.settleAt = performance.now() + 150;
+
+    startLoop();
+    return true;
+  }
+
+  track._lgHandleWheel = handleSliderWheel;
+  track.addEventListener('wheel', handleSliderWheel, { passive: false });
+
   // Capture-phase click filter prevents a drag-release from triggering the wrong segment
   track.addEventListener(
     'click',
@@ -1936,6 +2300,10 @@ function attachLiquidGlassSlider(track) {
       if (performance.now() < suppressClickUntil && e.isTrusted) {
         e.preventDefault();
         e.stopImmediatePropagation();
+        return;
+      }
+      if (e.isTrusted) {
+        clearWheelState();
       }
     },
     true
@@ -1945,6 +2313,7 @@ function attachLiquidGlassSlider(track) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (track.dataset.lgDisabled === '1') return;
     if (!initialized && !measureTarget(false)) return;
+    clearWheelState();
 
     pointerDown = true;
     dragging = false;
@@ -2129,6 +2498,7 @@ function attachLiquidGlassSlider(track) {
       return;
     }
     e.preventDefault();
+    clearWheelState();
     let nextIdx = activeIdx;
     if (e.key === nextKey) nextIdx = Math.min(buttons.length - 1, activeIdx + 1);
     else if (e.key === prevKey) nextIdx = Math.max(0, activeIdx - 1);
@@ -2149,6 +2519,9 @@ function attachLiquidGlassSlider(track) {
     const nextIdx = resolveActiveIdx();
     if (nextIdx === activeIdx) return;
     activeIdx = nextIdx;
+    if (sliderWheelMemory.get(sliderId)?.active) {
+      return;
+    }
     syncLensLayout();
     const g = getButtonGeom(activeIdx);
     if (g) {
@@ -2185,7 +2558,7 @@ function attachLiquidGlassSlider(track) {
         if (attrObserver) attrObserver.disconnect();
         return;
       }
-      if (!dragging) {
+      if (!dragging && !sliderWheelMemory.get(sliderId)?.active && !wheelSettling) {
         syncLensLayout();
         const g = getButtonGeom(activeIdx);
         if (g) {
@@ -2236,6 +2609,12 @@ function attachLiquidGlassSlider(track) {
     if (!track.isConnected) return;
     if (dragging) {
       applyThumbTransform();
+      return;
+    }
+    if (sliderWheelMemory.get(sliderId)?.active) {
+      syncLensLayout();
+      applyThumbTransform();
+      startLoop();
       return;
     }
     syncLensLayout();
