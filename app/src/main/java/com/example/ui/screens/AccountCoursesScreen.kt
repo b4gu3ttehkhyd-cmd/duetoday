@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SyncProblem
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -88,11 +89,12 @@ import com.example.auth.linkPasswordToCurrentAccount
 import com.example.data.repository.CloudSyncStatus
 import com.example.data.security.ConnectionMode
 import com.example.reminders.ClassReminderScheduler
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontWeight
 import com.example.ui.AppUpdateUiState
 import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
 import com.example.ui.WorkspaceSyncStatus
-import com.example.ui.components.AccountAiSubscriptionCard
 import com.example.ui.components.GradeBadge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -433,18 +435,93 @@ fun AccountCoursesScreen(
             }
         }
 
-        // Gemini AI Subscription / Admin AlipayHK Access Card
+        // Free Official Gemini Study Browser Card
         item(key = "gemini_ai_subscription_card", contentType = "settings_card") {
-            Box(modifier = Modifier.tabStaggeredEntrance(2)) {
-                AccountAiSubscriptionCard(
-                    accessStatus = geminiState.aiAccessStatus,
-                    paymentRequest = geminiState.aiPaymentRequest,
-                    pendingAdminCount = geminiState.pendingAdminRequestsCount,
-                    onlineUsersCount = geminiState.onlineUsersCount,
-                    onOpenGeminiHelper = onOpenGeminiHelper,
-                    onOpenTopUp = onOpenTopUp,
-                    onOpenAdminDialog = onOpenAdminAiDialog
-                )
+            val toolbarColorArgb = MaterialTheme.colorScheme.surface.toArgb()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tabStaggeredEntrance(2)
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(26.dp),
+                        style = GlassSurfaceStyle.CARD,
+                        cornerRadiusDp = 26.dp
+                    )
+                    .padding(18.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Gemini Study Browser",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer
+                        ) {
+                            Text(
+                                text = "Free · Your Account",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Opens official gemini.google.com directly inside DueToday's in-app Chrome tab using your own Google account—no subscriptions or request caps.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = { openGeminiInAppBrowser(context, toolbarColorArgb) },
+                            modifier = Modifier.weight(1.2f),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.OpenInBrowser,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Open Gemini")
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenGeminiHelper,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Prompt Hub")
+                        }
+                    }
+                }
             }
         }
 

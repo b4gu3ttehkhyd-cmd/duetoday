@@ -1238,41 +1238,8 @@ fun DueTodayApp(
         GeminiStudyScreen(
             mainUiState = uiState,
             geminiState = geminiState,
-            screenAssistState = screenAssistState,
             onDismiss = { viewModel.closeGeminiHelper() },
-            onSendPrompt = { viewModel.sendGeminiMessage(it) },
-            onPickImages = launchGeminiPhotoPicker,
-            onPickFiles = launchGeminiFilePicker,
-            onDropUris = { uris, onFinished -> viewModel.attachGeminiFiles(uris, onFinished) },
-            onRemovePendingAttachment = { viewModel.removeGeminiPendingAttachment(it) },
-            onRetryLast = { viewModel.retryLastGeminiMessage() },
-            onClearChat = { viewModel.clearGeminiChat() },
-            onSelectSavedChat = { viewModel.openSavedGeminiChat(it) },
-            onRenameSavedChat = { id, title -> viewModel.renameSavedGeminiChat(id, title) },
-            onDeleteSavedChat = { viewModel.deleteSavedGeminiChat(it) },
-            onSaveReplyAsNote = { viewModel.saveGeminiReplyAsNote(it) },
-            onRefreshSync = { viewModel.syncCanvas(silentOnSuccess = false) },
-            onSyncWorkspace = launchWorkspaceSyncOrConnect,
-            onOpenConnect = {
-                viewModel.closeGeminiHelper()
-                viewModel.openConnectScreen()
-            },
-            onToggleLiveScreen = toggleLiveScreenAssist,
-            onScanLiveScreenNow = { ScreenAssistService.scanNow(context) },
-            onCancelLiveScreenSolve = { ScreenAssistService.cancelSolve(context) },
-            onCircleLiveScreenArea = { ScreenAssistService.openCirclePicker(context) },
-            onVerifyReceiptAndUnlock = { option, note, phone, uri ->
-                viewModel.verifyReceiptAndUnlock(option, note, phone, uri)
-            },
-            onClearReceiptScanError = { viewModel.clearReceiptScanFeedback() },
-            onSubmitAiPaymentRequest = { option, note, phone, uri, paidWithCash ->
-                viewModel.submitAiPaymentRequest(option, note, phone, uri, paidWithCash)
-            },
-            onClaimCircleTrial = { viewModel.claimCircleToSearchTrial() },
-            onConsumeOpenToTopUp = { viewModel.consumeGeminiTopUpFlag() },
-            onOpenAdminAiDialog = { viewModel.openAdminAiDialog() },
-            onSelectModel = { viewModel.selectAiModel(it) },
-            onSelectSourceMode = { viewModel.selectAiSourceMode(it) }
+            onDraftPromptChange = { viewModel.updateGeminiDraftPrompt(it) }
         )
     }
 
@@ -1295,30 +1262,7 @@ fun DueTodayApp(
         )
     }
 
-    if (geminiState.showAdminAiDialog && geminiState.aiAccessStatus.isAdmin) {
-        AdminAiAccessDialog(
-            requests = geminiState.adminAiRequests,
-            presenceUsers = geminiState.adminPresenceUsers,
-            isLoading = geminiState.adminAiLoading,
-            isPresenceLoading = geminiState.adminPresenceLoading,
-            busyStudentUid = geminiState.adminAiBusyUid,
-            errorMessage = geminiState.adminAiError,
-            presenceErrorMessage = geminiState.adminPresenceError,
-            needsEmailVerification = geminiState.adminNeedsEmailVerification,
-            verificationEmailSent = geminiState.adminVerificationEmailSent,
-            isSendingVerificationEmail = geminiState.adminSendingVerificationEmail,
-            onSendVerificationEmail = { viewModel.sendAdminVerificationEmail() },
-            onRefresh = { viewModel.refreshAdminPanel() },
-            onMarkReviewed = { item -> viewModel.markStudentPaymentReviewed(item) },
-            onApprovePlan = { item, plan -> viewModel.approveStudentAiAccess(item, plan) },
-            onApproveTopUp = { item -> viewModel.approveStudentAiTopUp(item) },
-            onResetUsage = { item -> viewModel.resetStudentAiUsage(item) },
-            onRevokeAccess = { item -> viewModel.revokeStudentAiAccess(item) },
-            onDeleteRequest = { item -> viewModel.deleteStudentAiRequest(item) },
-            onClearRejectedRequests = { viewModel.deleteAllRejectedAiRequests() },
-            onDismiss = { viewModel.closeAdminAiDialog() }
-        )
-    }
+
 
     if (showOverlayPermissionDialog) {
         AlertDialog(

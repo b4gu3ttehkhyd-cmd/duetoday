@@ -112,6 +112,7 @@ sealed interface ScreenshotImportUiState {
 @Stable
 data class GeminiStudyUiState(
     val isOpen: Boolean = false,
+    val draftPrompt: String = "",
     val openToTopUp: Boolean = false,
     val paywallPreselectOption: AiPaymentOption? = null,
     val isStreaming: Boolean = false,
@@ -1926,12 +1927,12 @@ class MainViewModel(
         }
     }
 
+    fun updateGeminiDraftPrompt(prompt: String) {
+        _geminiState.update { it.copy(draftPrompt = prompt) }
+    }
+
     fun openGeminiForAssignment(item: AcademicItemEntity) {
         controls.update { it.copy(selectedItemIdForDetail = null) }
-        if (!_geminiState.value.aiAccessStatus.canChat) {
-            _geminiState.update { it.copy(isOpen = true, openToTopUp = true) }
-            return
-        }
         val matchingCourse = uiState.value.courses.firstOrNull { it.id == item.courseId }
         val isGradeExcluded = uiState.value.excludedGradeCourseIds.contains(item.courseId)
         val prompt = StudyContextBuilder.buildAssignmentHelpPrompt(
@@ -1939,18 +1940,14 @@ class MainViewModel(
             course = matchingCourse,
             isGradeExcluded = isGradeExcluded
         )
-        geminiStreamJob?.cancel()
         _geminiState.update {
             it.copy(
                 isOpen = true,
-                isStreaming = false,
-                activeChatId = null,
-                activeChatTitle = item.title.trim().take(64),
-                messages = emptyList(),
-                pendingAttachments = emptyList()
+                openToTopUp = false,
+                draftPrompt = prompt,
+                activeChatTitle = item.title.trim().take(64)
             )
         }
-        sendGeminiMessage(prompt)
     }
 
     fun openGeminiForAnnouncement(announcement: AnnouncementEntity) {
@@ -1960,44 +1957,28 @@ class MainViewModel(
                 showAllAnnouncementsSheet = false
             )
         }
-        if (!_geminiState.value.aiAccessStatus.canChat) {
-            _geminiState.update { it.copy(isOpen = true, openToTopUp = true) }
-            return
-        }
         val prompt = StudyContextBuilder.buildAnnouncementHelpPrompt(announcement)
-        geminiStreamJob?.cancel()
         _geminiState.update {
             it.copy(
                 isOpen = true,
-                isStreaming = false,
-                activeChatId = null,
-                activeChatTitle = announcement.title.trim().take(64),
-                messages = emptyList(),
-                pendingAttachments = emptyList()
+                openToTopUp = false,
+                draftPrompt = prompt,
+                activeChatTitle = announcement.title.trim().take(64)
             )
         }
-        sendGeminiMessage(prompt)
     }
 
     fun openGeminiForNote(note: PersonalNoteEntity) {
         controls.update { it.copy(selectedNoteIdForDetail = null) }
-        if (!_geminiState.value.aiAccessStatus.canChat) {
-            _geminiState.update { it.copy(isOpen = true, openToTopUp = true) }
-            return
-        }
         val prompt = StudyContextBuilder.buildNoteHelpPrompt(note)
-        geminiStreamJob?.cancel()
         _geminiState.update {
             it.copy(
                 isOpen = true,
-                isStreaming = false,
-                activeChatId = null,
-                activeChatTitle = note.title.trim().take(64),
-                messages = emptyList(),
-                pendingAttachments = emptyList()
+                openToTopUp = false,
+                draftPrompt = prompt,
+                activeChatTitle = note.title.trim().take(64)
             )
         }
-        sendGeminiMessage(prompt)
     }
 
     fun clearReceiptScanFeedback() {

@@ -104,23 +104,17 @@ import {
   renderScheduleScanModal
 } from './modals.js?v=95';
 import {
-  analyzeScreenSnapshot,
   buildAnnouncementHelpPrompt,
   buildAssignmentHelpPrompt,
   buildNoteHelpPrompt,
   extractScheduleFromAttachments,
-  isModelChoiceAllowed,
   normalizeAiModelChoice,
-  normalizeAiSourceMode,
-  streamStudyReply
+  normalizeAiSourceMode
 } from './ai.js?v=90';
 import {
-  renderAutoRoutingGuideModal,
-  renderGeminiTab,
-  updateScreenAssistDom,
-  updateStreamingMessageDom
-} from './gemini-tab.js?v=96';
-import { createScreenAssistController } from './screen-assist.js?v=109';
+  GEMINI_WEB_URL,
+  renderGeminiTab
+} from './gemini-tab.js?v=97';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -290,161 +284,6 @@ let lastItemDetailOpenedAtMs = 0;
 let lastProgressPct = null;
 let landingAnimDone = false;
 let lastLocalQuotaCommitAtMs = 0;
-
-let screenAssistState = {
-  active: false,
-  analyzing: false,
-  overlayOpen: false,
-  displaySurface: '',
-  countdownSec: 0,
-  pipOpen: false,
-  pipMode: 'none',
-  cropRect: null,
-  pendingAsk: false,
-  status: 'Idle',
-  answer: '',
-  error: '',
-  previewDataUrl: '',
-  fullFrameDataUrl: '',
-  updatedAt: 0
-};
-
-function saveScreenAssistAnswerToChat() {
-  if (!screenAssistState.answer) return;
-  state.geminiMessages = [
-    ...state.geminiMessages,
-    {
-      id: `screen_user_${Date.now()}`,
-      role: 'user',
-      text: screenAssistState.cropRect ? 'Circle to Search capture' : 'Live Screen capture',
-      attachments: screenAssistState.previewDataUrl
-        ? [{ id: `sc_${Date.now()}`, name: 'screen.jpg', badge: 'IMG', previewUrl: screenAssistState.previewDataUrl }]
-        : []
-    },
-    {
-      id: `screen_ai_${Date.now() + 1}`,
-      role: 'assistant',
-      text: screenAssistState.answer,
-      isStreaming: false,
-      isError: false,
-      savedAsNote: false
-    }
-  ];
-  persistActiveGeminiChat();
-  showToast('Added live screen answers to chat');
-  if (state.geminiOpen) {
-    render();
-  }
-}
-
-function updateScreenAssistDockDom(nextState) {
-  const dockStatus = document.querySelector('[data-screen-dock-status]');
-  const dockFloatBtn = document.querySelector('[data-screen-dock-float]');
-  if (!dockStatus) return false;
-  dockStatus.textContent = nextState.status || 'Circle an area or tap Solve';
-  if (dockFloatBtn) {
-    dockFloatBtn.replaceChildren(
-      icon('popout', 14),
-      nextState.pipOpen ? 'Floating Answers' : 'Float Answers'
-    );
-    dockFloatBtn.className = 'btn btn-sm btn-outline';
-  }
-  return true;
-}
-
-const screenAssist = createScreenAssistController({
-  onBeforeShowAnswer: () => {
-    // Answers display directly inside the floating pop-up (Document PiP or mini-popup)
-    // without hijacking the full workspace.
-  },
-  onStateChange: (nextState) => {
-    const wasActive = screenAssistState.active;
-    const wasPip = screenAssistState.pipOpen;
-    const wasAnalyzing = screenAssistState.analyzing;
-    screenAssistState = nextState;
-    if (state.geminiOpen) {
-      if (wasActive !== nextState.active || wasPip !== nextState.pipOpen) {
-        render();
-      } else if (!updateScreenAssistDom(nextState)) {
-        render();
-      }
-    } else if (
-      wasActive !== nextState.active ||
-      wasPip !== nextState.pipOpen ||
-      wasAnalyzing !== nextState.analyzing
-    ) {
-      render();
-    } else if (nextState.active) {
-      updateScreenAssistDockDom(nextState);
-    }
-  },
-  onAnalyzeFrame: async ({ base64, mimeType, customQuestion, hasCustomRegion }) => {
-    const access = evaluateAiAccess(state.user, state.aiSubscription);
-    if (!access.allowed) {
-      throw new Error(
-        access.reason === 'quota_reached'
-          ? 'Active request limit reached. Add a model pack or top up in Gemini Study Helper.'
-          : 'An active AlipayHK model pack (Flash 3.8, Hydrogen 4, Neon 4, or Bundle) is required for Live Screen.'
-      );
-    }
-    const { text: answer, usedModel } = await analyzeScreenSnapshot({
-      base64,
-      mimeType,
-      state,
-      customQuestion,
-      hasCustomRegion,
-      aiAccess: access,
-      preferredModel: state.selectedAiModel
-    });
-    if (!access.isAdmin && state.user?.uid && state.aiSubscription) {
-      try {
-        const updatedSub = await consumeAiRequestQuotaCloud(state.user.uid, state.aiSubscription, usedModel);
-        if (updatedSub) {
-          lastLocalQuotaCommitAtMs = Date.now();
-          state.aiSubscription = updatedSub;
-          screenAssist.syncModelState();
-          if (state.geminiOpen) render();
-        }
-      } catch (quotaErr) {
-        console.warn('Could not update AI quota after screen capture:', quotaErr?.message || quotaErr);
-      }
-    }
-    return { text: answer, usedModel };
-  },
-  getModelState: () => ({
-    selectedModel: state.selectedAiModel,
-    aiAccess: evaluateAiAccess(state.user, state.aiSubscription)
-  }),
-  getThemePalette: () => state.customTheme,
-  onSelectModel: (choiceId) => handleSelectAiModel(choiceId, { fromPip: true }),
-  onSaveAnswerToChat: saveScreenAssistAnswerToChat,
-  onToast: (msg, opts) => showToast(msg, opts)
-});
-
-function handleSelectAiModel(choiceId, { fromPip = false } = {}) {
-  const aiAccess = evaluateAiAccess(state.user, state.aiSubscription);
-  const normalized = normalizeAiModelChoice(choiceId);
-  if (!isModelChoiceAllowed(normalized, aiAccess)) {
-    const preselect = normalized === 'AUTO' ? 'BUNDLE_ALL' : normalized;
-    const labelMap = {
-      NEON: 'Gemini 4 Neon (HK$20 · 50 req / 30d)',
-      HYDROGEN: 'Gemini 4 Hydrogen (HK$15 · 100 req / 30d)',
-      FLASH_38: 'Gemini 3.8 Flash (HK$8 · 100 req / 30d)',
-      BUNDLE_ALL: 'All-in-One Bundle (HK$50 / 30d)'
-    };
-    showToast(`Add ${labelMap[preselect] || 'a model pack'} to use this model.`);
-    if (!fromPip) {
-      state.geminiTopUpOpen = true;
-      state.geminiPaywallPreselect = preselect;
-      render();
-    }
-    return false;
-  }
-  state.selectedAiModel = saveAiModelChoice(normalized);
-  screenAssist.syncModelState();
-  render();
-  return true;
-}
 
 const CANVAS_AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 const CANVAS_BOOT_STALE_MS = 2 * 60 * 1000;
@@ -689,14 +528,12 @@ function applyTheme(theme) {
     // Ignore storage errors
   }
   notifyLiquidGlassLayout(mode);
-  screenAssist.syncTheme(state.customTheme);
 }
 
 function updateCustomTheme(nextPalette, { rerender = true } = {}) {
   state.customTheme = { ...nextPalette };
   saveCustomThemePalette(state.customTheme);
   state.theme = applyCustomThemePalette(state.customTheme);
-  screenAssist.syncTheme(state.customTheme);
   if (rerender) {
     render();
   }
@@ -1225,14 +1062,8 @@ function closeNoteDetailScreen() {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (screenAssistState.overlayOpen) {
-      return;
-    }
     if (state.modal) {
       closeModal();
-    } else if (state.geminiOpen && state.geminiHistoryOpen && window.innerWidth < 980) {
-      state.geminiHistoryOpen = false;
-      render();
     } else if (state.geminiOpen) {
       closeGeminiOverlay();
     } else if (state.detailNoteDocId) {
@@ -1270,9 +1101,6 @@ async function handleSignIn() {
 function resetWorkspaceStateForAccountSwitch() {
   stopCanvasAutoSyncLoop();
   stopFocusTicker();
-  if (screenAssistState.active) {
-    screenAssist.stop();
-  }
   pendingCloudCanvasMirror = null;
   cloudMirrorInFlight = false;
   if (unsubWorkspace) {
@@ -1626,7 +1454,6 @@ function attachWorkspaceSubscription(user) {
     onAiSubscription: (sub, meta) => {
       if (state.user?.uid !== user.uid) return;
       state.aiSubscription = mergeIncomingAiSubscription(state.aiSubscription, sub, meta);
-      screenAssist.syncModelState();
       render();
     },
     onAiPaymentRequest: (req) => {
@@ -2472,244 +2299,28 @@ async function handleAutoUnlockWithReceipt({
   render();
 }
 
-async function runGeminiTurn(priorMessages, userPrompt, attachments) {
-  const access = evaluateAiAccess(state.user, state.aiSubscription);
-  if (!access.canChat) {
-    state.geminiTopUpOpen = true;
-    showToast(
-      access.reason === 'quota_reached'
-        ? 'Active request limit reached. Add a model pack or top up via AlipayHK to continue.'
-        : 'All 100 free Gemini 3.5 Lite requests used. Upgrade to a paid Gemini pack to keep chatting.'
-    );
-    render();
-    return;
-  }
-
-  const effectiveAttachments = access.hasPaidOrAdminAccess
-    ? attachments
-    : (attachments || []).filter((a) => Boolean(a?.previewUrl) || a?.kind === 'image');
-
-  const assistantId = makeMsgId('ai');
-  const assistantPlaceholder = {
-    id: assistantId,
-    role: 'assistant',
-    text: '',
-    isStreaming: true,
-    isError: false,
-    savedAsNote: false
-  };
-
-  state.geminiStreaming = true;
-  state.geminiMessages = [...state.geminiMessages, assistantPlaceholder];
-  render();
-
-  try {
-    const { text: finalReply, usedModel, webSources, searchQueries } = await streamStudyReply({
-      state,
-      priorMessages,
-      userPrompt,
-      attachments: effectiveAttachments,
-      aiAccess: access,
-      preferredModel: state.selectedAiModel,
-      sourceMode: state.selectedAiSourceMode,
-      onStreamingText: (partialText) => {
-        const target = state.geminiMessages.find((m) => m.id === assistantId);
-        if (target) {
-          target.text = partialText;
-          target.isStreaming = true;
-        }
-        if (!updateStreamingMessageDom(assistantId, partialText)) {
-          render();
-        }
-      }
-    });
-
-    state.geminiStreaming = false;
-    const hasReply = Boolean(finalReply && finalReply.trim());
-    state.geminiMessages = state.geminiMessages.map((m) => {
-      if (m.id !== assistantId) return m;
-      if (hasReply) {
-        return {
-          ...m,
-          text: finalReply,
-          isStreaming: false,
-          isError: false,
-          webSources: Array.isArray(webSources) ? webSources : [],
-          searchQueries: Array.isArray(searchQueries) ? searchQueries : []
-        };
-      }
-      return {
-        ...m,
-        text: 'Gemini returned an empty response. Please try again.',
-        isStreaming: false,
-        isError: true
-      };
-    });
-    if (hasReply && !access.isAdmin && state.user?.uid) {
-      try {
-        if (usedModel === 'FREE_LITE' || !access.allowed) {
-          const updatedSub = await consumeFreeLiteQuotaCloud(state.user, state.aiSubscription);
-          if (updatedSub) {
-            lastLocalQuotaCommitAtMs = Date.now();
-            state.aiSubscription = updatedSub;
-            screenAssist.syncModelState();
-          }
-        } else if (state.aiSubscription) {
-          const updatedSub = await consumeAiRequestQuotaCloud(state.user.uid, state.aiSubscription, usedModel);
-          if (updatedSub) {
-            lastLocalQuotaCommitAtMs = Date.now();
-            state.aiSubscription = updatedSub;
-            screenAssist.syncModelState();
-          }
-        }
-      } catch (quotaErr) {
-        console.warn('Could not update AI request counter:', quotaErr?.message || quotaErr);
-      }
-    }
-    persistActiveGeminiChat();
-    render();
-  } catch (err) {
-    state.geminiStreaming = false;
-    const rawMsg = err?.message || 'Could not reach Gemini right now. Please try again.';
-    state.geminiMessages = state.geminiMessages.map((m) =>
-      m.id === assistantId
-        ? { ...m, text: rawMsg, isStreaming: false, isError: true }
-        : m
-    );
-    persistActiveGeminiChat();
-    render();
-  }
-}
-
-async function handleSendGeminiPrompt(promptText) {
-  if (state.geminiStreaming) return;
-  const access = evaluateAiAccess(state.user, state.aiSubscription);
-  if (!access.canChat) {
-    state.geminiTopUpOpen = true;
-    showToast(
-      access.reason === 'quota_reached'
-        ? 'Active request limit reached. Add a model pack or top up via AlipayHK to continue.'
-        : 'All 100 free Gemini 3.5 Lite requests used. Upgrade via AlipayHK to keep chatting.'
-    );
-    render();
-    return;
-  }
-  const cleanPrompt = String(promptText || '').trim();
-  const rawAttachments = [...(state.geminiAttachments || [])];
-  const attachments = access.hasPaidOrAdminAccess
-    ? rawAttachments
-    : rawAttachments.filter((a) => Boolean(a?.previewUrl) || a?.kind === 'image');
-  if (!access.hasPaidOrAdminAccess && attachments.length < rawAttachments.length) {
-    showToast('Free Gemini 3.5 Lite supports photos only. Upgrade to upload PDFs & other files.');
-  }
-  if (!cleanPrompt && !attachments.length) return;
-
-  const priorMessages = [...state.geminiMessages];
-  const allImages = attachments.length > 0 && attachments.every((a) => Boolean(a?.previewUrl) || a?.kind === 'image');
-  const defaultAttachmentPrompt = allImages
-    ? attachments.length > 1
-      ? 'Please analyze these photos and help me with this work.'
-      : 'Please analyze this photo and help me with this work.'
-    : attachments.length > 1
-      ? 'Please analyze these attached files and help me with this work.'
-      : 'Please analyze this attached file and help me with this work.';
-  const userMsg = {
-    id: makeMsgId('user'),
-    role: 'user',
-    text: cleanPrompt || defaultAttachmentPrompt,
-    attachments
-  };
-
-  state.geminiDraft = '';
-  state.geminiAttachments = [];
-  state.geminiMessages = [...priorMessages, userMsg];
-  persistActiveGeminiChat();
-  await runGeminiTurn(priorMessages, userMsg.text, attachments);
-}
-
-async function handleRetryGemini() {
-  if (state.geminiStreaming) return;
-  const access = evaluateAiAccess(state.user, state.aiSubscription);
-  if (!access.canChat) {
-    state.geminiTopUpOpen = true;
-    render();
-    return;
-  }
-  const lastUserIdx = [...state.geminiMessages].map((m) => m.role).lastIndexOf('user');
-  if (lastUserIdx === -1) return;
-  const lastUser = state.geminiMessages[lastUserIdx];
-  const priorMessages = state.geminiMessages.slice(0, lastUserIdx);
-  state.geminiMessages = [...priorMessages, lastUser];
-  await runGeminiTurn(priorMessages, lastUser.text, lastUser.attachments || []);
-}
-
-async function handleSaveGeminiAsNote(msg) {
-  if (!state.user || !msg?.text || msg.savedAsNote) return;
-  const lines = msg.text.split('\n').map((l) => l.trim()).filter(Boolean);
-  const rawTitle = (lines[0] || 'Gemini Study Plan')
-    .replace(/^[#\-*•\s]+/, '')
-    .replace(/\*\*/g, '')
-    .replace(/`/g, '')
-    .slice(0, 80)
-    .trim() || 'Gemini Study Plan';
-  const cleanBody = msg.text.replace(/\*\*/g, '').trim().slice(0, 5000);
-
-  try {
-    await savePersonalNoteCloud(state.user.uid, {
-      title: rawTitle,
-      body: cleanBody,
-      remindAtMillis: null,
-      pinned: true,
-      colorIndex: 0
-    });
-    state.geminiMessages = state.geminiMessages.map((m) =>
-      m.id === msg.id ? { ...m, savedAsNote: true } : m
-    );
-    persistActiveGeminiChat();
-    showToast('Saved Gemini plan to Notes');
-    render();
-  } catch (err) {
-    showToast(err?.message || 'Could not save note');
-  }
-}
-
 function handleAskGeminiAboutItem(item, course) {
-  if (state.geminiStreaming) return;
   const cid = String(course?.courseId ?? course?.docId ?? item?.courseId ?? '').trim();
   const prompt = buildAssignmentHelpPrompt(item, course, Date.now(), {
     isGradeExcluded: Boolean(cid && state.excludedGradeCourseIds.has(cid))
   });
-  state.activeGeminiChatId = null;
-  state.activeGeminiChatTitle = item?.title ? String(item.title).trim().slice(0, 80) : '';
-  state.geminiMessages = [];
-  state.geminiDraft = '';
-  state.geminiAttachments = [];
-  openGeminiOverlay();
-  handleSendGeminiPrompt(prompt);
+  state.geminiDraft = prompt;
+  openGeminiOverlay({ autoFocus: false });
+  showToast('Prompt ready! Tap "Copy & Open Gemini" to paste into gemini.google.com.');
 }
 
 function handleAskGeminiAboutAnnouncement(announcement) {
-  if (state.geminiStreaming || !announcement) return;
-  const prompt = buildAnnouncementHelpPrompt(announcement);
-  state.activeGeminiChatId = null;
-  state.activeGeminiChatTitle = announcement?.title ? String(announcement.title).trim().slice(0, 80) : 'Announcement';
-  state.geminiMessages = [];
-  state.geminiDraft = '';
-  state.geminiAttachments = [];
-  openGeminiOverlay();
-  handleSendGeminiPrompt(prompt);
+  if (!announcement) return;
+  state.geminiDraft = buildAnnouncementHelpPrompt(announcement);
+  openGeminiOverlay({ autoFocus: false });
+  showToast('Prompt ready! Tap "Copy & Open Gemini" to paste into gemini.google.com.');
 }
 
 function handleAskGeminiAboutNote(note) {
-  if (state.geminiStreaming || !note) return;
-  const prompt = buildNoteHelpPrompt(note);
-  state.activeGeminiChatId = null;
-  state.activeGeminiChatTitle = note?.title ? String(note.title).trim().slice(0, 80) : 'Note';
-  state.geminiMessages = [];
-  state.geminiDraft = '';
-  state.geminiAttachments = [];
-  openGeminiOverlay();
-  handleSendGeminiPrompt(prompt);
+  if (!note) return;
+  state.geminiDraft = buildNoteHelpPrompt(note);
+  openGeminiOverlay({ autoFocus: false });
+  showToast('Prompt ready! Tap "Copy & Open Gemini" to paste into gemini.google.com.');
 }
 
 async function setAnnouncementReadState(announcement, nextRead) {
@@ -3418,8 +3029,7 @@ function getDesktopRailSliderTrack() {
     focusDot.style.display = state.focus?.isRunning ? '' : 'none';
   }
   if (geminiDot) {
-    geminiDot.style.display =
-      screenAssistState.active || screenAssistState.pipOpen ? '' : 'none';
+    geminiDot.style.display = 'none';
   }
   return track;
 }
@@ -3589,96 +3199,13 @@ function renderWorkspaceShell(navAnim) {
 
   let geminiOverlay = null;
   if (state.geminiOpen) {
-    const aiAccess = evaluateAiAccess(state.user, state.aiSubscription);
-    const adminPendingCount = aiAccess.isAdmin
-      ? countAdminAttentionRequests(state.adminAiRequests)
-      : 0;
     const inner = el('div', { className: 'gemini-overlay-inner' });
     renderGeminiTab(inner, {
       state,
-      aiAvailable: isAiAvailable(),
-      aiAccess,
-      aiPaymentRequest: state.aiPaymentRequest,
-      adminPendingCount,
-      screenAssist: screenAssistState,
-      screenAssistSupported: screenAssist.isSupported(),
-      screenPipSupported: screenAssist.isPipSupported(),
       onBack: closeGeminiOverlay,
-      onSendPrompt: handleSendGeminiPrompt,
-      onRetry: handleRetryGemini,
-      onClearChat: handleNewGeminiChat,
-      onToggleHistory: (open) => {
-        geminiHistoryToggledByUser = true;
-        state.geminiHistoryOpen = Boolean(open);
-        render();
-      },
-      onSelectChat: handleSelectSavedGeminiChat,
-      onRenameChat: handleRenameSavedGeminiChat,
-      onDeleteChat: handleDeleteSavedGeminiChat,
-      onSaveAsNote: handleSaveGeminiAsNote,
       onDraftChange: (val) => {
         state.geminiDraft = val;
       },
-      onAddAttachments: (added) => {
-        const filtered = aiAccess.hasPaidOrAdminAccess
-          ? added
-          : (added || []).filter((a) => Boolean(a?.previewUrl) || a?.kind === 'image');
-        if (!aiAccess.hasPaidOrAdminAccess && filtered.length < (added || []).length) {
-          showToast('Free Gemini 3.5 Lite supports photos only. Upgrade to upload PDFs & other files.');
-        }
-        if (!filtered.length) return;
-        state.geminiAttachments = [...state.geminiAttachments, ...filtered].slice(0, 5);
-        render();
-      },
-      onRemoveAttachment: (id) => {
-        state.geminiAttachments = state.geminiAttachments.filter((a) => a.id !== id);
-        render();
-      },
-      onToggleScreenAssist: () => {
-        if (!aiAccess.hasPaidOrAdminAccess) {
-          showToast('Circle to Search / Live Screen requires a paid Gemini pack.');
-          state.geminiTopUpOpen = true;
-          render();
-          return;
-        }
-        if (screenAssistState.active) {
-          screenAssist.stop();
-        } else {
-          screenAssist.start();
-        }
-      },
-      onOpenCircleOverlay: () => screenAssist.triggerCircleFromPopup({ fromPip: false }),
-      onDelayedScreenSnap: () => screenAssist.startDelayedSnap(3),
-      onScanScreenNow: () => screenAssist.scanNow({ fullScreen: true }),
-      onCancelScreenSolve: () => screenAssist.cancelSolving(),
-      onSelectScreenRegion: (cropRect) => screenAssist.selectCropRegion(cropRect),
-      onSolveScreenRegion: (cropRect, customQuestion = '') =>
-        screenAssist.scanNow({ cropRect, customQuestion }),
-      onRefreshScreenSnapshot: () => screenAssist.refreshFullFrameSnapshot(),
-      onSwitchScreen: () => screenAssist.switchScreen(),
-      onOpenScreenPip: () => screenAssist.openFloatingWindow(),
-      onSendScreenAnswerToChat: saveScreenAssistAnswerToChat,
-      onSubmitPaymentRequest: handleSubmitAiPaymentRequest,
-      onAutoUnlockWithReceipt: handleAutoUnlockWithReceipt,
-      onOpenAdminAiModal: openAdminAiModal,
-      showTopUpPaywall: Boolean(state.geminiTopUpOpen),
-      paywallPreselectOption: state.geminiPaywallPreselect,
-      onOpenTopUp: () => {
-        state.geminiTopUpOpen = true;
-        state.geminiPaywallPreselect = null;
-        render();
-      },
-      onCloseTopUp: () => {
-        state.geminiTopUpOpen = false;
-        state.geminiPaywallPreselect = null;
-        render();
-      },
-      selectedModel: state.selectedAiModel,
-      onSelectModel: (choiceId) => handleSelectAiModel(choiceId, { fromPip: false }),
-      onOpenAutoGuide: () => openModal({ type: 'autoRoutingGuide', aiAccess }),
-      selectedSourceMode: state.selectedAiSourceMode,
-      onSelectSourceMode: handleSelectAiSourceMode,
-      isEntering: navAnim === 'gemini-in',
       onToast: showToast
     });
     geminiOverlay = el(
@@ -3686,92 +3213,13 @@ function renderWorkspaceShell(navAnim) {
       {
         className: `gemini-overlay${navAnim === 'gemini-in' ? ' is-entering' : ''}`,
         role: 'dialog',
-        'aria-label': 'Gemini Study Helper'
+        'aria-label': 'Gemini Study Hub'
       },
       inner
     );
   }
 
-  let screenDock = null;
-  if (!state.geminiOpen && screenAssistState.active && screenAssistState.pipOpen) {
-    screenDock = el(
-      'div',
-      { className: 'ai-screen-dock', role: 'status', 'aria-live': 'polite' },
-      el(
-        'div',
-        { className: 'ai-screen-dock-meta' },
-        el('span', { className: 'ai-screen-dot' }),
-        el(
-          'div',
-          { className: 'stack-sm', style: { gap: '1px', minWidth: '0' } },
-          el('strong', { style: { fontSize: '12.5px' } }, 'Gemini Live'),
-          el(
-            'span',
-            { className: 'muted ai-screen-dock-status', dataset: { screenDockStatus: '1' } },
-            screenAssistState.status || 'Tap ◯ Circle on the pop-up'
-          )
-        )
-      ),
-      el(
-        'div',
-        { className: 'ai-screen-dock-actions' },
-        screenAssistState.analyzing
-          ? el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-danger btn-sm',
-                onClick: () => screenAssist.cancelSolving()
-              },
-              'Stop Solving'
-            )
-          : null,
-        el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-primary btn-sm',
-            onClick: () => screenAssist.triggerCircleFromPopup({ fromPip: false })
-          },
-          icon('sparkle', 14),
-          'Circle Screen'
-        ),
-        screenAssist.isPipSupported()
-          ? el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-sm btn-outline',
-                dataset: { screenDockFloat: '1' },
-                onClick: () => screenAssist.openFloatingWindow()
-              },
-              icon('popout', 14),
-              screenAssistState.pipOpen ? 'Floating Answers' : 'Float Answers'
-            )
-          : null,
-        el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-tonal btn-sm',
-            onClick: openGeminiOverlay
-          },
-          'Open'
-        ),
-        el(
-          'button',
-          {
-            type: 'button',
-            className: 'icon-btn',
-            'aria-label': 'Stop Live Screen',
-            title: 'Stop Live Screen',
-            onClick: () => screenAssist.stop()
-          },
-          icon('close', 16)
-        )
-      )
-    );
-  }
+  const screenDock = null;
 
   let noteDetailOverlay = null;
   if (state.detailNoteDocId && !state.geminiOpen) {
@@ -5750,14 +5198,6 @@ function renderModal() {
         }
       })
     );
-  } else if (state.modal.type === 'autoRoutingGuide') {
-    const aiAccess = state.modal.aiAccess || evaluateAiAccess(state.user, state.aiSubscription);
-    modalRoot.appendChild(
-      renderAutoRoutingGuideModal({
-        aiAccess,
-        onClose: closeModal
-      })
-    );
   } else if (state.modal.type === 'adminAi') {
     modalRoot.appendChild(
       renderAdminAiModal({
@@ -5890,132 +5330,44 @@ function renderModal() {
 }
 
 function renderAiSubscriptionAccountCard() {
-  const access = evaluateAiAccess(state.user, state.aiSubscription);
-  const reqStatus = String(state.aiPaymentRequest?.status || '').toUpperCase();
-  const pendingCount = access.isAdmin
-    ? countAdminAttentionRequests(state.adminAiRequests)
-    : 0;
-
-  const onlineUsersCount = access.isAdmin
-    ? (state.adminPresenceUsers || []).filter((u) => Boolean(u?.online)).length
-    : 0;
-
-  if (access.isAdmin) {
-    const adminBtnParts = [];
-    if (onlineUsersCount > 0) adminBtnParts.push(`${onlineUsersCount} online`);
-    if (pendingCount > 0) adminBtnParts.push(`${pendingCount} pending`);
-    const adminBtnLabel = adminBtnParts.length
-      ? `Open Admin Console (${adminBtnParts.join(' · ')})`
-      : 'Open Admin Console';
-
-    return el(
-      'div',
-      { className: 'card stack-md' },
-      el(
-        'div',
-        { className: 'row-between', style: { gap: '8px', flexWrap: 'wrap' } },
-        el(
-          'div',
-          { className: 'stack-sm', style: { gap: '2px' } },
-          el('h2', { className: 'heading-md' }, 'Admin Console'),
-          el(
-            'span',
-            { className: 'muted', style: { fontSize: '13px' } },
-            'See who is currently online (updated only on sign-in, leave, or sign-out) and review student AlipayHK AI requests.'
-          )
-        ),
-        el('span', { className: 'badge badge-primary' }, 'Admin · Unlimited')
-      ),
-      el(
-        'div',
-        { className: 'row-wrap' },
-        el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-primary btn-sm',
-            onClick: openAdminAiModal
-          },
-          icon('lock', 16),
-          adminBtnLabel
-        )
-      )
-    );
-  }
-
-  const expiryText = access.expiresAtMillis
-    ? new Date(access.expiresAtMillis).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-    : '';
-  const activeBuckets = Array.isArray(access.activeModelBuckets) ? access.activeModelBuckets : [];
-  const statusBadge = access.allowed
-    ? el('span', { className: 'badge badge-tertiary' }, `${access.planLabel} · ${access.remaining}/${access.monthlyLimit} left`)
-    : reqStatus === 'PENDING'
-      ? el('span', { className: 'badge badge-warn' }, 'AlipayHK Pending')
-      : access.freeLiteRemaining > 0
-        ? el('span', { className: 'badge badge-primary' }, `3.5 Lite Free · ${access.freeLiteRemaining}/${access.freeLiteLimit} left`)
-        : el('span', { className: 'badge badge-neutral' }, 'Free Limit Used');
-
-  const desc = access.allowed
-    ? `Active through ${expiryText || 'this period'} (${access.requestsUsed} of ${access.monthlyLimit} total requests used). Add another model pack anytime — each model keeps its own counter.`
-    : access.reason === 'quota_reached'
-      ? `You used all ${access.monthlyLimit} active requests. Add a model pack, grab the All-in-One Bundle (HK$50), or top up Flash/Hydrogen (+100 for HK$5).`
-      : reqStatus === 'PENDING'
-        ? 'Your AlipayHK payment request is awaiting admin approval. Access updates automatically once confirmed.'
-        : access.freeLiteRemaining > 0
-          ? `You have ${access.freeLiteRemaining} of ${access.freeLiteLimit} free Gemini 3.5 Lite requests left (photos only; no Circle to Search or PDF/file uploads). Upgrade anytime for 3.8 Flash, 4 Hydrogen & 4 Neon.`
-          : 'You used all 100 free Gemini 3.5 Lite requests. Upgrade via AlipayHK from HK$8 to unlock 3.8 Flash, 4 Hydrogen, 4 Neon, Circle to Search & PDF uploads.';
-
-  const bucketStrip =
-    activeBuckets.length > 0
-      ? el(
-          'div',
-          { className: 'row-wrap', style: { gap: '6px' } },
-          ...activeBuckets.map((b) =>
-            el(
-              'span',
-              { className: b.remaining > 0 ? 'badge badge-primary' : 'badge badge-warn' },
-              `${b.shortLabel} ${b.remaining}/${b.limit} left`
-            )
-          )
-        )
-      : null;
-
   return el(
     'div',
     { className: 'card stack-md' },
     el(
       'div',
       { className: 'row-between', style: { gap: '8px', flexWrap: 'wrap' } },
-      el('h2', { className: 'heading-md' }, 'Gemini Study AI'),
-      statusBadge
+      el('h2', { className: 'heading-md' }, 'Gemini Study Launcher'),
+      el('span', { className: 'badge badge-tertiary' }, 'Free · Your Account')
     ),
-    bucketStrip,
-    el('p', { className: 'muted', style: { margin: '0', fontSize: '13.5px' } }, desc),
+    el(
+      'p',
+      { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
+      'DueToday prepares study prompts from your Canvas coursework locally and opens official gemini.google.com using your own Google account—completely free with no packs or request limits.'
+    ),
     el(
       'div',
-      { className: 'row-wrap' },
+      { className: 'row-wrap', style: { gap: '8px' } },
+      el(
+        'a',
+        {
+          href: GEMINI_WEB_URL,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          className: 'btn btn-primary btn-sm'
+        },
+        icon('external', 15),
+        'Open gemini.google.com'
+      ),
       el(
         'button',
         {
           type: 'button',
-          className: access.canChat ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
-          onClick: () => openGeminiOverlay({ topUp: !access.canChat })
+          className: 'btn btn-tonal btn-sm',
+          onClick: () => openGeminiOverlay({ autoFocus: false })
         },
-        icon('sparkle', 16),
-        access.canChat ? 'Open Study Helper' : 'View AlipayHK Packs'
-      ),
-      access.canChat && (access.canAddModels || !access.allowed)
-        ? el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-outline btn-sm',
-              onClick: () => openGeminiOverlay({ topUp: true })
-            },
-            icon('plus', 15),
-            access.allowed ? 'Add Model' : 'Upgrade'
-          )
-        : null
+        icon('sparkle', 15),
+        'Open Study Hub'
+      )
     )
   );
 }
