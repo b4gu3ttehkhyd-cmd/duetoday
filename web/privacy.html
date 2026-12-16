@@ -11,7 +11,7 @@
   <title>Privacy &amp; Security Policy — DueToday</title>
   <meta
     name="description"
-    content="Learn how DueToday protects your Google account, Canvas LMS tokens, coursework, class schedule, and personal study notes."
+    content="Learn how DueToday protects your account, device-only Canvas LMS tokens, coursework, timetable, personal notes, and self-serve export &amp; deletion controls."
   />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -21,9 +21,10 @@
     rel="stylesheet"
   />
   <script src="./js/privacy-theme.js?v=1"></script>
-  <link rel="stylesheet" href="./styles.css?v=126" />
+  <link rel="stylesheet" href="./styles.css?v=127" />
 </head>
 <body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
   <div class="legal-shell">
     <header class="legal-topbar">
       <div class="legal-topbar-inner">
@@ -34,72 +35,126 @@
             <span class="brand-tagline">Academic Planner</span>
           </div>
         </a>
-        <a href="./" class="btn btn-outline btn-sm">Back to DueToday</a>
+        <div class="row-gap" style="gap: 8px;">
+          <a href="./terms.html" class="btn btn-ghost btn-sm">Terms of Use</a>
+          <a href="./" class="btn btn-outline btn-sm">Back to DueToday</a>
+        </div>
       </div>
     </header>
 
-    <main class="legal-main">
+    <main id="main-content" tabindex="-1" class="legal-main">
       <article class="card legal-card stack-md">
         <div class="legal-header">
           <span class="eyebrow">LEGAL, PRIVACY &amp; SECURITY</span>
           <h1 class="heading-xl" style="font-size: clamp(26px, 4vw, 34px);">Privacy &amp; Security Policy</h1>
           <div class="row-wrap" style="gap: 10px; margin-top: 4px;">
-            <span class="badge badge-neutral">Updated December 15, 2026</span>
+            <span class="badge badge-neutral">Updated December 16, 2026</span>
             <span class="badge badge-tertiary">Zero Ads &middot; Device-Only Canvas Tokens</span>
+            <span class="badge badge-neutral">Self-Serve Export &amp; Delete</span>
           </div>
         </div>
 
         <hr class="legal-divider" />
 
         <section class="legal-section">
-          <h2 class="heading-md">1. Account Authentication &amp; Data Isolation</h2>
+          <h2 class="heading-md">1. Who Operates DueToday</h2>
           <p>
-            Sign-in is handled through Google and Firebase Authentication. DueToday never handles or stores your
-            Google password. Every student&rsquo;s courses, deadlines, schedule, and notes are stored under their own
-            authenticated Firebase user ID and enforced by server-side Cloud Firestore Security Rules so no user can
-            access another user&rsquo;s workspace.
+            DueToday (<strong>duetodays.com</strong>) is an independent student project created by Jeffrey, a Grade 10
+            student at Hong Kong Adventist Academy, to help students organize Canvas assignments, live grades, exam
+            countdowns, timetables, and study notes. DueToday is not an official Hong Kong Adventist Academy or
+            Instructure Canvas service.
           </p>
         </section>
 
         <section class="legal-section">
-          <h2 class="heading-md">2. Canvas LMS Token Protection</h2>
+          <h2 class="heading-md">2. What Data We Store &amp; Per-Student Isolation</h2>
+          <p>
+            Sign-in is handled through Google and Firebase Authentication. DueToday never sees or stores your Google
+            password. When you use DueToday, your cloud workspace stores only the data needed to run your planner across
+            devices: your account display name and email, reminder and display preferences, synced Canvas courses,
+            assignments and grades, class timetable sessions, course announcements, personal study notes, and non-secret
+            Canvas integration metadata (such as your school Canvas host and last sync timestamp).
+          </p>
+          <p>
+            Every student&rsquo;s data is isolated under their own authenticated Firebase user ID and protected by
+            server-side Cloud Firestore Security Rules so no other student can read or modify your workspace.
+          </p>
+        </section>
+
+        <section class="legal-section">
+          <h2 class="heading-md">3. Canvas LMS Token Protection (Device-Only)</h2>
           <p>
             Canvas Access Tokens are kept strictly on the student&rsquo;s own device and are
-            <strong>never stored in Cloud Firestore</strong> (enforced both in app code and in database security rules).
-            On Android, tokens are encrypted using hardware-backed Android Keystore (AES-256-GCM). On the web,
-            signing out immediately clears saved tokens and cached coursework from browser storage, and students on
-            shared school computers can enable <strong>Session-Only Mode</strong> so tokens disappear automatically
-            when the browser tab closes. Students can also connect with a read-only Canvas <code>.ics</code> calendar
-            feed without creating a Canvas token at all.
+            <strong>never stored in Cloud Firestore</strong> (enforced both in client code and in Firestore Security
+            Rules). On Android, tokens are encrypted using hardware-backed Android Keystore (AES-256-GCM). On the web,
+            signing out immediately wipes saved tokens and cached coursework from browser storage, and students on
+            shared or school computers can turn on <strong>Session-Only Mode</strong> so tokens clear automatically when
+            the browser tab closes.
+          </p>
+          <p>
+            Students who prefer not to generate an access token at all can connect using a read-only Canvas
+            <code>.ics</code> calendar feed URL or import a local <code>.ics</code> file.
           </p>
         </section>
 
         <section class="legal-section">
-          <h2 class="heading-md">3. Read-Only Sync Proxy &amp; Web Security</h2>
+          <h2 class="heading-md">4. Read-Only Sync Proxy, Timetable Scan &amp; Offline Cache</h2>
           <p>
             Browser Canvas sync traffic passes through a stateless Cloudflare Worker proxy that accepts
-            <strong>read-only (GET)</strong> requests only, restricts routes to an explicit allowlist of student
-            Canvas endpoints and approved school Canvas domains, verifies the caller&rsquo;s Firebase sign-in token,
-            blocks cross-domain redirects, disables response caching, and never logs tokens. The web application also
-            enforces a strict Content Security Policy (CSP) blocking unauthorized scripts and builds all UI safely
-            without raw HTML injection.
+            <strong>read-only (GET)</strong> requests only, restricts paths to an explicit allowlist of student Canvas
+            endpoints and approved school Canvas domains (<code>hkaa.instructure.com</code> by default), verifies your
+            Firebase sign-in token, blocks cross-domain redirects, disables response caching, and never logs Canvas
+            tokens.
+          </p>
+          <p>
+            The free timetable screenshot scanner runs locally inside your browser so your schedule image stays on your
+            device. To keep your timetable and assignments viewable on weak school Wi-Fi, the web app caches the app
+            shell and your latest synced coursework locally in your browser; signing out removes that local cache.
           </p>
         </section>
 
         <section class="legal-section">
-          <h2 class="heading-md">4. Data Control, Deletion &amp; Contact</h2>
+          <h2 class="heading-md">5. Your Rights: Self-Serve Export &amp; Full Data Deletion</h2>
           <p>
-            You can disconnect your Canvas integration, revoke your Canvas token in Canvas Settings, delete notes or
-            class sessions, or sign out at any time. DueToday does not sell, rent, or share student data with
-            advertisers or third-party data brokers. For school IT review, support, or full account data deletion
-            requests, please contact <a href="mailto:b4gu3ttehkhyd@gmail.com">b4gu3ttehkhyd@gmail.com</a>.
+            You stay in full control of your data at all times:
+          </p>
+          <ul class="legal-list">
+            <li>
+              <strong>Export your data:</strong> Open <strong>Account &rarr; Your Data &amp; Privacy &rarr; Export My
+              Data (JSON)</strong> to download a copy of your profile preferences, courses, class timetable, synced
+              assignments, announcements, and notes. Canvas access tokens are intentionally excluded from exports.
+            </li>
+            <li>
+              <strong>Delete your data &amp; account:</strong> Open <strong>Account &rarr; Your Data &amp; Privacy &rarr;
+              Delete My Data &amp; Account</strong> to permanently delete your Firestore workspace collections (courses,
+              classes, assignments, announcements, notes, chat history, Canvas metadata, and profile), wipe local device
+              tokens/caches, and delete your sign-in account. If Firebase requires a fresh sign-in to delete the login
+              credential, DueToday will prompt you to sign in once and complete removal.
+            </li>
+            <li>
+              <strong>Revoke Canvas access immediately:</strong> Delete the &ldquo;DueToday&rdquo; token anytime inside
+              Canvas under <strong>Profile &rarr; Settings &rarr; Approved Integrations</strong>.
+            </li>
+          </ul>
+        </section>
+
+        <section class="legal-section">
+          <h2 class="heading-md">6. Data Sharing, Retention &amp; Contact</h2>
+          <p>
+            DueToday displays zero ads and never sells, rents, or shares student data with advertisers or data brokers.
+            Your workspace data is retained only while your account remains active or until you delete it. For school
+            IT review, privacy questions, or manual assistance with data deletion, contact
+            <a href="mailto:b4gu3ttehkhyd@gmail.com">b4gu3ttehkhyd@gmail.com</a>.
           </p>
         </section>
 
         <hr class="legal-divider" />
 
         <div class="row-between" style="flex-wrap: wrap; gap: 12px;">
-          <a href="./" class="btn btn-primary btn-sm">Return to DueToday</a>
+          <div class="row-wrap" style="gap: 8px;">
+            <a href="./" class="btn btn-primary btn-sm">Return to DueToday</a>
+            <a href="./terms.html" class="btn btn-outline btn-sm">Read Terms of Use</a>
+          </div>
           <span class="muted" style="font-size: 13px;">Questions? <a href="mailto:b4gu3ttehkhyd@gmail.com">b4gu3ttehkhyd@gmail.com</a></span>
         </div>
       </article>

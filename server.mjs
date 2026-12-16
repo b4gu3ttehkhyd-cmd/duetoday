@@ -777,6 +777,19 @@ const server = http.createServer(async (req, res) => {
   serveFile(res, fileToServe, isHead);
 });
 
+server.on('error', (err) => {
+  console.error(`DueToday web server failed to listen on http://${HOST}:${PORT}:`, err);
+  process.exit(1);
+});
+
 server.listen(PORT, HOST, () => {
   console.log(`DueToday web server listening on http://${HOST}:${PORT}`);
 });
+
+function shutdown() {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 2000).unref();
+}
+
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

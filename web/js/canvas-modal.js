@@ -16,6 +16,7 @@ function buildCanvasSettingsUrl(rawHost) {
 export function renderCanvasConnectModal({
   connection,
   defaultProxyUrl,
+  initialMode = '',
   onClose,
   onConnectAndSync,
   onImportIcsSnapshot,
@@ -24,7 +25,12 @@ export function renderCanvasConnectModal({
   const officialProxyUrl = normalizeProxyUrl(defaultProxyUrl || '');
   const hasSavedToken = Boolean(connection?.accessToken);
   let busy = false;
-  let activeMode = connection?.icsFeedUrl && !hasSavedToken ? 'ics' : 'token';
+  let activeMode =
+    initialMode === 'ics' || initialMode === 'token'
+      ? initialMode
+      : connection?.icsFeedUrl && !hasSavedToken
+        ? 'ics'
+        : 'token';
   let sessionOnly = Boolean(connection?.sessionOnly);
 
   const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });

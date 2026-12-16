@@ -39,6 +39,7 @@ import {
   createEmailAccount,
   currentUserHasPasswordProvider,
   deleteAiPaymentRequestAdmin,
+  deleteAllUserWorkspaceDataCloud,
   deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
   deleteGeminiChatCloud,
@@ -83,11 +84,12 @@ import {
   toggleNoteFieldCloud,
   updateAcademicItemStatus,
   updateAnnouncementReadCloud,
+  updateReminderPreferencesCloud,
   updateShowCompletedPref,
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
-} from './firebase.js?v=91';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=89';
+} from './firebase.js?v=92';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=90';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -97,12 +99,15 @@ import {
   renderCompleteEmailLinkModal,
   renderConfirmDialogModal,
   renderCourseVisibilityModal,
+  renderDeleteAccountModal,
   renderEmailAuthModal,
   renderIosInstallModal,
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=100';
+} from './modals.js?v=101';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=1';
+import { renderOnboardingWizardModal } from './onboarding.js?v=1';
 import {
   extractScheduleLocallyFromScreenshots,
   parseScheduleFromIcs,
@@ -124,7 +129,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=55';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=56';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=57';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -157,7 +162,7 @@ import {
   isNoteReminderPast
 } from './note-reminder.js?v=1';
 
-const WEB_APP_VERSION = 'v120';
+const WEB_APP_VERSION = 'v121';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -181,6 +186,7 @@ const state = {
   authBusy: false,
   authError: null,
   showLanding: true,
+  demoMode: false,
   activeTab: 'today',
   theme: loadSavedTheme(),
   customTheme: loadCustomThemePalette(loadSavedTheme()),
@@ -268,6 +274,9 @@ let focusTickerInterval = null;
 let visibilitySyncBound = false;
 let swRegistration = null;
 let lastSwUpdateCheckMs = 0;
+let authAttemptSeq = 0;
+let onboardingCheckedUid = '';
+let pendingOnboardingTimer = null;
 
 // UI motion & scroll preservation state (kept separate from background sync renders)
 let pendingNavAnim = null;
@@ -1071,8 +1080,20 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+function cancelSignIn() {
+  authAttemptSeq += 1;
+  if (state.authBusy) {
+    state.authBusy = false;
+    state.authError = null;
+    render();
+  }
+}
+
 async function handleSignIn() {
-  if (state.authBusy) return;
+  if (state.authBusy) {
+    return { ok: false, cancelled: false, error: 'Google sign-in is already in progress. Click Cancel to reset.' };
+  }
+  const attemptId = ++authAttemptSeq;
   // Start signInWithPopup synchronously inside the click gesture BEFORE calling render(),
   // because destroying/rebuilding the clicked button first can drop browser popup activation.
   const signInPromise = signInWithGoogleAccount();
@@ -1081,17 +1102,147 @@ async function handleSignIn() {
   render();
   try {
     await signInPromise;
-  } catch (err) {
-    const code = err?.code || '';
-    if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-      state.authError = {
-        code,
-        message: err?.message || 'Sign-in failed. Please try again.'
-      };
+    if (attemptId !== authAttemptSeq) {
+      return { ok: false, cancelled: true, error: '' };
     }
-  } finally {
+    state.authBusy = false;
+    state.authError = null;
+    if (state.modal?.type === 'emailAuth') {
+      closeModal();
+    }
+    render();
+    return { ok: true, cancelled: false, error: '' };
+  } catch (err) {
+    if (attemptId !== authAttemptSeq) {
+      return { ok: false, cancelled: true, error: '' };
+    }
+    const code = err?.code || '';
+    const cancelled = code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request';
+    const message = err?.message || 'Sign-in failed. Please try again or use Email instead.';
+    if (!cancelled) {
+      state.authError = { code, message };
+    }
     state.authBusy = false;
     render();
+    return { ok: false, cancelled, error: cancelled ? '' : message };
+  }
+}
+
+function onboardingSeenKey(uid) {
+  return uid ? `duetoday_onboarding_seen_${uid}` : '';
+}
+
+function hasSeenOnboarding(uid) {
+  const key = onboardingSeenKey(uid);
+  if (!key) return true;
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return true;
+  }
+}
+
+function markOnboardingSeen(uid) {
+  const key = onboardingSeenKey(uid);
+  if (!key) return;
+  try {
+    localStorage.setItem(key, '1');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function maybeOpenOnboardingForNewUser() {
+  const uid = state.user?.uid;
+  if (!uid || onboardingCheckedUid === uid) return;
+  onboardingCheckedUid = uid;
+  if (hasSeenOnboarding(uid)) return;
+  if (state.showLanding || state.demoMode || state.modal) return;
+  const hasAnyWorkspaceData =
+    isCanvasConnected() ||
+    (state.courses && state.courses.length > 0) ||
+    (state.classes && state.classes.length > 0) ||
+    (state.items && state.items.length > 0);
+  if (hasAnyWorkspaceData) {
+    markOnboardingSeen(uid);
+    return;
+  }
+  openModal({ type: 'onboarding' });
+}
+
+function handleExportMyData() {
+  if (!state.user) return;
+  const payload = {
+    exportedAtIso: new Date().toISOString(),
+    app: 'DueToday (duetodays.com)',
+    note: 'Canvas access tokens are stored strictly on-device and are intentionally excluded from this export.',
+    account: {
+      uid: state.user.uid,
+      email: state.profile?.email || state.user.email || '',
+      displayName: state.profile?.displayName || state.user.displayName || ''
+    },
+    preferences: {
+      showCompletedInToday: state.profile?.showCompletedInToday !== false,
+      morningSummaryEnabled: state.profile?.morningSummaryEnabled !== false,
+      morningSummaryHour: state.profile?.morningSummaryHour ?? 7,
+      morningSummaryMinute: state.profile?.morningSummaryMinute ?? 30,
+      assignmentRemindersEnabled: state.profile?.assignmentRemindersEnabled !== false,
+      assignmentReminderLeadHours: state.profile?.assignmentReminderLeadHours ?? 12,
+      classRemindersEnabled: Boolean(state.profile?.classRemindersEnabled),
+      theme: state.theme
+    },
+    courses: state.courses || [],
+    classes: state.classes || [],
+    academicItems: state.items || [],
+    announcements: state.announcements || [],
+    notes: state.notes || []
+  };
+  try {
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `duetoday-export-${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+    showToast('Exported your DueToday data (JSON) — Canvas tokens excluded');
+  } catch (err) {
+    showToast(err?.message || 'Could not export data right now');
+  }
+}
+
+async function handleDeleteMyDataAndAccount() {
+  const targetUser = state.user;
+  if (!targetUser?.uid) return;
+  const uid = targetUser.uid;
+  const result = await deleteAllUserWorkspaceDataCloud(uid);
+  // Always wipe local device tokens, cached coursework, and onboarding flag.
+  clearCanvasConnection(uid, { purgeAll: true });
+  clearPresenceSessionCache();
+  try {
+    localStorage.removeItem(onboardingSeenKey(uid));
+  } catch {
+    // Ignore storage errors
+  }
+  activeAuthUid = '';
+  onboardingCheckedUid = '';
+  resetWorkspaceStateForAccountSwitch();
+  if (!result.authDeleted) {
+    await signOutAccount().catch(() => {});
+  }
+  await purgeStaleFirestoreIndexedDb().catch(() => {});
+  state.user = null;
+  state.showLanding = true;
+  state.demoMode = false;
+  render();
+  if (result.requiresRecentLogin) {
+    showToast('All cloud workspace data & local tokens deleted. Sign in once more to finish deleting the login credential.', 6500);
+  } else {
+    showToast('Your DueToday data and account have been permanently deleted.', 5000);
   }
 }
 
@@ -1367,6 +1518,13 @@ function attachWorkspaceSubscription(user) {
       if (!profile && meta && !meta.fromCache) {
         profileEnsureAttempted = false;
         runEnsureProfile();
+      }
+      if (meta && !meta.fromCache && onboardingCheckedUid !== user.uid) {
+        if (pendingOnboardingTimer) clearTimeout(pendingOnboardingTimer);
+        pendingOnboardingTimer = setTimeout(() => {
+          pendingOnboardingTimer = null;
+          maybeOpenOnboardingForNewUser();
+        }, 900);
       }
       render();
     },
@@ -2858,6 +3016,27 @@ function render() {
 
   appRoot.replaceChildren();
 
+  if (state.demoMode) {
+    appRoot.appendChild(
+      renderInteractiveDemoShell({
+        theme: state.theme,
+        onToggleTheme: toggleTheme,
+        onExitDemo: () => {
+          state.demoMode = false;
+          render();
+        },
+        onCreateAccount: () => {
+          state.demoMode = false;
+          state.authError = null;
+          openModal({ type: 'emailAuth', initialMode: 'chooser', intent: 'getstarted' });
+          render();
+        }
+      })
+    );
+    notifyLiquidGlassLayout(state.theme);
+    return;
+  }
+
   if (state.showLanding || !state.user) {
     const animateEnter = !landingAnimDone;
     landingAnimDone = true;
@@ -2872,14 +3051,23 @@ function render() {
         theme: state.theme,
         animateEnter,
         onToggleTheme: toggleTheme,
-        onSignIn: handleSignIn,
+        onOpenSignIn: () => {
+          state.authError = null;
+          openModal({ type: 'emailAuth', initialMode: 'chooser', intent: 'signin' });
+        },
         onGetStarted: () => {
           state.authError = null;
-          openModal({ type: 'emailAuth', initialMode: 'signup' });
+          openModal({ type: 'emailAuth', initialMode: 'chooser', intent: 'getstarted' });
         },
+        onOpenDemo: () => {
+          state.demoMode = true;
+          render();
+        },
+        onCancelSignIn: cancelSignIn,
+        onRetrySignIn: handleSignIn,
         onSignInEmail: () => {
           state.authError = null;
-          openModal({ type: 'emailAuth', initialMode: 'signin' });
+          openModal({ type: 'emailAuth', initialMode: 'signin', intent: 'signin' });
         },
         onOpenWorkspace: () => {
           pendingNavAnim = 'tab-fade';
@@ -3443,6 +3631,81 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       shouldStagger
     )
   );
+
+  // Weekly Summary & Upcoming Tests/Exams Countdowns
+  const weekDoneCount = state.items.filter((it) => isItemDone(it) && isWithinThisWeek(it.dueAtMillis, nowMs)).length;
+  const weekTotalCount = thisWeekCount + weekDoneCount;
+  const examKeywordRe = /\b(exam|test|quiz|midterm|final|assessment|checkpoint|mock)\b/i;
+  const upcomingExams = state.items
+    .filter((it) => {
+      if (isItemDone(it) || !it.dueAtMillis) return false;
+      const diffMs = Number(it.dueAtMillis) - nowMs;
+      if (diffMs < 0 || diffMs > 21 * 86400000) return false;
+      const typeStr = String(it.type || '').toUpperCase();
+      return typeStr === 'QUIZ' || typeStr === 'EXAM' || examKeywordRe.test(String(it.title || ''));
+    })
+    .sort((a, b) => Number(a.dueAtMillis) - Number(b.dueAtMillis))
+    .slice(0, 4);
+
+  if (weekTotalCount > 0 || upcomingExams.length > 0) {
+    container.appendChild(
+      staggerNode(
+        el(
+          'section',
+          { className: 'today-weekly-strip card-subtle stack-sm', 'aria-label': 'Weekly summary and exam countdowns' },
+          el(
+            'div',
+            { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+            el(
+              'span',
+              { className: 'row-gap', style: { gap: '6px', fontSize: '13px', fontWeight: '600' } },
+              icon('today', 15),
+              weekTotalCount > 0
+                ? `This Week: ${weekDoneCount} done · ${thisWeekCount} remaining`
+                : 'Upcoming Tests & Exams'
+            ),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-ghost btn-sm',
+                onClick: () => navigateToTab('due')
+              },
+              'Weekly View'
+            )
+          ),
+          upcomingExams.length
+            ? el(
+                'div',
+                { className: 'exam-countdown-grid' },
+                ...upcomingExams.map((it) => {
+                  const course = cMap.get(String(it.courseId ?? '')) || null;
+                  const diffHrs = Math.max(1, Math.ceil((Number(it.dueAtMillis) - nowMs) / 3600000));
+                  const countdownLabel = diffHrs < 24 ? `${diffHrs}h left` : `${Math.ceil(diffHrs / 24)}d left`;
+                  return el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'exam-countdown-chip',
+                      onClick: () => openAssignmentDetailScreen(it, course)
+                    },
+                    el('span', { className: 'badge badge-secondary mono' }, icon('timer', 11), countdownLabel),
+                    el(
+                      'span',
+                      { className: 'exam-countdown-copy' },
+                      el('strong', {}, it.title),
+                      el('span', { className: 'muted' }, course?.name || it.courseName || 'Canvas')
+                    )
+                  );
+                })
+              )
+            : null
+        ),
+        sIdx++,
+        shouldStagger
+      )
+    );
+  }
 
   // Today's Classes
   container.appendChild(
@@ -4870,6 +5133,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
       sIdx++,
       shouldStagger
     ),
+    staggerNode(renderReminderPreferencesCard(), sIdx++, shouldStagger),
     staggerNode(
       renderThemeStudioCard({
         palette: state.customTheme,
@@ -4881,6 +5145,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
       shouldStagger
     ),
     staggerNode(renderCanvasAccountCard(), sIdx++, shouldStagger),
+    staggerNode(renderDataAndPrivacyAccountCard(), sIdx++, shouldStagger),
     staggerNode(
       el(
         'div',
@@ -4966,6 +5231,194 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
       }),
       sIdx++,
       shouldStagger
+    )
+  );
+}
+
+function renderReminderPreferencesCard() {
+  const morningEnabled = state.profile?.morningSummaryEnabled !== false;
+  const morningHour = Number.isFinite(Number(state.profile?.morningSummaryHour)) ? Number(state.profile.morningSummaryHour) : 7;
+  const morningMinute = Number.isFinite(Number(state.profile?.morningSummaryMinute)) ? Number(state.profile.morningSummaryMinute) : 30;
+  const assignEnabled = state.profile?.assignmentRemindersEnabled !== false;
+  const leadHours = Number.isFinite(Number(state.profile?.assignmentReminderLeadHours))
+    ? Number(state.profile.assignmentReminderLeadHours)
+    : 12;
+  const classEnabled = Boolean(state.profile?.classRemindersEnabled);
+
+  const saveReminderPatch = async (patch, toastMsg) => {
+    try {
+      await updateReminderPreferencesCloud(state.user.uid, patch);
+      if (toastMsg) showToast(toastMsg);
+    } catch (err) {
+      showToast(err?.message || 'Could not save reminder preference');
+    }
+  };
+
+  return el(
+    'div',
+    { className: 'card stack-md' },
+    el(
+      'div',
+      { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+      el('h2', { className: 'heading-md' }, 'Reminder Preferences'),
+      el('span', { className: 'badge badge-neutral' }, icon('bell', 12), 'Synced to Android & Web')
+    ),
+    el(
+      'div',
+      { className: 'switch-row' },
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '2px' } },
+        el('strong', { style: { fontSize: '14.5px' } }, 'Morning Summary'),
+        el('span', { className: 'muted', style: { fontSize: '13px' } }, 'Daily digest of today’s classes and due dates')
+      ),
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px' } },
+        el(
+          'select',
+          {
+            className: 'input',
+            'aria-label': 'Morning summary time',
+            style: { width: 'auto', minHeight: '34px', padding: '4px 10px', fontSize: '13px' },
+            disabled: !morningEnabled,
+            onChange: (e) => {
+              const [h, m] = String(e.target.value).split(':').map(Number);
+              saveReminderPatch({ morningSummaryHour: h, morningSummaryMinute: m }, 'Morning summary time updated');
+            }
+          },
+          ...[
+            ['6:30', '6:30 AM'],
+            ['7:00', '7:00 AM'],
+            ['7:30', '7:30 AM'],
+            ['8:00', '8:00 AM']
+          ].map(([val, lbl]) =>
+            el('option', { value: val, selected: `${morningHour}:${morningMinute === 0 ? '00' : morningMinute}` === val }, lbl)
+          )
+        ),
+        el('button', {
+          type: 'button',
+          role: 'switch',
+          'aria-checked': String(morningEnabled),
+          'aria-label': 'Toggle morning summary',
+          className: `switch${morningEnabled ? ' on' : ''}`,
+          onClick: () => saveReminderPatch({ morningSummaryEnabled: !morningEnabled }, 'Morning summary updated')
+        })
+      )
+    ),
+    el(
+      'div',
+      { className: 'switch-row' },
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '2px' } },
+        el('strong', { style: { fontSize: '14.5px' } }, 'Assignment Deadline Reminders'),
+        el('span', { className: 'muted', style: { fontSize: '13px' } }, 'Lead time before Canvas assignments are due')
+      ),
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px' } },
+        el(
+          'select',
+          {
+            className: 'input',
+            'aria-label': 'Assignment reminder lead time',
+            style: { width: 'auto', minHeight: '34px', padding: '4px 10px', fontSize: '13px' },
+            disabled: !assignEnabled,
+            onChange: (e) => saveReminderPatch({ assignmentReminderLeadHours: Number(e.target.value) }, 'Reminder lead time updated')
+          },
+          ...[
+            [3, '3h before'],
+            [6, '6h before'],
+            [12, '12h before'],
+            [24, '24h before']
+          ].map(([hrs, lbl]) => el('option', { value: String(hrs), selected: leadHours === hrs }, lbl))
+        ),
+        el('button', {
+          type: 'button',
+          role: 'switch',
+          'aria-checked': String(assignEnabled),
+          'aria-label': 'Toggle assignment deadline reminders',
+          className: `switch${assignEnabled ? ' on' : ''}`,
+          onClick: () => saveReminderPatch({ assignmentRemindersEnabled: !assignEnabled }, 'Assignment reminders updated')
+        })
+      )
+    ),
+    el(
+      'div',
+      { className: 'switch-row' },
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '2px' } },
+        el('strong', { style: { fontSize: '14.5px' } }, 'Class Reminders'),
+        el('span', { className: 'muted', style: { fontSize: '13px' } }, 'Alert before each scheduled class period (Android)')
+      ),
+      el('button', {
+        type: 'button',
+        role: 'switch',
+        'aria-checked': String(classEnabled),
+        'aria-label': 'Toggle class reminders',
+        className: `switch${classEnabled ? ' on' : ''}`,
+        onClick: () => saveReminderPatch({ classRemindersEnabled: !classEnabled }, 'Class reminders updated')
+      })
+    )
+  );
+}
+
+function renderDataAndPrivacyAccountCard() {
+  return el(
+    'div',
+    { className: 'card stack-md' },
+    el(
+      'div',
+      { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+      el('h2', { className: 'heading-md' }, 'Your Data & Privacy'),
+      el('span', { className: 'badge badge-tertiary' }, icon('shield', 12), 'You Stay in Control')
+    ),
+    el(
+      'p',
+      { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
+      'Re-run guided setup anytime, export your courses, timetable, deadlines, and notes as JSON (Canvas tokens are never included), or permanently delete all your DueToday cloud data and account.'
+    ),
+    el(
+      'div',
+      { className: 'row-wrap', style: { gap: '8px' } },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-tonal btn-sm',
+          onClick: () => openModal({ type: 'onboarding' })
+        },
+        icon('sparkle', 15),
+        'Guided Setup'
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-outline btn-sm',
+          onClick: handleExportMyData
+        },
+        icon('download', 15),
+        'Export My Data (JSON)'
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-danger btn-sm',
+          onClick: () => openModal({ type: 'deleteAccount' })
+        },
+        icon('trash', 15),
+        'Delete My Data & Account'
+      )
+    ),
+    el(
+      'div',
+      { className: 'row-wrap', style: { gap: '14px', fontSize: '13px' } },
+      el('a', { href: './privacy.html', className: 'site-footer-link' }, 'Privacy & Security Policy'),
+      el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use')
     )
   );
 }
@@ -5157,18 +5610,64 @@ function renderModal() {
       renderCanvasConnectModal({
         connection: state.canvasConn,
         defaultProxyUrl: getCanvasProxyUrl(),
+        initialMode: state.modal.initialMode || '',
         onClose: closeModal,
         onConnectAndSync: handleConnectAndSyncCanvas,
         onImportIcsSnapshot: handleImportIcsSnapshot,
         onDisconnect: handleDisconnectCanvas
       })
     );
+  } else if (state.modal.type === 'onboarding') {
+    modalRoot.appendChild(
+      renderOnboardingWizardModal({
+        profile: state.profile,
+        isCanvasConnected: isCanvasConnected(),
+        classesCount: state.classes.length,
+        onClose: () => {
+          markOnboardingSeen(state.user?.uid);
+          closeModal();
+        },
+        onSkipAll: () => {
+          markOnboardingSeen(state.user?.uid);
+          closeModal();
+        },
+        onOpenCanvasConnect: (mode) => {
+          markOnboardingSeen(state.user?.uid);
+          openModal({ type: 'canvasConnect', initialMode: mode === 'ics' ? 'ics' : 'token' });
+        },
+        onOpenScheduleScan: () => {
+          markOnboardingSeen(state.user?.uid);
+          openModal({ type: 'scanSchedule' });
+        },
+        onOpenAddClass: () => {
+          markOnboardingSeen(state.user?.uid);
+          openModal({ type: 'class', defaultDay: state.selectedClassDay });
+        },
+        onSaveReminders: async (prefs) => {
+          await updateReminderPreferencesCloud(state.user.uid, prefs);
+          showToast('Reminder preferences saved');
+        }
+      })
+    );
+  } else if (state.modal.type === 'deleteAccount') {
+    modalRoot.appendChild(
+      renderDeleteAccountModal({
+        email: state.profile?.email || state.user?.email || '',
+        onClose: closeModal,
+        onConfirmDelete: handleDeleteMyDataAndAccount
+      })
+    );
   } else if (state.modal.type === 'emailAuth') {
     modalRoot.appendChild(
       renderEmailAuthModal({
-        onClose: closeModal,
-        initialMode: state.modal.initialMode || 'signin',
+        onClose: () => {
+          cancelSignIn();
+          closeModal();
+        },
+        initialMode: state.modal.initialMode || 'chooser',
+        intent: state.modal.intent || 'signin',
         initialError: state.modal.initialError || '',
+        googleBusy: state.authBusy,
         onEmailSignIn: async ({ email, password }) => {
           await signInWithEmailAccount(email, password);
           showToast('Signed in with Gmail / Email');
@@ -5184,7 +5683,13 @@ function renderModal() {
         onSendPasswordReset: async (email) => {
           await sendPasswordResetForEmail(email);
         },
-        onGoogleFallback: handleSignIn
+        onGoogleFallback: handleSignIn,
+        onCancelGoogle: cancelSignIn,
+        onOpenDemo: () => {
+          closeModal();
+          state.demoMode = true;
+          render();
+        }
       })
     );
   } else if (state.modal.type === 'completeEmailLink') {

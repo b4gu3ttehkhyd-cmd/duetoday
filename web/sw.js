@@ -1,24 +1,27 @@
-const CACHE_NAME = 'duetoday-shell-v152';
+const CACHE_NAME = 'duetoday-shell-v153';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './privacy.html',
-  './styles.css?v=126',
-  './js/app.js?v=150',
+  './terms.html',
+  './styles.css?v=127',
+  './js/app.js?v=151',
   './js/privacy-theme.js?v=1',
   './js/schedule-scanner.js?v=1',
   './js/liquid-glass-nav.js?v=115',
   './js/theme-studio.js?v=109',
   './js/ai.js?v=92',
   './js/canvas.js?v=55',
-  './js/canvas-modal.js?v=56',
+  './js/canvas-modal.js?v=57',
   './js/focus-tab.js?v=57',
   './js/assignment-detail.js?v=4',
   './js/note-detail.js?v=5',
   './js/note-reminder.js?v=1',
-  './js/landing.js?v=89',
-  './js/modals.js?v=100',
-  './js/firebase.js?v=91',
+  './js/landing.js?v=90',
+  './js/sample-demo.js?v=1',
+  './js/onboarding.js?v=1',
+  './js/modals.js?v=101',
+  './js/firebase.js?v=92',
   './js/formatters.js?v=30',
   './js/dom.js?v=86',
   './manifest.webmanifest',
@@ -96,7 +99,9 @@ self.addEventListener('fetch', (event) => {
   // Network-first for HTML navigations so new deploys appear immediately
   if (request.mode === 'navigate') {
     const isSubPage =
-      url.pathname.endsWith('privacy.html') || url.pathname.endsWith('circle-stage.html');
+      url.pathname.endsWith('privacy.html') ||
+      url.pathname.endsWith('terms.html') ||
+      url.pathname.endsWith('circle-stage.html');
     event.respondWith(
       fetch(request, { cache: 'no-cache' })
         .then((response) => {

@@ -3388,11 +3388,11 @@ export async function signInWithGoogleAccount() {
     const timeoutPromise = new Promise((_, reject) => {
       timeoutId = setTimeout(() => {
         const err = new Error(
-          'Google sign-in took too long or the popup was blocked. Try again, or use Sign In with Email / Email Link.'
+          'Google sign-in timed out or the popup was blocked. You can retry Google sign-in or switch to Email / Email Link.'
         );
         err.code = 'auth/timeout';
         reject(err);
-      }, 60_000);
+      }, 25_000);
     });
 
     const result = await Promise.race([popupPromise, authCompletedPromise, timeoutPromise]);
@@ -4138,6 +4138,59 @@ export async function updateShowCompletedPref(uid, showCompleted) {
           },
           exists: true,
           updateOnlyFields: ['showCompletedInToday']
+        })
+      ]);
+      if (activeWorkspaceHandlers && activeWorkspaceUid === uid) {
+        fetchWorkspaceViaRest(uid, activeWorkspaceHandlers).catch(() => {});
+      }
+    }
+  );
+}
+
+export async function updateReminderPreferencesCloud(uid, prefs = {}) {
+  if (!uid) return;
+  const classRemindersEnabled = Boolean(prefs.classRemindersEnabled);
+  const morningSummaryEnabled = Boolean(prefs.morningSummaryEnabled);
+  const morningSummaryHour = Math.max(0, Math.min(23, Math.round(Number(prefs.morningSummaryHour ?? 7))));
+  const morningSummaryMinute = Math.max(0, Math.min(59, Math.round(Number(prefs.morningSummaryMinute ?? 30))));
+  const assignmentRemindersEnabled = Boolean(prefs.assignmentRemindersEnabled);
+  const assignmentReminderLeadHours = Math.max(
+    1,
+    Math.min(48, Math.round(Number(prefs.assignmentReminderLeadHours ?? 12)))
+  );
+
+  const fields = {
+    classRemindersEnabled,
+    morningSummaryEnabled,
+    morningSummaryHour,
+    morningSummaryMinute,
+    assignmentRemindersEnabled,
+    assignmentReminderLeadHours
+  };
+
+  await runSdkOrRest(
+    async () => {
+      const { fsMod } = firebaseModules;
+      const ref = fsMod.doc(dbInstance, 'users', uid);
+      await commitWriteWithTimeout(
+        fsMod.updateDoc(ref, {
+          ...fields,
+          updatedAt: fsMod.serverTimestamp()
+        }),
+        8000,
+        'Reminder preferences update'
+      );
+    },
+    async () => {
+      await restCommitWrites([
+        buildRestWrite({
+          relPath: `users/${uid}`,
+          fields: {
+            ...fields,
+            updatedAt: SERVER_TIMESTAMP_SENTINEL
+          },
+          exists: true,
+          updateOnlyFields: Object.keys(fields)
         })
       ]);
       if (activeWorkspaceHandlers && activeWorkspaceUid === uid) {
@@ -5433,3 +5486,66 @@ export async function syncCanvasWorkspaceToCloud(uid, payload) {
     throw err;
   }
 }
+
+/**
+ * Self-serve account & workspace data deletion (strictly respects existing firestore.rules).
+ * Deletes all owner-owned workspace documents under users/{uid} and attempts to remove the
+ * Firebase Auth user if the session is recent enough.
+ */
+export async function deleteAllUserWorkspaceDataCloud(uid) {
+  if (!uid) throw new Error('No signed-in user to delete.');
+  const headers = await getAuthHeaders();
+  const subcollections = [
+    'courses',
+    'class_sessions',
+    'personal_notes',
+    'academic_items',
+    'announcements',
+    'gemini_chats'
+  ];
+
+  const deleteWrites = [];
+  for (const col of subcollections) {
+    try {
+      const docs = await restListCollection(`users/${uid}/${col}`, headers);
+      for (const d of docs) {
+        if (d?.docId) {
+          deleteWrites.push({ delete: restDocumentName(`users/${uid}/${col}/${d.docId}`) });
+        }
+      }
+    } catch (err) {
+      console.warn(`Skipping ${col} listing during self-serve delete:`, err?.message || err);
+    }
+  }
+
+  deleteWrites.push({ delete: restDocumentName(`users/${uid}/integrations/canvas`) });
+  deleteWrites.push({ delete: restDocumentName(`users/${uid}`) });
+
+  await restCommitWrites(deleteWrites, headers);
+
+  let authDeleted = false;
+  let requiresRecentLogin = false;
+  if (authInstance?.currentUser && firebaseModules?.authMod?.deleteUser) {
+    try {
+      await withAuthTimeout(
+        firebaseModules.authMod.deleteUser(authInstance.currentUser),
+        12_000,
+        'Account deletion'
+      );
+      authDeleted = true;
+    } catch (err) {
+      if (err?.code === 'auth/requires-recent-login') {
+        requiresRecentLogin = true;
+      } else {
+        console.warn('Auth deleteUser warning after workspace wipe:', err?.code || err?.message || err);
+      }
+    }
+  }
+
+  return {
+    deletedDocs: deleteWrites.length,
+    authDeleted,
+    requiresRecentLogin
+  };
+}
+

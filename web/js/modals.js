@@ -1385,20 +1385,56 @@ export function renderEmailAuthModal({
   onSendSignInLink,
   onSendPasswordReset,
   onGoogleFallback,
-  initialMode = 'signin',
-  initialError = ''
+  onCancelGoogle,
+  onOpenDemo,
+  initialMode = 'chooser',
+  intent = 'signin',
+  initialError = '',
+  googleBusy = false
 }) {
-  let mode = initialMode === 'emaillink' || initialMode === 'signup' ? initialMode : 'signin';
+  const validModes = ['chooser', 'signin', 'emaillink', 'signup'];
+  let mode = validModes.includes(initialMode) ? initialMode : 'chooser';
   let busy = false;
+  let googleLoading = Boolean(googleBusy);
+  let showPassword = false;
   let dialogBackdrop = null;
   let titleHeading = null;
+  let googleAttemptLocal = 0;
 
-  const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
-  const successBox = el('div', { className: 'info-callout', style: { display: 'none' } });
+  const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' }, role: 'alert' });
+  const successBox = el('div', { className: 'info-callout', style: { display: 'none' }, role: 'status' });
+  const googleStatusBox = el('div', { className: 'info-callout', style: { display: 'none' }, role: 'status' });
 
-  const showError = (msg) => {
+  const showError = (msg, { showRetryGoogle = false } = {}) => {
     successBox.style.display = 'none';
-    errorBox.replaceChildren(el('span', {}, msg));
+    const children = [el('span', {}, msg)];
+    if (showRetryGoogle && onGoogleFallback) {
+      children.push(
+        el(
+          'div',
+          { className: 'row-wrap', style: { gap: '8px', marginTop: '4px' } },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary btn-sm',
+              onClick: () => startGoogleFlow()
+            },
+            'Retry Google'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm',
+              onClick: () => setMode(intent === 'getstarted' ? 'signup' : 'signin')
+            },
+            'Use Email Instead'
+          )
+        )
+      );
+    }
+    errorBox.replaceChildren(...children);
     errorBox.style.display = 'flex';
   };
   const showSuccess = (msg) => {
@@ -1410,6 +1446,83 @@ export function renderEmailAuthModal({
     errorBox.style.display = 'none';
     successBox.style.display = 'none';
   };
+
+  function cancelGoogleFlow() {
+    googleAttemptLocal += 1;
+    googleLoading = false;
+    googleStatusBox.style.display = 'none';
+    onCancelGoogle?.();
+    syncDisabled();
+  }
+
+  async function startGoogleFlow() {
+    if (!onGoogleFallback || busy || googleLoading) return;
+    clearBanners();
+    googleAttemptLocal += 1;
+    const thisAttempt = googleAttemptLocal;
+    googleLoading = true;
+    syncDisabled();
+
+    googleStatusBox.replaceChildren(
+      el('strong', {}, 'Waiting for Google sign-in…'),
+      el(
+        'span',
+        { className: 'muted' },
+        'Finish signing in inside the Google popup window. If your school network blocks Google popups, cancel and use Email or Email Link.'
+      ),
+      el(
+        'div',
+        { className: 'row-wrap', style: { gap: '8px', marginTop: '4px' } },
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-outline btn-sm',
+            onClick: () => cancelGoogleFlow()
+          },
+          'Cancel'
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-ghost btn-sm',
+            onClick: () => {
+              cancelGoogleFlow();
+              setMode('emaillink');
+            }
+          },
+          'Switch to Email Link'
+        )
+      )
+    );
+    googleStatusBox.style.display = 'flex';
+
+    try {
+      const result = await onGoogleFallback();
+      if (thisAttempt !== googleAttemptLocal) return;
+      googleLoading = false;
+      googleStatusBox.style.display = 'none';
+      if (result?.cancelled) {
+        syncDisabled();
+        return;
+      }
+      if (result?.error) {
+        showError(result.error, { showRetryGoogle: true });
+        syncDisabled();
+        return;
+      }
+      onClose();
+    } catch (err) {
+      if (thisAttempt !== googleAttemptLocal) return;
+      googleLoading = false;
+      googleStatusBox.style.display = 'none';
+      showError(err?.message || 'Google sign-in could not be completed. Try again or use Email.', {
+        showRetryGoogle: true
+      });
+      syncDisabled();
+    }
+  }
 
   const nameInput = el('input', {
     type: 'text',
@@ -1437,38 +1550,55 @@ export function renderEmailAuthModal({
 
   const passwordInput = el('input', {
     type: 'password',
-    className: 'input',
-    placeholder: 'At least 6 characters',
-    autocomplete: 'current-password'
+    className: 'input auth-password-input',
+    placeholder: 'Enter your password',
+    autocomplete: 'current-password',
+    'aria-describedby': 'auth-password-rules'
   });
-  const passwordField = el(
-    'label',
-    { className: 'field' },
-    el('span', { className: 'field-label' }, 'Password'),
-    passwordInput
+
+  const togglePasswordBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'auth-password-toggle',
+      'aria-label': 'Show password',
+      'aria-pressed': 'false',
+      onClick: () => {
+        showPassword = !showPassword;
+        passwordInput.type = showPassword ? 'text' : 'password';
+        togglePasswordBtn.textContent = showPassword ? 'Hide' : 'Show';
+        togglePasswordBtn.setAttribute('aria-label', showPassword ? 'Hide password' : 'Show password');
+        togglePasswordBtn.setAttribute('aria-pressed', String(showPassword));
+      }
+    },
+    'Show'
   );
 
-  const calloutTitle = el('strong', {}, 'Works on school Chromebooks without Google popups');
-  const calloutDesc = el('span', { className: 'muted' }, '');
-  const infoCallout = el('div', { className: 'info-callout' }, calloutTitle, calloutDesc);
+  const passwordRuleHint = el(
+    'span',
+    { id: 'auth-password-rules', className: 'auth-field-hint' },
+    'Password rule: at least 6 characters.'
+  );
+
+  const passwordField = el(
+    'div',
+    { className: 'field' },
+    el('label', { className: 'field-label', for: 'auth-password-field' }, 'Password'),
+    el('div', { className: 'auth-password-wrap' }, passwordInput, togglePasswordBtn),
+    passwordRuleHint
+  );
+  passwordInput.id = 'auth-password-field';
+
+  const modeHelperText = el('p', { className: 'auth-mode-helper' }, '');
 
   const signInTabBtn = el(
     'button',
     {
       type: 'button',
-      className: 'chip active',
+      className: 'chip',
       onClick: () => setMode('signin')
     },
     'Sign In'
-  );
-  const emailLinkTabBtn = el(
-    'button',
-    {
-      type: 'button',
-      className: 'chip',
-      onClick: () => setMode('emaillink')
-    },
-    'Email Link'
   );
   const signUpTabBtn = el(
     'button',
@@ -1478,6 +1608,78 @@ export function renderEmailAuthModal({
       onClick: () => setMode('signup')
     },
     'Create Account'
+  );
+  const emailLinkTabBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'chip',
+      onClick: () => setMode('emaillink')
+    },
+    'One-Time Link'
+  );
+
+  const chooserGoogleBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-primary btn-block auth-chooser-btn',
+      onClick: () => startGoogleFlow()
+    },
+    icon('globe', 18),
+    'Continue with Google'
+  );
+
+  const chooserEmailBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-outline btn-block auth-chooser-btn',
+      onClick: () => setMode(intent === 'getstarted' ? 'signup' : 'signin')
+    },
+    icon('mail', 18),
+    intent === 'getstarted' ? 'Continue with Email & Password' : 'Sign In with Email or One-Time Link'
+  );
+
+  const chooserView = el(
+    'div',
+    { className: 'stack-sm auth-chooser-view' },
+    el(
+      'p',
+      { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
+      intent === 'getstarted'
+        ? 'Free for Hong Kong Adventist Academy students. Pick how you want to sign in — after creating your account, you can connect Canvas with a read-only access token OR a no-token .ics calendar feed.'
+        : 'Choose how you want to sign in. If school Wi-Fi blocks Google popups, use Email or a One-Time Email Link.'
+    ),
+    el('div', { className: 'stack-sm', style: { gap: '9px' } }, onGoogleFallback ? chooserGoogleBtn : null, chooserEmailBtn),
+    intent === 'getstarted'
+      ? el(
+          'div',
+          { className: 'auth-chooser-note' },
+          el('strong', { style: { fontSize: '12.5px' } }, 'Canvas connection choices (set up right after sign-in):'),
+          el(
+            'span',
+            { className: 'muted', style: { fontSize: '12.5px', lineHeight: '1.45' } },
+            'Read-only Access Token (full sync: assignments, grades & timetable; stays on your device) or Calendar Feed (.ics, no token needed, deadlines only).'
+          )
+        )
+      : null,
+    onOpenDemo
+      ? el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-ghost btn-sm',
+            style: { alignSelf: 'center' },
+            onClick: () => {
+              onClose();
+              onOpenDemo();
+            }
+          },
+          icon('today', 15),
+          'Explore Interactive Demo first (no account needed)'
+        )
+      : null
   );
 
   const submitBtn = el(
@@ -1495,7 +1697,7 @@ export function renderEmailAuthModal({
     {
       type: 'button',
       className: 'btn btn-ghost btn-sm',
-      style: { paddingLeft: '0', alignSelf: 'flex-start' },
+      style: { paddingLeft: '0', alignSelf: 'flex-start', minHeight: '34px' },
       onClick: async () => {
         if (busy) return;
         clearBanners();
@@ -1510,7 +1712,7 @@ export function renderEmailAuthModal({
         try {
           await onSendPasswordReset(email);
           showSuccess(
-            `If a password is already set on ${email}, a reset link was sent (check inbox & spam). If you only ever signed in with Google, switch to the Email Link tab to sign straight in without a password.`
+            `If a password is already set on ${email}, a reset link was sent (check inbox & spam). If you previously used Google sign-in without a password, switch to "One-Time Link".`
           );
         } catch (err) {
           showError(err?.message || 'Could not send password reset email.');
@@ -1523,73 +1725,25 @@ export function renderEmailAuthModal({
     'Forgot Password? Send Reset Email'
   );
 
-  function syncModeUi() {
-    signInTabBtn.classList.toggle('active', mode === 'signin');
-    emailLinkTabBtn.classList.toggle('active', mode === 'emaillink');
-    signUpTabBtn.classList.toggle('active', mode === 'signup');
-    nameField.style.display = mode === 'signup' ? 'flex' : 'none';
-    passwordField.style.display = mode === 'emaillink' ? 'none' : 'flex';
-    resetBtn.style.display = mode === 'signin' ? 'inline-flex' : 'none';
-    passwordInput.setAttribute('autocomplete', mode === 'signup' ? 'new-password' : 'current-password');
+  const backToChooserBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-ghost btn-sm',
+      style: { paddingLeft: '0', minHeight: '34px' },
+      onClick: () => setMode('chooser')
+    },
+    icon('back', 15),
+    'All sign-in options'
+  );
 
-    if (mode === 'emaillink') {
-      calloutTitle.textContent = 'One-time Email Sign-In Link (no Google popup)';
-      calloutDesc.textContent =
-        'Enter your Gmail — even if you previously used Sign in with Google. We’ll send a one-time sign-in link to your inbox. Click it on this Chromebook to prove you own the Gmail and log straight into your synced DueToday account.';
-    } else if (mode === 'signup') {
-      calloutTitle.textContent = 'Create a new DueToday email & password account';
-      calloutDesc.textContent =
-        'Already signed in with Google before? Use the Email Link tab instead so all your existing classes, Canvas grades, and notes stay in the same account.';
-    } else {
-      calloutTitle.textContent = 'Works on school Chromebooks without Google popups';
-      calloutDesc.textContent =
-        'Used Sign in with Google before and don’t have a DueToday password yet? Switch to the Email Link tab to sign straight in through your Gmail inbox — no Google popup required.';
-    }
-    if (titleHeading) {
-      const nextTitle =
-        mode === 'signup'
-          ? 'Create Account'
-          : mode === 'emaillink'
-            ? 'Sign In with Email Link'
-            : 'Sign In with Gmail / Email';
-      titleHeading.textContent = nextTitle;
-      if (dialogBackdrop) {
-        dialogBackdrop.setAttribute('aria-label', nextTitle);
-      }
-    }
-    syncDisabled();
-  }
-
-  function setMode(nextMode) {
-    mode = nextMode;
-    clearBanners();
-    syncModeUi();
-  }
-
-  function syncDisabled() {
-    submitBtn.disabled = busy;
-    resetBtn.disabled = busy;
-    const label = busy
-      ? mode === 'emaillink'
-        ? 'Sending link…'
-        : mode === 'signup'
-          ? 'Creating…'
-          : 'Signing in…'
-      : mode === 'emaillink'
-        ? 'Send Sign-In Link'
-        : mode === 'signup'
-          ? 'Create Account'
-          : 'Sign In';
-    submitBtn.replaceChildren(icon('mail', 16), label);
-  }
-
-  const form = el(
+  const emailFormView = el(
     'form',
     {
-      className: 'stack-md',
+      className: 'stack-sm auth-modal-form',
       onSubmit: async (e) => {
         e.preventDefault();
-        if (busy) return;
+        if (busy || googleLoading) return;
         clearBanners();
         const email = emailInput.value.trim();
         const password = passwordInput.value;
@@ -1613,7 +1767,7 @@ export function renderEmailAuthModal({
             }
             await onSendSignInLink(email);
             showSuccess(
-              `Sign-in link sent to ${email}! Open your Gmail (check Inbox and Spam) and click the link on this device to sign straight into DueToday.`
+              `Sign-in link sent to ${email}! Open your inbox (and spam folder) and click the link on this device to sign straight in.`
             );
           } else if (mode === 'signup') {
             await onEmailSignUp({ email, password, displayName });
@@ -1630,10 +1784,9 @@ export function renderEmailAuthModal({
         }
       }
     },
-    el('div', { className: 'chip-row' }, signInTabBtn, emailLinkTabBtn, signUpTabBtn),
-    errorBox,
-    successBox,
-    infoCallout,
+    el('div', { className: 'row-between', style: { gap: '8px', flexWrap: 'wrap' } }, backToChooserBtn),
+    el('div', { className: 'chip-row' }, signInTabBtn, signUpTabBtn, emailLinkTabBtn),
+    modeHelperText,
     nameField,
     el(
       'label',
@@ -1645,19 +1798,17 @@ export function renderEmailAuthModal({
     resetBtn,
     el(
       'div',
-      { className: 'row-between', style: { marginTop: '4px', flexWrap: 'wrap', gap: '8px' } },
+      { className: 'row-between auth-modal-actions', style: { marginTop: '4px', flexWrap: 'wrap', gap: '8px' } },
       onGoogleFallback
         ? el(
             'button',
             {
               type: 'button',
               className: 'btn btn-ghost btn-sm',
-              onClick: () => {
-                onGoogleFallback();
-                onClose();
-              }
+              onClick: () => startGoogleFlow()
             },
-            'Use Google Popup Instead'
+            icon('globe', 15),
+            'Use Google'
           )
         : el('span', {}),
       el(
@@ -1666,30 +1817,121 @@ export function renderEmailAuthModal({
         el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
         submitBtn
       )
-    ),
-    el(
-      'div',
-      { className: 'auth-modal-legal' },
-      el('span', { className: 'muted' }, 'Review how your account and Canvas data are handled in our '),
-      el('a', { href: './privacy.html', className: 'auth-modal-privacy-link' }, 'Privacy Policy'),
-      el('span', { className: 'muted' }, '.')
     )
   );
 
+  const legalFooter = el(
+    'div',
+    { className: 'auth-modal-legal' },
+    el('span', { className: 'muted' }, 'By continuing, you agree to the '),
+    el('a', { href: './privacy.html', className: 'auth-modal-privacy-link' }, 'Privacy Policy'),
+    el('span', { className: 'muted' }, ' and '),
+    el('a', { href: './terms.html', className: 'auth-modal-privacy-link' }, 'Terms of Use'),
+    el('span', { className: 'muted' }, '.')
+  );
+
+  function syncModeUi() {
+    const isChooser = mode === 'chooser';
+    chooserView.style.display = isChooser ? 'flex' : 'none';
+    emailFormView.style.display = isChooser ? 'none' : 'flex';
+
+    signInTabBtn.classList.toggle('active', mode === 'signin');
+    emailLinkTabBtn.classList.toggle('active', mode === 'emaillink');
+    signUpTabBtn.classList.toggle('active', mode === 'signup');
+    nameField.style.display = mode === 'signup' ? 'flex' : 'none';
+    passwordField.style.display = mode === 'emaillink' ? 'none' : 'flex';
+    passwordRuleHint.style.display = mode === 'emaillink' ? 'none' : 'block';
+    resetBtn.style.display = mode === 'signin' ? 'inline-flex' : 'none';
+    passwordInput.setAttribute('autocomplete', mode === 'signup' ? 'new-password' : 'current-password');
+
+    if (mode === 'emaillink') {
+      modeHelperText.textContent =
+        'No password or Google popup needed — we email a one-time link to your inbox. Also works if you previously signed in with Google on another device.';
+    } else if (mode === 'signup') {
+      modeHelperText.textContent =
+        'New to DueToday? Create an email & password account below. Already used Google sign-in before? Use "One-Time Link" so your existing synced data stays in the same account.';
+    } else if (mode === 'signin') {
+      modeHelperText.textContent =
+        'Sign in with your DueToday email & password. Works on school Chromebooks even when Google popups are blocked.';
+    }
+
+    if (titleHeading) {
+      const nextTitle =
+        mode === 'chooser'
+          ? intent === 'getstarted'
+            ? 'Get Started with DueToday'
+            : 'Sign In to DueToday'
+          : mode === 'signup'
+            ? 'Create Account'
+            : mode === 'emaillink'
+              ? 'Sign In with One-Time Link'
+              : 'Sign In with Email';
+      titleHeading.textContent = nextTitle;
+      if (dialogBackdrop) {
+        dialogBackdrop.setAttribute('aria-label', nextTitle);
+      }
+    }
+    syncDisabled();
+  }
+
+  function setMode(nextMode) {
+    mode = nextMode;
+    clearBanners();
+    syncModeUi();
+    if (nextMode !== 'chooser') {
+      requestAnimationFrame(() => emailInput.focus());
+    }
+  }
+
+  function syncDisabled() {
+    const disabled = busy || googleLoading;
+    submitBtn.disabled = disabled;
+    resetBtn.disabled = disabled;
+    chooserGoogleBtn.disabled = disabled;
+    chooserEmailBtn.disabled = busy;
+    chooserGoogleBtn.replaceChildren(icon('globe', 18), googleLoading ? 'Waiting for Google…' : 'Continue with Google');
+
+    const label = busy
+      ? mode === 'emaillink'
+        ? 'Sending link…'
+        : mode === 'signup'
+          ? 'Creating…'
+          : 'Signing in…'
+      : mode === 'emaillink'
+        ? 'Send One-Time Link'
+        : mode === 'signup'
+          ? 'Create Account'
+          : 'Sign In';
+    submitBtn.replaceChildren(icon('mail', 16), label);
+  }
+
   const shell = createModalShell(
-    mode === 'signup' ? 'Create Account' : 'Sign In with Gmail / Email',
-    onClose,
-    [form],
+    mode === 'chooser'
+      ? intent === 'getstarted'
+        ? 'Get Started with DueToday'
+        : 'Sign In to DueToday'
+      : mode === 'signup'
+        ? 'Create Account'
+        : 'Sign In with Email',
+    () => {
+      if (googleLoading) cancelGoogleFlow();
+      onClose();
+    },
+    [errorBox, successBox, googleStatusBox, chooserView, emailFormView, legalFooter],
     []
   );
   dialogBackdrop = shell;
+  const sheet = shell.querySelector('.modal-sheet');
+  if (sheet) sheet.classList.add('modal-sheet-auth');
   titleHeading = shell.querySelector('.modal-sheet > .row-between > h2');
 
   syncModeUi();
   if (initialError) {
-    showError(initialError);
+    showError(initialError, { showRetryGoogle: Boolean(onGoogleFallback) });
   }
-  requestAnimationFrame(() => emailInput.focus());
+  if (mode !== 'chooser') {
+    requestAnimationFrame(() => emailInput.focus());
+  }
 
   return shell;
 }
@@ -3008,5 +3250,86 @@ export function renderCourseVisibilityModal({
   renderContent();
   return shell;
 }
+
+export function renderDeleteAccountModal({ email = '', onClose, onConfirmDelete }) {
+  let busy = false;
+  const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' }, role: 'alert' });
+  const confirmInput = el('input', {
+    type: 'text',
+    className: 'input mono',
+    placeholder: 'Type DELETE to confirm',
+    autocomplete: 'off',
+    autocapitalize: 'characters',
+    spellcheck: 'false'
+  });
+
+  const deleteBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-danger-outline btn-sm',
+      disabled: true,
+      onClick: async () => {
+        if (busy || confirmInput.value.trim().toUpperCase() !== 'DELETE') return;
+        busy = true;
+        deleteBtn.disabled = true;
+        deleteBtn.textContent = 'Deleting data…';
+        errorBox.style.display = 'none';
+        try {
+          await onConfirmDelete();
+          onClose();
+        } catch (err) {
+          busy = false;
+          deleteBtn.disabled = false;
+          deleteBtn.textContent = 'Permanently Delete My Data';
+          errorBox.replaceChildren(el('span', {}, err?.message || 'Could not complete deletion. Please try again.'));
+          errorBox.style.display = 'flex';
+        }
+      }
+    },
+    'Permanently Delete My Data'
+  );
+
+  confirmInput.addEventListener('input', () => {
+    deleteBtn.disabled = busy || confirmInput.value.trim().toUpperCase() !== 'DELETE';
+  });
+
+  return createModalShell(
+    'Delete My Data & Account',
+    onClose,
+    [
+      el(
+        'div',
+        { className: 'info-callout error' },
+        el('strong', {}, 'This permanently removes your DueToday workspace'),
+        el(
+          'span',
+          {},
+          'Deleting clears your saved courses, assignments, timetable sessions, personal notes, announcements, profile preferences, and any local Canvas tokens stored in this browser.'
+        )
+      ),
+      el(
+        'p',
+        { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
+        'Your actual Canvas LMS courses, grades, and submissions are never modified. Remember to also delete your "DueToday" token in Canvas (Profile → Settings → Approved Integrations) if you created one.'
+      ),
+      email
+        ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, `Signed in as: ${email}`)
+        : null,
+      errorBox,
+      el(
+        'label',
+        { className: 'field' },
+        el('span', { className: 'field-label' }, 'Type DELETE to confirm'),
+        confirmInput
+      )
+    ],
+    [
+      el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
+      deleteBtn
+    ]
+  );
+}
+
 
 
