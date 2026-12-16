@@ -7,7 +7,10 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const WEB_ROOT = path.resolve(__dirname, 'web');
-const PORT = Number(process.env.PORT) || 3000;
+const PORT =
+  process.env.NODE_ENV === 'production'
+    ? Number(process.env.PORT) || 3000
+    : Number(process.env.DEV_PORT) || 3000;
 const HOST = '0.0.0.0';
 
 const DUETODAY_DEFAULT_PROJECT_ID = 'gen-lang-client-0478206806';

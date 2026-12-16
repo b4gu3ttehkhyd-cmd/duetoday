@@ -2943,6 +2943,61 @@ function staggerNode(node, idx, enabled) {
 
 let persistentDesktopRailSlider = null;
 
+let railWheelAccum = 0;
+let railWheelLastStepAt = 0;
+let railWheelResetTimer = null;
+
+function handleDesktopRailWheel(e) {
+  if (state.modal) return;
+  if (Math.abs(e.deltaY) < 1 && Math.abs(e.deltaX) > 0) return;
+
+  // Isolate wheel scrolling over the navigation bar from the main page
+  e.preventDefault();
+  e.stopPropagation();
+
+  const scale = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 240 : 1;
+  const dy = e.deltaY * scale;
+  if (!dy) return;
+
+  const now = performance.now();
+  if ((railWheelAccum > 0 && dy < 0) || (railWheelAccum < 0 && dy > 0)) {
+    railWheelAccum = 0;
+  }
+  railWheelAccum += dy;
+
+  if (railWheelResetTimer) clearTimeout(railWheelResetTimer);
+  railWheelResetTimer = setTimeout(() => {
+    railWheelAccum = 0;
+    railWheelResetTimer = null;
+  }, 200);
+
+  const THRESHOLD = 42;
+  const COOLDOWN_MS = 130;
+  if (Math.abs(railWheelAccum) < THRESHOLD) return;
+  if (now - railWheelLastStepAt < COOLDOWN_MS) {
+    railWheelAccum = Math.sign(railWheelAccum) * THRESHOLD * 0.5;
+    return;
+  }
+
+  const step = railWheelAccum > 0 ? 1 : -1;
+  railWheelAccum = 0;
+  railWheelLastStepAt = now;
+
+  const currentIdx = Math.max(0, TABS.findIndex((t) => t.id === state.activeTab));
+  const nextIdx = Math.max(0, Math.min(TABS.length - 1, currentIdx + step));
+  if (nextIdx === currentIdx) return;
+
+  const nextTab = TABS[nextIdx];
+  if (!nextTab) return;
+
+  const targetBtn = persistentDesktopRailSlider?.btnMap?.get(nextTab.id);
+  if (targetBtn) {
+    targetBtn.click();
+  } else {
+    navigateToTab(nextTab.id);
+  }
+}
+
 function getDesktopRailSliderTrack() {
   if (!persistentDesktopRailSlider) {
     const btnMap = new Map();
@@ -3056,6 +3111,7 @@ function renderWorkspaceShell(navAnim) {
       )
     )
   );
+  desktopRail.addEventListener('wheel', handleDesktopRailWheel, { passive: false });
 
   const stackAnimClass =
     navAnim === 'tab-next'
