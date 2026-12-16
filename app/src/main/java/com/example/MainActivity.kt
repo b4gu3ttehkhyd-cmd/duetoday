@@ -1107,6 +1107,10 @@ fun DueTodayApp(
 
     // Full-screen Assignment Detail Screen (opened when tapping an assignment)
     val detailItem = uiState.selectedDetailItem
+    var renderedDetailItem by remember { mutableStateOf(detailItem) }
+    if (detailItem != null) {
+        renderedDetailItem = detailItem
+    }
     AnimatedVisibility(
         visible = detailItem != null,
         enter = fadeIn(tween(240, easing = DueTodayMotion.EaseElegant)) +
@@ -1117,37 +1121,44 @@ fun DueTodayApp(
             slideInVertically(
                 animationSpec = spring(dampingRatio = 0.74f, stiffness = 350f)
             ) { it / 8 },
-        exit = fadeOut(tween(200, easing = DueTodayMotion.EaseInOutStandard)) +
+        exit = fadeOut(tween(220, easing = DueTodayMotion.EaseInOutStandard)) +
             scaleOut(
-                targetScale = 0.955f,
-                animationSpec = tween(220, easing = DueTodayMotion.EaseInOutStandard)
+                targetScale = 0.92f,
+                animationSpec = tween(260, easing = DueTodayMotion.EaseElegant)
             ) +
-            slideOutVertically(tween(220, easing = DueTodayMotion.EaseInOutStandard)) { it / 10 }
+            slideOutVertically(
+                animationSpec = tween(260, easing = DueTodayMotion.EaseElegant)
+            ) { it / 6 }
     ) {
-        if (detailItem != null) {
-            BackHandler {
+        val activeDetailItem = detailItem ?: renderedDetailItem
+        if (activeDetailItem != null) {
+            BackHandler(enabled = detailItem != null) {
                 viewModel.closeItemDetail()
             }
-            val matchingCourse = uiState.courses.firstOrNull { it.id == detailItem.courseId }
+            val matchingCourse = uiState.courses.firstOrNull { it.id == activeDetailItem.courseId }
             val canRefreshSub = uiState.account.mode == com.example.data.security.ConnectionMode.CANVAS_API &&
-                (detailItem.id.startsWith("asgn_", ignoreCase = true) || detailItem.id.startsWith("assign_", ignoreCase = true)) &&
-                detailItem.courseId.toLongOrNull() != null
+                (activeDetailItem.id.startsWith("asgn_", ignoreCase = true) || activeDetailItem.id.startsWith("assign_", ignoreCase = true)) &&
+                activeDetailItem.courseId.toLongOrNull() != null
             AssignmentDetailScreen(
-                item = detailItem,
+                item = activeDetailItem,
                 course = matchingCourse,
-                onBack = { viewModel.closeItemDetail() },
-                onToggleComplete = { onRequestToggleItem(detailItem) },
-                onAskGemini = { viewModel.openGeminiForAssignment(detailItem) },
-                onStartFocus = { viewModel.startFocusForItem(detailItem) },
+                onBack = { if (detailItem != null) viewModel.closeItemDetail() },
+                onToggleComplete = { if (detailItem != null) onRequestToggleItem(activeDetailItem) },
+                onAskGemini = { if (detailItem != null) viewModel.openGeminiForAssignment(activeDetailItem) },
+                onStartFocus = { if (detailItem != null) viewModel.startFocusForItem(activeDetailItem) },
                 isRefreshingSubmission = uiState.isLoadingSubmissionDetail,
                 canRefreshSubmission = canRefreshSub,
-                onRefreshSubmission = { viewModel.refreshSelectedItemSubmission() }
+                onRefreshSubmission = { if (detailItem != null) viewModel.refreshSelectedItemSubmission() }
             )
         }
     }
 
     // Full-screen Personal Note Detail Screen (opened when tapping a note)
     val detailNote = uiState.selectedDetailNote
+    var renderedDetailNote by remember { mutableStateOf(detailNote) }
+    if (detailNote != null) {
+        renderedDetailNote = detailNote
+    }
     AnimatedVisibility(
         visible = detailNote != null,
         enter = fadeIn(tween(240, easing = DueTodayMotion.EaseElegant)) +
@@ -1158,26 +1169,29 @@ fun DueTodayApp(
             slideInVertically(
                 animationSpec = spring(dampingRatio = 0.74f, stiffness = 350f)
             ) { it / 8 },
-        exit = fadeOut(tween(200, easing = DueTodayMotion.EaseInOutStandard)) +
+        exit = fadeOut(tween(220, easing = DueTodayMotion.EaseInOutStandard)) +
             scaleOut(
-                targetScale = 0.955f,
-                animationSpec = tween(220, easing = DueTodayMotion.EaseInOutStandard)
+                targetScale = 0.92f,
+                animationSpec = tween(260, easing = DueTodayMotion.EaseElegant)
             ) +
-            slideOutVertically(tween(220, easing = DueTodayMotion.EaseInOutStandard)) { it / 10 }
+            slideOutVertically(
+                animationSpec = tween(260, easing = DueTodayMotion.EaseElegant)
+            ) { it / 6 }
     ) {
-        if (detailNote != null) {
-            BackHandler {
+        val activeDetailNote = detailNote ?: renderedDetailNote
+        if (activeDetailNote != null) {
+            BackHandler(enabled = detailNote != null) {
                 viewModel.closeNoteDetail()
             }
             NoteDetailScreen(
-                note = detailNote,
-                onBack = { viewModel.closeNoteDetail() },
-                onEdit = { viewModel.openEditNoteSheet(detailNote) },
-                onToggleComplete = { onRequestToggleNote(detailNote) },
-                onTogglePin = { viewModel.toggleNotePinned(detailNote) },
-                onDelete = { viewModel.deletePersonalNote(detailNote) },
-                onStartFocus = { viewModel.startFocusForNote(detailNote) },
-                onAskGemini = { viewModel.openGeminiForNote(detailNote) }
+                note = activeDetailNote,
+                onBack = { if (detailNote != null) viewModel.closeNoteDetail() },
+                onEdit = { if (detailNote != null) viewModel.openEditNoteSheet(activeDetailNote) },
+                onToggleComplete = { if (detailNote != null) onRequestToggleNote(activeDetailNote) },
+                onTogglePin = { if (detailNote != null) viewModel.toggleNotePinned(activeDetailNote) },
+                onDelete = { if (detailNote != null) viewModel.deletePersonalNote(activeDetailNote) },
+                onStartFocus = { if (detailNote != null) viewModel.startFocusForNote(activeDetailNote) },
+                onAskGemini = { if (detailNote != null) viewModel.openGeminiForNote(activeDetailNote) }
             )
         }
     }

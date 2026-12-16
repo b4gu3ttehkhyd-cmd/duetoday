@@ -7,6 +7,9 @@ pluginManagement {
         includeGroupByRegex("androidx.*")
       }
     }
+    // Google's Maven Central mirror avoids HTTP 429 rate limits on shared CI runner IPs;
+    // mavenCentral() remains immediately below as fallback for freshly published artifacts.
+    maven(url = "https://maven-central.storage-download.googleapis.com/maven2")
     mavenCentral()
     gradlePluginPortal()
   }
@@ -18,6 +21,7 @@ dependencyResolutionManagement {
   repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
   repositories {
     google()
+    maven(url = "https://maven-central.storage-download.googleapis.com/maven2")
     mavenCentral()
   }
 }

@@ -38,6 +38,8 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
+          cache-disabled: false
+          cache-read-only: false
 
       - name: Prepare debug keystore & Firebase config
         env:
@@ -159,11 +161,13 @@ jobs:
 
       - name: Build Optimized Release APK
         run: |
+          set -o pipefail
           APP_BUILD_TIME_MS=$(date +%s%3N)
           echo "APP_BUILD_TIME_MS=${APP_BUILD_TIME_MS}" >> "$GITHUB_ENV"
           # Clone debug.keystore to a temp release keystore with alias "upload" so the release APK
           # keeps the exact same SHA-1/SHA-256 certificate (Google Sign-In + seamless in-place updates)
           # while running ART in full non-debuggable release mode for smooth 60/120Hz Compose scrolling.
+          rm -f /tmp/release-upload.jks
           cp debug.keystore /tmp/release-upload.jks
           keytool -changealias \
             -keystore /tmp/release-upload.jks \
@@ -171,11 +175,42 @@ jobs:
             -alias androiddebugkey \
             -destalias upload \
             -keypass android
-          KEYSTORE_PATH="/tmp/release-upload.jks" \
-          STORE_PASSWORD="android" \
-          KEY_PASSWORD="android" \
-          APP_BUILD_TIME_MS="$APP_BUILD_TIME_MS" \
-          gradle :app:assembleRelease --no-daemon --no-configuration-cache
+
+          MAX_ATTEMPTS=3
+          BACKOFF_SECS=15
+          GRADLE_LOG="/tmp/gradle-assemble-release.log"
+          BUILD_OK=0
+          for ATTEMPT in $(seq 1 "$MAX_ATTEMPTS"); do
+            echo "=== Gradle :app:assembleRelease (attempt ${ATTEMPT}/${MAX_ATTEMPTS}) ==="
+            if KEYSTORE_PATH="/tmp/release-upload.jks" \
+              STORE_PASSWORD="android" \
+              KEY_PASSWORD="android" \
+              APP_BUILD_TIME_MS="$APP_BUILD_TIME_MS" \
+              gradle :app:assembleRelease \
+                --no-daemon \
+                --no-configuration-cache \
+                -Dorg.gradle.internal.http.socketTimeout=60000 \
+                -Dorg.gradle.internal.http.connectionTimeout=60000 \
+                2>&1 | tee "$GRADLE_LOG"; then
+              BUILD_OK=1
+              break
+            fi
+
+            if [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ] && grep -Eiq \
+              'status code (429|502|503|504)|Too Many Requests|Could not GET|Could not HEAD|Connection reset|Read timed out|SocketTimeoutException|UnknownHostException' \
+              "$GRADLE_LOG"; then
+              echo "::warning::Gradle release build hit a transient network/repository error on attempt ${ATTEMPT}/${MAX_ATTEMPTS}. Retrying in ${BACKOFF_SECS}s..."
+              sleep "$BACKOFF_SECS"
+              BACKOFF_SECS=$((BACKOFF_SECS * 2))
+            else
+              echo "::error::Gradle release build failed on attempt ${ATTEMPT}/${MAX_ATTEMPTS}."
+              exit 1
+            fi
+          done
+          if [ "$BUILD_OK" -ne 1 ]; then
+            exit 1
+          fi
+
           APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$APKSIGNER" ]; then
             echo "=== Signed Release APK Certificate ==="

@@ -505,6 +505,7 @@ function createLiquidGlassStageController() {
       if (
         node.closest('.mobile-bottom-nav-wrap') ||
         node.closest('.gemini-overlay') ||
+        node.closest('.note-detail-overlay.closing') ||
         node.closest('.pulse-card') ||
         node.closest('.hero-card')
       ) {
