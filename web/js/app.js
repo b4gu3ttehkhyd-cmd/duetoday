@@ -90,7 +90,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=92';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=93';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=95';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -102,12 +102,13 @@ import {
   renderCourseVisibilityModal,
   renderDeleteAccountModal,
   renderEmailAuthModal,
+  renderFeedbackModal,
   renderIosInstallModal,
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=102';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=1';
+} from './modals.js?v=103';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=2';
 import { renderOnboardingWizardModal } from './onboarding.js?v=1';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -130,7 +131,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=55';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=57';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=58';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -571,7 +572,8 @@ function resetCustomTheme() {
   showToast('Reset to Obsidian & White');
 }
 
-function toggleTheme() {
+function toggleTheme(opts) {
+  const shouldRerender = opts && typeof opts === 'object' && 'rerender' in opts ? Boolean(opts.rerender) : true;
   const targetPresetId = state.theme === 'dark' ? 'crystal_light' : 'obsidian_white';
   const preset = THEME_PRESETS.find((p) => p.id === targetPresetId);
   if (preset) {
@@ -584,11 +586,11 @@ function toggleTheme() {
         tintHex: preset.tintHex,
         tintDensity: preset.tintDensity
       },
-      { rerender: true }
+      { rerender: shouldRerender }
     );
   } else {
     applyTheme(state.theme === 'dark' ? 'light' : 'dark');
-    render();
+    if (shouldRerender) render();
   }
 }
 
@@ -3325,7 +3327,7 @@ function render() {
     appRoot.appendChild(
       renderInteractiveDemoShell({
         theme: state.theme,
-        onToggleTheme: toggleTheme,
+        onToggleTheme: () => toggleTheme({ rerender: false }),
         onExitDemo: () => {
           state.demoMode = false;
           render();
@@ -3380,7 +3382,8 @@ function render() {
           state.showLanding = false;
           render();
         },
-        onOpenIosGuide: () => openModal({ type: 'ios' })
+        onOpenIosGuide: () => openModal({ type: 'ios' }),
+        onOpenFeedback: ({ category = 'bug' } = {}) => openModal({ type: 'feedback', initialCategory: category })
       })
     );
     observeScrollReveals(appRoot, {
@@ -5988,7 +5991,7 @@ function renderDataAndPrivacyAccountCard() {
         'span',
         { className: 'mono muted', style: { fontSize: '12px' }, title: 'Installed DueToday web app version' },
         state.buildInfo?.versionName
-          ? `DueToday Web ${WEB_APP_VERSION} · Android v${state.buildInfo.versionName}`
+          ? `DueToday Web ${WEB_APP_VERSION} · Android v${state.buildInfo.versionName}${state.buildInfo.commitSha ? ` (${String(state.buildInfo.commitSha).slice(0, 7)})` : ''}`
           : `DueToday Web ${WEB_APP_VERSION}`
       )
     )
@@ -6129,6 +6132,14 @@ function renderModal() {
         platform,
         onClose: closeModal,
         onCopyLink: () => copyText(window.location.href, 'Link copied — open Safari and paste it!')
+      })
+    );
+  } else if (state.modal.type === 'feedback') {
+    modalRoot.appendChild(
+      renderFeedbackModal({
+        initialCategory: state.modal.initialCategory || 'bug',
+        onClose: closeModal,
+        onCopy: (text, toastMsg) => copyText(text, toastMsg || 'Copied to clipboard')
       })
     );
   } else if (state.modal.type === 'announcementDetail') {

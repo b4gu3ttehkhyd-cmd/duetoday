@@ -32,6 +32,7 @@ export function renderLandingHub({
   onSignInEmail,
   onOpenWorkspace,
   onOpenIosGuide,
+  onOpenFeedback,
   animateEnter = false
 }) {
   const handleSignInChooser = onOpenSignIn || onSignInEmail;
@@ -366,7 +367,7 @@ export function renderLandingHub({
           )
         )
       ),
-      renderCommunityAndChangelogSection({ buildInfo }),
+      renderCommunityAndChangelogSection({ buildInfo, appVersion, onOpenFeedback }),
       renderFaqSection(),
       renderAboutSection(),
       renderTrustBanner(),
@@ -377,7 +378,7 @@ export function renderLandingHub({
         onOpenDemo,
         onOpenWorkspace
       }),
-      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion })
+      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback })
     ),
     !user
       ? el(
@@ -590,12 +591,14 @@ function renderFeaturesSection() {
 function renderInteractiveMotionShowcase({ onOpenDemo }) {
   let activeScene = 'sync';
   const stageHost = el('div', { className: 'showcase-stage' });
-  const tabSyncBtn = el('button', { type: 'button', className: 'seg-btn active' }, icon('refresh', 14), 'Canvas Read-Only Sync');
-  const tabScanBtn = el('button', { type: 'button', className: 'seg-btn' }, icon('scan', 14), 'Timetable Screenshot Scan');
+  const tabSyncBtn = el('button', { type: 'button', role: 'tab', 'aria-selected': 'true', className: 'seg-btn active' }, icon('refresh', 14), 'Canvas Read-Only Sync');
+  const tabScanBtn = el('button', { type: 'button', role: 'tab', 'aria-selected': 'false', className: 'seg-btn' }, icon('scan', 14), 'Timetable Screenshot Scan');
 
   function renderScene() {
     tabSyncBtn.className = `seg-btn${activeScene === 'sync' ? ' active' : ''}`;
+    tabSyncBtn.setAttribute('aria-selected', activeScene === 'sync' ? 'true' : 'false');
     tabScanBtn.className = `seg-btn${activeScene === 'scan' ? ' active' : ''}`;
+    tabScanBtn.setAttribute('aria-selected', activeScene === 'scan' ? 'true' : 'false');
 
     if (activeScene === 'sync') {
       stageHost.replaceChildren(
@@ -741,7 +744,7 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
             el('span', { className: 'eyebrow' }, 'BUILT-IN ANIMATED PREVIEW'),
             el('h2', { className: 'heading-md' }, 'See Canvas sync & timetable scanning in action')
           ),
-          el('div', { className: 'segmented', style: { width: 'auto' } }, tabSyncBtn, tabScanBtn)
+          el('div', { className: 'segmented', role: 'tablist', 'aria-label': 'Interactive preview mode' }, tabSyncBtn, tabScanBtn)
         ),
         stageHost
       ),
@@ -888,12 +891,14 @@ function renderCanvasWalkthroughSection() {
 
   let walkthroughTab = 'token';
   const stepsHost = el('div', { className: 'canvas-steps-grid' });
-  const tokenTabBtn = el('button', { type: 'button', className: 'seg-btn active' }, icon('lock', 14), 'Option 1: Access Token (Full Sync)');
-  const icsTabBtn = el('button', { type: 'button', className: 'seg-btn' }, icon('today', 14), 'Option 2: Calendar Feed (.ics, No Token)');
+  const tokenTabBtn = el('button', { type: 'button', role: 'tab', 'aria-selected': 'true', className: 'seg-btn active' }, icon('lock', 14), 'Option 1: Access Token (Full Sync)');
+  const icsTabBtn = el('button', { type: 'button', role: 'tab', 'aria-selected': 'false', className: 'seg-btn' }, icon('today', 14), 'Option 2: Calendar Feed (.ics, No Token)');
 
   function renderStepsList() {
     tokenTabBtn.className = `seg-btn${walkthroughTab === 'token' ? ' active' : ''}`;
+    tokenTabBtn.setAttribute('aria-selected', walkthroughTab === 'token' ? 'true' : 'false');
     icsTabBtn.className = `seg-btn${walkthroughTab === 'ics' ? ' active' : ''}`;
+    icsTabBtn.setAttribute('aria-selected', walkthroughTab === 'ics' ? 'true' : 'false');
     const list = walkthroughTab === 'token' ? tokenSteps : icsSteps;
     stepsHost.replaceChildren(
       ...list.map((step) =>
@@ -942,7 +947,7 @@ function renderCanvasWalkthroughSection() {
       'landing:canvas-intro'
     ),
     markScrollReveal(
-      el('div', { className: 'canvas-walkthrough-tabs' }, el('div', { className: 'segmented' }, tokenTabBtn, icsTabBtn)),
+      el('div', { className: 'canvas-walkthrough-tabs' }, el('div', { className: 'segmented', role: 'tablist', 'aria-label': 'Canvas setup walkthrough options' }, tokenTabBtn, icsTabBtn)),
       'landing:canvas-tabs'
     ),
     markScrollReveal(stepsHost, 'landing:canvas-steps'),
@@ -1035,11 +1040,12 @@ function renderCanvasWalkthroughSection() {
   );
 }
 
-function renderCommunityAndChangelogSection({ buildInfo }) {
-  const updatedDate = buildInfo?.builtAtIso
-    ? new Date(buildInfo.builtAtIso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-    : 'Dec 16, 2026';
-  const statusBadgeText = `Live · Updated ${updatedDate}`;
+function renderCommunityAndChangelogSection({ buildInfo, appVersion = '', onOpenFeedback }) {
+  const statusBadgeText = appVersion
+    ? `Live · Web ${appVersion}`
+    : buildInfo?.versionName
+      ? `Live · Android v${buildInfo.versionName}`
+      : 'Live · Active';
 
   const updates = [
     {
@@ -1133,8 +1139,18 @@ function renderCommunityAndChangelogSection({ buildInfo }) {
               'Found a bug, want a feature for exam week, or willing to share a short quote for this section? Send feedback directly to Jeffrey.'
             ),
             el(
-              'a',
-              { href: 'mailto:b4gu3ttehkhyd@gmail.com?subject=DueToday%20Student%20Feedback', className: 'btn btn-outline btn-sm' },
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-outline btn-sm',
+                onClick: () => {
+                  if (typeof onOpenFeedback === 'function') {
+                    onOpenFeedback({ category: 'feature' });
+                  } else {
+                    window.location.href = 'mailto:b4gu3ttehkhyd@gmail.com?subject=DueToday%20Student%20Feedback';
+                  }
+                }
+              },
               icon('mail', 15),
               'Share Feedback'
             )
@@ -1182,7 +1198,7 @@ function renderFaqSection() {
         'div',
         { className: 'section-intro' },
         el('span', { className: 'eyebrow' }, 'HELP & FAQ'),
-        el('h2', { className: 'heading-lg' }, 'Common questions, answered plainly'),
+        el('h2', { className: 'heading-lg' }, 'Common questions'),
         el(
           'p',
           { className: 'section-intro-desc' },
@@ -1359,7 +1375,7 @@ function renderClosingCtaSection({
   );
 }
 
-function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '' }) {
+function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onOpenFeedback }) {
   const versionParts = [];
   if (appVersion) versionParts.push(`Web ${appVersion}`);
   if (buildInfo?.versionName) {
@@ -1408,7 +1424,22 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '' }) {
         el('span', { className: 'site-footer-heading' }, 'Legal & Support'),
         el('a', { href: './privacy.html', className: 'site-footer-link' }, 'Privacy Policy'),
         el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use'),
-        el('a', { href: 'mailto:b4gu3ttehkhyd@gmail.com', className: 'site-footer-link' }, 'Contact Support')
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'site-footer-link',
+            style: { background: 'transparent', border: '0', padding: '0', textAlign: 'left', font: 'inherit', cursor: 'pointer' },
+            onClick: () => {
+              if (typeof onOpenFeedback === 'function') {
+                onOpenFeedback({ category: 'bug' });
+              } else {
+                window.location.href = 'mailto:b4gu3ttehkhyd@gmail.com?subject=DueToday%20Support';
+              }
+            }
+          },
+          'Contact Support'
+        )
       )
     ),
     el(
@@ -1457,7 +1488,7 @@ function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLa
       : el(
           'div',
           { className: 'apk-fallback-note' },
-          el('span', { className: 'muted' }, 'Latest APK version, size, and SHA-256 publish automatically with each deploy. You can also check builds directly on '),
+          el('span', { className: 'muted' }, 'Latest APK version, size, and SHA-256 publish automatically whenever Android updates. You can also check builds directly on '),
           el(
             'a',
             { href: releasesUrl, target: '_blank', rel: 'noopener noreferrer', className: 'site-footer-link', style: { fontWeight: '600', textDecoration: 'underline' } },

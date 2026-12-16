@@ -684,7 +684,8 @@ a:hover {
 
 .badge-neutral {
   background: var(--surface-variant);
-  color: var(--muted);
+  color: var(--text-secondary);
+  border: 1px solid var(--outline);
 }
 
 /* --- Landing & Get App Hub --- */
@@ -1705,7 +1706,7 @@ a:hover {
 
 .canvas-compare-list li.is-muted svg {
   color: var(--muted);
-  opacity: 0.72;
+  opacity: 0.88;
 }
 
 /* Made By / About Section */
@@ -2720,6 +2721,8 @@ a:hover {
 }
 
 .chip {
+  appearance: none;
+  -webkit-appearance: none;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
@@ -2734,17 +2737,44 @@ a:hover {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s var(--ease-spring);
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.14s var(--ease-spring);
 }
 
-.chip:active {
+.chip svg {
+  color: currentColor;
+  flex-shrink: 0;
+}
+
+.chip:hover:not(:disabled):not(.selected):not(.active):not([aria-selected="true"]):not([aria-current="page"]) {
+  background: var(--surface-variant);
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--outline));
+  color: var(--ink);
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.chip:active:not(:disabled) {
   transform: scale(0.95);
 }
 
-.chip.selected {
-  background: var(--primary-container);
+.chip:disabled,
+.chip[aria-disabled="true"] {
+  opacity: 0.52;
+  cursor: not-allowed;
+  pointer-events: none;
+  transform: none;
+}
+
+.chip.selected,
+.chip.active,
+.chip[aria-selected="true"],
+.chip[aria-current="page"] {
+  background: var(--primary);
   border-color: var(--primary);
-  color: var(--on-primary-container);
+  color: var(--on-primary);
 }
 
 .chip.chip-error.has-count svg {
@@ -2793,6 +2823,8 @@ a:hover {
 }
 
 .segment-btn {
+  appearance: none;
+  -webkit-appearance: none;
   position: relative;
   z-index: 1;
   min-height: 40px;
@@ -2800,7 +2832,7 @@ a:hover {
   border: none;
   border-radius: 999px;
   background: transparent;
-  color: color-mix(in srgb, var(--ink) 64%, transparent);
+  color: var(--text-secondary);
   font-family: var(--font-display);
   font-size: 13px;
   font-weight: 600;
@@ -2808,10 +2840,26 @@ a:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: color 0.18s ease, transform 0.14s var(--ease-spring);
+  transition: color 0.18s ease, background-color 0.18s ease, transform 0.14s var(--ease-spring);
 }
 
-.segment-btn:active {
+.segment-btn:hover:not(:disabled):not(.selected):not(.active) {
+  color: var(--ink);
+}
+
+.segment-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.segment-btn:disabled,
+.segment-btn[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.segment-btn:active:not(:disabled) {
   transform: scale(0.97);
 }
 
@@ -6283,6 +6331,8 @@ html.cts-capturing-clean .ai-screen-dock {
 }
 
 .ai-shop-tab-btn {
+  appearance: none;
+  -webkit-appearance: none;
   position: relative;
   z-index: 1;
   min-height: 40px;
@@ -6290,7 +6340,7 @@ html.cts-capturing-clean .ai-screen-dock {
   border: none;
   border-radius: 999px;
   background: transparent;
-  color: color-mix(in srgb, var(--ink) 64%, transparent);
+  color: var(--text-secondary);
   font-family: var(--font-display);
   font-size: 13px;
   font-weight: 600;
@@ -6301,8 +6351,18 @@ html.cts-capturing-clean .ai-screen-dock {
   transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 
-.ai-shop-tab-btn:hover {
+.ai-shop-tab-btn:hover:not(:disabled):not(.is-active) {
   color: var(--ink);
+}
+
+.ai-shop-tab-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.ai-shop-tab-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .ai-shop-tab-btn.is-active {
@@ -7772,9 +7832,10 @@ html.cts-capturing-clean .ai-screen-dock {
 
 .admin-seg-btn {
   appearance: none;
-  border: none;
+  -webkit-appearance: none;
+  border: 1px solid transparent;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-secondary);
   font-family: var(--font-body);
   font-size: 13px;
   font-weight: 600;
@@ -7788,16 +7849,28 @@ html.cts-capturing-clean .ai-screen-dock {
   transition:
     background-color 0.32s var(--ease-elegant),
     color 0.32s var(--ease-elegant),
+    border-color 0.2s ease,
     box-shadow 0.32s var(--ease-elegant);
 }
 
-.admin-seg-btn:hover:not(.active) {
+.admin-seg-btn:hover:not(.active):not(:disabled) {
   color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.admin-seg-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.admin-seg-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .admin-seg-btn.active {
   background: var(--surface);
-  color: var(--primary);
+  color: var(--ink);
   box-shadow: var(--shadow-xs);
 }
 
@@ -8727,38 +8800,68 @@ body {
 .btn-tonal {
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--primary-container) 78%, rgba(255, 255, 255, 0.4)) 0%,
-    color-mix(in srgb, var(--primary-container) 56%, transparent) 100%
+    color-mix(in srgb, var(--primary-container) 88%, var(--surface) 12%) 0%,
+    color-mix(in srgb, var(--primary-container) 72%, var(--surface-variant) 28%) 100%
   );
-  border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--lg-rim-border));
+  color: var(--on-primary-container);
+  border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--lg-rim-border));
   box-shadow: var(--lg-shadow-btn);
+}
+
+.btn-tonal:hover:not(:disabled) {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--primary-container) 96%, var(--primary) 8%) 0%,
+    color-mix(in srgb, var(--primary-container) 84%, var(--surface-variant) 16%) 100%
+  );
+  border-color: color-mix(in srgb, var(--primary) 46%, var(--lg-rim-border));
+  color: var(--on-primary-container);
+  filter: none;
 }
 
 .btn-outline {
   background: var(--lg-control-bg);
-  border: 1px solid var(--lg-rim-border);
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--ink) 20%, var(--lg-rim-border));
   box-shadow: var(--lg-shadow-btn);
+}
+
+.btn-outline:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 8%, var(--surface));
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--outline));
+  color: var(--ink);
 }
 
 .btn-danger-outline {
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--error-container) 72%, rgba(255, 255, 255, 0.25)) 0%,
-    color-mix(in srgb, var(--error-container) 45%, transparent) 100%
+    color-mix(in srgb, var(--error-container) 88%, var(--surface) 12%) 0%,
+    color-mix(in srgb, var(--error-container) 72%, transparent) 100%
   );
-  border: 1px solid color-mix(in srgb, var(--error) 34%, transparent);
+  color: var(--on-error-container);
+  border: 1px solid color-mix(in srgb, var(--error) 52%, transparent);
   box-shadow: var(--lg-shadow-btn);
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  background: var(--error-container);
+  color: var(--on-error-container);
+  border-color: var(--error);
 }
 
 .btn-ghost {
   background: transparent;
+  color: var(--primary);
+  border: 1px solid transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
 .btn-ghost:hover:not(:disabled) {
-  background: var(--lg-control-bg);
-  box-shadow: inset 0 1px 0 var(--lg-rim-top);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  border-color: var(--border-subtle);
+  color: var(--ink);
+  box-shadow: none;
 }
 
 .icon-btn,
@@ -8835,7 +8938,7 @@ body {
 .admin-seg-btn,
 .ai-shop-tab-btn {
   border-radius: 999px;
-  transition: transform 0.2s var(--ease-spring), background 0.22s var(--ease-standard), box-shadow 0.22s var(--ease-standard);
+  transition: transform 0.2s var(--ease-spring), background 0.22s var(--ease-standard), box-shadow 0.22s var(--ease-standard), color 0.18s ease;
 }
 
 .segmented-control button.active,
@@ -8843,10 +8946,11 @@ body {
 .admin-seg-btn.active,
 .ai-shop-tab-btn.is-active {
   background: var(--lg-cluster-active-bg);
+  color: var(--ink);
   box-shadow:
     0 4px 14px -4px rgba(31, 58, 95, 0.22),
-    inset 0 1px 1px rgba(255, 255, 255, 0.85),
-    inset 0 0 0 1px color-mix(in srgb, var(--primary) 20%, transparent);
+    inset 0 1px 1px var(--lg-rim-top),
+    inset 0 0 0 1px color-mix(in srgb, var(--primary) 24%, transparent);
 }
 
 .chip,
@@ -8861,18 +8965,38 @@ body {
   box-shadow: inset 0 1px 0 var(--lg-rim-top);
 }
 
-.chip:not(.selected),
+.chip:not(.selected):not(.active):not([aria-selected="true"]):not([aria-current="page"]),
 .ai-model-pill:not(.is-selected):not(.is-add-action),
 .ai-prompt-pill {
   background: var(--lg-control-bg);
-  border: 1px solid var(--lg-rim-border);
+  border: 1px solid color-mix(in srgb, var(--ink) 16%, var(--lg-rim-border));
+  color: var(--ink);
+}
+
+.chip:not(.selected):not(.active):not([aria-selected="true"]):not([aria-current="page"]):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 8%, var(--surface));
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--outline));
+  color: var(--ink);
 }
 
 .chip.selected,
+.chip.active,
+.chip[aria-selected="true"],
+.chip[aria-current="page"],
 .ai-model-pill.is-selected {
   box-shadow:
     0 6px 16px -4px color-mix(in srgb, var(--primary) 30%, transparent),
-    inset 0 1px 1px rgba(255, 255, 255, 0.65);
+    inset 0 1px 1px rgba(255, 255, 255, 0.42);
+}
+
+.chip:is(.selected, .active, [aria-selected="true"], [aria-current="page"]):not(.chip-error):not(.chip-late) {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--primary) 92%, #ffffff 8%) 0%,
+    var(--primary) 100%
+  );
+  border-color: color-mix(in srgb, var(--primary) 72%, rgba(255, 255, 255, 0.36));
+  color: var(--on-primary);
 }
 
 .day-pill {
@@ -9531,6 +9655,30 @@ body:not(.no-webgl) #app-root .btn-secondary {
   color: var(--on-secondary);
   border: 1px solid color-mix(in srgb, var(--secondary) 68%, rgba(255, 255, 255, 0.36));
   box-shadow: 0 10px 24px -8px color-mix(in srgb, var(--secondary) 26%, transparent);
+}
+
+/* Preserve high-contrast solid surfaces on selected filter/tab chips in WebGL mode */
+body:not(.no-webgl) #app-root .chip:is(.selected, .active, [aria-selected="true"], [aria-current="page"]):not(.chip-error):not(.chip-late) {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--primary) 92%, #ffffff 8%) 0%,
+    var(--primary) 100%
+  );
+  color: var(--on-primary);
+  border: 1px solid color-mix(in srgb, var(--primary) 72%, rgba(255, 255, 255, 0.42));
+  box-shadow: 0 6px 18px -4px color-mix(in srgb, var(--primary) 32%, transparent);
+}
+
+body:not(.no-webgl) #app-root .chip.chip-error.selected {
+  background: var(--error-container);
+  color: var(--on-error-container);
+  border: 1px solid var(--error);
+}
+
+body:not(.no-webgl) #app-root .chip.chip-late.selected {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  border: 1px solid var(--secondary);
 }
 
 /* Preserve semantic tint wash on WebGL Liquid Glass grade highlight card */
@@ -10490,6 +10638,8 @@ body::-webkit-scrollbar,
 }
 
 .auth-password-toggle {
+  appearance: none;
+  -webkit-appearance: none;
   position: absolute;
   right: 6px;
   top: 50%;
@@ -10503,6 +10653,23 @@ body::-webkit-scrollbar,
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.auth-password-toggle:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary-container) 80%, var(--surface-variant));
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--outline));
+  color: var(--ink);
+}
+
+.auth-password-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.auth-password-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .auth-field-hint {
@@ -10685,15 +10852,181 @@ body::-webkit-scrollbar,
   100% { top: 8%; opacity: 0.2; }
 }
 
+/* Liquid Glass Segmented Pill Tabs (.segmented / .seg-btn) — Canvas Walkthrough, Showcase & Feedback */
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--surface-variant) 86%, var(--surface) 14%);
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, var(--outline));
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow:
+    var(--shadow-xs),
+    inset 0 1px 0 var(--lg-rim-top);
+}
+
+@media (min-width: 600px) {
+  .segmented {
+    flex-wrap: nowrap;
+    border-radius: 999px;
+  }
+}
+
+.seg-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 15px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color 0.2s var(--ease-standard),
+    background 0.2s var(--ease-standard),
+    border-color 0.2s var(--ease-standard),
+    color 0.18s ease,
+    box-shadow 0.22s var(--ease-standard),
+    transform 0.18s var(--ease-spring);
+}
+
+@media (min-width: 600px) {
+  .seg-btn {
+    border-radius: 999px;
+  }
+}
+
+.seg-btn svg {
+  color: currentColor;
+  flex-shrink: 0;
+  opacity: 0.9;
+  transition: opacity 0.18s ease, color 0.18s ease;
+}
+
+.seg-btn:hover:not(:disabled):not(.active):not([aria-selected="true"]) {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 16%, transparent);
+  color: var(--ink);
+}
+
+.seg-btn:hover:not(:disabled) svg {
+  opacity: 1;
+}
+
+.seg-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+
+.seg-btn:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.seg-btn.active,
+.seg-btn[aria-selected="true"] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--primary) 92%, #ffffff 8%) 0%,
+    var(--primary) 100%
+  );
+  border-color: color-mix(in srgb, var(--primary) 72%, rgba(255, 255, 255, 0.36));
+  color: var(--on-primary);
+  box-shadow:
+    0 8px 20px -6px color-mix(in srgb, var(--primary) 34%, rgba(0, 0, 0, 0.28)),
+    inset 0 1px 1px rgba(255, 255, 255, 0.34);
+}
+
+.seg-btn.active svg,
+.seg-btn[aria-selected="true"] svg {
+  color: var(--on-primary);
+  opacity: 1;
+}
+
+.seg-btn.active:hover:not(:disabled),
+.seg-btn[aria-selected="true"]:hover:not(:disabled) {
+  filter: brightness(1.04);
+  color: var(--on-primary);
+}
+
+.seg-btn:disabled,
+.seg-btn[aria-disabled="true"] {
+  opacity: 0.52;
+  cursor: not-allowed;
+  pointer-events: none;
+  transform: none;
+  box-shadow: none;
+}
+
+:root[data-theme="dark"] .segmented {
+  background: rgba(20, 20, 27, 0.86);
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 12px 28px -10px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+:root[data-theme="dark"] .seg-btn:hover:not(:disabled):not(.active):not([aria-selected="true"]) {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.20);
+  color: #FFFFFF;
+}
+
+:root[data-theme="light"] .segmented {
+  background: rgba(226, 226, 236, 0.86);
+  border-color: rgba(14, 14, 18, 0.14);
+}
+
+:root[data-theme="light"] .seg-btn:hover:not(:disabled):not(.active):not([aria-selected="true"]) {
+  background: rgba(14, 14, 18, 0.07);
+  border-color: rgba(14, 14, 18, 0.14);
+  color: #0E0E12;
+}
+
 /* Canvas Walkthrough Tabs, APK Trust, Proof/Changelog & FAQ */
 .canvas-walkthrough-tabs {
   display: flex;
   justify-content: center;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
 
 .canvas-walkthrough-tabs .segmented {
-  width: min(100%, 620px);
+  display: grid;
+  grid-template-columns: 1fr;
+  width: min(100%, 680px);
+}
+
+@media (min-width: 600px) {
+  .canvas-walkthrough-tabs .segmented {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.showcase-card .segmented {
+  max-width: 100%;
+}
+
+@media (max-width: 599px) {
+  .showcase-card .segmented {
+    width: 100% !important;
+    display: grid;
+    grid-template-columns: 1fr;
+  }
 }
 
 .apk-trust-box {
@@ -11028,6 +11361,8 @@ body::-webkit-scrollbar,
 }
 
 .demo-check-btn {
+  appearance: none;
+  -webkit-appearance: none;
   width: 28px;
   height: 28px;
   flex-shrink: 0;
@@ -11039,9 +11374,15 @@ body::-webkit-scrollbar,
   background: var(--surface-variant);
   color: var(--ink);
   cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.14s var(--ease-spring);
 }
 
-.demo-check-btn.is-done {
+.demo-check-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+
+.demo-check-btn.is-done,
+.demo-check-btn.checked {
   background: var(--tertiary);
   border-color: var(--tertiary);
   color: var(--on-tertiary);
@@ -11064,9 +11405,115 @@ body::-webkit-scrollbar,
   border: 1px solid var(--outline);
 }
 
-.demo-sim-step.active {
+.demo-sim-step.active,
+.demo-sim-step.is-active {
   border-color: var(--tertiary);
   background: color-mix(in srgb, var(--tertiary-container) 55%, var(--surface));
+}
+
+/* Redesigned Interactive Demo Context Ribbon (embedded in real Workspace shell) */
+.demo-context-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--surface) 88%, var(--tertiary-container) 12%);
+  border: 1px solid color-mix(in srgb, var(--tertiary) 36%, var(--outline));
+  box-shadow: var(--shadow-xs);
+}
+
+.demo-context-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.demo-context-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.demo-workspace-shell .desktop-rail .demo-rail-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  width: fit-content;
+  margin-top: 6px;
+}
+
+.demo-detail-modal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.feedback-modal-sheet {
+  max-width: 540px;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+}
+
+.feedback-modal-sheet .segmented {
+  display: grid;
+  grid-template-columns: 1fr;
+  width: 100%;
+}
+
+@media (min-width: 520px) {
+  .feedback-modal-sheet .segmented {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.feedback-modal-sheet .seg-btn {
+  padding: 9px 10px;
+  font-size: 12.5px;
+}
+
+.feedback-fallback-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-variant);
+  border: 1px solid var(--outline);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.feedback-email-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  user-select: all;
 }
 
 /* Guided Onboarding Wizard */
@@ -11089,18 +11536,37 @@ body::-webkit-scrollbar,
 }
 
 .onboarding-step-pill {
+  appearance: none;
+  -webkit-appearance: none;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 6px 8px;
+  padding: 7px 8px;
   border-radius: 999px;
   border: 1px solid var(--outline);
   background: var(--surface-variant);
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.onboarding-step-pill:hover:not(:disabled):not(.active) {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--outline));
+  background: color-mix(in srgb, var(--ink) 6%, var(--surface-variant));
+}
+
+.onboarding-step-pill:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.onboarding-step-pill:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .onboarding-step-pill.active {
@@ -11112,7 +11578,7 @@ body::-webkit-scrollbar,
 .onboarding-step-pill.done {
   background: var(--tertiary-container);
   color: var(--on-tertiary-container);
-  border-color: transparent;
+  border-color: color-mix(in srgb, var(--tertiary) 36%, transparent);
 }
 
 .onboarding-option-grid {

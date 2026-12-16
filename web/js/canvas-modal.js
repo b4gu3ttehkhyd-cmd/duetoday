@@ -128,7 +128,11 @@ export function renderCanvasConnectModal({
   });
 
   const modeBodyHost = el('div', { className: 'stack-md' });
-  const modeTabsHost = el('div', { className: 'row-wrap' });
+  const modeTabsHost = el('div', {
+    className: 'row-wrap',
+    role: 'tablist',
+    'aria-label': 'Canvas connection method'
+  });
 
   const saveBtn = el(
     'button',
@@ -209,6 +213,8 @@ export function renderCanvasConnectModal({
         'button',
         {
           type: 'button',
+          role: 'tab',
+          'aria-selected': activeMode === 'token' ? 'true' : 'false',
           className: `chip${activeMode === 'token' ? ' selected' : ''}`,
           onClick: () => {
             activeMode = 'token';
@@ -222,6 +228,8 @@ export function renderCanvasConnectModal({
         'button',
         {
           type: 'button',
+          role: 'tab',
+          'aria-selected': activeMode === 'ics' ? 'true' : 'false',
           className: `chip${activeMode === 'ics' ? ' selected' : ''}`,
           onClick: () => {
             activeMode = 'ics';

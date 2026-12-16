@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 
 data class AppUpdateInfo(
     val versionName: String,
+    val versionCode: Int = 0,
     val commitSha: String,
     val shortSha: String,
     val sizeBytes: Long,
@@ -84,6 +85,7 @@ class AppUpdateChecker(
     internal fun parseBuildInfo(jsonText: String): AppUpdateInfo {
         val json = JSONObject(jsonText)
         val versionName = json.optString("versionName", "1.0").trim().ifBlank { "1.0" }
+        val versionCode = json.optInt("versionCode", 0).coerceAtLeast(0)
         val commitSha = json.optString("commitSha", "").trim()
         val shortSha = commitSha.take(7)
         val sizeBytes = json.optLong("sizeBytes", 0L).coerceAtLeast(0L)
@@ -100,11 +102,13 @@ class AppUpdateChecker(
 
         val updateAvailable = computeIsUpdateAvailable(
             remoteCommitSha = commitSha,
-            remoteBuiltAtMs = builtAtMs
+            remoteBuiltAtMs = builtAtMs,
+            remoteVersionCode = versionCode
         )
 
         return AppUpdateInfo(
             versionName = versionName,
+            versionCode = versionCode,
             commitSha = commitSha,
             shortSha = shortSha,
             sizeBytes = sizeBytes,
@@ -116,12 +120,24 @@ class AppUpdateChecker(
         )
     }
 
-    private fun computeIsUpdateAvailable(
+    internal fun computeIsUpdateAvailable(
         remoteCommitSha: String,
-        remoteBuiltAtMs: Long
+        remoteBuiltAtMs: Long,
+        remoteVersionCode: Int = 0,
+        localSha: String = BuildConfig.APP_COMMIT_SHA.trim(),
+        localBuildMs: Long = BuildConfig.APP_BUILD_TIME_MS,
+        localVersionCode: Int = BuildConfig.VERSION_CODE
     ): Boolean {
-        val localSha = BuildConfig.APP_COMMIT_SHA.trim()
-        val localBuildMs = BuildConfig.APP_BUILD_TIME_MS
+        if (remoteVersionCode > 0 && localVersionCode > 1) {
+            if (remoteVersionCode < localVersionCode) {
+                return false
+            }
+            if (remoteVersionCode == localVersionCode &&
+                (localSha.isBlank() || remoteCommitSha.equals(localSha, ignoreCase = true))
+            ) {
+                return false
+            }
+        }
 
         if (localSha.isNotEmpty()) {
             if (remoteCommitSha.isBlank() || remoteCommitSha.equals(localSha, ignoreCase = true)) {

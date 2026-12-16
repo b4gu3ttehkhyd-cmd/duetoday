@@ -3480,5 +3480,277 @@ export function renderDeleteAccountModal({ email = '', onClose, onConfirmDelete 
   );
 }
 
+const FEEDBACK_RECIPIENT = 'b4gu3ttehkhyd@gmail.com';
+
+export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }) {
+  const categories = [
+    {
+      id: 'bug',
+      label: 'Bug Report',
+      iconName: 'error',
+      subject: 'DueToday Bug Report',
+      placeholder: 'What happened, what device/browser were you using, and what did you expect to see?'
+    },
+    {
+      id: 'feature',
+      label: 'Feature Request',
+      iconName: 'sparkle',
+      subject: 'DueToday Feature Request',
+      placeholder: 'What feature or workflow would help during classes or exam week?'
+    },
+    {
+      id: 'quote',
+      label: 'Student Quote',
+      iconName: 'chat',
+      subject: 'DueToday Student Quote (With Permission)',
+      placeholder: 'Share a short honest quote about how you use DueToday (e.g., Canvas deadlines, schedule, grades, or focus timer).'
+    }
+  ];
+
+  let activeCategory = categories.some((c) => c.id === initialCategory) ? initialCategory : 'bug';
+  let quotePermission = false;
+
+  const statusBox = el('div', { className: 'info-callout', style: { display: 'none' } });
+  const showStatus = (msg, tone = '') => {
+    statusBox.className = tone ? `info-callout ${tone}` : 'info-callout';
+    statusBox.replaceChildren(el('span', {}, msg));
+    statusBox.style.display = 'flex';
+  };
+  const clearStatus = () => {
+    statusBox.style.display = 'none';
+  };
+
+  const nameInput = el('input', {
+    className: 'input',
+    type: 'text',
+    maxLength: 80,
+    autocomplete: 'off',
+    placeholder: 'Optional — e.g., Alex C., Grade 10 (or leave blank)'
+  });
+
+  const messageInput = el('textarea', {
+    className: 'textarea',
+    rows: 4,
+    maxLength: 2000,
+    placeholder: categories.find((c) => c.id === activeCategory)?.placeholder || ''
+  });
+  messageInput.addEventListener('input', clearStatus);
+
+  const permissionCheckbox = el('input', {
+    type: 'checkbox',
+    checked: false,
+    style: { width: '16px', height: '16px', accentColor: 'var(--primary)', marginTop: '2px', flexShrink: '0' },
+    onChange: (e) => {
+      quotePermission = Boolean(e.target.checked);
+      clearStatus();
+    }
+  });
+
+  const permissionRow = el(
+    'label',
+    {
+      className: 'row-gap',
+      style: {
+        display: 'none',
+        alignItems: 'flex-start',
+        gap: '10px',
+        cursor: 'pointer',
+        padding: '10px 12px',
+        borderRadius: '12px',
+        border: '1px solid var(--border)',
+        background: 'var(--surface-variant)'
+      }
+    },
+    permissionCheckbox,
+    el(
+      'span',
+      { style: { fontSize: '13px', lineHeight: '1.45', color: 'var(--ink)' } },
+      'Yes, Jeffrey has my permission to publish this quote (with the name/initials I wrote above, or anonymously if left blank) in the Student Feedback section of DueToday.'
+    )
+  );
+
+  const tabsHost = el('div', {
+    className: 'segmented',
+    role: 'tablist',
+    'aria-label': 'Feedback category'
+  });
+
+  function getCategoryMeta() {
+    return categories.find((c) => c.id === activeCategory) || categories[0];
+  }
+
+  function buildDraftParts() {
+    const meta = getCategoryMeta();
+    const message = messageInput.value.trim();
+    const sender = nameInput.value.trim();
+    const lines = [
+      `Category: ${meta.label}`,
+      sender ? `From: ${sender}` : 'From: Student (anonymous)',
+      activeCategory === 'quote' ? `Permission to publish quote: ${quotePermission ? 'Yes' : 'No'}` : null,
+      `Page: ${window.location.origin}${window.location.pathname}`,
+      '',
+      message
+    ].filter((line) => line !== null);
+    return {
+      to: FEEDBACK_RECIPIENT,
+      subject: meta.subject,
+      body: lines.join('\n')
+    };
+  }
+
+  function validateDraft() {
+    const message = messageInput.value.trim();
+    if (!message) {
+      showStatus('Please write a short message first so your email draft is ready to send.', 'warn');
+      messageInput.focus();
+      return null;
+    }
+    if (activeCategory === 'quote' && !quotePermission) {
+      showStatus('Tick the permission box above if you want your quote considered for the Student Feedback section, or switch to Feature Request / Bug Report.', 'warn');
+      return null;
+    }
+    return buildDraftParts();
+  }
+
+  function renderTabs() {
+    const meta = getCategoryMeta();
+    messageInput.placeholder = meta.placeholder;
+    permissionRow.style.display = activeCategory === 'quote' ? 'flex' : 'none';
+    tabsHost.replaceChildren(
+      ...categories.map((cat) =>
+        el(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            'aria-selected': activeCategory === cat.id ? 'true' : 'false',
+            className: `seg-btn${activeCategory === cat.id ? ' active' : ''}`,
+            onClick: () => {
+              activeCategory = cat.id;
+              clearStatus();
+              renderTabs();
+            }
+          },
+          icon(cat.iconName, 14),
+          cat.label
+        )
+      )
+    );
+  }
+  renderTabs();
+
+  const openEmailBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-primary btn-sm',
+      onClick: () => {
+        const draft = validateDraft();
+        if (!draft) return;
+        const mailtoHref = `mailto:${draft.to}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(draft.body)}`;
+        const link = document.createElement('a');
+        link.href = mailtoHref;
+        link.rel = 'noopener noreferrer';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        showStatus(
+          'Opened your default email app with a prefilled draft — review it and press Send there. If no email app opened, use "Copy Email & Message" below.'
+        );
+      }
+    },
+    icon('mail', 15),
+    'Open Email Draft'
+  );
+
+  const copyFallbackBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-outline btn-sm',
+      onClick: () => {
+        const draft = validateDraft();
+        if (!draft) return;
+        const fullText = `To: ${draft.to}\nSubject: ${draft.subject}\n\n${draft.body}`;
+        if (typeof onCopy === 'function') {
+          onCopy(fullText, 'Email & message copied — paste it into Gmail or your mail app.');
+        } else if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(fullText).catch(() => {});
+        }
+        showStatus(`Copied your draft and recipient (${draft.to}). Paste it into Gmail or any mail app whenever you're ready to send.`);
+      }
+    },
+    icon('copy', 15),
+    'Copy Email & Message'
+  );
+
+  const shell = createModalShell(
+    'Share Feedback with Jeffrey',
+    onClose,
+    [
+      el(
+        'p',
+        { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.55' } },
+        'Pick a topic, write your message, and press Open Email Draft when ready. Nothing is sent automatically — you always review and send from your own email app.'
+      ),
+      tabsHost,
+      el(
+        'label',
+        { className: 'field' },
+        el('span', { className: 'field-label' }, 'Your Name or Initials (Optional)'),
+        nameInput
+      ),
+      el(
+        'label',
+        { className: 'field' },
+        el('span', { className: 'field-label' }, 'Message'),
+        messageInput
+      ),
+      permissionRow,
+      el(
+        'div',
+        { className: 'info-callout' },
+        el('strong', {}, 'Privacy reminder'),
+        el('span', { className: 'muted' }, 'Never paste Canvas access tokens, school passwords, or private account links in feedback messages.')
+      ),
+      statusBox,
+      el(
+        'div',
+        { className: 'feedback-fallback-box' },
+        el(
+          'div',
+          { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+          el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'No default mail app on this Chromebook or browser? Copy and email directly:'),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-ghost btn-xs mono feedback-email-chip',
+              onClick: () => {
+                if (typeof onCopy === 'function') {
+                  onCopy(FEEDBACK_RECIPIENT, `Copied ${FEEDBACK_RECIPIENT}`);
+                } else if (navigator.clipboard?.writeText) {
+                  navigator.clipboard.writeText(FEEDBACK_RECIPIENT).catch(() => {});
+                }
+                showStatus(`Copied ${FEEDBACK_RECIPIENT} to your clipboard.`);
+              }
+            },
+            icon('copy', 13),
+            FEEDBACK_RECIPIENT
+          )
+        )
+      )
+    ],
+    [
+      el('button', { type: 'button', className: 'btn btn-ghost btn-sm', onClick: onClose }, 'Close'),
+      copyFallbackBtn,
+      openEmailBtn
+    ]
+  );
+  const sheet = shell.querySelector('.modal-sheet');
+  if (sheet) sheet.classList.add('feedback-modal-sheet');
+  return shell;
+}
+
 
 

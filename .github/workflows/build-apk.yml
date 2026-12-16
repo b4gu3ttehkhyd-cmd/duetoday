@@ -3,6 +3,16 @@ name: Build DueToday APK & Deploy Web App
 on:
   push:
   workflow_dispatch:
+    inputs:
+      build_android:
+        description: 'Android APK build mode (force = rebuild APK now, auto = only if Android files changed in latest commit, skip = deploy web only and keep current APK)'
+        required: false
+        default: 'force'
+        type: choice
+        options:
+          - force
+          - auto
+          - skip
 
 permissions:
   contents: read
@@ -20,32 +30,60 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v6
         with:
-          distribution: temurin
-          java-version: '21'
+          fetch-depth: 0
 
-      - name: Set up Android SDK & accept licenses
+      - name: Configure GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v6
+
+      - name: Detect Android-affecting changes
+        id: detect
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          DISPATCH_BUILD_ANDROID: ${{ inputs.build_android || 'force' }}
+        run: python3 .github/scripts/detect_android_changes.py
+
+      - name: Preserve existing Android release (web-only deploy)
+        id: preserve
+        if: steps.detect.outputs.should_build_android == 'false'
+        env:
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PRESERVED_OUTPUT_DIR: /tmp/preserved-android-release
+        run: python3 .github/scripts/preserve_android_release.py
+
+      - name: Resolve final Android build plan
+        id: android_plan
+        env:
+          DETECT_SHOULD_BUILD: ${{ steps.detect.outputs.should_build_android }}
+          DETECT_REASON: ${{ steps.detect.outputs.reason }}
+          PRESERVED_OK: ${{ steps.preserve.outputs.preserved }}
+          PRESERVED_MSG: ${{ steps.preserve.outputs.message }}
         run: |
-          SDKMANAGER=$(command -v sdkmanager || find "${ANDROID_HOME:-/usr/local/lib/android/sdk}" -name sdkmanager -type f 2>/dev/null | head -n 1)
-          echo "Using sdkmanager: $SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-36.1" "platform-tools"
+          if [ "$DETECT_SHOULD_BUILD" = "true" ]; then
+            echo "build_android=true" >> "$GITHUB_OUTPUT"
+            echo "mode=built" >> "$GITHUB_OUTPUT"
+            echo "summary=Building new Android APK: ${DETECT_REASON}" >> "$GITHUB_OUTPUT"
+            echo "::notice::Building new Android APK: ${DETECT_REASON}"
+          elif [ "$PRESERVED_OK" = "true" ]; then
+            echo "build_android=false" >> "$GITHUB_OUTPUT"
+            echo "mode=preserved" >> "$GITHUB_OUTPUT"
+            echo "summary=Web-only deploy (${DETECT_REASON}). ${PRESERVED_MSG}" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping Android APK build (${DETECT_REASON}). ${PRESERVED_MSG}"
+          else
+            echo "build_android=true" >> "$GITHUB_OUTPUT"
+            echo "mode=built-fallback" >> "$GITHUB_OUTPUT"
+            echo "summary=Fallback Android APK build required (${PRESERVED_MSG:-existing release unavailable})" >> "$GITHUB_OUTPUT"
+            echo "::warning::Could not preserve existing Android release (${PRESERVED_MSG:-unavailable}); falling back to building a fresh Android APK."
+          fi
 
-      - name: Set up Gradle 9.9.4
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: '9.9.4'
-          cache-disabled: false
-          cache-read-only: false
-
-      - name: Prepare debug keystore & Firebase config
+      - name: Prepare Firebase config
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           FIRESTORE_DATABASE_ID: ${{ secrets.FIRESTORE_DATABASE_ID }}
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           python3 - <<'PY'
           import json, os, xml.etree.ElementTree as ET
@@ -62,13 +100,6 @@ jobs:
               except Exception:
                   return ''
 
-          def count_oauth_clients(raw_text):
-              try:
-                  data = json.loads(raw_text)
-                  return sum(len(c.get('oauth_client') or []) for c in (data.get('client') or []))
-              except Exception:
-                  return 0
-
           repo_gs_raw = open(gs_path, encoding='utf-8').read() if os.path.exists(gs_path) else ''
           repo_project_id = load_project_id(repo_gs_raw)
           repo_is_valid = bool(repo_project_id) and repo_project_id != 'remixed-project-id'
@@ -76,7 +107,6 @@ jobs:
           secret_project_id = load_project_id(secret_gs_raw) if secret_gs_raw else ''
           secret_is_valid = bool(secret_project_id) and secret_project_id != 'remixed-project-id'
 
-          used_repo_default = False
           if secret_is_valid:
               if repo_is_valid and secret_project_id != repo_project_id:
                   print(
@@ -85,8 +115,6 @@ jobs:
                   )
               with open(gs_path, 'w', encoding='utf-8') as f:
                   f.write(secret_gs_raw)
-          elif repo_is_valid:
-              used_repo_default = True
 
           if not os.path.exists(gs_path):
               print('::error::app/google-services.json is missing. Add the GOOGLE_SERVICES_JSON secret in GitHub repo Settings -> Secrets and variables -> Actions.')
@@ -139,6 +167,35 @@ jobs:
               f.write('\n'.join(expected_hashes))
           print(f'Expected Android OAuth SHA-1 hashes in google-services.json: {expected_hashes}')
           PY
+
+      - name: Set up JDK 21
+        if: steps.android_plan.outputs.build_android == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK & accept licenses
+        if: steps.android_plan.outputs.build_android == 'true'
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || find "${ANDROID_HOME:-/usr/local/lib/android/sdk}" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-36.1" "platform-tools"
+
+      - name: Set up Gradle 9.9.4
+        if: steps.android_plan.outputs.build_android == 'true'
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.9.4'
+          cache-disabled: false
+          cache-read-only: false
+
+      - name: Prepare debug keystore
+        if: steps.android_plan.outputs.build_android == 'true'
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
             SECRET_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//; s/://g' | tr 'A-F' 'a-f')
@@ -160,6 +217,7 @@ jobs:
           fi
 
       - name: Build Optimized Release APK
+        if: steps.android_plan.outputs.build_android == 'true'
         run: |
           set -o pipefail
           APP_BUILD_TIME_MS=$(date +%s%3N)
@@ -218,6 +276,7 @@ jobs:
           fi
 
       - name: Upload APK artifact
+        if: steps.android_plan.outputs.build_android == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: DueToday-APK
@@ -226,6 +285,10 @@ jobs:
 
       - name: Stage GitHub Pages site with APK, metadata & Firebase web config
         env:
+          BUILD_ANDROID: ${{ steps.android_plan.outputs.build_android }}
+          ANDROID_MODE: ${{ steps.android_plan.outputs.mode }}
+          ANDROID_SUMMARY: ${{ steps.android_plan.outputs.summary }}
+          PRESERVED_OUTPUT_DIR: /tmp/preserved-android-release
           COMMIT_SHA: ${{ github.sha }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
@@ -239,64 +302,108 @@ jobs:
           rm -rf pages-dist
           mkdir -p pages-dist/downloads
           cp -r web/. pages-dist/
-          SHORT_SHA="${COMMIT_SHA:0:7}"
-          cp app/build/outputs/apk/release/app-release.apk pages-dist/downloads/DueToday.apk
-          if [ -n "$SHORT_SHA" ]; then
-            cp app/build/outputs/apk/release/app-release.apk "pages-dist/downloads/DueToday-${SHORT_SHA}.apk"
-          fi
           touch pages-dist/.nojekyll
+
+          if [ "$BUILD_ANDROID" = "true" ]; then
+            SHORT_SHA="${COMMIT_SHA:0:7}"
+            cp app/build/outputs/apk/release/app-release.apk pages-dist/downloads/DueToday.apk
+            if [ -n "$SHORT_SHA" ]; then
+              cp app/build/outputs/apk/release/app-release.apk "pages-dist/downloads/DueToday-${SHORT_SHA}.apk"
+            fi
+          else
+            cp "${PRESERVED_OUTPUT_DIR}/DueToday.apk" pages-dist/downloads/DueToday.apk
+            cp "${PRESERVED_OUTPUT_DIR}/build-info.json" pages-dist/downloads/build-info.json
+            for VERSIONED_APK in "${PRESERVED_OUTPUT_DIR}"/DueToday-*.apk; do
+              if [ -f "$VERSIONED_APK" ]; then
+                cp "$VERSIONED_APK" pages-dist/downloads/
+              fi
+            done
+          fi
 
           python3 - <<'PY'
           import datetime, hashlib, json, os, re, xml.etree.ElementTree as ET
 
-          commit_sha = (os.environ.get('COMMIT_SHA') or '').strip()
-          short_sha = commit_sha[:7]
-          versioned_name = f'DueToday-{short_sha}.apk' if short_sha else 'DueToday.apk'
-          apk_path = f'pages-dist/downloads/{versioned_name}'
-          if not os.path.exists(apk_path):
-              apk_path = 'pages-dist/downloads/DueToday.apk'
-              versioned_name = 'DueToday.apk'
+          build_android = (os.environ.get('BUILD_ANDROID') or '').strip().lower() == 'true'
+          android_mode = (os.environ.get('ANDROID_MODE') or '').strip()
+          android_summary = (os.environ.get('ANDROID_SUMMARY') or '').strip()
 
-          sha256 = hashlib.sha256()
-          with open(apk_path, 'rb') as f:
-              for chunk in iter(lambda: f.read(65536), b''):
-                  sha256.update(chunk)
+          if build_android:
+              commit_sha = (os.environ.get('COMMIT_SHA') or '').strip()
+              short_sha = commit_sha[:7]
+              versioned_name = f'DueToday-{short_sha}.apk' if short_sha else 'DueToday.apk'
+              apk_path = f'pages-dist/downloads/{versioned_name}'
+              if not os.path.exists(apk_path):
+                  apk_path = 'pages-dist/downloads/DueToday.apk'
+                  versioned_name = 'DueToday.apk'
 
-          run_number = (os.environ.get('GITHUB_RUN_NUMBER') or '').strip()
-          if run_number.isdigit():
-              version_name = f'1.0.{run_number}'
+              sha256 = hashlib.sha256()
+              with open(apk_path, 'rb') as f:
+                  for chunk in iter(lambda: f.read(65536), b''):
+                      sha256.update(chunk)
+
+              run_number = (os.environ.get('GITHUB_RUN_NUMBER') or '').strip()
+              if run_number.isdigit():
+                  version_name = f'1.0.{run_number}'
+                  version_code = int(run_number) + 100
+              else:
+                  version_name = '1.0'
+                  version_code = 1
+                  if os.path.exists('app/build.gradle.kts'):
+                      gradle_text = open('app/build.gradle.kts', encoding='utf-8').read()
+                      m = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
+                      if m:
+                          version_name = m.group(1)
+
+              raw_build_ms = (os.environ.get('APP_BUILD_TIME_MS') or '').strip()
+              built_at_ms = int(raw_build_ms) if raw_build_ms.isdigit() else int(
+                  datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000
+              )
+              built_at_iso = datetime.datetime.fromtimestamp(
+                  built_at_ms / 1000.0, tz=datetime.timezone.utc
+              ).isoformat().replace('+00:00', 'Z')
+
+              repo_slug = (os.environ.get('GITHUB_REPOSITORY') or 'b4gu3ttehkhyd-cmd/duetoday').strip()
+              build_info = {
+                  'apkUrl': f'./downloads/{versioned_name}',
+                  'apkFilename': versioned_name,
+                  'versionName': version_name,
+                  'versionCode': version_code,
+                  'sizeBytes': os.path.getsize(apk_path),
+                  'sha256': sha256.hexdigest(),
+                  'builtAtIso': built_at_iso,
+                  'builtAtMs': built_at_ms,
+                  'commitSha': commit_sha,
+                  'releasesUrl': f'https://github.com/{repo_slug}/releases'
+              }
+              with open('pages-dist/downloads/build-info.json', 'w', encoding='utf-8') as f:
+                  json.dump(build_info, f, indent=2)
+              assert os.path.getsize('pages-dist/downloads/build-info.json') > 0, 'downloads/build-info.json was not generated'
+              print(f'Generated pages-dist/downloads/build-info.json ({version_name}, code={version_code}, {build_info["sizeBytes"]} bytes, sha256={build_info["sha256"][:12]}...)')
           else:
-              version_name = '1.0'
-              if os.path.exists('app/build.gradle.kts'):
-                  gradle_text = open('app/build.gradle.kts', encoding='utf-8').read()
-                  m = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
-                  if m:
-                      version_name = m.group(1)
+              build_info = json.load(open('pages-dist/downloads/build-info.json', encoding='utf-8'))
+              apk_filename = build_info.get('apkFilename') or 'DueToday.apk'
+              staged_apk = f'pages-dist/downloads/{apk_filename}'
+              assert os.path.isfile(staged_apk), f'Preserved APK missing: {staged_apk}'
+              assert os.path.isfile('pages-dist/downloads/DueToday.apk'), 'Preserved DueToday.apk missing'
+              h = hashlib.sha256()
+              with open(staged_apk, 'rb') as f:
+                  for chunk in iter(lambda: f.read(65536), b''):
+                      h.update(chunk)
+              assert h.hexdigest().lower() == str(build_info.get('sha256') or '').lower(), 'Preserved APK SHA-256 mismatch after staging'
+              print(
+                  f'Preserved pages-dist/downloads/build-info.json '
+                  f'(v{build_info.get("versionName")}, {str(build_info.get("commitSha") or "")[:7]}, '
+                  f'{build_info.get("sizeBytes")} bytes, sha256={str(build_info.get("sha256") or "")[:12]}...)'
+              )
 
-          raw_build_ms = (os.environ.get('APP_BUILD_TIME_MS') or '').strip()
-          built_at_ms = int(raw_build_ms) if raw_build_ms.isdigit() else int(
-              datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000
-          )
-          built_at_iso = datetime.datetime.fromtimestamp(
-              built_at_ms / 1000.0, tz=datetime.timezone.utc
-          ).isoformat().replace('+00:00', 'Z')
-
-          repo_slug = (os.environ.get('GITHUB_REPOSITORY') or 'b4gu3ttehkhyd-cmd/duetoday').strip()
-          build_info = {
-              'apkUrl': f'./downloads/{versioned_name}',
-              'apkFilename': versioned_name,
-              'versionName': version_name,
-              'sizeBytes': os.path.getsize(apk_path),
-              'sha256': sha256.hexdigest(),
-              'builtAtIso': built_at_iso,
-              'builtAtMs': built_at_ms,
-              'commitSha': commit_sha,
-              'releasesUrl': f'https://github.com/{repo_slug}/releases'
-          }
-          with open('pages-dist/downloads/build-info.json', 'w', encoding='utf-8') as f:
-              json.dump(build_info, f, indent=2)
-          assert os.path.getsize('pages-dist/downloads/build-info.json') > 0, 'downloads/build-info.json was not generated'
-          print(f'Generated pages-dist/downloads/build-info.json ({version_name}, {build_info["sizeBytes"]} bytes, sha256={build_info["sha256"][:12]}...)')
+          summary_path = (os.environ.get('GITHUB_STEP_SUMMARY') or '').strip()
+          if summary_path:
+              with open(summary_path, 'a', encoding='utf-8') as sf:
+                  sf.write('## DueToday Deploy Summary\n\n')
+                  sf.write(f'- **Android release action:** `{android_mode}` — {android_summary}\n')
+                  sf.write(f'- **Published Android version:** `v{build_info.get("versionName")}` (`{str(build_info.get("commitSha") or "")[:7]}`)\n')
+                  sf.write(f'- **Published APK:** `{build_info.get("apkFilename")}` ({build_info.get("sizeBytes")} bytes, SHA-256 `{str(build_info.get("sha256") or "")[:16]}...`)\n')
+                  sf.write('- **Web app:** Staged and deploying to GitHub Pages.\n')
 
           database_id = ''
           xml_path = 'app/src/main/res/values/firebase_applet_config.xml'
@@ -353,9 +460,6 @@ jobs:
           test -s pages-dist/downloads/build-info.json
           test -s pages-dist/downloads/DueToday.apk
           cat pages-dist/downloads/build-info.json
-
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v6
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v5
