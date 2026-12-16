@@ -20,6 +20,7 @@ export function renderLandingHub({
   authBusy,
   authError,
   buildInfo,
+  appVersion = '',
   theme,
   onToggleTheme,
   onOpenSignIn,
@@ -363,7 +364,7 @@ export function renderLandingHub({
         onOpenDemo,
         onOpenWorkspace
       }),
-      renderSiteFooter({ buildInfo, apkUrl, apkFilename })
+      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion })
     ),
     !user
       ? el(
@@ -1294,8 +1295,16 @@ function renderClosingCtaSection({
   );
 }
 
-function renderSiteFooter({ buildInfo, apkUrl, apkFilename }) {
-  const buildLabel = buildInfo?.commitSha ? `Build ${buildInfo.commitSha.slice(0, 7)}` : 'Web App Ready';
+function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '' }) {
+  const versionParts = [];
+  if (appVersion) versionParts.push(`Web ${appVersion}`);
+  if (buildInfo?.versionName) {
+    const shortSha = buildInfo?.commitSha ? ` (${String(buildInfo.commitSha).slice(0, 7)})` : '';
+    versionParts.push(`Android v${buildInfo.versionName}${shortSha}`);
+  } else if (buildInfo?.commitSha) {
+    versionParts.push(`Build ${String(buildInfo.commitSha).slice(0, 7)}`);
+  }
+  const buildLabel = versionParts.length ? versionParts.join(' · ') : 'Web App Ready';
   const currentYear = new Date().getFullYear();
   return el(
     'footer',

@@ -90,7 +90,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=92';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=91';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=92';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -163,7 +163,7 @@ import {
   isNoteReminderPast
 } from './note-reminder.js?v=1';
 
-const WEB_APP_VERSION = 'v122';
+const WEB_APP_VERSION = 'v124';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -278,6 +278,10 @@ let dueHiddenBannerHost = null;
 let dueResultsHost = null;
 let pendingSwWaitingWorker = null;
 let swUpdateToastShown = false;
+let swUpdateApplying = false;
+let swReloadTriggered = false;
+let swPromptedWorkers = new WeakSet();
+let icsStaleBootRefreshAttemptedUid = '';
 let canvasAutoSyncTimer = null;
 let focusTickerInterval = null;
 let visibilitySyncBound = false;
@@ -303,6 +307,7 @@ let lastLocalQuotaCommitAtMs = 0;
 const CANVAS_AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 const CANVAS_BOOT_STALE_MS = 2 * 60 * 1000;
 const CANVAS_RESUME_STALE_MS = 5 * 60 * 1000;
+const CANVAS_STALE_24H_MS = 24 * 60 * 60 * 1000;
 const SW_UPDATE_THROTTLE_MS = 20 * 1000;
 
 function loadSavedAiModelChoice() {
@@ -639,8 +644,27 @@ async function copyText(text, successMsg) {
   }
 }
 
+function triggerSwReloadOnce() {
+  if (swReloadTriggered) return;
+  swReloadTriggered = true;
+  window.location.reload();
+}
+
+function isGenuineWaitingServiceWorker(waitingWorker) {
+  if (!waitingWorker || !('serviceWorker' in navigator)) return false;
+  const controller = navigator.serviceWorker.controller;
+  // Never show an update prompt on first install (no existing controller) or if the worker is already active/redundant.
+  if (!controller) return false;
+  if (waitingWorker === controller) return false;
+  if (waitingWorker.state && waitingWorker.state !== 'installed') return false;
+  return true;
+}
+
 function promptServiceWorkerUpdate(waitingWorker) {
-  if (!waitingWorker) return;
+  if (swUpdateApplying || swReloadTriggered) return;
+  if (!isGenuineWaitingServiceWorker(waitingWorker)) return;
+  if (swPromptedWorkers.has(waitingWorker)) return;
+  swPromptedWorkers.add(waitingWorker);
   pendingSwWaitingWorker = waitingWorker;
   if (swUpdateToastShown) return;
   swUpdateToastShown = true;
@@ -648,49 +672,73 @@ function promptServiceWorkerUpdate(waitingWorker) {
     actionLabel: 'Refresh',
     durationMs: 0,
     onAction: () => {
+      if (swUpdateApplying) return;
+      swUpdateApplying = true;
+      const target = pendingSwWaitingWorker || waitingWorker;
+      if (!target || target.state === 'activated') {
+        triggerSwReloadOnce();
+        return;
+      }
+      if (target.state === 'redundant') {
+        swUpdateApplying = false;
+        swUpdateToastShown = false;
+        return;
+      }
+      target.addEventListener('statechange', () => {
+        if (target.state === 'activated') {
+          triggerSwReloadOnce();
+        }
+      });
       try {
-        (pendingSwWaitingWorker || waitingWorker).postMessage({ type: 'SKIP_WAITING' });
+        target.postMessage({ type: 'SKIP_WAITING' });
       } catch {
-        window.location.reload();
+        triggerSwReloadOnce();
       }
     }
   });
 }
 
 function registerServiceWorker() {
-  if ('serviceWorker' in navigator) {
-    const hadController = Boolean(navigator.serviceWorker.controller);
-    let reloaded = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (hadController && !reloaded) {
-        reloaded = true;
-        window.location.reload();
-      }
-    });
-    window.addEventListener('load', () => {
-      navigator.serviceWorker
-        .register('./sw.js', { updateViaCache: 'none' })
-        .then((reg) => {
-          swRegistration = reg;
-          lastSwUpdateCheckMs = Date.now();
-          if (reg.waiting && navigator.serviceWorker.controller) {
-            promptServiceWorkerUpdate(reg.waiting);
-          }
-          reg.addEventListener('updatefound', () => {
-            const installing = reg.installing;
-            if (!installing) return;
-            installing.addEventListener('statechange', () => {
-              if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-                promptServiceWorkerUpdate(reg.waiting || installing);
+  if (!('serviceWorker' in navigator)) return;
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && (swUpdateApplying || swUpdateToastShown)) {
+      triggerSwReloadOnce();
+    }
+  });
+
+  const startRegistration = () => {
+    navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        swRegistration = reg;
+        lastSwUpdateCheckMs = Date.now();
+        if (reg.waiting && isGenuineWaitingServiceWorker(reg.waiting)) {
+          promptServiceWorkerUpdate(reg.waiting);
+        }
+        reg.addEventListener('updatefound', () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener('statechange', () => {
+            if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+              const candidate = reg.waiting || installing;
+              if (isGenuineWaitingServiceWorker(candidate)) {
+                promptServiceWorkerUpdate(candidate);
               }
-            });
+            }
           });
-          return reg.update().catch(() => {});
-        })
-        .catch(() => {
-          // Non-fatal in preview contexts
         });
-    });
+        return reg.update().catch(() => {});
+      })
+      .catch(() => {
+        // Non-fatal in preview contexts
+      });
+  };
+
+  if (document.readyState === 'complete') {
+    startRegistration();
+  } else {
+    window.addEventListener('load', startRegistration, { once: true });
   }
 }
 
@@ -731,7 +779,7 @@ async function checkForAppUpdate({ silent = false, forceReload = false } = {}) {
       if (reg) {
         swRegistration = reg;
         await reg.update().catch(() => {});
-        if (reg.waiting && navigator.serviceWorker.controller) {
+        if (reg.waiting && isGenuineWaitingServiceWorker(reg.waiting)) {
           promptServiceWorkerUpdate(reg.waiting);
         }
       }
@@ -743,15 +791,28 @@ async function checkForAppUpdate({ silent = false, forceReload = false } = {}) {
   }
 }
 
+function isValidBuildInfo(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  return Boolean(
+    (typeof data.versionName === 'string' && data.versionName.trim()) ||
+    (typeof data.sizeBytes === 'number' && Number.isFinite(data.sizeBytes) && data.sizeBytes > 0) ||
+    (typeof data.sha256 === 'string' && data.sha256.trim()) ||
+    (typeof data.builtAtIso === 'string' && data.builtAtIso.trim())
+  );
+}
+
 async function fetchBuildInfo() {
   try {
     const res = await fetch(`./downloads/build-info.json?t=${Date.now()}`, { cache: 'no-store' });
     if (res.ok) {
-      state.buildInfo = await res.json();
-      render();
+      const parsed = await res.json();
+      if (isValidBuildInfo(parsed)) {
+        state.buildInfo = parsed;
+        render();
+      }
     }
   } catch {
-    // Expected before first GitHub Actions build
+    // Expected if build-info.json is not deployed on this host; Platforms card shows GitHub Releases fallback
   }
 }
 
@@ -1320,6 +1381,7 @@ function resetWorkspaceStateForAccountSwitch() {
   state.cloudCanvasLoaded = false;
   state.canvasSyncing = false;
   state.canvasSyncError = null;
+  icsStaleBootRefreshAttemptedUid = '';
   state.showOlderAnnouncements = false;
   state.dismissedAnnouncementIds = new Set();
   state.reminderSavedAtMs = 0;
@@ -1388,10 +1450,34 @@ function getLatestSyncedCanvasTimestampMs() {
   return latest;
 }
 
-function getCanvasConnectionState() {
+function isCanvasSyncStale(lastSyncMillis, nowMs = Date.now()) {
+  const ts = Number(lastSyncMillis) || 0;
+  return ts > 0 && (nowMs - ts) > CANVAS_STALE_24H_MS;
+}
+
+function formatExactDateTime(ms) {
+  const ts = Number(ms) || 0;
+  if (!ts || ts <= 0) return '';
+  return new Date(ts).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit'
+  });
+}
+
+function getCanvasConnectionState(nowMs = Date.now()) {
   const lastSyncMillis = getLatestSyncedCanvasTimestampMs();
-  if (isCanvasConnected()) {
-    return { mode: 'connected', lastSyncMillis };
+  const isStale = isCanvasSyncStale(lastSyncMillis, nowMs);
+  const exactLastSynced = lastSyncMillis ? formatExactDateTime(lastSyncMillis) : '';
+  const hasToken = Boolean(state.canvasConn?.accessToken);
+  const hasIcs = Boolean(state.canvasConn?.icsFeedUrl);
+  if (hasToken) {
+    return { mode: 'connected', connectionType: 'token', lastSyncMillis, isStale, exactLastSynced };
+  }
+  if (hasIcs) {
+    return { mode: 'connected', connectionType: 'ics', lastSyncMillis, isStale, exactLastSynced };
   }
   const hasSyncedData =
     (state.courses && state.courses.length > 0) ||
@@ -1400,9 +1486,9 @@ function getCanvasConnectionState() {
     Boolean(state.cloudCanvasMeta?.lastSyncMillis) ||
     Boolean(state.profile?.canvasLastSyncMillis);
   if (hasSyncedData) {
-    return { mode: 'synced_no_local_token', lastSyncMillis };
+    return { mode: 'synced_no_local_token', connectionType: 'none', lastSyncMillis, isStale, exactLastSynced };
   }
-  return { mode: 'disconnected', lastSyncMillis: 0 };
+  return { mode: 'disconnected', connectionType: 'none', lastSyncMillis: 0, isStale: false, exactLastSynced: '' };
 }
 
 function dismissedAnnouncementsStorageKey(uid) {
@@ -1471,7 +1557,7 @@ function formatLastSynced(ms) {
   if (diffMin < 60) return `${diffMin}m ago`;
   const diffHr = Math.floor(diffMin / 60);
   if (diffHr < 24) return `${diffHr}h ago`;
-  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return formatExactDateTime(ms);
 }
 
 function stopCanvasAutoSyncLoop() {
@@ -1481,14 +1567,33 @@ function stopCanvasAutoSyncLoop() {
   }
 }
 
+function maybeAutoRefreshStaleIcsOnLoad(uid) {
+  if (!uid || state.user?.uid !== uid) return false;
+  if (!state.canvasConn?.icsFeedUrl || state.canvasConn?.accessToken) return false;
+  if (state.canvasSyncing) return false;
+  if (icsStaleBootRefreshAttemptedUid === uid) return false;
+  const last = getLatestSyncedCanvasTimestampMs();
+  if (!last || isCanvasSyncStale(last) || Date.now() - last > CANVAS_BOOT_STALE_MS) {
+    icsStaleBootRefreshAttemptedUid = uid;
+    runCanvasSync({ silent: true });
+    return true;
+  }
+  return false;
+}
+
 function startCanvasAutoSyncLoop({ triggerIfStale = false } = {}) {
   stopCanvasAutoSyncLoop();
   if (!state.user || !isCanvasConnected()) return;
 
   if (triggerIfStale) {
-    const last = state.canvasConn?.lastSyncMillis || 0;
-    if (Date.now() - last > CANVAS_BOOT_STALE_MS) {
-      runCanvasSync({ silent: true });
+    const isIcsOnly = Boolean(state.canvasConn?.icsFeedUrl && !state.canvasConn?.accessToken);
+    if (isIcsOnly) {
+      maybeAutoRefreshStaleIcsOnLoad(state.user.uid);
+    } else {
+      const last = getLatestSyncedCanvasTimestampMs();
+      if (Date.now() - last > CANVAS_BOOT_STALE_MS) {
+        runCanvasSync({ silent: true });
+      }
     }
   }
 
@@ -1502,6 +1607,61 @@ function startCanvasAutoSyncLoop({ triggerIfStale = false } = {}) {
       runCanvasSync({ silent: true });
     }
   }, CANVAS_AUTO_SYNC_INTERVAL_MS);
+}
+
+function renderStaleCanvasBanner(canvasState) {
+  if (!canvasState?.isStale || state.canvasSyncing) return null;
+  const exactText = canvasState.exactLastSynced || formatLastSynced(canvasState.lastSyncMillis);
+  const isIcs = canvasState.mode === 'connected' && canvasState.connectionType === 'ics';
+  const isToken = canvasState.mode === 'connected' && canvasState.connectionType === 'token';
+  const bodyCopy = isIcs
+    ? `Calendar feed (.ics) was last synced on ${exactText} (over 24 hours ago). Refresh your feed or reconnect your calendar URL — no access token required.`
+    : isToken
+      ? `Canvas data was last synced on ${exactText} (over 24 hours ago). Sync now or reconnect to refresh your latest assignments and grades.`
+      : `Canvas data was last synced on ${exactText} (over 24 hours ago) and no Canvas token is saved on this device. Reconnect to refresh your latest assignments and grades.`;
+
+  return el(
+    'div',
+    { className: 'stale-sync-banner', role: 'status' },
+    el(
+      'div',
+      { className: 'stale-sync-banner-copy' },
+      el(
+        'div',
+        { className: 'stale-sync-banner-title' },
+        icon('timer', 15),
+        el('strong', {}, `Last synced ${exactText}`)
+      ),
+      el('p', { className: 'stale-sync-banner-desc' }, bodyCopy)
+    ),
+    el(
+      'div',
+      { className: 'stale-sync-banner-actions' },
+      isIcs || isToken
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-tonal btn-sm',
+              disabled: state.canvasSyncing,
+              onClick: () => runCanvasSync({ silent: false })
+            },
+            icon('refresh', 14),
+            isIcs ? 'Refresh Feed' : 'Sync Now'
+          )
+        : null,
+      el(
+        'button',
+        {
+          type: 'button',
+          className: isIcs || isToken ? 'btn btn-outline btn-sm' : 'btn btn-tonal btn-sm',
+          onClick: () => openModal({ type: 'canvasConnect' })
+        },
+        icon('refresh', 14),
+        'Reconnect to refresh'
+      )
+    )
+  );
 }
 
 function applyCanvasSnapshotLocally(uid, snapshot, { resetLocalDone = false } = {}) {
@@ -3186,6 +3346,7 @@ function render() {
         authBusy: state.authBusy,
         authError: state.authError,
         buildInfo: state.buildInfo,
+        appVersion: WEB_APP_VERSION,
         theme: state.theme,
         animateEnter,
         onToggleTheme: toggleTheme,
@@ -3691,11 +3852,18 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
 
   const firstName = extractGreetingName(state.profile?.displayName || state.user?.displayName || 'Student');
   const canvasState = getCanvasConnectionState();
+  const isIcsMode = canvasState.mode === 'connected' && canvasState.connectionType === 'ics';
   const syncSubtitle =
     canvasState.mode === 'connected'
-      ? `Synced ${formatLastSynced(canvasState.lastSyncMillis)}`
+      ? isIcsMode
+        ? state.canvasSyncing
+          ? 'Calendar feed (.ics) · Refreshing…'
+          : `Calendar feed (.ics) · ${canvasState.isStale ? `Last synced ${canvasState.exactLastSynced}` : `Synced ${formatLastSynced(canvasState.lastSyncMillis)}`}`
+        : canvasState.isStale
+          ? `Last synced ${canvasState.exactLastSynced}`
+          : `Synced ${formatLastSynced(canvasState.lastSyncMillis)}`
       : canvasState.mode === 'synced_no_local_token'
-        ? `Canvas synced • Token not on this device${canvasState.lastSyncMillis ? ` · Last synced ${formatLastSynced(canvasState.lastSyncMillis)}` : ''}`
+        ? `Canvas synced • Token not on this device${canvasState.lastSyncMillis ? ` · Last synced ${canvasState.isStale ? canvasState.exactLastSynced : formatLastSynced(canvasState.lastSyncMillis)}` : ''}`
         : 'Canvas not linked yet';
 
   let sIdx = 0;
@@ -3713,7 +3881,13 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
           el(
             'span',
             { className: 'sync-status-pill' },
-            el('span', { className: `sync-status-dot${canvasState.mode !== 'disconnected' ? '' : ' idle'}`, 'aria-hidden': 'true' }),
+            el(
+              'span',
+              {
+                className: `sync-status-dot${canvasState.mode === 'disconnected' ? ' idle' : canvasState.isStale ? ' stale' : ''}`,
+                'aria-hidden': 'true'
+              }
+            ),
             syncSubtitle
           )
         ),
@@ -3727,7 +3901,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
                 onClick: () => runCanvasSync({ silent: false })
               },
               icon('refresh', 16),
-              state.canvasSyncing ? 'Syncing…' : 'Sync Canvas'
+              state.canvasSyncing ? 'Syncing…' : isIcsMode ? 'Refresh Feed' : 'Sync Canvas'
             )
           : canvasState.mode === 'synced_no_local_token'
             ? el(
@@ -3754,6 +3928,9 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       sIdx++,
       shouldStagger
     ),
+    canvasState.isStale && !state.canvasSyncing
+      ? staggerNode(renderStaleCanvasBanner(canvasState), sIdx++, shouldStagger)
+      : null,
     staggerNode(
       el(
         'section',
@@ -3858,12 +4035,15 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     );
   }
 
-  // Build two-column wide-desktop layout (stacks to single column on tablet/mobile)
-  const primaryCol = el('div', { className: 'today-col-primary stack-md' });
-  const secondaryCol = el('div', { className: 'today-col-secondary stack-md' });
+  // Build balanced responsive Today grid:
+  // Row 1 (split >=740px tablet / >=980px w/ rail): Tasks/Deadlines alongside Today's Classes
+  // Full-width bands below: Announcements (multi-card grid), Class Grades (adaptive strip), Notes & Reminders
+  const todayGrid = el('div', { className: 'today-layout-grid' });
+  const tasksBand = el('section', { className: 'today-band today-band-tasks stack-md', 'aria-label': 'Tasks and deadlines' });
+  const classesBand = el('section', { className: 'today-band today-band-classes stack-md', 'aria-label': "Today's classes" });
 
-  // Today's Classes (secondary on wide desktop, top of flow on mobile via order)
-  secondaryCol.appendChild(
+  // Today's Classes
+  classesBand.appendChild(
     staggerNode(
       sectionHeader(`Today's Classes (${fullDayLabel(todayIso)})`, 'Manage', () => {
         state.selectedClassDay = todayIso;
@@ -3874,7 +4054,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     )
   );
   if (todayClasses.length) {
-    secondaryCol.appendChild(
+    classesBand.appendChild(
       staggerNode(
         el('div', { className: 'stack-sm' }, ...todayClasses.map((s) => renderClassCard(s, true))),
         sIdx++,
@@ -3882,7 +4062,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       )
     );
   } else {
-    secondaryCol.appendChild(
+    classesBand.appendChild(
       staggerNode(
         el(
           'div',
@@ -3905,7 +4085,94 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     );
   }
 
-  // Canvas Course Announcements (hide >30 days old by default + per-user dismiss/read)
+  // Overdue / Needs Attention
+  if (overdueItems.length) {
+    tasksBand.appendChild(
+      staggerNode(
+        sectionHeader(`Needs Attention (${overdueItems.length})`, 'See All', () => {
+          state.dueFilter = 'todo';
+          navigateToTab('due');
+        }),
+        sIdx++,
+        shouldStagger
+      )
+    );
+    tasksBand.appendChild(
+      staggerNode(
+        el('div', { className: 'stack-sm' }, ...overdueItems.slice(0, 6).map((it) => renderAcademicItemCard(it, cMap))),
+        sIdx++,
+        shouldStagger
+      )
+    );
+  }
+
+  // Due Today
+  tasksBand.appendChild(
+    staggerNode(
+      sectionHeader('Due Today', 'All Deadlines', () => {
+        navigateToTab('due');
+      }),
+      sIdx++,
+      shouldStagger
+    )
+  );
+  if (dueTodayOpen.length) {
+    tasksBand.appendChild(
+      staggerNode(
+        el('div', { className: 'stack-sm' }, ...dueTodayOpen.map((it) => renderAcademicItemCard(it, cMap))),
+        sIdx++,
+        shouldStagger
+      )
+    );
+  } else {
+    tasksBand.appendChild(
+      staggerNode(
+        el(
+          'div',
+          { className: 'empty-state' },
+          el('strong', { className: 'heading-sm' }, 'Nothing else due today'),
+          el(
+            'span',
+            { className: 'muted', style: { fontSize: '13.5px' } },
+            state.items.length
+              ? 'Check Up Next below or open Due to plan ahead.'
+              : 'Connect Canvas in Account or Due Dates to automatically sync your assignments here.'
+          )
+        ),
+        sIdx++,
+        shouldStagger
+      )
+    );
+  }
+
+  // Up Next
+  if (upNextItems.length) {
+    tasksBand.appendChild(staggerNode(sectionHeader('Up Next (3 Days)'), sIdx++, shouldStagger));
+    tasksBand.appendChild(
+      staggerNode(
+        el('div', { className: 'stack-sm' }, ...upNextItems.map((it) => renderAcademicItemCard(it, cMap))),
+        sIdx++,
+        shouldStagger
+      )
+    );
+  }
+
+  // Completed Today
+  if (showCompleted && completedToday.length) {
+    tasksBand.appendChild(staggerNode(sectionHeader(`Completed Today (${completedToday.length})`), sIdx++, shouldStagger));
+    tasksBand.appendChild(
+      staggerNode(
+        el('div', { className: 'stack-sm' }, ...completedToday.map((it) => renderAcademicItemCard(it, cMap))),
+        sIdx++,
+        shouldStagger
+      )
+    );
+  }
+
+  todayGrid.appendChild(tasksBand);
+  todayGrid.appendChild(classesBand);
+
+  // Canvas Course Announcements (full-width responsive band so cards never squish)
   if (state.announcements.length) {
     const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
     const nonDismissedAnns = state.announcements.filter((a) => !state.dismissedAnnouncementIds.has(announcementStableKey(a)));
@@ -3916,7 +4183,11 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     const unreadAnnCount = visibleAnns.filter((a) => !a.read).length;
     const annHeading = unreadAnnCount > 0 ? `Announcements (${unreadAnnCount} unread)` : 'Announcements';
 
-    secondaryCol.appendChild(
+    const announcementsBand = el('section', {
+      className: 'today-band today-band-announcements today-band-full stack-md',
+      'aria-label': 'Course announcements'
+    });
+    announcementsBand.appendChild(
       staggerNode(
         el(
           'div',
@@ -3955,11 +4226,11 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       )
     );
     if (visibleAnns.length) {
-      secondaryCol.appendChild(
+      announcementsBand.appendChild(
         staggerNode(
           el(
             'div',
-            { className: 'stack-sm' },
+            { className: 'announcements-grid' },
             ...visibleAnns.slice(0, 3).map((ann) => renderAnnouncementRowCard(ann))
           ),
           sIdx++,
@@ -3967,7 +4238,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
         )
       );
     } else {
-      secondaryCol.appendChild(
+      announcementsBand.appendChild(
         staggerNode(
           el(
             'div',
@@ -3999,99 +4270,20 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
         )
       );
     }
+    todayGrid.appendChild(announcementsBand);
   }
 
-  // Overdue / Needs Attention
-  if (overdueItems.length) {
-    primaryCol.appendChild(
-      staggerNode(
-        sectionHeader(`Needs Attention (${overdueItems.length})`, 'See All', () => {
-          state.dueFilter = 'todo';
-          navigateToTab('due');
-        }),
-        sIdx++,
-        shouldStagger
-      )
-    );
-    primaryCol.appendChild(
-      staggerNode(
-        el('div', { className: 'stack-sm' }, ...overdueItems.slice(0, 6).map((it) => renderAcademicItemCard(it, cMap))),
-        sIdx++,
-        shouldStagger
-      )
-    );
-  }
-
-  // Due Today
-  primaryCol.appendChild(
-    staggerNode(
-      sectionHeader('Due Today', 'All Deadlines', () => {
-        navigateToTab('due');
-      }),
-      sIdx++,
-      shouldStagger
-    )
-  );
-  if (dueTodayOpen.length) {
-    primaryCol.appendChild(
-      staggerNode(
-        el('div', { className: 'stack-sm' }, ...dueTodayOpen.map((it) => renderAcademicItemCard(it, cMap))),
-        sIdx++,
-        shouldStagger
-      )
-    );
-  } else {
-    primaryCol.appendChild(
-      staggerNode(
-        el(
-          'div',
-          { className: 'empty-state' },
-          el('strong', { className: 'heading-sm' }, 'Nothing else due today'),
-          el(
-            'span',
-            { className: 'muted', style: { fontSize: '13.5px' } },
-            state.items.length
-              ? 'Check Up Next below or open Due to plan ahead.'
-              : 'Connect Canvas in Account or Due Dates to automatically sync your assignments here.'
-          )
-        ),
-        sIdx++,
-        shouldStagger
-      )
-    );
-  }
-
-  // Up Next
-  if (upNextItems.length) {
-    primaryCol.appendChild(staggerNode(sectionHeader('Up Next (3 Days)'), sIdx++, shouldStagger));
-    primaryCol.appendChild(
-      staggerNode(
-        el('div', { className: 'stack-sm' }, ...upNextItems.map((it) => renderAcademicItemCard(it, cMap))),
-        sIdx++,
-        shouldStagger
-      )
-    );
-  }
-
-  // Completed Today
-  if (showCompleted && completedToday.length) {
-    primaryCol.appendChild(staggerNode(sectionHeader(`Completed Today (${completedToday.length})`), sIdx++, shouldStagger));
-    primaryCol.appendChild(
-      staggerNode(
-        el('div', { className: 'stack-sm' }, ...completedToday.map((it) => renderAcademicItemCard(it, cMap))),
-        sIdx++,
-        shouldStagger
-      )
-    );
-  }
-
-  // Grades Strip (excluding non-graded classes turned off by the student)
+  // Grades Strip (full-width adaptive band, excluding non-graded classes turned off by the student)
   const gradedCourses = state.courses.filter((c) => {
     const cid = String(c.courseId ?? c.docId ?? '').trim();
     return !state.excludedGradeCourseIds.has(cid) && formatCourseGrade(c) !== null;
   });
   if (gradedCourses.length) {
-    secondaryCol.appendChild(
+    const gradesBand = el('section', {
+      className: 'today-band today-band-grades today-band-full stack-md',
+      'aria-label': 'Class grades'
+    });
+    gradesBand.appendChild(
       staggerNode(
         sectionHeader('Class Grades', 'Grades & Avg', () => {
           openModal({ type: 'courseVisibility', initialTab: 'grades' });
@@ -4100,7 +4292,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
         shouldStagger
       )
     );
-    secondaryCol.appendChild(
+    gradesBand.appendChild(
       staggerNode(
         el(
           'div',
@@ -4131,11 +4323,16 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
         shouldStagger
       )
     );
+    todayGrid.appendChild(gradesBand);
   }
 
-  // Notes preview
+  // Notes preview (full-width band with responsive card grid)
   const activeNotes = state.notes.filter((n) => !n.completed).slice(0, 3);
-  secondaryCol.appendChild(
+  const notesBand = el('section', {
+    className: 'today-band today-band-notes today-band-full stack-md',
+    'aria-label': 'Notes and reminders'
+  });
+  notesBand.appendChild(
     staggerNode(
       sectionHeader('Notes & Reminders', 'View All', () => {
         navigateToTab('notes');
@@ -4145,15 +4342,15 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     )
   );
   if (activeNotes.length) {
-    secondaryCol.appendChild(
+    notesBand.appendChild(
       staggerNode(
-        el('div', { className: 'stack-sm' }, ...activeNotes.map((n) => renderNoteCard(n))),
+        el('div', { className: 'notes-preview-grid' }, ...activeNotes.map((n) => renderNoteCard(n))),
         sIdx++,
         shouldStagger
       )
     );
   } else {
-    secondaryCol.appendChild(
+    notesBand.appendChild(
       staggerNode(
         el(
           'div',
@@ -4175,8 +4372,9 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       )
     );
   }
+  todayGrid.appendChild(notesBand);
 
-  container.appendChild(el('div', { className: 'today-layout-grid' }, primaryCol, secondaryCol));
+  container.appendChild(todayGrid);
 }
 
 function pulseMetric(value, label, { isAlert = false } = {}) {
@@ -4566,6 +4764,7 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
   dueResultsHost = el('div', { className: 'stack-md' });
 
   const canvasState = getCanvasConnectionState();
+  const isDueIcsMode = canvasState.mode === 'connected' && canvasState.connectionType === 'ics';
 
   let sIdx = 0;
   appendNodes(
@@ -4593,7 +4792,7 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
                   onClick: () => runCanvasSync({ silent: false })
                 },
                 icon('refresh', 15),
-                state.canvasSyncing ? 'Syncing…' : 'Sync'
+                state.canvasSyncing ? 'Syncing…' : isDueIcsMode ? 'Refresh Feed' : 'Sync'
               )
             : canvasState.mode === 'synced_no_local_token'
               ? el(
@@ -4621,6 +4820,9 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
       sIdx++,
       shouldStagger
     ),
+    canvasState.isStale && !state.canvasSyncing
+      ? staggerNode(renderStaleCanvasBanner(canvasState), sIdx++, shouldStagger)
+      : null,
     staggerNode(searchInput, sIdx++, shouldStagger),
     staggerNode(filterChips, sIdx++, shouldStagger),
     staggerNode(dueAttentionHost, sIdx++, shouldStagger),
@@ -5809,9 +6011,20 @@ function renderDataAndPrivacyAccountCard() {
     ),
     el(
       'div',
-      { className: 'row-wrap', style: { gap: '14px', fontSize: '13px' } },
-      el('a', { href: './privacy.html', className: 'site-footer-link' }, 'Privacy & Security Policy'),
-      el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use')
+      { className: 'row-between', style: { flexWrap: 'wrap', gap: '12px', fontSize: '13px', paddingTop: '4px' } },
+      el(
+        'div',
+        { className: 'row-wrap', style: { gap: '14px' } },
+        el('a', { href: './privacy.html', className: 'site-footer-link' }, 'Privacy & Security Policy'),
+        el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use')
+      ),
+      el(
+        'span',
+        { className: 'mono muted', style: { fontSize: '12px' }, title: 'Installed DueToday web app version' },
+        state.buildInfo?.versionName
+          ? `DueToday Web ${WEB_APP_VERSION} · Android v${state.buildInfo.versionName}`
+          : `DueToday Web ${WEB_APP_VERSION}`
+      )
     )
   );
 }
@@ -5819,10 +6032,16 @@ function renderDataAndPrivacyAccountCard() {
 function renderCanvasAccountCard() {
   const canvasState = getCanvasConnectionState();
   const connected = canvasState.mode === 'connected';
+  const isIcsOnly = connected && canvasState.connectionType === 'ics';
   const syncedNoLocalToken = canvasState.mode === 'synced_no_local_token';
   const conn = state.canvasConn;
-  const modeLabel = conn?.accessToken ? 'Full Canvas API (Courses, Grades & Deadlines)' : 'Canvas Calendar Feed (.ics)';
+  const modeLabel = isIcsOnly
+    ? 'Canvas Calendar Feed (.ics · No Token Required)'
+    : 'Full Canvas API (Courses, Grades & Deadlines)';
   const hostDisplay = conn?.schoolHost || state.cloudCanvasMeta?.schoolHost || state.profile?.canvasSchoolHost || '';
+  const lastSyncDisplay = canvasState.isStale
+    ? canvasState.exactLastSynced
+    : formatLastSynced(canvasState.lastSyncMillis);
 
   return el(
     'div',
@@ -5833,9 +6052,11 @@ function renderCanvasAccountCard() {
       el('h2', { className: 'heading-md' }, 'Canvas Auto-Sync'),
       el(
         'span',
-        { className: `badge ${connected ? 'badge-tertiary' : syncedNoLocalToken ? 'badge-primary' : 'badge-neutral'}` },
+        { className: `badge ${connected ? (isIcsOnly ? 'badge-primary' : 'badge-tertiary') : syncedNoLocalToken ? 'badge-primary' : 'badge-neutral'}` },
         connected
-          ? 'Auto-Sync On'
+          ? isIcsOnly
+            ? 'Calendar Feed (.ics)'
+            : 'Auto-Sync On'
           : syncedNoLocalToken
             ? 'Canvas synced • Token not on this device'
             : 'Not Connected'
@@ -5848,14 +6069,22 @@ function renderCanvasAccountCard() {
           el(
             'span',
             { style: { fontSize: '14px', fontWeight: '600' } },
-            hostDisplay ? `${hostDisplay}${conn.studentName ? ` • ${conn.studentName}` : ''}` : modeLabel
+            isIcsOnly
+              ? hostDisplay
+                ? `${hostDisplay} • Calendar Feed (.ics)`
+                : 'Canvas Calendar Feed (.ics)'
+              : hostDisplay
+                ? `${hostDisplay}${conn.studentName ? ` • ${conn.studentName}` : ''}`
+                : modeLabel
           ),
           el(
             'span',
-            { className: 'muted', style: { fontSize: '13px' } },
-            conn.sessionOnly
-              ? `${modeLabel} • Last synced: ${formatLastSynced(conn.lastSyncMillis)} • Session-only mode (token clears when this tab closes and is never stored in the cloud).`
-              : `${modeLabel} • Last synced: ${formatLastSynced(conn.lastSyncMillis)} • Token stays strictly on this device (never uploaded to the cloud) and wipes automatically on Sign Out.`
+            { className: 'muted', style: { fontSize: '13px', lineHeight: '1.5' } },
+            isIcsOnly
+              ? `${modeLabel} • Last synced: ${lastSyncDisplay} • Auto-refreshes deadlines when stale without requiring an access token.`
+              : conn.sessionOnly
+                ? `${modeLabel} • Last synced: ${lastSyncDisplay} • Session-only mode (token clears when this tab closes and is never stored in the cloud).`
+                : `${modeLabel} • Last synced: ${lastSyncDisplay} • Token stays strictly on this device (never uploaded to the cloud) and wipes automatically on Sign Out.`
           )
         )
       : syncedNoLocalToken
@@ -5870,14 +6099,15 @@ function renderCanvasAccountCard() {
             el(
               'span',
               { className: 'muted', style: { fontSize: '13px', lineHeight: '1.5' } },
-              `${canvasState.lastSyncMillis ? `Last synced: ${formatLastSynced(canvasState.lastSyncMillis)} • ` : ''}Your Canvas courses and deadlines are synced to your workspace, and your Canvas access token stays strictly device-only (never stored in the cloud). Reconnect on this device whenever you want to pull fresh updates here.`
+              `${canvasState.lastSyncMillis ? `Last synced: ${lastSyncDisplay} • ` : ''}Your Canvas courses and deadlines are synced to your workspace, and your Canvas access token stays strictly device-only (never stored in the cloud). Reconnect on this device whenever you want to pull fresh updates here.`
             )
           )
         : el(
             'p',
             { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
-            'Connect your Canvas account directly on iPhone or Web to automatically sync courses, live grades, and deadlines in the background — or import a Canvas .ics calendar file instantly.'
+            'Connect your Canvas account directly on iPhone or Web to automatically sync courses, live grades, and deadlines in the background — or use a no-token Canvas .ics calendar feed.'
           ),
+    canvasState.isStale && !state.canvasSyncing ? renderStaleCanvasBanner(canvasState) : null,
     state.canvasSyncError
       ? el(
           'div',
@@ -5899,7 +6129,7 @@ function renderCanvasAccountCard() {
               onClick: () => runCanvasSync({ silent: false })
             },
             icon('refresh', 16),
-            state.canvasSyncing ? 'Syncing Canvas…' : 'Sync Now'
+            state.canvasSyncing ? 'Syncing Canvas…' : isIcsOnly ? 'Refresh Calendar Feed' : 'Sync Now'
           )
         : null,
       el(

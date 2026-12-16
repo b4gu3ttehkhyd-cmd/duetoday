@@ -34,10 +34,10 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" "platforms;android-36.1" "platform-tools"
 
-      - name: Set up Gradle 9.3.1
+      - name: Set up Gradle 9.9.4
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '9.3.1'
+          gradle-version: '9.9.4'
 
       - name: Prepare debug keystore & Firebase config
         env:
@@ -193,6 +193,7 @@ jobs:
         env:
           COMMIT_SHA: ${{ github.sha }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
           CANVAS_PROXY_URL: ${{ secrets.CANVAS_PROXY_URL }}
           FIREBASE_WEB_API_KEY: ${{ secrets.FIREBASE_WEB_API_KEY }}
           FIREBASE_WEB_APP_ID: ${{ secrets.FIREBASE_WEB_APP_ID }}
@@ -226,12 +227,16 @@ jobs:
               for chunk in iter(lambda: f.read(65536), b''):
                   sha256.update(chunk)
 
-          version_name = '1.0'
-          if os.path.exists('app/build.gradle.kts'):
-              gradle_text = open('app/build.gradle.kts', encoding='utf-8').read()
-              m = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
-              if m:
-                  version_name = m.group(1)
+          run_number = (os.environ.get('GITHUB_RUN_NUMBER') or '').strip()
+          if run_number.isdigit():
+              version_name = f'1.0.{run_number}'
+          else:
+              version_name = '1.0'
+              if os.path.exists('app/build.gradle.kts'):
+                  gradle_text = open('app/build.gradle.kts', encoding='utf-8').read()
+                  m = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
+                  if m:
+                      version_name = m.group(1)
 
           raw_build_ms = (os.environ.get('APP_BUILD_TIME_MS') or '').strip()
           built_at_ms = int(raw_build_ms) if raw_build_ms.isdigit() else int(
@@ -308,6 +313,11 @@ jobs:
               with open('pages-dist/firebase-config.json', 'w', encoding='utf-8') as f:
                   json.dump(fb_config, f, indent=2)
           PY
+
+          ls -la pages-dist/downloads
+          test -s pages-dist/downloads/build-info.json
+          test -s pages-dist/downloads/DueToday.apk
+          cat pages-dist/downloads/build-info.json
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6

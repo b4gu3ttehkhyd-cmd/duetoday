@@ -449,20 +449,20 @@
     <string name="gemini_chats_save">Save</string>
     <string name="gemini_chats_cancel">Cancel</string>
 
-    <!-- Google Calendar & Google Tasks Sync (Gemini App Connectors) -->
-    <string name="workspace_sync_title">Gemini App Connector Sync</string>
+    <!-- Google Calendar & Google Tasks Sync -->
+    <string name="workspace_sync_title">Calendar &amp; Tasks Sync</string>
     <string name="workspace_sync_subtitle">Syncs classes &amp; deadlines to Google Calendar, and only uncompleted due work to Google Tasks.</string>
     <string name="workspace_sync_connect_cta">Connect Calendar &amp; Tasks</string>
     <string name="workspace_sync_reconnect_cta">Reconnect Permission</string>
     <string name="workspace_sync_now_cta">Sync Now</string>
     <string name="workspace_sync_syncing">Syncing Calendar &amp; Tasks…</string>
     <string name="workspace_sync_disconnect">Disconnect</string>
-    <string name="workspace_sync_status_off">Off — connect to share coursework with the Gemini app</string>
+    <string name="workspace_sync_status_off">Off — connect to share coursework with your calendar and tasks</string>
     <string name="workspace_sync_status_synced">%1$d events • %2$d tasks • %3$s</string>
     <string name="workspace_sync_status_needs_reconnect">Permission expired — tap Reconnect</string>
-    <string name="workspace_sync_gemini_tip">In the Gemini app: turn on Google Calendar &amp; Google Tasks under Apps / Extensions to ask Gemini about your DueToday work.</string>
+    <string name="workspace_sync_gemini_tip">Synced automatically to your Google Calendar &amp; Google Tasks so you can view classes and upcoming coursework across your calendar and task apps.</string>
     <string name="workspace_sync_chip_synced">Calendar &amp; Tasks synced</string>
-    <string name="workspace_sync_chip_connect">Sync to Gemini App</string>
+    <string name="workspace_sync_chip_connect">Sync Calendar &amp; Tasks</string>
     <string name="workspace_sync_chip_syncing">Syncing Calendar…</string>
     <string name="workspace_sync_chip_reconnect">Reconnect Calendar</string>
 

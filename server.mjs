@@ -58,12 +58,74 @@ const MIME_TYPES = {
   '.apk': 'application/vnd.android.package-archive'
 };
 
+const DEFAULT_DOWNLOADS_UPSTREAM_BASE = 'https://b4gu3ttehkhyd-cmd.github.io/duetoday';
+const SAFE_APK_FILENAME_RE = /^DueToday(?:-[0-9a-f]{7,40})?\.apk$/;
+const BUILD_INFO_CACHE_TTL_MS = 5 * 60 * 1000;
+
 let cachedJwks = null;
 let cachedJwksExpiresAtMs = 0;
 let cachedSaFingerprint = '';
 let cachedSaCryptoKey = null;
 let cachedOAuthToken = '';
 let cachedOAuthTokenExpMs = 0;
+let cachedBuildInfo = null;
+let cachedBuildInfoExpiresAtMs = 0;
+
+function getDownloadsUpstreamBase() {
+  const raw = String(process.env.DUETODAY_DOWNLOADS_ORIGIN || DEFAULT_DOWNLOADS_UPSTREAM_BASE).trim().replace(/\/+$/, '');
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:') {
+      return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+    }
+  } catch {
+    // Fall back to fixed GitHub Pages base
+  }
+  return DEFAULT_DOWNLOADS_UPSTREAM_BASE;
+}
+
+function isValidBuildInfoPayload(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  return Boolean(
+    (typeof data.versionName === 'string' && data.versionName.trim()) ||
+    (typeof data.sizeBytes === 'number' && Number.isFinite(data.sizeBytes) && data.sizeBytes > 0) ||
+    (typeof data.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(data.sha256.trim())) ||
+    (typeof data.builtAtIso === 'string' && data.builtAtIso.trim())
+  );
+}
+
+async function fetchUpstreamBuildInfo() {
+  const now = Date.now();
+  if (cachedBuildInfo && now < cachedBuildInfoExpiresAtMs) {
+    return cachedBuildInfo;
+  }
+  const upstreamUrl = `${getDownloadsUpstreamBase()}/downloads/build-info.json`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(upstreamUrl, {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'DueToday-Server/1.0 (+https://duetodays.com/)'
+      },
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      return cachedBuildInfo || null;
+    }
+    const parsed = await res.json();
+    if (!isValidBuildInfoPayload(parsed)) {
+      return cachedBuildInfo || null;
+    }
+    cachedBuildInfo = parsed;
+    cachedBuildInfoExpiresAtMs = now + BUILD_INFO_CACHE_TTL_MS;
+    return cachedBuildInfo;
+  } catch {
+    return cachedBuildInfo || null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 function base64UrlEncodeBytes(bytes) {
   return Buffer.from(bytes)
@@ -765,6 +827,28 @@ const server = http.createServer(async (req, res) => {
     const fallbackIndex = path.join(WEB_ROOT, 'index.html');
     if (!hasExtension && acceptsHtml && fs.existsSync(fallbackIndex)) {
       fileToServe = fallbackIndex;
+    }
+  }
+
+  if (!fileToServe && pathname === '/downloads/build-info.json') {
+    const upstreamBuildInfo = await fetchUpstreamBuildInfo();
+    if (upstreamBuildInfo) {
+      sendJson(res, 200, upstreamBuildInfo, isHead);
+      return;
+    }
+  }
+
+  if (!fileToServe && pathname.startsWith('/downloads/')) {
+    const apkFile = pathname.slice('/downloads/'.length);
+    if (SAFE_APK_FILENAME_RE.test(apkFile)) {
+      const targetUrl = `${getDownloadsUpstreamBase()}/downloads/${apkFile}`;
+      res.writeHead(302, {
+        Location: targetUrl,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+      });
+      res.end();
+      return;
     }
   }
 
