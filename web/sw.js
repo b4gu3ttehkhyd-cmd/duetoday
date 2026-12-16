@@ -1,10 +1,11 @@
-const CACHE_NAME = 'duetoday-shell-v151';
+const CACHE_NAME = 'duetoday-shell-v152';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './privacy.html',
-  './styles.css?v=125',
-  './js/app.js?v=149',
+  './styles.css?v=126',
+  './js/app.js?v=150',
+  './js/privacy-theme.js?v=1',
   './js/schedule-scanner.js?v=1',
   './js/liquid-glass-nav.js?v=115',
   './js/theme-studio.js?v=109',
@@ -15,8 +16,8 @@ const APP_SHELL_ASSETS = [
   './js/assignment-detail.js?v=4',
   './js/note-detail.js?v=5',
   './js/note-reminder.js?v=1',
-  './js/landing.js?v=88',
-  './js/modals.js?v=99',
+  './js/landing.js?v=89',
+  './js/modals.js?v=100',
   './js/firebase.js?v=91',
   './js/formatters.js?v=30',
   './js/dom.js?v=86',

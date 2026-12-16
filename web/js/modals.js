@@ -1390,6 +1390,8 @@ export function renderEmailAuthModal({
 }) {
   let mode = initialMode === 'emaillink' || initialMode === 'signup' ? initialMode : 'signin';
   let busy = false;
+  let dialogBackdrop = null;
+  let titleHeading = null;
 
   const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
   const successBox = el('div', { className: 'info-callout', style: { display: 'none' } });
@@ -1543,6 +1545,18 @@ export function renderEmailAuthModal({
       calloutDesc.textContent =
         'Used Sign in with Google before and don’t have a DueToday password yet? Switch to the Email Link tab to sign straight in through your Gmail inbox — no Google popup required.';
     }
+    if (titleHeading) {
+      const nextTitle =
+        mode === 'signup'
+          ? 'Create Account'
+          : mode === 'emaillink'
+            ? 'Sign In with Email Link'
+            : 'Sign In with Gmail / Email';
+      titleHeading.textContent = nextTitle;
+      if (dialogBackdrop) {
+        dialogBackdrop.setAttribute('aria-label', nextTitle);
+      }
+    }
     syncDisabled();
   }
 
@@ -1652,8 +1666,24 @@ export function renderEmailAuthModal({
         el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
         submitBtn
       )
+    ),
+    el(
+      'div',
+      { className: 'auth-modal-legal' },
+      el('span', { className: 'muted' }, 'Review how your account and Canvas data are handled in our '),
+      el('a', { href: './privacy.html', className: 'auth-modal-privacy-link' }, 'Privacy Policy'),
+      el('span', { className: 'muted' }, '.')
     )
   );
+
+  const shell = createModalShell(
+    mode === 'signup' ? 'Create Account' : 'Sign In with Gmail / Email',
+    onClose,
+    [form],
+    []
+  );
+  dialogBackdrop = shell;
+  titleHeading = shell.querySelector('.modal-sheet > .row-between > h2');
 
   syncModeUi();
   if (initialError) {
@@ -1661,7 +1691,7 @@ export function renderEmailAuthModal({
   }
   requestAnimationFrame(() => emailInput.focus());
 
-  return createModalShell('Sign In with Gmail / Email', onClose, [form], []);
+  return shell;
 }
 
 export function renderCompleteEmailLinkModal({ onClose, onComplete }) {

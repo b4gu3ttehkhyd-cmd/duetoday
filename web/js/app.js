@@ -87,7 +87,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=91';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=88';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=89';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -102,7 +102,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=99';
+} from './modals.js?v=100';
 import {
   extractScheduleLocallyFromScreenshots,
   parseScheduleFromIcs,
@@ -2873,9 +2873,13 @@ function render() {
         animateEnter,
         onToggleTheme: toggleTheme,
         onSignIn: handleSignIn,
+        onGetStarted: () => {
+          state.authError = null;
+          openModal({ type: 'emailAuth', initialMode: 'signup' });
+        },
         onSignInEmail: () => {
           state.authError = null;
-          openModal({ type: 'emailAuth' });
+          openModal({ type: 'emailAuth', initialMode: 'signin' });
         },
         onOpenWorkspace: () => {
           pendingNavAnim = 'tab-fade';

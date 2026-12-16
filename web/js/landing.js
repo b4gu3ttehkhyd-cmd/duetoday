@@ -23,11 +23,13 @@ export function renderLandingHub({
   theme,
   onToggleTheme,
   onSignIn,
+  onGetStarted,
   onSignInEmail,
   onOpenWorkspace,
   onOpenIosGuide,
   animateEnter = false
 }) {
+  const handleGetStarted = onGetStarted || onSignInEmail;
   const { apkUrl, apkFilename, shortSha } = resolveApkDownload(buildInfo);
   const versionLabel = buildInfo?.versionName
     ? `v${buildInfo.versionName}${shortSha ? ` (${shortSha})` : ''}`
@@ -82,7 +84,7 @@ export function renderLandingHub({
     heroCtas.push(
       el(
         'button',
-        { type: 'button', className: 'btn hero-btn-light', disabled: authBusy || !firebaseReady, onClick: onSignInEmail },
+        { type: 'button', className: 'btn hero-btn-light', disabled: authBusy || !firebaseReady, onClick: handleGetStarted },
         'Get started',
         icon('arrowRight', 17)
       )
@@ -281,6 +283,7 @@ export function renderLandingHub({
       ),
       renderFeaturesSection(),
       renderWorkflowSection(),
+      renderCanvasWalkthroughSection(),
       el(
         'section',
         { id: 'get-app', className: 'landing-section', style: { '--stagger-i': '3' }, 'aria-label': 'Download and install options' },
@@ -303,7 +306,17 @@ export function renderLandingHub({
           renderWebCard({ platform, user, firebaseReady, authBusy, onSignIn, onSignInEmail, onOpenWorkspace })
         )
       ),
+      renderAboutSection(),
       renderTrustBanner(),
+      renderClosingCtaSection({
+        user,
+        firebaseReady,
+        authBusy,
+        onGetStarted: handleGetStarted,
+        onSignIn,
+        onSignInEmail,
+        onOpenWorkspace
+      }),
       renderSiteFooter({ buildInfo, apkUrl, apkFilename })
     )
   );
@@ -507,6 +520,202 @@ function renderWorkflowSection() {
   );
 }
 
+function renderCanvasWalkthroughSection() {
+  const tokenSteps = [
+    {
+      num: '01',
+      iconName: 'account',
+      title: 'Open Canvas Settings',
+      path: 'Profile → Settings → Approved Integrations',
+      desc: 'Sign into your school Canvas page, open Profile, go to Settings, and scroll down to Approved Integrations.'
+    },
+    {
+      num: '02',
+      iconName: 'plus',
+      title: 'Generate a token',
+      path: '+ New Access Token → "DueToday"',
+      desc: 'Click "+ New Access Token", type "DueToday" as the purpose so you can recognize it later, and generate the token.'
+    },
+    {
+      num: '03',
+      iconName: 'copy',
+      title: 'Copy & paste into DueToday',
+      path: 'DueToday → Account → Connect Canvas',
+      desc: 'Copy the generated token and paste it into DueToday. Your classes, assignments, and grades sync right away.'
+    },
+    {
+      num: '04',
+      iconName: 'trash',
+      title: 'Revoke anytime in Canvas',
+      path: 'Profile → Settings → Approved Integrations',
+      desc: 'Want to disconnect later? Delete the "DueToday" token in Canvas Settings at any time to immediately cut off access.'
+    }
+  ];
+
+  const safetyPoints = [
+    {
+      iconName: 'shield',
+      title: 'Strictly read-only',
+      desc: 'DueToday only reads your Canvas courses, assignments, grades, and announcements. It cannot submit work, edit files, or change grades.'
+    },
+    {
+      iconName: 'lock',
+      title: 'Token stays on your device',
+      desc: 'Your Canvas access token is kept only on your device and is never stored in our cloud database.'
+    },
+    {
+      iconName: 'screen',
+      title: 'Session-only mode for shared computers',
+      desc: 'On a school Chromebook or shared computer, turn on Session-Only Mode so the token clears automatically when you close the tab.'
+    },
+    {
+      iconName: 'refresh',
+      title: 'Full control to disconnect',
+      desc: 'Revoke access anytime by deleting the "DueToday" token under Canvas Profile → Settings → Approved Integrations.'
+    }
+  ];
+
+  return el(
+    'section',
+    { id: 'canvas-setup', className: 'landing-section', style: { '--stagger-i': '2.5' }, 'aria-label': 'How connecting Canvas works' },
+    el(
+      'div',
+      { className: 'section-intro' },
+      el('span', { className: 'eyebrow' }, 'CANVAS WALKTHROUGH'),
+      el('h2', { className: 'heading-lg' }, 'How connecting Canvas works'),
+      el(
+        'p',
+        { className: 'section-intro-desc' },
+        'See the exact steps before you create an account — and pick either full read-only sync with a Canvas access token or a no-token calendar feed.'
+      )
+    ),
+    el(
+      'div',
+      { className: 'canvas-steps-grid' },
+      ...tokenSteps.map((step) =>
+        el(
+          'article',
+          { className: 'workflow-step canvas-step-card' },
+          el(
+            'div',
+            { className: 'row-between' },
+            el('span', { className: 'workflow-num' }, step.num),
+            el('span', { className: 'canvas-step-icon', 'aria-hidden': 'true' }, icon(step.iconName, 17))
+          ),
+          el('h3', { className: 'heading-md' }, step.title),
+          el('div', { className: 'canvas-path-chip mono' }, step.path),
+          el('p', {}, step.desc)
+        )
+      )
+    ),
+    el(
+      'div',
+      { className: 'canvas-safety-grid' },
+      ...safetyPoints.map((pt) =>
+        el(
+          'div',
+          { className: 'canvas-safety-item' },
+          el('span', { className: 'hero-trust-icon', 'aria-hidden': 'true' }, icon(pt.iconName, 16)),
+          el(
+            'div',
+            { className: 'stack-sm', style: { gap: '3px' } },
+            el('strong', { className: 'canvas-safety-title' }, pt.title),
+            el('p', { className: 'canvas-safety-desc' }, pt.desc)
+          )
+        )
+      )
+    ),
+    el(
+      'div',
+      { className: 'canvas-compare-grid', 'aria-label': 'Comparison of Canvas connection options' },
+      el(
+        'article',
+        { className: 'canvas-compare-card recommended' },
+        el(
+          'div',
+          { className: 'row-between' },
+          el(
+            'div',
+            { className: 'row-gap', style: { gap: '10px' } },
+            el('div', { className: 'platform-icon-box sage' }, icon('lock', 20)),
+            el(
+              'div',
+              { className: 'stack-sm', style: { gap: '2px' } },
+              el('h3', { className: 'heading-md' }, 'Canvas Access Token'),
+              el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Full sync · Read-only · Device-only')
+            )
+          ),
+          el('span', { className: 'badge badge-tertiary' }, 'Full Sync')
+        ),
+        el(
+          'ul',
+          { className: 'canvas-compare-list' },
+          el('li', {}, icon('check', 15), el('span', {}, 'Syncs Canvas assignments, live grades, teacher feedback, and weekly timetable together')),
+          el('li', {}, icon('check', 15), el('span', {}, 'Read-only access — cannot submit work or change grades')),
+          el('li', {}, icon('check', 15), el('span', {}, 'Token stays on your device, with Session-Only Mode for shared/school computers')),
+          el('li', {}, icon('check', 15), el('span', {}, 'Revoke anytime in Canvas (Profile → Settings → Approved Integrations)'))
+        )
+      ),
+      el(
+        'article',
+        { className: 'canvas-compare-card' },
+        el(
+          'div',
+          { className: 'row-between' },
+          el(
+            'div',
+            { className: 'row-gap', style: { gap: '10px' } },
+            el('div', { className: 'platform-icon-box' }, icon('today', 20)),
+            el(
+              'div',
+              { className: 'stack-sm', style: { gap: '2px' } },
+              el('h3', { className: 'heading-md' }, 'Calendar Feed (.ics)'),
+              el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'No token needed · Deadlines only')
+            )
+          ),
+          el('span', { className: 'badge badge-neutral' }, 'No Token')
+        ),
+        el(
+          'ul',
+          { className: 'canvas-compare-list' },
+          el('li', {}, icon('check', 15), el('span', {}, 'Connect using your Canvas Calendar Feed URL — no access token required')),
+          el('li', {}, icon('check', 15), el('span', {}, 'Syncs upcoming assignment deadlines into your planner')),
+          el('li', { className: 'is-muted' }, icon('close', 15), el('span', {}, 'Does not include live course grades or teacher feedback')),
+          el('li', {}, icon('check', 15), el('span', {}, 'You can still add or scan your weekly timetable separately'))
+        )
+      )
+    )
+  );
+}
+
+function renderAboutSection() {
+  return el(
+    'section',
+    { id: 'about', className: 'about-card', style: { '--stagger-i': '3.5' }, 'aria-label': 'About DueToday' },
+    el(
+      'div',
+      { className: 'about-card-main' },
+      el('span', { className: 'eyebrow' }, 'MADE BY A STUDENT AT HKAA'),
+      el('h2', { className: 'heading-md' }, 'Built by Jeffrey, Grade 10 at Hong Kong Adventist Academy'),
+      el(
+        'p',
+        { className: 'about-card-body' },
+        'DueToday started as an independent student project to make school weeks calmer — bringing Canvas deadlines, live grades, and class timetables into one clean place built around how HKAA students actually study.'
+      )
+    ),
+    el(
+      'div',
+      { className: 'about-disclaimer' },
+      el('span', { className: 'about-disclaimer-badge' }, icon('shield', 15), 'Independent student project'),
+      el(
+        'p',
+        { className: 'about-disclaimer-text' },
+        'DueToday is not an official Hong Kong Adventist Academy app and is not affiliated with, endorsed by, or approved by HKAA or Instructure Canvas.'
+      )
+    )
+  );
+}
+
 function renderTrustBanner() {
   return el(
     'section',
@@ -541,8 +750,94 @@ function renderTrustBanner() {
   );
 }
 
+function renderClosingCtaSection({
+  user,
+  firebaseReady,
+  authBusy,
+  onGetStarted,
+  onSignIn,
+  onSignInEmail,
+  onOpenWorkspace
+}) {
+  return el(
+    'section',
+    { className: 'closing-cta-card', style: { '--stagger-i': '4.5' }, 'aria-label': 'Get started with DueToday' },
+    el(
+      'div',
+      { className: 'closing-cta-copy' },
+      el('span', { className: 'hero-pill' }, el('span', { className: 'hero-pill-dot', 'aria-hidden': 'true' }), 'READY IN MINUTES'),
+      el('h2', { className: 'closing-cta-heading' }, 'Bring your Canvas assignments, grades, and timetable together.'),
+      el(
+        'p',
+        { className: 'closing-cta-desc' },
+        'Create your workspace and connect Canvas with a read-only access token or a no-token calendar feed whenever you’re ready.'
+      ),
+      el(
+        'div',
+        { className: 'closing-cta-trust' },
+        el('span', { className: 'hero-highlight-item' }, icon('shield', 15), 'Read-only Canvas access'),
+        el('span', { className: 'hero-highlight-item' }, icon('lock', 15), 'Token stays on your device'),
+        el('span', { className: 'hero-highlight-item' }, icon('screen', 15), 'Session-only mode for shared computers'),
+        el('span', { className: 'hero-highlight-item' }, icon('today', 15), 'No-token calendar-feed option')
+      )
+    ),
+    el(
+      'div',
+      { className: 'closing-cta-actions' },
+      user
+        ? el(
+            'button',
+            { type: 'button', className: 'btn hero-btn-light', onClick: onOpenWorkspace },
+            icon('today', 18),
+            'Open My Workspace',
+            icon('arrowRight', 16)
+          )
+        : [
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn hero-btn-light',
+                disabled: authBusy || !firebaseReady,
+                onClick: onGetStarted
+              },
+              'Get started',
+              icon('arrowRight', 17)
+            ),
+            el(
+              'div',
+              { className: 'closing-cta-secondary' },
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hero-text-link',
+                  disabled: authBusy || !firebaseReady,
+                  onClick: onSignIn
+                },
+                icon('globe', 15),
+                authBusy ? 'Signing in…' : 'Sign in with Google'
+              ),
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hero-text-link',
+                  disabled: authBusy || !firebaseReady,
+                  onClick: onSignInEmail
+                },
+                icon('mail', 15),
+                'Sign in with Email'
+              )
+            )
+          ]
+    )
+  );
+}
+
 function renderSiteFooter({ buildInfo, apkUrl, apkFilename }) {
   const buildLabel = buildInfo?.commitSha ? `Build ${buildInfo.commitSha.slice(0, 7)}` : 'PWA Ready';
+  const currentYear = new Date().getFullYear();
   return el(
     'footer',
     { className: 'site-footer', style: { '--stagger-i': '5' } },
@@ -561,7 +856,7 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename }) {
         el(
           'p',
           { className: 'muted', style: { margin: '0', fontSize: '13.5px', maxWidth: '340px' } },
-          'A calm academic planner uniting Canvas LMS deadlines, schedules, live grades, focus sessions, and study notes.'
+          'An independent student academic planner uniting Canvas LMS deadlines, schedules, live grades, focus sessions, and study notes.'
         )
       ),
       el(
@@ -569,8 +864,9 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename }) {
         { className: 'site-footer-col' },
         el('span', { className: 'site-footer-heading' }, 'Product'),
         el('a', { href: '#features', className: 'site-footer-link' }, 'Features'),
-        el('a', { href: '#how-it-works', className: 'site-footer-link' }, 'How It Works'),
+        el('a', { href: '#canvas-setup', className: 'site-footer-link' }, 'Connecting Canvas'),
         el('a', { href: '#get-app', className: 'site-footer-link' }, 'Platforms & Downloads'),
+        el('a', { href: '#about', className: 'site-footer-link' }, 'About'),
         el('a', { href: apkUrl, download: apkFilename, className: 'site-footer-link' }, 'Android APK')
       ),
       el(
@@ -584,7 +880,7 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename }) {
     el(
       'div',
       { className: 'site-footer-bottom' },
-      el('span', {}, '© DueToday Academic Planner · Real-time Firebase Sync'),
+      el('span', {}, `© ${currentYear} DueToday · Made by Jeffrey · Independent student project`),
       el('span', { className: 'mono', style: { fontSize: '12px' } }, buildLabel)
     )
   );
