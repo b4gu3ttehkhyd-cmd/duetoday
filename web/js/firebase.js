@@ -4616,8 +4616,8 @@ export async function savePersonalNoteCloud(uid, payload) {
   const colorIndex = Math.max(0, Math.min(7, Math.round(Number(payload.colorIndex) || 0)));
   const nowMs = Date.now();
 
-  const rawRemindAt = typeof payload.remindAtMillis === 'number' && payload.remindAtMillis >= 0
-    ? Math.round(payload.remindAtMillis)
+  const rawRemindAt = typeof payload.remindAtMillis === 'number' && Number.isFinite(payload.remindAtMillis) && payload.remindAtMillis >= 0
+    ? Math.max(0, Math.round(payload.remindAtMillis))
     : null;
   const isDaily = isDailyRecurrence(payload.reminderRecurrence);
   const reminderRecurrence = isDaily ? 'DAILY' : null;
@@ -4627,22 +4627,30 @@ export async function savePersonalNoteCloud(uid, payload) {
   let remindAtMillis = rawRemindAt;
 
   if (isDaily) {
-    const rawStart = typeof payload.reminderStartMillis === 'number' && payload.reminderStartMillis >= 0
-      ? Math.round(payload.reminderStartMillis)
+    const rawStart = typeof payload.reminderStartMillis === 'number' && Number.isFinite(payload.reminderStartMillis) && payload.reminderStartMillis >= 0
+      ? Math.max(0, Math.round(payload.reminderStartMillis))
       : null;
     reminderMinuteOfDay = resolveMinuteOfDay(rawRemindAt, rawStart, payload.reminderMinuteOfDay);
+    if (reminderMinuteOfDay != null) {
+      reminderMinuteOfDay = Math.max(0, Math.min(1439, Math.round(reminderMinuteOfDay)));
+    }
     const baseStart = rawStart ?? rawRemindAt ?? nowMs;
-    reminderStartMillis = reminderMinuteOfDay != null
-      ? combineDateAndMinute(baseStart, reminderMinuteOfDay)
-      : baseStart;
-    if (typeof payload.reminderEndMillis === 'number' && payload.reminderEndMillis >= 0) {
-      const rawEnd = Math.round(payload.reminderEndMillis);
+    reminderStartMillis = Math.max(
+      0,
+      Math.round(
+        reminderMinuteOfDay != null
+          ? combineDateAndMinute(baseStart, reminderMinuteOfDay)
+          : baseStart
+      )
+    );
+    if (typeof payload.reminderEndMillis === 'number' && Number.isFinite(payload.reminderEndMillis) && payload.reminderEndMillis >= 0) {
+      const rawEnd = Math.max(0, Math.round(payload.reminderEndMillis));
       const normalizedEnd = reminderMinuteOfDay != null
         ? combineDateAndMinute(rawEnd, reminderMinuteOfDay)
         : rawEnd;
-      reminderEndMillis = Math.max(normalizedEnd, reminderStartMillis);
+      reminderEndMillis = Math.max(reminderStartMillis, Math.round(normalizedEnd));
     }
-    remindAtMillis = computeNextTriggerMillis(
+    const nextTrigger = computeNextTriggerMillis(
       {
         remindAtMillis: rawRemindAt,
         recurrence: reminderRecurrence,
@@ -4651,7 +4659,8 @@ export async function savePersonalNoteCloud(uid, payload) {
         minuteOfDay: reminderMinuteOfDay
       },
       nowMs
-    ) ?? reminderStartMillis;
+    );
+    remindAtMillis = Math.max(0, Math.round(nextTrigger ?? reminderStartMillis));
   }
 
   await runSdkOrRest(

@@ -86,7 +86,7 @@ import {
   updateShowCompletedPref,
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
-} from './firebase.js?v=90';
+} from './firebase.js?v=91';
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=87';
 import {
   formatRelativePostedTime,
@@ -140,7 +140,7 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=114';
+} from './liquid-glass-nav.js?v=115';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -2821,6 +2821,8 @@ function render() {
   if (!appRoot) return;
   const prevMain = appRoot.querySelector('.workspace-main');
   const prevMainScrollTop = prevMain ? prevMain.scrollTop : 0;
+  const prevRail = appRoot.querySelector('.desktop-rail');
+  const prevRailScrollTop = prevRail ? prevRail.scrollTop : 0;
   const navAnim = pendingNavAnim;
   pendingNavAnim = null;
 
@@ -2893,6 +2895,10 @@ function render() {
   if (newMain) {
     const switchedTab = navAnim === 'tab-next' || navAnim === 'tab-prev' || navAnim === 'tab-fade';
     newMain.scrollTop = switchedTab ? 0 : prevMainScrollTop;
+  }
+  const newRail = appRoot.querySelector('.desktop-rail');
+  if (newRail) {
+    newRail.scrollTop = prevRailScrollTop;
   }
 
   const shouldFocusGeminiComposer = pendingFocusGeminiInput && state.geminiOpen && !state.geminiTopUpOpen && !state.modal;

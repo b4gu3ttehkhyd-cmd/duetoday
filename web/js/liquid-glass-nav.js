@@ -776,19 +776,57 @@ function createLiquidGlassStageController() {
     wake(160);
   }
 
+  const modalRootEl = document.getElementById('modal-root');
+  function isEventInsideModal(ev) {
+    const target = ev?.target;
+    if (!target || typeof target !== 'object') return false;
+    if (modalRootEl && target instanceof Node && modalRootEl.contains(target)) {
+      return true;
+    }
+    if (typeof target.closest === 'function' && target.closest('#modal-root, .modal-backdrop, .modal-sheet')) {
+      return true;
+    }
+    return false;
+  }
+
   // Capture-phase scroll listener catches scrolling inside .workspace-main, .chip-scroll, and window
-  window.addEventListener('scroll', () => wake(120), { capture: true, passive: true });
+  // while ignoring modal dialogs (which sit above the WebGL layer) for lag-free modal scrolling.
+  window.addEventListener('scroll', (ev) => {
+    if (isEventInsideModal(ev)) return;
+    wake(120);
+  }, { capture: true, passive: true });
   window.addEventListener('resize', () => {
     bgDirty = true;
     wake(220);
   });
-  window.addEventListener('pointerdown', () => wake(320), { passive: true });
-  window.addEventListener('pointerup', () => wake(360), { passive: true });
-  window.addEventListener('transitionrun', () => wake(420), { capture: true, passive: true });
-  window.addEventListener('transitionstart', () => wake(420), { capture: true, passive: true });
-  window.addEventListener('transitionend', () => wake(80), { capture: true, passive: true });
-  window.addEventListener('animationstart', () => wake(900), { capture: true, passive: true });
-  window.addEventListener('animationend', () => wake(80), { capture: true, passive: true });
+  window.addEventListener('pointerdown', (ev) => {
+    if (isEventInsideModal(ev)) return;
+    wake(320);
+  }, { passive: true });
+  window.addEventListener('pointerup', (ev) => {
+    if (isEventInsideModal(ev)) return;
+    wake(360);
+  }, { passive: true });
+  window.addEventListener('transitionrun', (ev) => {
+    if (isEventInsideModal(ev)) return;
+    wake(420);
+  }, { capture: true, passive: true });
+  window.addEventListener('transitionstart', (ev) => {
+    if (isEventInsideModal(ev)) return;
+    wake(420);
+  }, { capture: true, passive: true });
+  window.addEventListener('transitionend', (ev) => {
+    if (isEventInsideModal(ev)) return;
+    wake(80);
+  }, { capture: true, passive: true });
+  window.addEventListener('animationstart', (ev) => {
+    if (isEventInsideModal(ev)) return;
+    wake(900);
+  }, { capture: true, passive: true });
+  window.addEventListener('animationend', (ev) => {
+    if (isEventInsideModal(ev)) return;
+    wake(80);
+  }, { capture: true, passive: true });
 
   if (typeof ResizeObserver !== 'undefined') {
     const stageRo = new ResizeObserver(() => {
