@@ -497,3 +497,45 @@ export function detectPlatform() {
   const isIOSSafari = isIOS && /Safari/i.test(ua) && !/CriOS|FxiOS|OPiOS|EdgiOS|DuckDuckGo/i.test(ua);
   return { isIOS, isAndroid, isDesktop: !isIOS && !isAndroid, isStandalone, isIOSSafari };
 }
+
+/**
+ * Extracts a friendly greeting name from school/Google display names:
+ * - 'Ho, Yue Dung (Jeffrey)' -> 'Jeffrey' (preferred name in parentheses)
+ * - 'Ho, Yue Dung'           -> 'Yue' (first given name after surname comma, never surname alone)
+ * - 'Jeffrey Ho'             -> 'Jeffrey'
+ */
+export function extractGreetingName(rawDisplayName) {
+  const cleaned = String(rawDisplayName || '').trim();
+  if (!cleaned) return 'Student';
+
+  // 1. Check for a preferred name in parentheses (ignore non-name labels like "(HKAA)", "(Grade 10)", "(Student)").
+  const parenMatches = cleaned.matchAll(/\(([^()]+)\)/g);
+  for (const m of parenMatches) {
+    const candidate = String(m[1] || '').trim().replace(/^[,.;:\-]+|[,.;:\-]+$/g, '');
+    if (
+      candidate &&
+      /[A-Za-z\u4e00-\u9fff]/.test(candidate) &&
+      !/^(student|hkaa|grade\s*\d+|g\d+|\d+|canvas|guest)$/i.test(candidate)
+    ) {
+      return candidate.split(/\s+/)[0];
+    }
+  }
+
+  // Strip parenthetical groups before splitting given/family names.
+  const withoutParens = cleaned.replace(/\([^()]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!withoutParens) return 'Student';
+
+  // 2. If formatted as "Surname, Given Name(s)", use the first given name after the comma — never the surname alone.
+  if (withoutParens.includes(',')) {
+    const afterComma = withoutParens.split(',').slice(1).join(' ').trim();
+    const givenToken = afterComma.split(/\s+/).find(Boolean);
+    if (givenToken) {
+      return givenToken.replace(/^[,.;:\-]+|[,.;:\-]+$/g, '') || 'Student';
+    }
+  }
+
+  // 3. Standard "First Last" format.
+  const firstToken = withoutParens.split(/\s+/).find(Boolean);
+  return (firstToken || 'Student').replace(/^[,.;:\-]+|[,.;:\-]+$/g, '') || 'Student';
+}
+

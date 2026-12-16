@@ -1,11 +1,11 @@
-const CACHE_NAME = 'duetoday-shell-v153';
+const CACHE_NAME = 'duetoday-shell-v154';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './privacy.html',
   './terms.html',
-  './styles.css?v=127',
-  './js/app.js?v=151',
+  './styles.css?v=128',
+  './js/app.js?v=152',
   './js/privacy-theme.js?v=1',
   './js/schedule-scanner.js?v=1',
   './js/liquid-glass-nav.js?v=115',
@@ -17,12 +17,12 @@ const APP_SHELL_ASSETS = [
   './js/assignment-detail.js?v=4',
   './js/note-detail.js?v=5',
   './js/note-reminder.js?v=1',
-  './js/landing.js?v=90',
+  './js/landing.js?v=91',
   './js/sample-demo.js?v=1',
   './js/onboarding.js?v=1',
-  './js/modals.js?v=101',
+  './js/modals.js?v=102',
   './js/firebase.js?v=92',
-  './js/formatters.js?v=30',
+  './js/formatters.js?v=31',
   './js/dom.js?v=86',
   './manifest.webmanifest',
   './icons/icon.svg',
@@ -34,8 +34,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then((cache) => cache.addAll(APP_SHELL_ASSETS))
-      .then(() => self.skipWaiting())
-      .catch(() => self.skipWaiting())
+      .catch(() => {})
   );
 });
 

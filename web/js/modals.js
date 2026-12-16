@@ -7,7 +7,7 @@ import {
   inputTimeToMinute,
   minuteToInputTime,
   shortDayLabel
-} from './formatters.js?v=30';
+} from './formatters.js?v=31';
 import { resizeImageFileToAttachment } from './ai.js?v=92';
 import {
   buildReminderPayloadFromDraft,
@@ -1455,14 +1455,7 @@ export function renderEmailAuthModal({
     syncDisabled();
   }
 
-  async function startGoogleFlow() {
-    if (!onGoogleFallback || busy || googleLoading) return;
-    clearBanners();
-    googleAttemptLocal += 1;
-    const thisAttempt = googleAttemptLocal;
-    googleLoading = true;
-    syncDisabled();
-
+  function showGoogleWaitingBanner() {
     googleStatusBox.replaceChildren(
       el('strong', {}, 'Waiting for Google sign-in…'),
       el(
@@ -1497,6 +1490,16 @@ export function renderEmailAuthModal({
       )
     );
     googleStatusBox.style.display = 'flex';
+  }
+
+  async function startGoogleFlow() {
+    if (!onGoogleFallback || busy || googleLoading) return;
+    clearBanners();
+    googleAttemptLocal += 1;
+    const thisAttempt = googleAttemptLocal;
+    googleLoading = true;
+    syncDisabled();
+    showGoogleWaitingBanner();
 
     try {
       const result = await onGoogleFallback();
@@ -1926,6 +1929,9 @@ export function renderEmailAuthModal({
   titleHeading = shell.querySelector('.modal-sheet > .row-between > h2');
 
   syncModeUi();
+  if (googleLoading) {
+    showGoogleWaitingBanner();
+  }
   if (initialError) {
     showError(initialError, { showRetryGoogle: Boolean(onGoogleFallback) });
   }
@@ -2232,11 +2238,25 @@ export function renderAnnouncementDetailModal({
 
 export function renderAllAnnouncementsModal({
   announcements = [],
+  dismissedIds = new Set(),
   onClose,
   onSelectAnnouncement,
+  onToggleRead,
+  onDismiss,
+  onRestoreDismissed,
   onMarkAllRead
 }) {
+  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+  const nowMs = Date.now();
   let selectedCourseId = null;
+  let showOlder = false;
+  let showDismissed = false;
+
+  const annKey = (a) => String(a.docId || a.announcementId || `${a.courseId || ''}:${a.title || ''}`);
+  const localReadMap = new Map(announcements.map((a) => [annKey(a), Boolean(a.read)]));
+  const localDismissed = new Set(dismissedIds instanceof Set ? dismissedIds : []);
+  const isOlderThan30Days = (a) => Boolean(a.postedAtMillis && nowMs - Number(a.postedAtMillis) > THIRTY_DAYS_MS);
+
   const courseMap = new Map();
   for (const ann of announcements) {
     const cid = String(ann.courseId || 'canvas_general');
@@ -2249,10 +2269,11 @@ export function renderAllAnnouncementsModal({
     }
   }
   const courses = Array.from(courseMap.values()).sort((a, b) => a.name.localeCompare(b.name));
-  const unreadCount = announcements.filter((a) => !a.read).length;
+  const unreadCount = announcements.filter((a) => !localReadMap.get(annKey(a)) && !localDismissed.has(annKey(a))).length;
 
   const chipHost = el('div', { className: 'chip-row', style: { flexWrap: 'wrap' } });
-  const listHost = el('div', { className: 'stack-sm', style: { maxHeight: '55vh', overflowY: 'auto' } });
+  const filterMetaHost = el('div', { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } });
+  const listHost = el('div', { className: 'stack-sm', style: { maxHeight: '52vh', overflowY: 'auto' } });
 
   function renderChips() {
     chipHost.replaceChildren();
@@ -2261,7 +2282,7 @@ export function renderAllAnnouncementsModal({
         'button',
         {
           type: 'button',
-          className: `chip${selectedCourseId === null ? ' active' : ''}`,
+          className: `chip${selectedCourseId === null ? ' selected' : ''}`,
           onClick: () => {
             selectedCourseId = null;
             renderChips();
@@ -2277,7 +2298,7 @@ export function renderAllAnnouncementsModal({
           'button',
           {
             type: 'button',
-            className: `chip${selectedCourseId === c.courseId ? ' active' : ''}`,
+            className: `chip${selectedCourseId === c.courseId ? ' selected' : ''}`,
             onClick: () => {
               selectedCourseId = c.courseId;
               renderChips();
@@ -2293,52 +2314,179 @@ export function renderAllAnnouncementsModal({
 
   function renderList() {
     listHost.replaceChildren();
-    const filtered = selectedCourseId
+    const byCourse = selectedCourseId
       ? announcements.filter((a) => String(a.courseId || 'canvas_general') === selectedCourseId)
       : announcements;
+    const nonDismissed = showDismissed ? byCourse : byCourse.filter((a) => !localDismissed.has(annKey(a)));
+    const olderHiddenCount = nonDismissed.filter((a) => isOlderThan30Days(a)).length;
+    const dismissedCount = byCourse.filter((a) => localDismissed.has(annKey(a))).length;
+    const filtered = showOlder ? nonDismissed : nonDismissed.filter((a) => !isOlderThan30Days(a));
+
+    filterMetaHost.replaceChildren(
+      el(
+        'span',
+        { className: 'muted', style: { fontSize: '12.5px' } },
+        showOlder
+          ? `Showing ${filtered.length} announcement${filtered.length === 1 ? '' : 's'}`
+          : `Showing last 30 days (${filtered.length})${olderHiddenCount ? ` · ${olderHiddenCount} older hidden` : ''}`
+      ),
+      el(
+        'div',
+        { className: 'row-wrap', style: { gap: '6px' } },
+        olderHiddenCount > 0
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-ghost btn-sm',
+                onClick: () => {
+                  showOlder = !showOlder;
+                  renderList();
+                }
+              },
+              showOlder ? 'Hide older (>30d)' : `Show older (${olderHiddenCount})`
+            )
+          : null,
+        dismissedCount > 0
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-ghost btn-sm',
+                onClick: () => {
+                  showDismissed = !showDismissed;
+                  renderList();
+                }
+              },
+              showDismissed ? 'Hide dismissed' : `Show dismissed (${dismissedCount})`
+            )
+          : null
+      )
+    );
+
     if (!filtered.length) {
       listHost.appendChild(
         el(
           'div',
           { className: 'empty-state' },
-          el('strong', { className: 'heading-sm' }, 'No announcements'),
-          el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'Announcements from your Canvas courses will appear here after syncing.')
+          el('strong', { className: 'heading-sm' }, olderHiddenCount > 0 ? 'No announcements from the last 30 days' : 'No announcements'),
+          el(
+            'span',
+            { className: 'muted', style: { fontSize: '13.5px' } },
+            olderHiddenCount > 0
+              ? `There are ${olderHiddenCount} older announcements hidden by default.`
+              : 'Announcements from your Canvas courses will appear here after syncing.'
+          ),
+          olderHiddenCount > 0
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-outline btn-sm',
+                  onClick: () => {
+                    showOlder = true;
+                    renderList();
+                  }
+                },
+                `Show older (${olderHiddenCount})`
+              )
+            : null
         )
       );
       return;
     }
+
     for (const ann of filtered) {
+      const key = annKey(ann);
+      const isRead = Boolean(localReadMap.get(key));
+      const isDismissed = localDismissed.has(key);
       const color = courseColor(ann.courseColorIndex ?? 0);
       const snippet = String(ann.messagePlain || '').replace(/\s+/g, ' ').trim();
       listHost.appendChild(
         el(
-          'button',
-          {
-            type: 'button',
-            className: `announcement-card${ann.read ? '' : ' unread'}`,
-            onClick: () => {
-              onClose();
-              onSelectAnnouncement(ann);
-            }
-          },
+          'div',
+          { className: `announcement-card announcement-card-shell${isRead ? '' : ' unread'}` },
           el('div', { className: 'accent-bar', style: { backgroundColor: color } }),
           el(
             'div',
             { className: 'item-body' },
             el(
-              'div',
-              { className: 'row-between', style: { gap: '8px' } },
+              'button',
+              {
+                type: 'button',
+                className: 'announcement-card-open',
+                onClick: () => {
+                  onClose();
+                  onSelectAnnouncement({ ...ann, read: isRead });
+                }
+              },
               el(
                 'div',
-                { className: 'row-gap', style: { gap: '6px', minWidth: '0' } },
-                !ann.read ? el('span', { className: 'announcement-unread-dot', 'aria-label': 'Unread' }) : null,
-                el('span', { className: 'muted', style: { fontSize: '12px', fontWeight: '600', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, ann.courseName || 'Canvas')
+                { className: 'row-between', style: { gap: '8px', width: '100%' } },
+                el(
+                  'div',
+                  { className: 'row-gap', style: { gap: '6px', minWidth: '0' } },
+                  !isRead ? el('span', { className: 'announcement-unread-dot', 'aria-label': 'Unread' }) : null,
+                  el('span', { className: 'muted', style: { fontSize: '12px', fontWeight: '600', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, ann.courseName || 'Canvas')
+                ),
+                el('span', { className: 'muted', style: { fontSize: '11.5px', flexShrink: '0' } }, formatRelativePostedTime(ann.postedAtMillis))
               ),
-              el('span', { className: 'muted', style: { fontSize: '11.5px', flexShrink: '0' } }, formatRelativePostedTime(ann.postedAtMillis))
+              el('strong', { className: 'item-title' }, ann.title || 'Announcement'),
+              snippet ? el('div', { className: 'announcement-snippet' }, snippet) : null,
+              ann.authorName ? el('div', { className: 'item-meta' }, `Posted by ${ann.authorName}`) : null
             ),
-            el('strong', { className: 'item-title' }, ann.title || 'Announcement'),
-            snippet ? el('div', { className: 'announcement-snippet' }, snippet) : null,
-            ann.authorName ? el('div', { className: 'item-meta' }, `Posted by ${ann.authorName}`) : null
+            el(
+              'div',
+              { className: 'announcement-inline-actions' },
+              onToggleRead
+                ? el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-ghost btn-xs',
+                      onClick: async () => {
+                        const next = !isRead;
+                        localReadMap.set(key, next);
+                        renderList();
+                        await onToggleRead({ ...ann, read: isRead });
+                      }
+                    },
+                    icon('check', 13),
+                    isRead ? 'Mark unread' : 'Mark read'
+                  )
+                : null,
+              onDismiss && !isDismissed
+                ? el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-ghost btn-xs',
+                      onClick: async () => {
+                        localDismissed.add(key);
+                        localReadMap.set(key, true);
+                        renderList();
+                        await onDismiss(ann);
+                      }
+                    },
+                    icon('close', 13),
+                    'Dismiss'
+                  )
+                : onRestoreDismissed && isDismissed
+                  ? el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'btn btn-ghost btn-xs',
+                        onClick: () => {
+                          localDismissed.delete(key);
+                          renderList();
+                          onRestoreDismissed(ann);
+                        }
+                      },
+                      'Restore'
+                    )
+                  : null
+            )
           )
         )
       );
@@ -2352,6 +2500,7 @@ export function renderAllAnnouncementsModal({
   if (courses.length > 1) {
     body.push(chipHost);
   }
+  body.push(filterMetaHost);
   body.push(listHost);
 
   const footer = [];
