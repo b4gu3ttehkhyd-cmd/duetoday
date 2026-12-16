@@ -90,7 +90,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=92';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=92';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=93';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -141,12 +141,18 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=57';
+} from './focus-tab.js?v=58';
 import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
-  notifyLiquidGlassLayout
-} from './liquid-glass-nav.js?v=116';
+  notifyLiquidGlassLayout,
+  wakeLiquidGlassStage
+} from './liquid-glass-nav.js?v=117';
+import {
+  markScrollReveal,
+  observeScrollReveals,
+  resetScrollRevealScope
+} from './scroll-reveal.js?v=1';
 import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=1';
 import {
   DEFAULT_THEME_PALETTE,
@@ -155,7 +161,7 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=110';
+} from './theme-studio.js?v=111';
 import { renderNoteDetailScreen } from './note-detail.js?v=5';
 import { renderAssignmentDetailScreen } from './assignment-detail.js?v=4';
 import {
@@ -3377,16 +3383,32 @@ function render() {
         onOpenIosGuide: () => openModal({ type: 'ios' })
       })
     );
+    observeScrollReveals(appRoot, {
+      scope: 'landing',
+      controllerId: 'landing-main',
+      scrollRoot: null,
+      onReveal: wakeLiquidGlassStage
+    });
     notifyLiquidGlassLayout(state.theme);
     return;
+  }
+
+  const switchedTab = navAnim === 'tab-next' || navAnim === 'tab-prev' || navAnim === 'tab-fade';
+  if (switchedTab) {
+    resetScrollRevealScope(state.activeTab);
   }
 
   appRoot.appendChild(renderWorkspaceShell(navAnim));
 
   const newMain = appRoot.querySelector('.workspace-main');
   if (newMain) {
-    const switchedTab = navAnim === 'tab-next' || navAnim === 'tab-prev' || navAnim === 'tab-fade';
     newMain.scrollTop = switchedTab ? 0 : prevMainScrollTop;
+    observeScrollReveals(newMain, {
+      scope: state.activeTab,
+      controllerId: 'workspace-main',
+      scrollRoot: newMain,
+      onReveal: wakeLiquidGlassStage
+    });
   }
   const newRail = appRoot.querySelector('.desktop-rail');
   if (newRail) {
@@ -3823,10 +3845,12 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
         ? `Canvas synced • Token not on this device${canvasState.lastSyncMillis ? ` · Last synced ${canvasState.isStale ? canvasState.exactLastSynced : formatLastSynced(canvasState.lastSyncMillis)}` : ''}`
         : 'Canvas not linked yet';
 
-  let sIdx = 0;
+  const itemStableKey = (it, fallbackIdx) => String(it?.docId || it?.itemId || `${it?.courseId || 'c'}:${it?.title || fallbackIdx}`);
+  const classStableKey = (s, fallbackIdx) => String(s?.docId || `${s?.dayOfWeek || todayIso}:${s?.startMinuteOfDay || 0}:${s?.className || fallbackIdx}`);
+
   appendNodes(
     container,
-    staggerNode(
+    markScrollReveal(
       el(
         'div',
         { className: 'row-between', style: { alignItems: 'center', flexWrap: 'wrap', gap: '10px' } },
@@ -3882,13 +3906,12 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
                 'Link Canvas'
               )
       ),
-      sIdx++,
-      shouldStagger
+      'today:header'
     ),
     canvasState.isStale && !state.canvasSyncing
-      ? staggerNode(renderStaleCanvasBanner(canvasState), sIdx++, shouldStagger)
+      ? markScrollReveal(renderStaleCanvasBanner(canvasState), 'today:stale')
       : null,
-    staggerNode(
+    markScrollReveal(
       el(
         'section',
         { className: 'pulse-card', 'aria-label': 'Today summary' },
@@ -3912,8 +3935,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
           el('div', { className: 'progress-track' }, progressFillEl)
         )
       ),
-      sIdx++,
-      shouldStagger
+      'today:pulse'
     )
   );
 
@@ -3934,7 +3956,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
 
   if (weekTotalCount > 0 || upcomingExams.length > 0) {
     container.appendChild(
-      staggerNode(
+      markScrollReveal(
         el(
           'section',
           { className: 'today-weekly-strip card-subtle stack-sm', 'aria-label': 'Weekly summary and exam countdowns' },
@@ -3986,8 +4008,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
               )
             : null
         ),
-        sIdx++,
-        shouldStagger
+        'today:weekly'
       )
     );
   }
@@ -4001,26 +4022,25 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
 
   // Today's Classes
   classesBand.appendChild(
-    staggerNode(
+    markScrollReveal(
       sectionHeader(`Today's Classes (${fullDayLabel(todayIso)})`, 'Manage', () => {
         state.selectedClassDay = todayIso;
         navigateToTab('classes');
       }),
-      sIdx++,
-      shouldStagger
+      'today:classes-header'
     )
   );
   if (todayClasses.length) {
     classesBand.appendChild(
-      staggerNode(
-        el('div', { className: 'stack-sm' }, ...todayClasses.map((s) => renderClassCard(s, true))),
-        sIdx++,
-        shouldStagger
+      el(
+        'div',
+        { className: 'stack-sm' },
+        ...todayClasses.map((s, idx) => markScrollReveal(renderClassCard(s, true), `today:class:${classStableKey(s, idx)}`))
       )
     );
   } else {
     classesBand.appendChild(
-      staggerNode(
+      markScrollReveal(
         el(
           'div',
           { className: 'card-subtle row-between' },
@@ -4036,8 +4056,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
             'Add Class'
           )
         ),
-        sIdx++,
-        shouldStagger
+        'today:classes-empty'
       )
     );
   }
@@ -4045,45 +4064,43 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   // Overdue / Needs Attention
   if (overdueItems.length) {
     tasksBand.appendChild(
-      staggerNode(
+      markScrollReveal(
         sectionHeader(`Needs Attention (${overdueItems.length})`, 'See All', () => {
           state.dueFilter = 'todo';
           navigateToTab('due');
         }),
-        sIdx++,
-        shouldStagger
+        'today:overdue-header'
       )
     );
     tasksBand.appendChild(
-      staggerNode(
-        el('div', { className: 'stack-sm' }, ...overdueItems.slice(0, 6).map((it) => renderAcademicItemCard(it, cMap))),
-        sIdx++,
-        shouldStagger
+      el(
+        'div',
+        { className: 'stack-sm' },
+        ...overdueItems.slice(0, 6).map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `today:overdue:${itemStableKey(it, idx)}`))
       )
     );
   }
 
   // Due Today
   tasksBand.appendChild(
-    staggerNode(
+    markScrollReveal(
       sectionHeader('Due Today', 'All Deadlines', () => {
         navigateToTab('due');
       }),
-      sIdx++,
-      shouldStagger
+      'today:due-header'
     )
   );
   if (dueTodayOpen.length) {
     tasksBand.appendChild(
-      staggerNode(
-        el('div', { className: 'stack-sm' }, ...dueTodayOpen.map((it) => renderAcademicItemCard(it, cMap))),
-        sIdx++,
-        shouldStagger
+      el(
+        'div',
+        { className: 'stack-sm' },
+        ...dueTodayOpen.map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `today:due:${itemStableKey(it, idx)}`))
       )
     );
   } else {
     tasksBand.appendChild(
-      staggerNode(
+      markScrollReveal(
         el(
           'div',
           { className: 'empty-state' },
@@ -4096,32 +4113,31 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
               : 'Connect Canvas in Account or Due Dates to automatically sync your assignments here.'
           )
         ),
-        sIdx++,
-        shouldStagger
+        'today:due-empty'
       )
     );
   }
 
   // Up Next
   if (upNextItems.length) {
-    tasksBand.appendChild(staggerNode(sectionHeader('Up Next (3 Days)'), sIdx++, shouldStagger));
+    tasksBand.appendChild(markScrollReveal(sectionHeader('Up Next (3 Days)'), 'today:upnext-header'));
     tasksBand.appendChild(
-      staggerNode(
-        el('div', { className: 'stack-sm' }, ...upNextItems.map((it) => renderAcademicItemCard(it, cMap))),
-        sIdx++,
-        shouldStagger
+      el(
+        'div',
+        { className: 'stack-sm' },
+        ...upNextItems.map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `today:upnext:${itemStableKey(it, idx)}`))
       )
     );
   }
 
   // Completed Today
   if (showCompleted && completedToday.length) {
-    tasksBand.appendChild(staggerNode(sectionHeader(`Completed Today (${completedToday.length})`), sIdx++, shouldStagger));
+    tasksBand.appendChild(markScrollReveal(sectionHeader(`Completed Today (${completedToday.length})`), 'today:done-header'));
     tasksBand.appendChild(
-      staggerNode(
-        el('div', { className: 'stack-sm' }, ...completedToday.map((it) => renderAcademicItemCard(it, cMap))),
-        sIdx++,
-        shouldStagger
+      el(
+        'div',
+        { className: 'stack-sm' },
+        ...completedToday.map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `today:done:${itemStableKey(it, idx)}`))
       )
     );
   }
@@ -4145,7 +4161,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       'aria-label': 'Course announcements'
     });
     announcementsBand.appendChild(
-      staggerNode(
+      markScrollReveal(
         el(
           'div',
           { className: 'section-header' },
@@ -4178,25 +4194,20 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
             )
           )
         ),
-        sIdx++,
-        shouldStagger
+        'today:ann-header'
       )
     );
     if (visibleAnns.length) {
       announcementsBand.appendChild(
-        staggerNode(
-          el(
-            'div',
-            { className: 'announcements-grid' },
-            ...visibleAnns.slice(0, 3).map((ann) => renderAnnouncementRowCard(ann))
-          ),
-          sIdx++,
-          shouldStagger
+        el(
+          'div',
+          { className: 'announcements-grid' },
+          ...visibleAnns.slice(0, 3).map((ann) => markScrollReveal(renderAnnouncementRowCard(ann), `today:ann:${announcementStableKey(ann)}`))
         )
       );
     } else {
       announcementsBand.appendChild(
-        staggerNode(
+        markScrollReveal(
           el(
             'div',
             { className: 'card-subtle row-between', style: { flexWrap: 'wrap', gap: '8px' } },
@@ -4222,8 +4233,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
                 )
               : null
           ),
-          sIdx++,
-          shouldStagger
+          'today:ann-empty'
         )
       );
     }
@@ -4241,20 +4251,19 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       'aria-label': 'Class grades'
     });
     gradesBand.appendChild(
-      staggerNode(
+      markScrollReveal(
         sectionHeader('Class Grades', 'Grades & Avg', () => {
           openModal({ type: 'courseVisibility', initialTab: 'grades' });
         }),
-        sIdx++,
-        shouldStagger
+        'today:grades-header'
       )
     );
     gradesBand.appendChild(
-      staggerNode(
-        el(
-          'div',
-          { className: 'grade-strip' },
-          ...gradedCourses.map((c) =>
+      el(
+        'div',
+        { className: 'grade-strip' },
+        ...gradedCourses.map((c, idx) =>
+          markScrollReveal(
             el(
               'button',
               {
@@ -4273,11 +4282,10 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
               ),
               el('strong', { className: 'heading-sm', style: { fontSize: '14px' } }, c.name),
               el('span', { className: 'badge badge-primary', style: { alignSelf: 'flex-start' } }, formatCourseGrade(c))
-            )
+            ),
+            `today:grade:${c.courseId ?? c.docId ?? idx}`
           )
-        ),
-        sIdx++,
-        shouldStagger
+        )
       )
     );
     todayGrid.appendChild(gradesBand);
@@ -4290,25 +4298,24 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     'aria-label': 'Notes and reminders'
   });
   notesBand.appendChild(
-    staggerNode(
+    markScrollReveal(
       sectionHeader('Notes & Reminders', 'View All', () => {
         navigateToTab('notes');
       }),
-      sIdx++,
-      shouldStagger
+      'today:notes-header'
     )
   );
   if (activeNotes.length) {
     notesBand.appendChild(
-      staggerNode(
-        el('div', { className: 'notes-preview-grid' }, ...activeNotes.map((n) => renderNoteCard(n))),
-        sIdx++,
-        shouldStagger
+      el(
+        'div',
+        { className: 'notes-preview-grid' },
+        ...activeNotes.map((n, idx) => markScrollReveal(renderNoteCard(n), `today:note:${n.docId || idx}`))
       )
     );
   } else {
     notesBand.appendChild(
-      staggerNode(
+      markScrollReveal(
         el(
           'div',
           { className: 'card-subtle row-between' },
@@ -4324,8 +4331,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
             'Add Note'
           )
         ),
-        sIdx++,
-        shouldStagger
+        'today:notes-empty'
       )
     );
   }
@@ -4443,10 +4449,9 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
   const selectedSessions = state.classes.filter((c) => Number(c.dayOfWeek) === state.selectedClassDay);
   const isToday = state.selectedClassDay === todayIso;
 
-  let sIdx = 0;
   appendNodes(
     container,
-    staggerNode(
+    markScrollReveal(
       el(
         'div',
         { className: 'row-between' },
@@ -4481,10 +4486,9 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
           )
         )
       ),
-      sIdx++,
-      shouldStagger
+      'classes:header'
     ),
-    staggerNode(
+    markScrollReveal(
       el(
         'div',
         {
@@ -4513,10 +4517,9 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
           );
         })
       ),
-      sIdx++,
-      shouldStagger
+      'classes:day-strip'
     ),
-    staggerNode(
+    markScrollReveal(
       el(
         'div',
         { className: 'row-between' },
@@ -4539,8 +4542,7 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
         ),
         el('span', { className: 'muted', style: { fontSize: '13px' } }, `${selectedSessions.length} ${selectedSessions.length === 1 ? 'class' : 'classes'}`)
       ),
-      sIdx++,
-      shouldStagger
+      'classes:day-heading'
     )
   );
 
@@ -4553,52 +4555,50 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
 
   if (selectedSessions.length) {
     container.appendChild(
-      staggerNode(
-        el(
-          'div',
-          { className: `stack-sm day-list-anim${dayAnimClass}` },
-          ...selectedSessions.map((s) => renderClassCard(s, isToday))
-        ),
-        sIdx++,
-        shouldStagger
+      el(
+        'div',
+        { className: `stack-sm day-list-anim${dayAnimClass}` },
+        ...selectedSessions.map((s, idx) => {
+          const card = renderClassCard(s, isToday);
+          return dayAnimClass
+            ? card
+            : markScrollReveal(card, `classes:day-${state.selectedClassDay}:${s.docId || idx}`);
+        })
       )
     );
   } else {
-    container.appendChild(
-      staggerNode(
+    const emptyCard = el(
+      'div',
+      { className: `empty-state day-list-anim${dayAnimClass}` },
+      el('strong', { className: 'heading-sm' }, `No classes on ${fullDayLabel(state.selectedClassDay)}`),
+      el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'Add your lectures, labs, or study blocks and they will sync straight to Android & iOS.'),
+      el(
+        'div',
+        { className: 'row-wrap', style: { justifyContent: 'center', marginTop: '6px' } },
         el(
-          'div',
-          { className: `empty-state day-list-anim${dayAnimClass}` },
-          el('strong', { className: 'heading-sm' }, `No classes on ${fullDayLabel(state.selectedClassDay)}`),
-          el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'Add your lectures, labs, or study blocks and they will sync straight to Android & iOS.'),
-          el(
-            'div',
-            { className: 'row-wrap', style: { justifyContent: 'center', marginTop: '6px' } },
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-primary btn-sm',
-                onClick: () => openModal({ type: 'scanSchedule' })
-              },
-              icon('scan', 16),
-              'Scan Screenshot'
-            ),
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-tonal btn-sm',
-                onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
-              },
-              icon('plus', 16),
-              'Add Class Session'
-            )
-          )
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            onClick: () => openModal({ type: 'scanSchedule' })
+          },
+          icon('scan', 16),
+          'Scan Screenshot'
         ),
-        sIdx++,
-        shouldStagger
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-tonal btn-sm',
+            onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
+          },
+          icon('plus', 16),
+          'Add Class Session'
+        )
       )
+    );
+    container.appendChild(
+      dayAnimClass ? emptyCard : markScrollReveal(emptyCard, `classes:day-${state.selectedClassDay}:empty`)
     );
   }
 }
@@ -4723,10 +4723,9 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
   const canvasState = getCanvasConnectionState();
   const isDueIcsMode = canvasState.mode === 'connected' && canvasState.connectionType === 'ics';
 
-  let sIdx = 0;
   appendNodes(
     container,
-    staggerNode(
+    markScrollReveal(
       el(
         'div',
         { className: 'row-between', style: { flexWrap: 'wrap', gap: '10px' } },
@@ -4774,18 +4773,17 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
                 )
         )
       ),
-      sIdx++,
-      shouldStagger
+      'due:header'
     ),
     canvasState.isStale && !state.canvasSyncing
-      ? staggerNode(renderStaleCanvasBanner(canvasState), sIdx++, shouldStagger)
+      ? markScrollReveal(renderStaleCanvasBanner(canvasState), 'due:stale')
       : null,
-    staggerNode(searchInput, sIdx++, shouldStagger),
-    staggerNode(filterChips, sIdx++, shouldStagger),
-    staggerNode(dueAttentionHost, sIdx++, shouldStagger),
-    staggerNode(dueCourseWrapHost, sIdx++, shouldStagger),
-    staggerNode(dueHiddenBannerHost, sIdx++, shouldStagger),
-    staggerNode(dueResultsHost, sIdx++, shouldStagger)
+    markScrollReveal(searchInput, 'due:search'),
+    markScrollReveal(filterChips, 'due:filters'),
+    markScrollReveal(dueAttentionHost, 'due:attention'),
+    markScrollReveal(dueCourseWrapHost, 'due:courses'),
+    dueHiddenBannerHost,
+    dueResultsHost
   );
 
   updateDueResultsOnly();
@@ -4980,32 +4978,43 @@ function updateDueResultsOnly() {
 
   if (!filtered.length) {
     dueResultsHost.appendChild(
-      el(
-        'div',
-        { className: 'empty-state' },
-        el('strong', { className: 'heading-sm' }, 'No matching deadlines'),
+      markScrollReveal(
         el(
-          'span',
-          { className: 'muted', style: { fontSize: '13.5px' } },
-          state.items.length
-            ? 'Try clearing your search or switching filters.'
-            : 'Connect Canvas right here (or in the Android app) to automatically sync your assignments and grades.'
+          'div',
+          { className: 'empty-state' },
+          el('strong', { className: 'heading-sm' }, 'No matching deadlines'),
+          el(
+            'span',
+            { className: 'muted', style: { fontSize: '13.5px' } },
+            state.items.length
+              ? 'Try clearing your search or switching filters.'
+              : 'Connect Canvas right here (or in the Android app) to automatically sync your assignments and grades.'
+          ),
+          !state.items.length
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-primary btn-sm',
+                  style: { marginTop: '6px' },
+                  onClick: () => openModal({ type: 'canvasConnect' })
+                },
+                icon('cloud', 16),
+                'Connect Canvas Auto-Sync'
+              )
+            : null
         ),
-        !state.items.length
-          ? el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-primary btn-sm',
-                style: { marginTop: '6px' },
-                onClick: () => openModal({ type: 'canvasConnect' })
-              },
-              icon('cloud', 16),
-              'Connect Canvas Auto-Sync'
-            )
-          : null
+        'due:empty'
       )
     );
+    if (dueResultsHost.isConnected) {
+      observeScrollReveals(dueResultsHost, {
+        scope: 'due',
+        controllerId: 'due-results',
+        scrollRoot: dueResultsHost.closest('.workspace-main'),
+        onReveal: wakeLiquidGlassStage
+      });
+    }
     return;
   }
 
@@ -5023,15 +5032,27 @@ function updateDueResultsOnly() {
       el(
         'section',
         { className: 'stack-sm' },
-        el(
-          'div',
-          { className: 'row-between' },
-          el('h2', { className: 'heading-sm', style: { color: key === 'OVERDUE' ? 'var(--error)' : 'var(--ink)' } }, BUCKET_LABELS[key]),
-          el('span', { className: 'muted mono', style: { fontSize: '12px' } }, String(list.length))
+        markScrollReveal(
+          el(
+            'div',
+            { className: 'row-between' },
+            el('h2', { className: 'heading-sm', style: { color: key === 'OVERDUE' ? 'var(--error)' : 'var(--ink)' } }, BUCKET_LABELS[key]),
+            el('span', { className: 'muted mono', style: { fontSize: '12px' } }, String(list.length))
+          ),
+          `due:bucket:${key}`
         ),
-        ...list.map((it) => renderAcademicItemCard(it, cMap))
+        ...list.map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `due:item:${it.docId || it.itemId || idx}`))
       )
     );
+  }
+
+  if (dueResultsHost.isConnected) {
+    observeScrollReveals(dueResultsHost, {
+      scope: 'due',
+      controllerId: 'due-results',
+      scrollRoot: dueResultsHost.closest('.workspace-main'),
+      onReveal: wakeLiquidGlassStage
+    });
   }
 }
 
@@ -5208,10 +5229,9 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
     return Boolean(n.completed);
   });
 
-  let sIdx = 0;
   appendNodes(
     container,
-    staggerNode(
+    markScrollReveal(
       el(
         'div',
         { className: 'row-between' },
@@ -5232,10 +5252,9 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
           'Add Note'
         )
       ),
-      sIdx++,
-      shouldStagger
+      'notes:header'
     ),
-    staggerNode(
+    markScrollReveal(
       el(
         'div',
         { className: 'chip-scroll', role: 'tablist', 'aria-label': 'Filter notes' },
@@ -5261,30 +5280,28 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
           )
         )
       ),
-      sIdx++,
-      shouldStagger
+      'notes:filters'
     )
   );
 
   if (filtered.length) {
     container.appendChild(
-      staggerNode(
-        el('div', { className: 'stack-sm' }, ...filtered.map((n) => renderNoteCard(n))),
-        sIdx++,
-        shouldStagger
+      el(
+        'div',
+        { className: 'stack-sm' },
+        ...filtered.map((n, idx) => markScrollReveal(renderNoteCard(n), `notes:item:${state.noteFilter}:${n.docId || idx}`))
       )
     );
   } else {
     container.appendChild(
-      staggerNode(
+      markScrollReveal(
         el(
           'div',
           { className: 'empty-state' },
           el('strong', { className: 'heading-sm' }, 'No notes in this view'),
           el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'Add a note or reminder and it will sync across Android, iPhone, and Web.')
         ),
-        sIdx++,
-        shouldStagger
+        `notes:empty:${state.noteFilter}`
       )
     );
   }
@@ -5368,20 +5385,18 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
   const showCompleted = state.profile?.showCompletedInToday !== false;
   const hasPasswordLogin = currentUserHasPasswordProvider();
 
-  let sIdx = 0;
   appendNodes(
     container,
-    staggerNode(
+    markScrollReveal(
       el(
         'div',
         { className: 'stack-sm', style: { gap: '2px' } },
         el('span', { className: 'eyebrow' }, 'SYNC & PREFERENCES'),
         el('h1', { className: 'heading-lg' }, 'Account')
       ),
-      sIdx++,
-      shouldStagger
+      'account:header'
     ),
-    staggerNode(
+    markScrollReveal(
       el(
         'div',
         { className: 'card stack-md' },
@@ -5457,11 +5472,10 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
           )
         )
       ),
-      sIdx++,
-      shouldStagger
+      'account:profile'
     ),
     isAdminUser(state.user)
-      ? staggerNode(
+      ? markScrollReveal(
           (() => {
             const onlineCount = (state.adminPresenceUsers || []).filter((u) => Boolean(u.online)).length;
             const totalTracked = (state.adminPresenceUsers || []).length;
@@ -5517,11 +5531,10 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
               )
             );
           })(),
-          sIdx++,
-          shouldStagger
+          'account:admin'
         )
       : null,
-    staggerNode(
+    markScrollReveal(
       el(
         'div',
         { className: 'card stack-md' },
@@ -5583,23 +5596,21 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
           )
         )
       ),
-      sIdx++,
-      shouldStagger
+      'account:display'
     ),
-    staggerNode(renderReminderPreferencesCard(), sIdx++, shouldStagger),
-    staggerNode(
+    markScrollReveal(renderReminderPreferencesCard(), 'account:reminders'),
+    markScrollReveal(
       renderThemeStudioCard({
         palette: state.customTheme,
         onLiveChange: (next) => updateCustomTheme(next, { rerender: false }),
         onCommitChange: (next) => updateCustomTheme(next, { rerender: true }),
         onReset: resetCustomTheme
       }),
-      sIdx++,
-      shouldStagger
+      'account:theme-studio'
     ),
-    staggerNode(renderCanvasAccountCard(), sIdx++, shouldStagger),
-    staggerNode(renderDataAndPrivacyAccountCard(), sIdx++, shouldStagger),
-    staggerNode(
+    markScrollReveal(renderCanvasAccountCard(), 'account:canvas'),
+    markScrollReveal(renderDataAndPrivacyAccountCard(), 'account:privacy'),
+    markScrollReveal(
       el(
         'div',
         { className: 'card stack-md' },
@@ -5674,16 +5685,14 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
               'No Canvas courses synced yet. Tap "Connect Canvas" above to enable automatic sync on iPhone, Web, and Android.'
             )
       ),
-      sIdx++,
-      shouldStagger
+      'account:courses'
     ),
-    staggerNode(
+    markScrollReveal(
       renderEmbeddedGetAppCard({
         buildInfo: state.buildInfo,
         onOpenIosGuide: () => openModal({ type: 'ios' })
       }),
-      sIdx++,
-      shouldStagger
+      'account:get-app'
     )
   );
 }

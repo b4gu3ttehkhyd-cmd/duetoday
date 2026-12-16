@@ -4190,6 +4190,22 @@ a:hover {
   will-change: transform, opacity;
 }
 
+/* Scroll-triggered reveal matching .anim-stagger / staggerFadeUp.
+ * Elements stay visible by default; JS only adds .sr-pending when
+ * IntersectionObserver is supported and prefers-reduced-motion is off. */
+.scroll-reveal.sr-pending {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0) scale(0.97);
+  will-change: transform, opacity;
+}
+
+.scroll-reveal.sr-animating {
+  transition:
+    opacity 0.42s var(--ease-elegant) calc(var(--stagger-i, 0) * 34ms),
+    transform 0.42s var(--ease-elegant) calc(var(--stagger-i, 0) * 34ms);
+  will-change: transform, opacity;
+}
+
 .landing-inner.anim-landing-enter > * {
   animation: staggerFadeUp 0.5s var(--ease-elegant) backwards;
   animation-delay: calc(var(--stagger-i, 0) * 52ms);
@@ -11605,5 +11621,13 @@ body:not(.no-webgl) #app-root .switch.on {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .scroll-reveal.sr-pending,
+  .scroll-reveal.sr-animating {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+    will-change: auto !important;
   }
 }

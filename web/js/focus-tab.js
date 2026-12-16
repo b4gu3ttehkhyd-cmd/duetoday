@@ -1,5 +1,6 @@
 import { el, icon } from './dom.js?v=86';
 import { courseColor, isItemDone } from './formatters.js?v=30';
+import { markScrollReveal } from './scroll-reveal.js?v=1';
 
 export const FOCUS_MODES = {
   focus: {
@@ -357,14 +358,7 @@ export function renderFocusTab(
     }
   });
 
-  let sIdx = 0;
-  const stagger = (node) => {
-    if (shouldStagger && node instanceof Element) {
-      node.classList.add('anim-stagger');
-      node.style.setProperty('--stagger-i', String(Math.min(sIdx++, 8)));
-    }
-    return node;
-  };
+  const reveal = (node, key) => markScrollReveal(node, key);
 
   const modeBadgeClass = focusState.mode === 'short'
     ? 'badge-tertiary'
@@ -374,7 +368,7 @@ export function renderFocusTab(
 
   // Header
   container.appendChild(
-    stagger(
+    reveal(
       el(
         'div',
         { className: 'row-between', style: { alignItems: 'center' } },
@@ -385,13 +379,14 @@ export function renderFocusTab(
           el('h1', { className: 'heading-lg' }, 'Focus Timer')
         ),
         el('span', { className: `badge ${modeBadgeClass}` }, modeMeta.label)
-      )
+      ),
+      'focus:header'
     )
   );
 
   // Mode segmented switcher
   container.appendChild(
-    stagger(
+    reveal(
       el(
         'div',
         {
@@ -413,13 +408,14 @@ export function renderFocusTab(
             m.shortLabel
           )
         )
-      )
+      ),
+      'focus:modes'
     )
   );
 
   // Hero Dial Card
   container.appendChild(
-    stagger(
+    reveal(
       el(
         'section',
         { className: `card focus-hero-card mode-${focusState.mode}`, 'aria-label': 'Countdown dial' },
@@ -532,13 +528,14 @@ export function renderFocusTab(
             )
           )
         )
-      )
+      ),
+      'focus:dial'
     )
   );
 
   // Focusing On (Task Linker) Card
   container.appendChild(
-    stagger(
+    reveal(
       el(
         'section',
         { className: 'card stack-md', 'aria-label': 'Focus goal' },
@@ -630,13 +627,14 @@ export function renderFocusTab(
             'Set'
           )
         )
-      )
+      ),
+      'focus:goal'
     )
   );
 
   // Today's Focus Stats & Settings Card
   container.appendChild(
-    stagger(
+    reveal(
       el(
         'section',
         { className: 'card stack-md', 'aria-label': 'Today focus stats' },
@@ -703,23 +701,25 @@ export function renderFocusTab(
             onClick: () => onToggleAutoBreak(!focusState.autoStartBreak)
           })
         )
-      )
+      ),
+      'focus:stats'
     )
   );
 
   // Recent Completed Sessions Today
   if (focusState.recentSessions && focusState.recentSessions.length) {
     container.appendChild(
-      stagger(
-        el('h2', { className: 'heading-md', style: { marginTop: '4px' } }, 'Completed Today')
+      reveal(
+        el('h2', { className: 'heading-md', style: { marginTop: '4px' } }, 'Completed Today'),
+        'focus:completed-header'
       )
     );
     container.appendChild(
-      stagger(
-        el(
-          'div',
-          { className: 'stack-sm' },
-          ...focusState.recentSessions.map((entry) => renderCompletedEntryCard(entry))
+      el(
+        'div',
+        { className: 'stack-sm' },
+        ...focusState.recentSessions.map((entry, idx) =>
+          reveal(renderCompletedEntryCard(entry), `focus:session:${entry.completedAtMillis || idx}`)
         )
       )
     );

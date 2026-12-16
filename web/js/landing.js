@@ -1,5 +1,6 @@
 import { el, icon } from './dom.js?v=86';
 import { formatFileSize } from './formatters.js?v=31';
+import { markScrollReveal } from './scroll-reveal.js?v=1';
 
 function resolveApkDownload(buildInfo) {
   const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';
@@ -267,14 +268,15 @@ export function renderLandingHub({
     ),
     el(
       'main',
-      { id: 'main-content', tabIndex: '-1', className: `landing-inner${animateEnter ? ' anim-landing-enter' : ''}` },
+      { id: 'main-content', tabIndex: '-1', className: 'landing-inner' },
       ...callouts,
-      el(
-        'div',
-        { className: 'hero-stage', style: { '--stagger-i': '0' } },
+      markScrollReveal(
         el(
-          'section',
-          { className: 'hero-card', 'aria-label': 'Product overview' },
+          'div',
+          { className: 'hero-stage' },
+          el(
+            'section',
+            { className: 'hero-card', 'aria-label': 'Product overview' },
           el(
             'div',
             { className: 'hero-grid' },
@@ -327,30 +329,41 @@ export function renderLandingHub({
         ),
         renderHeroTrustStrip()
       ),
+      'landing:hero'
+      ),
       renderFeaturesSection(),
       renderInteractiveMotionShowcase({ onOpenDemo }),
       renderWorkflowSection(),
       renderCanvasWalkthroughSection(),
       el(
         'section',
-        { id: 'get-app', className: 'landing-section', style: { '--stagger-i': '3' }, 'aria-label': 'Download and install options' },
-        el(
-          'div',
-          { className: 'section-intro' },
-          el('span', { className: 'eyebrow' }, 'CROSS-PLATFORM ACCESS'),
-          el('h2', { className: 'heading-lg' }, 'Available on every device you study with'),
+        { id: 'get-app', className: 'landing-section', 'aria-label': 'Download and install options' },
+        markScrollReveal(
           el(
-            'p',
-            { className: 'section-intro-desc' },
-            'Start on your laptop in class and pick up right where you left off on Android or your iPhone Home Screen. One account keeps everything in sync.'
-          )
+            'div',
+            { className: 'section-intro' },
+            el('span', { className: 'eyebrow' }, 'CROSS-PLATFORM ACCESS'),
+            el('h2', { className: 'heading-lg' }, 'Available on every device you study with'),
+            el(
+              'p',
+              { className: 'section-intro-desc' },
+              'Start on your laptop in class and pick up right where you left off on Android or your iPhone Home Screen. One account keeps everything in sync.'
+            )
+          ),
+          'landing:platforms-intro'
         ),
         el(
           'div',
           { className: 'platform-grid' },
-          renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo }),
-          renderIosCard({ platform, onOpenIosGuide }),
-          renderWebCard({ platform, user, firebaseReady, onOpenSignIn: handleSignInChooser, onOpenWorkspace, onOpenDemo })
+          markScrollReveal(
+            renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo }),
+            'landing:platform:android'
+          ),
+          markScrollReveal(renderIosCard({ platform, onOpenIosGuide }), 'landing:platform:ios'),
+          markScrollReveal(
+            renderWebCard({ platform, user, firebaseReady, onOpenSignIn: handleSignInChooser, onOpenWorkspace, onOpenDemo }),
+            'landing:platform:web'
+          )
         )
       ),
       renderCommunityAndChangelogSection({ buildInfo }),
@@ -540,28 +553,34 @@ function renderFeaturesSection() {
 
   return el(
     'section',
-    { id: 'features', className: 'landing-section', style: { '--stagger-i': '1' }, 'aria-label': 'Core features' },
-    el(
-      'div',
-      { className: 'section-intro' },
-      el('span', { className: 'eyebrow' }, 'DAY-TO-DAY USEFULNESS'),
-      el('h2', { className: 'heading-lg' }, 'Everything you need to stay ahead, without the clutter'),
+    { id: 'features', className: 'landing-section', 'aria-label': 'Core features' },
+    markScrollReveal(
       el(
-        'p',
-        { className: 'section-intro-desc' },
-        'Built around real school weeks: overdue triage, exam countdowns, weekly summaries, deadline reminders, and offline access when hallway Wi-Fi drops.'
-      )
+        'div',
+        { className: 'section-intro' },
+        el('span', { className: 'eyebrow' }, 'DAY-TO-DAY USEFULNESS'),
+        el('h2', { className: 'heading-lg' }, 'Everything you need to stay ahead, without the clutter'),
+        el(
+          'p',
+          { className: 'section-intro-desc' },
+          'Built around real school weeks: overdue triage, exam countdowns, weekly summaries, deadline reminders, and offline access when hallway Wi-Fi drops.'
+        )
+      ),
+      'landing:features-intro'
     ),
     el(
       'div',
       { className: 'feature-grid' },
-      ...features.map((f) =>
-        el(
-          'article',
-          { className: 'feature-card' },
-          el('div', { className: `platform-icon-box${f.tone ? ` ${f.tone}` : ''}` }, icon(f.iconName, 22)),
-          el('h3', { className: 'heading-md' }, f.title),
-          el('p', {}, f.desc)
+      ...features.map((f, idx) =>
+        markScrollReveal(
+          el(
+            'article',
+            { className: 'feature-card' },
+            el('div', { className: `platform-icon-box${f.tone ? ` ${f.tone}` : ''}` }, icon(f.iconName, 22)),
+            el('h3', { className: 'heading-md' }, f.title),
+            el('p', {}, f.desc)
+          ),
+          `landing:feature:${idx}`
         )
       )
     )
@@ -708,22 +727,25 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
 
   return el(
     'section',
-    { className: 'landing-section', style: { '--stagger-i': '1.5' }, 'aria-label': 'Interactive product preview' },
-    el(
-      'div',
-      { className: 'card showcase-card stack-md' },
+    { className: 'landing-section', 'aria-label': 'Interactive product preview' },
+    markScrollReveal(
       el(
         'div',
-        { className: 'row-between', style: { flexWrap: 'wrap', gap: '12px' } },
+        { className: 'card showcase-card stack-md' },
         el(
           'div',
-          { className: 'stack-sm', style: { gap: '2px' } },
-          el('span', { className: 'eyebrow' }, 'BUILT-IN ANIMATED PREVIEW'),
-          el('h2', { className: 'heading-md' }, 'See Canvas sync & timetable scanning in action')
+          { className: 'row-between', style: { flexWrap: 'wrap', gap: '12px' } },
+          el(
+            'div',
+            { className: 'stack-sm', style: { gap: '2px' } },
+            el('span', { className: 'eyebrow' }, 'BUILT-IN ANIMATED PREVIEW'),
+            el('h2', { className: 'heading-md' }, 'See Canvas sync & timetable scanning in action')
+          ),
+          el('div', { className: 'segmented', style: { width: 'auto' } }, tabSyncBtn, tabScanBtn)
         ),
-        el('div', { className: 'segmented', style: { width: 'auto' } }, tabSyncBtn, tabScanBtn)
+        stageHost
       ),
-      stageHost
+      'landing:showcase'
     )
   );
 }
@@ -749,23 +771,29 @@ function renderWorkflowSection() {
 
   return el(
     'section',
-    { id: 'how-it-works', className: 'landing-section', style: { '--stagger-i': '2' }, 'aria-label': 'How DueToday works' },
-    el(
-      'div',
-      { className: 'section-intro' },
-      el('span', { className: 'eyebrow' }, 'HOW IT WORKS'),
-      el('h2', { className: 'heading-lg' }, 'From scattered tabs to clarity in three minutes')
+    { id: 'how-it-works', className: 'landing-section', 'aria-label': 'How DueToday works' },
+    markScrollReveal(
+      el(
+        'div',
+        { className: 'section-intro' },
+        el('span', { className: 'eyebrow' }, 'HOW IT WORKS'),
+        el('h2', { className: 'heading-lg' }, 'From scattered tabs to clarity in three minutes')
+      ),
+      'landing:workflow-intro'
     ),
     el(
       'div',
       { className: 'workflow-grid' },
       ...steps.map((s) =>
-        el(
-          'div',
-          { className: 'workflow-step' },
-          el('span', { className: 'workflow-num' }, s.num),
-          el('h3', { className: 'heading-md' }, s.title),
-          el('p', {}, s.desc)
+        markScrollReveal(
+          el(
+            'div',
+            { className: 'workflow-step' },
+            el('span', { className: 'workflow-num' }, s.num),
+            el('h3', { className: 'heading-md' }, s.title),
+            el('p', {}, s.desc)
+          ),
+          `landing:step:${s.num}`
         )
       )
     )
@@ -898,95 +926,110 @@ function renderCanvasWalkthroughSection() {
 
   return el(
     'section',
-    { id: 'canvas-setup', className: 'landing-section', style: { '--stagger-i': '2.5' }, 'aria-label': 'How connecting Canvas works' },
-    el(
-      'div',
-      { className: 'section-intro' },
-      el('span', { className: 'eyebrow' }, 'CANVAS WALKTHROUGH'),
-      el('h2', { className: 'heading-lg' }, 'How connecting Canvas works'),
+    { id: 'canvas-setup', className: 'landing-section', 'aria-label': 'How connecting Canvas works' },
+    markScrollReveal(
       el(
-        'p',
-        { className: 'section-intro-desc' },
-        'See the exact steps before you create an account — both the full-sync Access Token option and the no-token Calendar Feed (.ics) option.'
-      )
+        'div',
+        { className: 'section-intro' },
+        el('span', { className: 'eyebrow' }, 'CANVAS WALKTHROUGH'),
+        el('h2', { className: 'heading-lg' }, 'How connecting Canvas works'),
+        el(
+          'p',
+          { className: 'section-intro-desc' },
+          'See the exact steps before you create an account — both the full-sync Access Token option and the no-token Calendar Feed (.ics) option.'
+        )
+      ),
+      'landing:canvas-intro'
     ),
-    el('div', { className: 'canvas-walkthrough-tabs' }, el('div', { className: 'segmented' }, tokenTabBtn, icsTabBtn)),
-    stepsHost,
+    markScrollReveal(
+      el('div', { className: 'canvas-walkthrough-tabs' }, el('div', { className: 'segmented' }, tokenTabBtn, icsTabBtn)),
+      'landing:canvas-tabs'
+    ),
+    markScrollReveal(stepsHost, 'landing:canvas-steps'),
     el(
       'div',
       { className: 'canvas-safety-grid' },
-      ...safetyPoints.map((pt) =>
-        el(
-          'div',
-          { className: 'canvas-safety-item' },
-          el('span', { className: 'hero-trust-icon', 'aria-hidden': 'true' }, icon(pt.iconName, 16)),
+      ...safetyPoints.map((pt, idx) =>
+        markScrollReveal(
           el(
             'div',
-            { className: 'stack-sm', style: { gap: '3px' } },
-            el('strong', { className: 'canvas-safety-title' }, pt.title),
-            el('p', { className: 'canvas-safety-desc' }, pt.desc)
-          )
+            { className: 'canvas-safety-item' },
+            el('span', { className: 'hero-trust-icon', 'aria-hidden': 'true' }, icon(pt.iconName, 16)),
+            el(
+              'div',
+              { className: 'stack-sm', style: { gap: '3px' } },
+              el('strong', { className: 'canvas-safety-title' }, pt.title),
+              el('p', { className: 'canvas-safety-desc' }, pt.desc)
+            )
+          ),
+          `landing:canvas-safety:${idx}`
         )
       )
     ),
     el(
       'div',
       { className: 'canvas-compare-grid', 'aria-label': 'Comparison of Canvas connection options' },
-      el(
-        'article',
-        { className: 'canvas-compare-card recommended' },
+      markScrollReveal(
         el(
-          'div',
-          { className: 'row-between' },
+          'article',
+          { className: 'canvas-compare-card recommended' },
           el(
             'div',
-            { className: 'row-gap', style: { gap: '10px' } },
-            el('div', { className: 'platform-icon-box sage' }, icon('lock', 20)),
+            { className: 'row-between' },
             el(
               'div',
-              { className: 'stack-sm', style: { gap: '2px' } },
-              el('h3', { className: 'heading-md' }, 'Canvas Access Token'),
-              el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Full sync · Read-only · Device-only')
-            )
+              { className: 'row-gap', style: { gap: '10px' } },
+              el('div', { className: 'platform-icon-box sage' }, icon('lock', 20)),
+              el(
+                'div',
+                { className: 'stack-sm', style: { gap: '2px' } },
+                el('h3', { className: 'heading-md' }, 'Canvas Access Token'),
+                el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Full sync · Read-only · Device-only')
+              )
+            ),
+            el('span', { className: 'badge badge-tertiary' }, icon('check', 12), 'Full Sync')
           ),
-          el('span', { className: 'badge badge-tertiary' }, icon('check', 12), 'Full Sync')
+          el(
+            'ul',
+            { className: 'canvas-compare-list' },
+            el('li', {}, icon('check', 15), el('span', {}, 'Syncs Canvas assignments, live grades, teacher feedback, and announcements')),
+            el('li', {}, icon('check', 15), el('span', {}, 'Read-only access — cannot submit work or change grades')),
+            el('li', {}, icon('check', 15), el('span', {}, 'Token stays on your device, with Session-Only Mode for shared/school computers')),
+            el('li', {}, icon('check', 15), el('span', {}, 'Revoke anytime in Canvas (Profile → Settings → Approved Integrations)'))
+          )
         ),
-        el(
-          'ul',
-          { className: 'canvas-compare-list' },
-          el('li', {}, icon('check', 15), el('span', {}, 'Syncs Canvas assignments, live grades, teacher feedback, and announcements')),
-          el('li', {}, icon('check', 15), el('span', {}, 'Read-only access — cannot submit work or change grades')),
-          el('li', {}, icon('check', 15), el('span', {}, 'Token stays on your device, with Session-Only Mode for shared/school computers')),
-          el('li', {}, icon('check', 15), el('span', {}, 'Revoke anytime in Canvas (Profile → Settings → Approved Integrations)'))
-        )
+        'landing:canvas-compare:token'
       ),
-      el(
-        'article',
-        { className: 'canvas-compare-card' },
+      markScrollReveal(
         el(
-          'div',
-          { className: 'row-between' },
+          'article',
+          { className: 'canvas-compare-card' },
           el(
             'div',
-            { className: 'row-gap', style: { gap: '10px' } },
-            el('div', { className: 'platform-icon-box' }, icon('today', 20)),
+            { className: 'row-between' },
             el(
               'div',
-              { className: 'stack-sm', style: { gap: '2px' } },
-              el('h3', { className: 'heading-md' }, 'Calendar Feed (.ics)'),
-              el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'No token needed · Deadlines only')
-            )
+              { className: 'row-gap', style: { gap: '10px' } },
+              el('div', { className: 'platform-icon-box' }, icon('today', 20)),
+              el(
+                'div',
+                { className: 'stack-sm', style: { gap: '2px' } },
+                el('h3', { className: 'heading-md' }, 'Calendar Feed (.ics)'),
+                el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'No token needed · Deadlines only')
+              )
+            ),
+            el('span', { className: 'badge badge-neutral' }, icon('today', 12), 'No Token')
           ),
-          el('span', { className: 'badge badge-neutral' }, icon('today', 12), 'No Token')
+          el(
+            'ul',
+            { className: 'canvas-compare-list' },
+            el('li', {}, icon('check', 15), el('span', {}, 'Connect via Canvas Calendar Feed URL or local .ics file — no access token required')),
+            el('li', {}, icon('check', 15), el('span', {}, 'Syncs upcoming assignment deadlines into your planner (works for other Canvas schools via local .ics file too)')),
+            el('li', { className: 'is-muted' }, icon('close', 15), el('span', {}, 'Does not include live course grades or teacher feedback')),
+            el('li', {}, icon('check', 15), el('span', {}, 'You can still scan or add your weekly timetable separately'))
+          )
         ),
-        el(
-          'ul',
-          { className: 'canvas-compare-list' },
-          el('li', {}, icon('check', 15), el('span', {}, 'Connect via Canvas Calendar Feed URL or local .ics file — no access token required')),
-          el('li', {}, icon('check', 15), el('span', {}, 'Syncs upcoming assignment deadlines into your planner (works for other Canvas schools via local .ics file too)')),
-          el('li', { className: 'is-muted' }, icon('close', 15), el('span', {}, 'Does not include live course grades or teacher feedback')),
-          el('li', {}, icon('check', 15), el('span', {}, 'You can still scan or add your weekly timetable separately'))
-        )
+        'landing:canvas-compare:ics'
       )
     )
   );
@@ -1018,80 +1061,86 @@ function renderCommunityAndChangelogSection({ buildInfo }) {
 
   return el(
     'section',
-    { id: 'updates', className: 'landing-section', style: { '--stagger-i': '3.2' }, 'aria-label': 'Recent updates and student feedback' },
+    { id: 'updates', className: 'landing-section', 'aria-label': 'Recent updates and student feedback' },
     el(
       'div',
       { className: 'proof-grid' },
-      el(
-        'article',
-        { className: 'card stack-md proof-card' },
+      markScrollReveal(
         el(
-          'div',
-          { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+          'article',
+          { className: 'card stack-md proof-card' },
           el(
             'div',
-            { className: 'stack-sm', style: { gap: '2px' } },
-            el('span', { className: 'eyebrow' }, 'CHANGELOG & STATUS'),
-            el('h2', { className: 'heading-md' }, 'Recent updates')
-          ),
-          el('span', { className: 'badge badge-tertiary' }, icon('check', 12), statusBadgeText)
-        ),
-        el(
-          'div',
-          { className: 'changelog-list' },
-          ...updates.map((u) =>
+            { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
             el(
               'div',
-              { className: 'changelog-item' },
-              el('span', { className: 'mono changelog-date' }, u.date),
+              { className: 'stack-sm', style: { gap: '2px' } },
+              el('span', { className: 'eyebrow' }, 'CHANGELOG & STATUS'),
+              el('h2', { className: 'heading-md' }, 'Recent updates')
+            ),
+            el('span', { className: 'badge badge-tertiary' }, icon('check', 12), statusBadgeText)
+          ),
+          el(
+            'div',
+            { className: 'changelog-list' },
+            ...updates.map((u) =>
               el(
                 'div',
-                { className: 'stack-sm', style: { gap: '2px' } },
-                el('strong', { style: { fontSize: '14px' } }, u.title),
-                el('span', { className: 'muted', style: { fontSize: '13px', lineHeight: '1.5' } }, u.desc)
+                { className: 'changelog-item' },
+                el('span', { className: 'mono changelog-date' }, u.date),
+                el(
+                  'div',
+                  { className: 'stack-sm', style: { gap: '2px' } },
+                  el('strong', { style: { fontSize: '14px' } }, u.title),
+                  el('span', { className: 'muted', style: { fontSize: '13px', lineHeight: '1.5' } }, u.desc)
+                )
               )
+            )
+          ),
+          el(
+            'div',
+            { className: 'status-footnote' },
+            icon('shield', 14),
+            el(
+              'span',
+              {},
+              'Live Canvas proxy target: ',
+              el('code', { className: 'mono' }, 'hkaa.instructure.com'),
+              ' (read-only GET allowlist).'
             )
           )
         ),
-        el(
-          'div',
-          { className: 'status-footnote' },
-          icon('shield', 14),
-          el(
-            'span',
-            {},
-            'Live Canvas proxy target: ',
-            el('code', { className: 'mono' }, 'hkaa.instructure.com'),
-            ' (read-only GET allowlist).'
-          )
-        )
+        'landing:proof:changelog'
       ),
-      el(
-        'article',
-        { className: 'card stack-md proof-card' },
-        el('span', { className: 'eyebrow' }, 'STUDENT FEEDBACK'),
-        el('h2', { className: 'heading-md' }, 'Built with HKAA students'),
+      markScrollReveal(
         el(
-          'p',
-          { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.6' } },
-          'DueToday is actively tested and improved with real student feedback rather than fake reviews or inflated numbers. Verified student quotes and adoption milestones will only be published here with permission.'
-        ),
-        el(
-          'div',
-          { className: 'feedback-placeholder-box' },
-          el('strong', { style: { fontSize: '13.5px' } }, 'Using DueToday at HKAA?'),
+          'article',
+          { className: 'card stack-md proof-card' },
+          el('span', { className: 'eyebrow' }, 'STUDENT FEEDBACK'),
+          el('h2', { className: 'heading-md' }, 'Built with HKAA students'),
           el(
             'p',
-            { className: 'muted', style: { margin: '0', fontSize: '13px', lineHeight: '1.5' } },
-            'Found a bug, want a feature for exam week, or willing to share a short quote for this section? Send feedback directly to Jeffrey.'
+            { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.6' } },
+            'DueToday is actively tested and improved with real student feedback rather than fake reviews or inflated numbers. Verified student quotes and adoption milestones will only be published here with permission.'
           ),
           el(
-            'a',
-            { href: 'mailto:b4gu3ttehkhyd@gmail.com?subject=DueToday%20Student%20Feedback', className: 'btn btn-outline btn-sm' },
-            icon('mail', 15),
-            'Share Feedback'
+            'div',
+            { className: 'feedback-placeholder-box' },
+            el('strong', { style: { fontSize: '13.5px' } }, 'Using DueToday at HKAA?'),
+            el(
+              'p',
+              { className: 'muted', style: { margin: '0', fontSize: '13px', lineHeight: '1.5' } },
+              'Found a bug, want a feature for exam week, or willing to share a short quote for this section? Send feedback directly to Jeffrey.'
+            ),
+            el(
+              'a',
+              { href: 'mailto:b4gu3ttehkhyd@gmail.com?subject=DueToday%20Student%20Feedback', className: 'btn btn-outline btn-sm' },
+              icon('mail', 15),
+              'Share Feedback'
+            )
           )
-        )
+        ),
+        'landing:proof:feedback'
       )
     )
   );
@@ -1127,32 +1176,38 @@ function renderFaqSection() {
 
   return el(
     'section',
-    { id: 'faq', className: 'landing-section', style: { '--stagger-i': '3.4' }, 'aria-label': 'Frequently asked questions' },
-    el(
-      'div',
-      { className: 'section-intro' },
-      el('span', { className: 'eyebrow' }, 'HELP & FAQ'),
-      el('h2', { className: 'heading-lg' }, 'Common questions, answered plainly'),
+    { id: 'faq', className: 'landing-section', 'aria-label': 'Frequently asked questions' },
+    markScrollReveal(
       el(
-        'p',
-        { className: 'section-intro-desc' },
-        'Troubleshooting Canvas tokens, grades, school Chromebooks, Android installs, and how to delete your data anytime.'
-      )
+        'div',
+        { className: 'section-intro' },
+        el('span', { className: 'eyebrow' }, 'HELP & FAQ'),
+        el('h2', { className: 'heading-lg' }, 'Common questions, answered plainly'),
+        el(
+          'p',
+          { className: 'section-intro-desc' },
+          'Troubleshooting Canvas tokens, grades, school Chromebooks, Android installs, and how to delete your data anytime.'
+        )
+      ),
+      'landing:faq-intro'
     ),
     el(
       'div',
       { className: 'faq-list' },
       ...faqs.map((item, idx) =>
-        el(
-          'details',
-          { className: 'faq-item', open: idx === 0 },
+        markScrollReveal(
           el(
-            'summary',
-            { className: 'faq-summary' },
-            el('span', {}, item.q),
-            el('span', { className: 'faq-chevron', 'aria-hidden': 'true' }, icon('plus', 16))
+            'details',
+            { className: 'faq-item', open: idx === 0 },
+            el(
+              'summary',
+              { className: 'faq-summary' },
+              el('span', {}, item.q),
+              el('span', { className: 'faq-chevron', 'aria-hidden': 'true' }, icon('plus', 16))
+            ),
+            el('p', { className: 'faq-answer' }, item.a)
           ),
-          el('p', { className: 'faq-answer' }, item.a)
+          `landing:faq:${idx}`
         )
       )
     )
@@ -1160,69 +1215,75 @@ function renderFaqSection() {
 }
 
 function renderAboutSection() {
-  return el(
-    'section',
-    { id: 'about', className: 'about-card', style: { '--stagger-i': '3.6' }, 'aria-label': 'About DueToday' },
+  return markScrollReveal(
     el(
-      'div',
-      { className: 'about-card-main' },
-      el('span', { className: 'eyebrow' }, 'MADE BY A STUDENT AT HKAA'),
-      el('h2', { className: 'heading-md' }, 'Built by Jeffrey, Grade 10 at Hong Kong Adventist Academy'),
+      'section',
+      { id: 'about', className: 'about-card', 'aria-label': 'About DueToday' },
       el(
-        'p',
-        { className: 'about-card-body' },
-        'DueToday started as an independent student project to make school weeks calmer — bringing Canvas deadlines, live grades, exam countdowns, and class timetables into one clean place built around how HKAA students actually study.'
+        'div',
+        { className: 'about-card-main' },
+        el('span', { className: 'eyebrow' }, 'MADE BY A STUDENT AT HKAA'),
+        el('h2', { className: 'heading-md' }, 'Built by Jeffrey, Grade 10 at Hong Kong Adventist Academy'),
+        el(
+          'p',
+          { className: 'about-card-body' },
+          'DueToday started as an independent student project to make school weeks calmer — bringing Canvas deadlines, live grades, exam countdowns, and class timetables into one clean place built around how HKAA students actually study.'
+        )
+      ),
+      el(
+        'div',
+        { className: 'about-disclaimer' },
+        el('span', { className: 'about-disclaimer-badge' }, icon('shield', 15), 'Independent student project'),
+        el(
+          'p',
+          { className: 'about-disclaimer-text' },
+          'DueToday is not an official Hong Kong Adventist Academy app and is not affiliated with, endorsed by, or approved by HKAA or Instructure Canvas.'
+        )
       )
     ),
-    el(
-      'div',
-      { className: 'about-disclaimer' },
-      el('span', { className: 'about-disclaimer-badge' }, icon('shield', 15), 'Independent student project'),
-      el(
-        'p',
-        { className: 'about-disclaimer-text' },
-        'DueToday is not an official Hong Kong Adventist Academy app and is not affiliated with, endorsed by, or approved by HKAA or Instructure Canvas.'
-      )
-    )
+    'landing:about'
   );
 }
 
 function renderTrustBanner() {
-  return el(
-    'section',
-    { className: 'trust-banner', style: { '--stagger-i': '4' }, 'aria-label': 'Privacy and data security' },
+  return markScrollReveal(
     el(
-      'div',
-      { className: 'stack-sm', style: { gap: '8px', maxWidth: '640px' } },
+      'section',
+      { className: 'trust-banner', 'aria-label': 'Privacy and data security' },
       el(
         'div',
-        { className: 'row-gap', style: { gap: '8px' } },
-        icon('shield', 18),
-        el('span', { className: 'eyebrow', style: { color: 'var(--tertiary)' } }, 'PRIVACY-FIRST ARCHITECTURE')
+        { className: 'stack-sm', style: { gap: '8px', maxWidth: '640px' } },
+        el(
+          'div',
+          { className: 'row-gap', style: { gap: '8px' } },
+          icon('shield', 18),
+          el('span', { className: 'eyebrow', style: { color: 'var(--tertiary)' } }, 'PRIVACY-FIRST ARCHITECTURE')
+        ),
+        el('h2', { className: 'heading-md' }, 'Your academic data stays strictly yours'),
+        el(
+          'p',
+          { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.55' } },
+          'Your courses, deadlines, and notes are isolated under your authenticated Firebase account. Export your data or delete your workspace anytime in Account settings — zero ads, never sold.'
+        )
       ),
-      el('h2', { className: 'heading-md' }, 'Your academic data stays strictly yours'),
       el(
-        'p',
-        { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.55' } },
-        'Your courses, deadlines, and notes are isolated under your authenticated Firebase account. Export your data or delete your workspace anytime in Account settings — zero ads, never sold.'
+        'div',
+        { className: 'stack-sm', style: { gap: '10px', flexShrink: '0' } },
+        el(
+          'div',
+          { className: 'trust-pills' },
+          el('span', { className: 'badge badge-tertiary' }, icon('lock', 12), 'Isolated Firestore Workspace'),
+          el('span', { className: 'badge badge-neutral' }, icon('shield', 12), 'Export & Delete Anytime')
+        ),
+        el(
+          'div',
+          { className: 'row-wrap', style: { gap: '8px' } },
+          el('a', { href: './privacy.html', className: 'btn btn-sm trust-privacy-btn' }, 'Read Privacy Policy', icon('arrowRight', 15)),
+          el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Terms of Use')
+        )
       )
     ),
-    el(
-      'div',
-      { className: 'stack-sm', style: { gap: '10px', flexShrink: '0' } },
-      el(
-        'div',
-        { className: 'trust-pills' },
-        el('span', { className: 'badge badge-tertiary' }, icon('lock', 12), 'Isolated Firestore Workspace'),
-        el('span', { className: 'badge badge-neutral' }, icon('shield', 12), 'Export & Delete Anytime')
-      ),
-      el(
-        'div',
-        { className: 'row-wrap', style: { gap: '8px' } },
-        el('a', { href: './privacy.html', className: 'btn btn-sm trust-privacy-btn' }, 'Read Privacy Policy', icon('arrowRight', 15)),
-        el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Terms of Use')
-      )
-    )
+    'landing:trust'
   );
 }
 
@@ -1233,9 +1294,10 @@ function renderClosingCtaSection({
   onOpenDemo,
   onOpenWorkspace
 }) {
-  return el(
-    'section',
-    { className: 'closing-cta-card', style: { '--stagger-i': '4.5' }, 'aria-label': 'Get started with DueToday' },
+  return markScrollReveal(
+    el(
+      'section',
+      { className: 'closing-cta-card', 'aria-label': 'Get started with DueToday' },
     el(
       'div',
       { className: 'closing-cta-copy' },
@@ -1292,6 +1354,8 @@ function renderClosingCtaSection({
               : null
           ]
     )
+    ),
+    'landing:closing-cta'
   );
 }
 

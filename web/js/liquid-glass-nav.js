@@ -536,6 +536,7 @@ function createLiquidGlassStageController() {
           p.classList.contains('note-detail-overlay') ||
           p.classList.contains('detail-anim-stagger') ||
           p.classList.contains('anim-stagger') ||
+          p.classList.contains('scroll-reveal') ||
           p.classList.contains('gemini-overlay')
         ) {
           animAncestors.push(p);
@@ -555,7 +556,8 @@ function createLiquidGlassStageController() {
         isSegThumb: node.classList.contains('lg-seg-thumb'),
         trackSelfOpacity:
           node.classList.contains('detail-anim-stagger') ||
-          node.classList.contains('anim-stagger'),
+          node.classList.contains('anim-stagger') ||
+          node.classList.contains('scroll-reveal'),
         clipAncestors,
         animAncestors,
         meta: cached.meta
@@ -718,7 +720,26 @@ function createLiquidGlassStageController() {
       }
 
       let surfOpa = 1;
-      if (isAnimatingNow && (entry.trackSelfOpacity || entry.animAncestors.length > 0)) {
+      if (entry.trackSelfOpacity && node.classList.contains('sr-pending')) {
+        continue;
+      }
+      let hasSrAnimating = entry.trackSelfOpacity && node.classList.contains('sr-animating');
+      if (entry.animAncestors.length > 0) {
+        let ancestorPending = false;
+        for (let a = 0; a < entry.animAncestors.length; a++) {
+          const anc = entry.animAncestors[a];
+          if (!anc.isConnected) continue;
+          if (anc.classList.contains('sr-pending')) {
+            ancestorPending = true;
+            break;
+          }
+          if (anc.classList.contains('sr-animating')) {
+            hasSrAnimating = true;
+          }
+        }
+        if (ancestorPending) continue;
+      }
+      if ((isAnimatingNow || hasSrAnimating) && (entry.trackSelfOpacity || entry.animAncestors.length > 0)) {
         if (entry.trackSelfOpacity) {
           surfOpa *= readOpacity(node);
         }
@@ -917,6 +938,12 @@ export function notifyLiquidGlassLayout(theme) {
     stageController.setTheme(theme);
   }
   stageController.notifyLayout();
+}
+
+export function wakeLiquidGlassStage(durationMs = 560) {
+  if (stageController && typeof stageController.wake === 'function') {
+    stageController.wake(durationMs);
+  }
 }
 
 export function setLiquidGlassPalette({
