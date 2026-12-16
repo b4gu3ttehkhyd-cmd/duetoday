@@ -45,7 +45,8 @@ export function renderLandingHub({
   const isUnauthorizedDomain = authError?.code === 'auth/unauthorized-domain';
 
   const heroCtas = [];
-  const heroSecondaryLinks = [];
+  const heroSecondarySignIn = [];
+  const heroSecondaryInstall = [];
 
   if (user) {
     heroCtas.push(
@@ -55,58 +56,26 @@ export function renderLandingHub({
         icon('today', 18),
         'Open My Workspace',
         icon('arrowRight', 16)
+      )
+    );
+    heroSecondaryInstall.push(
+      el(
+        'a',
+        { href: apkUrl, download: apkFilename, className: 'hero-text-link' },
+        icon('android', 15),
+        'Android APK'
+      ),
+      el(
+        'button',
+        { type: 'button', className: 'hero-text-link', onClick: onOpenIosGuide },
+        icon('apple', 15),
+        platform.isStandalone ? 'Installed on iPhone' : 'iPhone & iPad'
       ),
       el(
         'a',
-        { href: '#get-app', className: 'btn hero-btn-ghost' },
-        icon('download', 17),
-        'Get Mobile Apps'
-      )
-    );
-  } else if (platform.isAndroid) {
-    heroCtas.push(
-      el(
-        'a',
-        { href: apkUrl, download: apkFilename, className: 'btn hero-btn-accent' },
-        icon('download', 18),
-        'Download Android APK'
-      ),
-      el(
-        'button',
-        { type: 'button', className: 'btn hero-btn-light', disabled: authBusy || !firebaseReady, onClick: onSignInEmail },
-        icon('mail', 18),
-        'Continue with Email'
-      )
-    );
-    heroSecondaryLinks.push(
-      el(
-        'button',
-        { type: 'button', className: 'hero-text-link', disabled: authBusy || !firebaseReady, onClick: onSignIn },
-        icon('globe', 15),
-        authBusy ? 'Signing in…' : 'Sign in with Google'
-      )
-    );
-  } else if (platform.isIOS) {
-    heroCtas.push(
-      el(
-        'button',
-        { type: 'button', className: 'btn hero-btn-light', disabled: authBusy || !firebaseReady, onClick: onSignInEmail },
-        icon('mail', 18),
-        'Sign In with Email'
-      ),
-      el(
-        'button',
-        { type: 'button', className: 'btn hero-btn-accent', onClick: onOpenIosGuide },
-        icon('apple', 18),
-        platform.isStandalone ? 'Installed on iOS' : 'Add to Home Screen'
-      )
-    );
-    heroSecondaryLinks.push(
-      el(
-        'button',
-        { type: 'button', className: 'hero-text-link', disabled: authBusy || !firebaseReady, onClick: onSignIn },
-        icon('globe', 15),
-        authBusy ? 'Signing in…' : 'Sign in with Google'
+        { href: '#get-app', className: 'hero-text-link' },
+        icon('download', 15),
+        'All platforms'
       )
     );
   } else {
@@ -114,28 +83,36 @@ export function renderLandingHub({
       el(
         'button',
         { type: 'button', className: 'btn hero-btn-light', disabled: authBusy || !firebaseReady, onClick: onSignInEmail },
-        icon('mail', 18),
-        'Sign In with Email'
+        'Get started',
+        icon('arrowRight', 17)
+      )
+    );
+    heroSecondarySignIn.push(
+      el(
+        'button',
+        { type: 'button', className: 'hero-text-link', disabled: authBusy || !firebaseReady, onClick: onSignIn },
+        icon('globe', 15),
+        authBusy ? 'Signing in…' : 'Google'
       ),
       el(
         'button',
-        { type: 'button', className: 'btn hero-btn-ghost', disabled: authBusy || !firebaseReady, onClick: onSignIn },
-        icon('globe', 18),
-        authBusy ? 'Signing in…' : 'Continue with Google'
+        { type: 'button', className: 'hero-text-link', disabled: authBusy || !firebaseReady, onClick: onSignInEmail },
+        icon('mail', 15),
+        'Email'
       )
     );
-    heroSecondaryLinks.push(
+    heroSecondaryInstall.push(
       el(
         'a',
         { href: apkUrl, download: apkFilename, className: 'hero-text-link' },
         icon('android', 15),
-        'Download Android APK'
+        'Android APK'
       ),
       el(
         'button',
         { type: 'button', className: 'hero-text-link', onClick: onOpenIosGuide },
         icon('apple', 15),
-        'Install on iPhone & iPad'
+        platform.isStandalone ? 'Installed on iPhone' : 'iPhone & iPad'
       )
     );
   }
@@ -252,40 +229,55 @@ export function renderLandingHub({
       { className: `landing-inner${animateEnter ? ' anim-landing-enter' : ''}` },
       ...callouts,
       el(
-        'section',
-        { className: 'hero-card', style: { '--stagger-i': '0' }, 'aria-label': 'Product overview' },
+        'div',
+        { className: 'hero-stage', style: { '--stagger-i': '0' } },
         el(
-          'div',
-          { className: 'hero-grid' },
+          'section',
+          { className: 'hero-card', 'aria-label': 'Product overview' },
           el(
             'div',
-            { className: 'hero-copy' },
-            el(
-              'span',
-              { className: 'hero-pill' },
-              el('span', { className: 'hero-pill-dot', 'aria-hidden': 'true' }),
-              'CANVAS LMS SYNC • ANDROID • IOS • WEB'
-            ),
-            el('h1', { className: 'hero-headline' }, 'Every class, grade & deadline in one calm hub.'),
-            el(
-              'p',
-              { className: 'hero-subtitle' },
-              'DueToday brings your Canvas coursework, weekly timetable, live grades, focus timer, and study notes together — synced in real time across your phone, tablet, and browser.'
-            ),
-            el('div', { className: 'hero-cta-row' }, ...heroCtas),
-            heroSecondaryLinks.length
-              ? el('div', { className: 'hero-secondary-links' }, ...heroSecondaryLinks)
-              : null,
+            { className: 'hero-grid' },
             el(
               'div',
-              { className: 'hero-highlights' },
-              heroHighlight('Automatic Canvas LMS sync'),
-              heroHighlight('School Wi-Fi email login'),
-              heroHighlight('Private cloud workspace')
-            )
-          ),
-          renderHeroPreviewWindow()
-        )
+              { className: 'hero-copy' },
+              el(
+                'span',
+                { className: 'hero-pill' },
+                el('span', { className: 'hero-pill-dot', 'aria-hidden': 'true' }),
+                'HONG KONG ADVENTIST ACADEMY • CANVAS LMS • WEB • MOBILE'
+              ),
+              el('h1', { className: 'hero-headline' }, 'Built for Hong Kong Adventist Academy students.'),
+              el(
+                'p',
+                { className: 'hero-subtitle' },
+                'Sync your Canvas assignments, live grades, and weekly timetable in one calm place — across web, Android, and iPhone.'
+              ),
+              el('div', { className: 'hero-cta-row' }, ...heroCtas),
+              el(
+                'div',
+                { className: 'hero-secondary-groups' },
+                heroSecondarySignIn.length
+                  ? el(
+                      'div',
+                      { className: 'hero-secondary-links' },
+                      el('span', { className: 'hero-secondary-label' }, 'Sign in:'),
+                      ...heroSecondarySignIn
+                    )
+                  : null,
+                heroSecondaryInstall.length
+                  ? el(
+                      'div',
+                      { className: 'hero-secondary-links' },
+                      el('span', { className: 'hero-secondary-label' }, 'Install:'),
+                      ...heroSecondaryInstall
+                    )
+                  : null
+              )
+            ),
+            renderHeroPreviewWindow()
+          )
+        ),
+        renderHeroTrustStrip()
       ),
       renderFeaturesSection(),
       renderWorkflowSection(),
@@ -317,8 +309,26 @@ export function renderLandingHub({
   );
 }
 
-function heroHighlight(text) {
-  return el('span', { className: 'hero-highlight-item' }, icon('check', 15), text);
+function renderHeroTrustStrip() {
+  const items = [
+    { iconName: 'shield', label: 'Read-only Canvas access' },
+    { iconName: 'lock', label: 'Token stays on your device' },
+    { iconName: 'screen', label: 'Session-only mode for shared computers' },
+    { iconName: 'today', label: 'No-token calendar-feed option' }
+  ];
+
+  return el(
+    'section',
+    { className: 'hero-trust-strip', 'aria-label': 'Canvas privacy and security summary' },
+    ...items.map((item) =>
+      el(
+        'div',
+        { className: 'hero-trust-item' },
+        el('span', { className: 'hero-trust-icon', 'aria-hidden': 'true' }, icon(item.iconName, 16)),
+        el('span', { className: 'hero-trust-label' }, item.label)
+      )
+    )
+  );
 }
 
 function renderHeroPreviewWindow() {
@@ -340,7 +350,7 @@ function renderHeroPreviewWindow() {
         el(
           'div',
           { className: 'hero-mini-stats' },
-          el('div', { className: 'hero-mini-stat' }, el('strong', {}, '4'), el('span', {}, 'Classes Today')),
+          el('div', { className: 'hero-mini-stat' }, el('strong', {}, '6'), el('span', {}, 'Classes Today')),
           el('div', { className: 'hero-mini-stat' }, el('strong', {}, '2'), el('span', {}, 'Due Today')),
           el('div', { className: 'hero-mini-stat' }, el('strong', {}, '94%'), el('span', {}, 'Avg Grade'))
         ),
@@ -349,9 +359,9 @@ function renderHeroPreviewWindow() {
       el(
         'div',
         { className: 'hero-mini-list' },
-        heroPreviewItem('#7AD1B8', 'CHEM 201 · Organic Lab', '10:30 AM – 12:00 PM · Science 204', 'In 20m', 'live'),
-        heroPreviewItem('#F08A62', 'Problem Set 6: Linear Maps', 'MATH 240 · Canvas Assignment · 25 pts', 'Due 11:59 PM', 'urgent'),
-        heroPreviewItem('#9EC2F7', 'Midterm Review Notes', 'Pinned reminder · Focus timer linked', 'Synced', 'info')
+        heroPreviewItem('#7AD1B8', 'AP Chemistry · Period 3', '10:15 AM – 11:00 AM · Science Lab 2', 'In 20m', 'live'),
+        heroPreviewItem('#F08A62', 'Chapter 6 Worksheet: Quadratics', 'Algebra II · Canvas Assignment · 25 pts', 'Due 11:59 PM', 'urgent'),
+        heroPreviewItem('#9EC2F7', 'Biology Quiz Revision', 'Pinned reminder · Focus timer linked', 'Synced', 'info')
       ),
       el(
         'div',
@@ -401,13 +411,13 @@ function renderFeaturesSection() {
       iconName: 'scan',
       tone: 'terracotta',
       title: 'Timetable & Schedule Scan',
-      desc: 'Organize lectures and labs by day with live "Starting soon" status badges — or upload a schedule screenshot to import sessions automatically.'
+      desc: 'Organize classes and lab periods by day with live "Starting soon" status badges — or upload a schedule screenshot to import your timetable automatically.'
     },
     {
       iconName: 'check',
       tone: '',
       title: 'Live Grades & Teacher Feedback',
-      desc: 'Track current course scores, recent graded work, and instructor submission comments from Canvas in one clean view — with per-course controls.'
+      desc: 'Track current course scores, recent graded work, and teacher submission comments from Canvas in one clean view — with per-course controls.'
     },
     {
       iconName: 'timer',
@@ -419,7 +429,7 @@ function renderFeaturesSection() {
       iconName: 'notes',
       tone: 'terracotta',
       title: 'Notes, Pins & Reminders',
-      desc: 'Capture quick lecture reminders, pin priority checklists, and check off completed work with instant undo across all your devices.'
+      desc: 'Capture quick class reminders, pin priority checklists, and check off completed work with instant undo across all your devices.'
     }
   ];
 
@@ -429,7 +439,7 @@ function renderFeaturesSection() {
     el(
       'div',
       { className: 'section-intro' },
-      el('span', { className: 'eyebrow' }, 'BUILT FOR REAL SEMESTERS'),
+      el('span', { className: 'eyebrow' }, 'BUILT FOR EVERY SCHOOL WEEK'),
       el('h2', { className: 'heading-lg' }, 'Everything you need to stay ahead, without the clutter'),
       el(
         'p',
@@ -526,7 +536,7 @@ function renderTrustBanner() {
         el('span', { className: 'badge badge-tertiary' }, 'Isolated Firestore Workspace'),
         el('span', { className: 'badge badge-neutral' }, 'No Ads or Tracking')
       ),
-      el('a', { href: './privacy.html', className: 'btn btn-outline btn-sm' }, 'Read Privacy Policy', icon('arrowRight', 15))
+      el('a', { href: './privacy.html', className: 'btn btn-sm trust-privacy-btn' }, 'Read Privacy Policy', icon('arrowRight', 15))
     )
   );
 }

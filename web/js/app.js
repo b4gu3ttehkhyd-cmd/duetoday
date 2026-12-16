@@ -87,7 +87,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=91';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=87';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=88';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
