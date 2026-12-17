@@ -1118,7 +1118,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
             el(
               'span',
               { className: 'muted' },
-              'Extracted 16 weekly periods with rooms and teachers directly in the browser — in your real workspace you can upload a timetable screenshot, paste schedule text, or import an .ics file and review every row before saving.'
+              'Extracted 16 weekly periods with rooms and teachers directly in the browser — in your real workspace you can upload a timetable screenshot, paste schedule text, or add classes manually and review every row before saving.'
             )
           ),
           'demo:classes:scan-result'
@@ -1590,7 +1590,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
 
   function renderAccountTab(container) {
     const syncSteps = [
-      { title: '1. Choose Access Token or .ics Calendar Feed', desc: 'Paste a Canvas token on your device for full grades & feedback, or use a no-token .ics feed.' },
+      { title: '1. Paste your Canvas Access Token', desc: 'Paste a read-only Canvas Access Token on your device for full assignments, grades, announcements & feedback.' },
       { title: '2. Read-only GET requests only', desc: 'The allowlisted proxy for hkaa.instructure.com enforces GET only — DueToday can never submit or alter coursework.' },
       { title: '3. Token stays on your device', desc: 'Canvas tokens are never written to cloud Firestore, and Session-Only Mode clears them when the tab closes.' },
       { title: '4. Synced across Today, Due, Grades & Focus', desc: 'Overdue items, due dates, announcements, and course grades appear in one calm dashboard.' }

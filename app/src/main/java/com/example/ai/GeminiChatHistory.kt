@@ -68,6 +68,7 @@ object GeminiChatCodec {
     private const val MAX_MESSAGES_JSON_CHARS = 190_000
     private const val MAX_SAVED_MESSAGES = 200
     private const val MAX_SINGLE_MESSAGE_CHARS = 24_000
+    private const val MAX_SAVED_ATTACHMENTS = 5
 
     fun newChatId(): String {
         val rand = UUID.randomUUID().toString().replace("-", "").take(8)
@@ -128,7 +129,7 @@ object GeminiChatCodec {
                 }
                 if (msg.attachments.isNotEmpty()) {
                     val attArr = JSONArray()
-                    msg.attachments.take(MAX_GEMINI_ATTACHMENTS).forEach { att ->
+                    msg.attachments.take(MAX_SAVED_ATTACHMENTS).forEach { att ->
                         val attObj = JSONObject()
                         attObj.put("name", att.name.take(120))
                         attObj.put("badge", att.badge.take(12))

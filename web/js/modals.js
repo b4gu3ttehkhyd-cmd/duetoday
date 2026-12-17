@@ -9,7 +9,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=32';
-import { readValidatedIcsFileText, resizeImageFileToAttachment } from './ai.js?v=94';
+import { resizeImageFileToAttachment } from './ai.js?v=94';
 import {
   buildReminderPayloadFromDraft,
   formatScheduleSummary,
@@ -1043,7 +1043,6 @@ export function renderScheduleScanModal({
   onClose,
   onExtract,
   onParseText,
-  onParseIcs,
   onSaveDrafts
 }) {
   let mode = 'screenshot'; // 'screenshot' | 'exact'
@@ -1061,7 +1060,7 @@ export function renderScheduleScanModal({
   const statusEl = el(
     'p',
     { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
-    'Upload 1–5 screenshots of your school timetable for free on-device scanning, or switch to Paste / .ics for 100% exact import.'
+    'Upload 1–5 screenshots of your school timetable for free on-device scanning, or switch to Paste Text for 100% exact import.'
   );
 
   const showError = (msg) => {
@@ -1102,36 +1101,6 @@ export function renderScheduleScanModal({
         showError(errors[0]);
       }
       renderPreviews();
-      syncButtons();
-    }
-  });
-
-  const icsInput = el('input', {
-    type: 'file',
-    accept: '.ics,text/calendar',
-    style: { display: 'none' },
-    onChange: async (e) => {
-      clearError();
-      const file = e.target.files?.[0];
-      e.target.value = '';
-      if (!file) return;
-      try {
-        const text = await readValidatedIcsFileText(file);
-        const result = onParseIcs ? onParseIcs(text) : { classes: [] };
-        sourceHint = result.sourceHint || '.ics Calendar';
-        metaNote = result.notes || '';
-        drafts = result.classes || [];
-        editingDraftId = null;
-        if (!drafts.length) {
-          showError(metaNote || 'No recurring timed classes were found in this .ics file.');
-          statusEl.textContent = 'No classes found in .ics file.';
-        } else {
-          statusEl.textContent = `Imported ${drafts.length} exact class ${drafts.length === 1 ? 'slot' : 'slots'} from ${file.name}.`;
-        }
-      } catch (err) {
-        showError(err?.message || 'Could not read .ics file.');
-      }
-      renderResults();
       syncButtons();
     }
   });
@@ -1204,14 +1173,14 @@ export function renderScheduleScanModal({
           if (!drafts.length) {
             showError(
               metaNote ||
-                'No classes were detected in this screenshot. Try a sharper crop or use the "Paste / .ics (100% Exact)" tab.'
+                'No classes were detected in this screenshot. Try a sharper crop or use the "Paste Text (100% Exact)" tab.'
             );
-            statusEl.textContent = 'Try a closer screenshot or switch to Paste / .ics.';
+            statusEl.textContent = 'Try a closer screenshot or switch to Paste Text.';
           } else {
             statusEl.textContent = `Found ${drafts.length} class ${drafts.length === 1 ? 'slot' : 'slots'} (${sourceHint}). Tap Edit on any class to fine-tune before importing.`;
           }
         } catch (err) {
-          showError(err?.message || 'Schedule scan failed. Try the "Paste / .ics (100% Exact)" tab.');
+          showError(err?.message || 'Schedule scan failed. Try the "Paste Text (100% Exact)" tab.');
           statusEl.textContent = 'Scan failed.';
         } finally {
           scanning = false;
@@ -1275,20 +1244,9 @@ export function renderScheduleScanModal({
   const exactPanel = el(
     'div',
     { className: 'stack-sm', style: { display: 'none' } },
-    icsInput,
     el(
       'div',
       { className: 'row-wrap' },
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-tonal btn-sm',
-          onClick: () => icsInput.click()
-        },
-        icon('upload', 16),
-        'Upload .ics Calendar File'
-      ),
       parseTextBtn
     ),
     pasteArea
@@ -1313,7 +1271,7 @@ export function renderScheduleScanModal({
       onClick: () => switchMode('exact')
     },
     icon('copy', 15),
-    'Paste / .ics (100% Exact)'
+    'Paste Text (100% Exact)'
   );
 
   function switchMode(nextMode) {
@@ -1327,7 +1285,7 @@ export function renderScheduleScanModal({
       statusEl.textContent =
         mode === 'screenshot'
           ? 'Upload 1–5 timetable screenshots for free on-device OCR scanning (no AI billing).'
-          : 'Copy your timetable directly from Alma or upload a .ics calendar file for 100% zero-typo accuracy.';
+          : 'Copy your timetable directly from Alma or your school portal and paste it below for 100% zero-typo accuracy.';
     }
   }
 
@@ -1892,7 +1850,7 @@ export function renderEmailAuthModal({
       'p',
       { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
       intent === 'getstarted'
-        ? 'Free for Hong Kong Adventist Academy students. Pick how you want to sign in — after creating your account, you can connect Canvas with a read-only access token OR a no-token .ics calendar feed.'
+        ? 'Free for Hong Kong Adventist Academy students. Pick how you want to sign in — after creating your account, you can connect Canvas with a strictly read-only, device-only Access Token.'
         : 'Choose how you want to sign in. If school Wi-Fi blocks Google popups, use Email or a One-Time Email Link.'
     ),
     el('div', { className: 'stack-sm', style: { gap: '9px' } }, onGoogleFallback ? chooserGoogleBtn : null, chooserEmailBtn),
@@ -1900,11 +1858,11 @@ export function renderEmailAuthModal({
       ? el(
           'div',
           { className: 'auth-chooser-note' },
-          el('strong', { style: { fontSize: '12.5px' } }, 'Canvas connection choices (set up right after sign-in):'),
+          el('strong', { style: { fontSize: '12.5px' } }, 'Canvas sync (set up right after sign-in):'),
           el(
             'span',
             { className: 'muted', style: { fontSize: '12.5px', lineHeight: '1.45' } },
-            'Read-only Access Token (full sync: assignments, grades & timetable; stays on your device) or Calendar Feed (.ics, no token needed, deadlines only).'
+            'Read-only Canvas Access Token (full sync: assignments, live grades, announcements & feedback; stays on your device with optional Session-Only Mode).'
           )
         )
       : null,

@@ -1005,51 +1005,6 @@ class MainViewModel(
         }
     }
 
-    fun connectWithIcs(rawIcsUrl: String) {
-        if (controls.value.isSyncing) return
-        viewModelScope.launch {
-            controls.update { it.copy(isSyncing = true, connectError = null) }
-            try {
-                val result = withTimeout(45_000L) {
-                    repository.connectWithIcsFeed(rawIcsUrl)
-                }
-                result.fold(
-                    onSuccess = { summary ->
-                        controls.update {
-                            it.copy(
-                                isSyncing = false,
-                                showConnectOverlay = false,
-                                connectError = null,
-                                selectedTab = AppTab.TODAY,
-                                snackbarMessage = "Synced ${summary.itemCount} calendar items"
-                            )
-                        }
-                        scheduleWorkspaceAutoSync()
-                    },
-                    onFailure = { error ->
-                        controls.update {
-                            it.copy(
-                                isSyncing = false,
-                                connectError = error.message ?: "Could not load Canvas calendar feed."
-                            )
-                        }
-                    }
-                )
-            } catch (e: TimeoutCancellationException) {
-                controls.update {
-                    it.copy(
-                        isSyncing = false,
-                        connectError = "Calendar feed sync timed out. Check your connection and try again."
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } finally {
-                controls.update { it.copy(isSyncing = false) }
-            }
-        }
-    }
-
     fun syncCanvas(silentOnSuccess: Boolean = false) {
         if (controls.value.isSyncing || !repository.accountMetadata.value.isConnected) return
         viewModelScope.launch {

@@ -10,7 +10,7 @@
  */
 
 export const PRIVACY_POLICY_CONTENT = {
-  revision: '2026-12-17-v4',
+  revision: '2026-12-17-v5',
   eyebrow: 'PRIVACY & SECURITY',
   title: 'Privacy & Security Policy',
   subtitle:
@@ -60,37 +60,18 @@ export const PRIVACY_POLICY_CONTENT = {
           { strong: 'Account → Canvas Auto-Sync → Connect Canvas' },
           ' (or ',
           { strong: 'Manage Canvas' },
-          '), choose ',
-          { strong: 'Canvas Access Token (Full + Grades)' },
-          ', and check ',
-          { strong: '“Shared / school computer (forget token when tab closes)”' },
+          ') and check ',
+          { strong: '“Shared / school computer (optional — forget token when tab closes)”' },
           '. Your token is kept only in ',
           { code: 'sessionStorage' },
           ' and clears automatically when the tab closes.'
         ]
       },
       {
-        icon: 'today',
-        title: 'No-token Calendar Feed (.ics) option',
-        body: [
-          'Prefer not to create a Canvas Access Token? Connect with your Canvas ',
-          { strong: 'Calendar Feed (.ics) URL' },
-          ' or import a local ',
-          { code: '.ics' },
-          ' file (parsed locally in your browser). Limits: ',
-          { code: '.ics' },
-          ' feeds only include calendar deadlines and course names — not live grades, submission statuses, teacher comments, or course announcements. Treat a Canvas ',
-          { code: '.ics' },
-          ' URL like a private link and do not share it publicly.'
-        ]
-      },
-      {
         icon: 'file',
         title: 'What DueToday stores — and zero ads',
         body: [
-          'DueToday stores only what is needed to run your planner across devices: sign-in identity (display name, email, Firebase user ID), preferences, synced Canvas courses/assignments/grades/announcements, weekly timetable sessions, personal notes, non-secret Canvas sync metadata (plus your ',
-          { code: '.ics' },
-          ' feed URL if you connect a live feed), and basic online/offline presence status. DueToday has ',
+          'DueToday stores only what is needed to run your planner across devices: sign-in identity (display name, email, Firebase user ID), preferences, synced Canvas courses/assignments/grades/announcements, weekly timetable sessions, personal notes, non-secret Canvas sync metadata (such as your school host and last sync time), and basic online/offline presence status. DueToday has ',
           { strong: 'zero ads' },
           ' and never sells, rents, or shares student data for advertising or marketing.'
         ]
@@ -142,9 +123,7 @@ export const PRIVACY_POLICY_CONTENT = {
           ' supporting Google Sign-In, Email & Password, and One-Time Email Sign-In Links. DueToday never sees or stores your Google password, and Firebase Authentication handles email/password credentials (DueToday never stores your password in Cloud Firestore or browser storage).'
         ],
         [
-          'When you use DueToday, your cloud workspace stores only the data needed to run your planner across devices: your account display name, email, and Firebase user ID; reminder and display preferences; synced Canvas courses, assignments, live grades, teacher comments, and course announcements; weekly class timetable sessions; personal study notes and reminders; non-secret Canvas integration metadata (such as your school Canvas host, sync mode, last sync timestamp, and your ',
-          { code: '.ics' },
-          ' feed URL if you connect a live Calendar Feed); and basic online/offline presence status.'
+          'When you use DueToday, your cloud workspace stores only the data needed to run your planner across devices: your account display name, email, and Firebase user ID; reminder and display preferences; synced Canvas courses, assignments, live grades, teacher comments, and course announcements; weekly class timetable sessions; personal study notes and reminders; non-secret Canvas integration metadata (such as your school Canvas host, sync mode, and last sync timestamp); and basic online/offline presence status.'
         ],
         [
           'Every student’s workspace under ',
@@ -155,7 +134,7 @@ export const PRIVACY_POLICY_CONTENT = {
     },
     {
       id: 'canvas-tokens',
-      heading: '3. Canvas LMS Token Protection, Session-Only Mode & No-Token .ics Option',
+      heading: '3. Canvas LMS Token Protection & Session-Only Mode',
       paragraphs: [
         [
           'Canvas Access Tokens are kept strictly on your own device and are ',
@@ -170,27 +149,11 @@ export const PRIVACY_POLICY_CONTENT = {
           { strong: 'Account → Canvas Auto-Sync → Connect Canvas' },
           ' (or ',
           { strong: 'Manage Canvas' },
-          '), select ',
-          { strong: 'Canvas Access Token (Full + Grades)' },
-          ', and check ',
-          { strong: '“Shared / school computer (forget token when tab closes)”' },
+          ') and check ',
+          { strong: '“Shared / school computer (optional — forget token when tab closes)”' },
           '. The token is stored only in ',
           { code: 'sessionStorage' },
           ' and clears automatically when the browser tab closes.'
-        ],
-        [
-          { strong: 'No-Token Calendar Feed (.ics) option: ' },
-          'Students who prefer not to generate a Canvas Access Token can connect using a read-only Canvas ',
-          { code: '.ics' },
-          ' Calendar Feed URL or import a local ',
-          { code: '.ics' },
-          ' file (parsed locally in your browser with no server required). Calendar feeds only include scheduled deadlines/events and course names — they do not include live course grades, submission statuses, teacher comments, or announcements. Because a Canvas ',
-          { code: '.ics' },
-          ' URL contains a private calendar identifier, treat it like a private link and do not share it publicly. Connecting a live ',
-          { code: '.ics' },
-          ' URL stores that URL in your private Firestore integration record so syncing works across sessions; importing a local ',
-          { code: '.ics' },
-          ' file does not store any feed URL.'
         ]
       ]
     },
@@ -227,9 +190,7 @@ export const PRIVACY_POLICY_CONTENT = {
           { strong: 'Disconnect Canvas in DueToday: ' },
           'Open ',
           { strong: 'Account → Canvas Auto-Sync → Manage Canvas → Disconnect' },
-          '. This stops automatic Canvas syncing, removes your saved Canvas token or ',
-          { code: '.ics' },
-          ' URL and local Canvas cache from your browser, and deletes your ',
+          '. This stops automatic Canvas syncing, removes your saved Canvas token and local Canvas cache from your browser, and deletes your ',
           { code: 'integrations/canvas' },
           ' connection record in Cloud Firestore. Disconnecting stops future syncs, ',
           { strong: 'but does not automatically delete' },

@@ -3422,18 +3422,17 @@ export async function deleteGeminiChatCloud(uid, chatId) {
 export async function saveCanvasIntegrationCloud(uid, conn) {
   if (!uid || !conn) return;
   const hasApiToken = Boolean(String(conn.accessToken || '').trim());
-  const icsFeedUrl = String(conn.icsFeedUrl || '').trim();
   const schoolHost = String(conn.schoolHost || '').trim();
-  if (!hasApiToken && !icsFeedUrl && !schoolHost) return;
+  if (!hasApiToken && !schoolHost) return;
 
   // Security guarantee: NEVER store raw Canvas access tokens or custom proxy URLs in Firestore.
   // Tokens remain strictly device-local (or session-only on shared computers).
-  const mode = hasApiToken || !icsFeedUrl ? 'CANVAS_API' : 'ICS_FEED';
+  // Keep `icsFeedUrl: ''` so writes remain compatible with firestore.rules required-key checks.
   const fields = {
-    mode,
+    mode: 'CANVAS_API',
     schoolHost: schoolHost.slice(0, 200),
     accessToken: '',
-    icsFeedUrl: !hasApiToken && icsFeedUrl ? icsFeedUrl.slice(0, 2000) : '',
+    icsFeedUrl: '',
     proxyUrl: '',
     studentName: String(conn.studentName || '').trim().slice(0, 160),
     lastSyncMillis: Math.max(0, Math.round(Number(conn.lastSyncMillis) || 0)),

@@ -7,7 +7,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * API 24-safe ISO-8601 and iCalendar RFC 5545 date/time parser.
+ * API 24-safe ISO-8601 date/time parser for Canvas API responses.
  */
 object CanvasDateParser {
 
@@ -64,66 +64,5 @@ object CanvasDateParser {
         val sdf = SimpleDateFormat("yyyy-MM-dd'T'00:00:00'Z'", Locale.US)
         sdf.timeZone = TimeZone.getTimeZone("UTC")
         return sdf.format(Date(cal.timeInMillis))
-    }
-
-    /**
-     * Parses RFC 5545 DTSTART/DTEND values (UTC, TZID, floating, or all-day VALUE=DATE).
-     * Returns Pair(epochMillis, isAllDay).
-     */
-    fun parseIcsDateTime(rawValue: String, tzIdParam: String? = null): Pair<Long, Boolean>? {
-        val value = rawValue.trim()
-        if (value.isEmpty()) return null
-
-        // All-day date: YYYYMMDD
-        if (value.length == 8 && value.all { it.isDigit() }) {
-            return try {
-                val year = value.substring(0, 4).toInt()
-                val month = value.substring(4, 6).toInt() - 1
-                val day = value.substring(6, 8).toInt()
-                val cal = Calendar.getInstance().apply {
-                    set(Calendar.YEAR, year)
-                    set(Calendar.MONTH, month)
-                    set(Calendar.DAY_OF_MONTH, day)
-                    set(Calendar.HOUR_OF_DAY, 23)
-                    set(Calendar.MINUTE, 59)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }
-                cal.timeInMillis to true
-            } catch (_: Exception) {
-                null
-            }
-        }
-
-        // UTC datetime: YYYYMMDDTHHMMSSZ
-        if (value.endsWith("Z", ignoreCase = true)) {
-            return try {
-                val sdf = SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", Locale.US).apply {
-                    timeZone = TimeZone.getTimeZone("UTC")
-                    isLenient = false
-                }
-                val parsed = sdf.parse(value.uppercase(Locale.US)) ?: return null
-                parsed.time to false
-            } catch (_: Exception) {
-                null
-            }
-        }
-
-        // Floating or TZID datetime: YYYYMMDDTHHMMSS
-        return try {
-            val tz = if (!tzIdParam.isNullOrBlank()) {
-                TimeZone.getTimeZone(tzIdParam)
-            } else {
-                TimeZone.getDefault()
-            }
-            val sdf = SimpleDateFormat("yyyyMMdd'T'HHmmss", Locale.US).apply {
-                timeZone = tz
-                isLenient = false
-            }
-            val parsed = sdf.parse(value) ?: return null
-            parsed.time to false
-        } catch (_: Exception) {
-            null
-        }
     }
 }

@@ -41,7 +41,7 @@ import {
   splitCanvasBracketSummary
 } from '../web/js/security-utils.js';
 
-import { parseCanvasIcsText } from '../web/js/canvas.js';
+import { normalizeCanvasConnectionRecord } from '../web/js/canvas.js';
 import {
   parseScheduleFromPlainText,
   cleanCardTitle,
@@ -291,11 +291,7 @@ test('safeJsonParse blocks prototype pollution and parsers resist ReDoS / oversi
   assert.ok(elapsedMs < 50, `Expected linear-time parsing (<50ms), got ${elapsedMs.toFixed(1)}ms`);
   assert.ok(split.title.length <= 500);
 
-  // Oversized ICS & plain text inputs bounded without throwing or hanging
-  const hugeIcs = 'BEGIN:VCALENDAR\n' + 'SUMMARY:Test\n'.repeat(50_000) + 'END:VCALENDAR';
-  const icsRes = parseCanvasIcsText(hugeIcs, 'hkaa.instructure.com');
-  assert.ok(Array.isArray(icsRes.items));
-
+  // Oversized plain text input is bounded without throwing or hanging
   const hugePlain = 'Monday 9:00 AM - 10:00 AM Physics\n'.repeat(10_000);
   const plainRes = parseScheduleFromPlainText(hugePlain);
   assert.ok(Array.isArray(plainRes.classes));
@@ -585,23 +581,41 @@ test('Retired paid AI proxy: server.mjs no longer exports entitlement gating or 
   assert.equal(serverSource.includes('/canvas-proxy/ai/generate'), false);
 });
 
-test('L14, L15, L16: parseCanvasIcsText pathological brackets, cleanCardTitle punctuation, and computeSafeOcrDimensions bounds are linear and capped', () => {
-  // L14: Pathological bracket SUMMARY through full parseCanvasIcsText pipeline
-  const pathologicalIcs = [
-    'BEGIN:VCALENDAR',
-    'BEGIN:VEVENT',
-    'UID:evt_bracket_1',
-    `SUMMARY:${'['.repeat(20_000)}Problem Set [MATH-201]`,
-    'DTSTART:20261220T120000Z',
-    'END:VEVENT',
-    'END:VCALENDAR'
-  ].join('\n');
-  const tIcsStart = performance.now();
-  const parsedIcs = parseCanvasIcsText(pathologicalIcs, 'hkaa.instructure.com');
-  const icsElapsed = performance.now() - tIcsStart;
-  assert.ok(icsElapsed < 50, `Expected parseCanvasIcsText < 50ms, got ${icsElapsed.toFixed(1)}ms`);
-  assert.equal(parsedIcs.items.length, 1);
-  assert.ok(parsedIcs.items[0].title.length <= 400);
+test('Retired .ics calendar feed: proxy allowlists drop /feeds/calendars/*.ics and legacy local ICS records degrade safely', () => {
+  const workerSource = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+  const serverSource = readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
+  assert.equal(workerSource.includes('/feeds/calendars/'), false);
+  assert.equal(serverSource.includes('/feeds/calendars/'), false);
+
+  // Legacy ICS-only record in browser storage returns null instead of crashing or enabling ICS sync
+  assert.equal(
+    normalizeCanvasConnectionRecord({
+      schoolHost: 'hkaa.instructure.com',
+      accessToken: '',
+      icsFeedUrl: 'https://hkaa.instructure.com/feeds/calendars/user_legacy.ics'
+    }),
+    null
+  );
+
+  // Access-token record strips any leftover icsFeedUrl field
+  const tokenRec = normalizeCanvasConnectionRecord({
+    schoolHost: 'hkaa.instructure.com',
+    accessToken: 'sample_token_value',
+    icsFeedUrl: 'https://hkaa.instructure.com/feeds/calendars/user_legacy.ics'
+  });
+  assert.ok(tokenRec);
+  assert.equal(tokenRec.accessToken, 'sample_token_value');
+  assert.equal(tokenRec.icsFeedUrl, '');
+});
+
+test('L14, L15, L16: splitCanvasBracketSummary, cleanCardTitle punctuation, and computeSafeOcrDimensions bounds are linear and capped', () => {
+  // L14: Pathological bracket SUMMARY through linear-time bracket splitter
+  const evilSummary = `${'['.repeat(20_000)}Problem Set [MATH-201]`;
+  const tSplitStart = performance.now();
+  const splitRes = splitCanvasBracketSummary(evilSummary);
+  const splitElapsed = performance.now() - tSplitStart;
+  assert.ok(splitElapsed < 50, `Expected splitCanvasBracketSummary < 50ms, got ${splitElapsed.toFixed(1)}ms`);
+  assert.ok(splitRes.title.length <= 500);
 
   // L15: Pathological trailing/leading punctuation in cleanCardTitle
   assert.equal(cleanCardTitle('•• -- Biology B | -- '), 'Biology B');

@@ -65,7 +65,7 @@
     </header>
 
     <main id="main-content" tabindex="-1" class="legal-main">
-      <article id="privacy-policy-article" data-privacy-rev="2026-12-17-v3" class="card legal-card stack-md">
+      <article id="privacy-policy-article" data-privacy-rev="2026-12-17-v5" class="card legal-card stack-md">
         <!-- PRIVACY_CONTENT_START (synced from web/js/privacy-content.js) -->
         <div class="legal-header">
           <span class="eyebrow">PRIVACY &amp; SECURITY</span>
@@ -105,19 +105,13 @@
           <div class="privacy-summary-item">
             <div class="privacy-summary-copy">
               <h3 class="privacy-summary-item-title">Session-Only Mode for shared or school computers</h3>
-              <p class="privacy-summary-item-body">On a shared computer, open <strong>Account → Canvas Auto-Sync → Connect Canvas</strong> (or <strong>Manage Canvas</strong>), choose <strong>Canvas Access Token (Full + Grades)</strong>, and check <strong>“Shared / school computer (forget token when tab closes)”</strong>. Your token is kept only in <code>sessionStorage</code> and clears automatically when the tab closes.</p>
-            </div>
-          </div>
-          <div class="privacy-summary-item">
-            <div class="privacy-summary-copy">
-              <h3 class="privacy-summary-item-title">No-token Calendar Feed (.ics) option</h3>
-              <p class="privacy-summary-item-body">Prefer not to create a Canvas Access Token? Connect with your Canvas <strong>Calendar Feed (.ics) URL</strong> or import a local <code>.ics</code> file (parsed locally in your browser). Limits: <code>.ics</code> feeds only include calendar deadlines and course names — not live grades, submission statuses, teacher comments, or course announcements. Treat a Canvas <code>.ics</code> URL like a private link and do not share it publicly.</p>
+              <p class="privacy-summary-item-body">On a shared computer, open <strong>Account → Canvas Auto-Sync → Connect Canvas</strong> (or <strong>Manage Canvas</strong>) and check <strong>“Shared / school computer (optional — forget token when tab closes)”</strong>. Your token is kept only in <code>sessionStorage</code> and clears automatically when the tab closes.</p>
             </div>
           </div>
           <div class="privacy-summary-item">
             <div class="privacy-summary-copy">
               <h3 class="privacy-summary-item-title">What DueToday stores — and zero ads</h3>
-              <p class="privacy-summary-item-body">DueToday stores only what is needed to run your planner across devices: sign-in identity (display name, email, Firebase user ID), preferences, synced Canvas courses/assignments/grades/announcements, weekly timetable sessions, personal notes, non-secret Canvas sync metadata (plus your <code>.ics</code> feed URL if you connect a live feed), and basic online/offline presence status. DueToday has <strong>zero ads</strong> and never sells, rents, or shares student data for advertising or marketing.</p>
+              <p class="privacy-summary-item-body">DueToday stores only what is needed to run your planner across devices: sign-in identity (display name, email, Firebase user ID), preferences, synced Canvas courses/assignments/grades/announcements, weekly timetable sessions, personal notes, non-secret Canvas sync metadata (such as your school host and last sync time), and basic online/offline presence status. DueToday has <strong>zero ads</strong> and never sells, rents, or shares student data for advertising or marketing.</p>
             </div>
           </div>
           <div class="privacy-summary-item">
@@ -143,15 +137,14 @@
         <section class="legal-section" id="privacy-sec-data-stored">
           <h2 class="heading-md">2. Sign-In, What Data We Store &amp; Per-Student Isolation</h2>
           <p>Sign-in is handled through <strong>Firebase Authentication</strong> supporting Google Sign-In, Email &amp; Password, and One-Time Email Sign-In Links. DueToday never sees or stores your Google password, and Firebase Authentication handles email/password credentials (DueToday never stores your password in Cloud Firestore or browser storage).</p>
-          <p>When you use DueToday, your cloud workspace stores only the data needed to run your planner across devices: your account display name, email, and Firebase user ID; reminder and display preferences; synced Canvas courses, assignments, live grades, teacher comments, and course announcements; weekly class timetable sessions; personal study notes and reminders; non-secret Canvas integration metadata (such as your school Canvas host, sync mode, last sync timestamp, and your <code>.ics</code> feed URL if you connect a live Calendar Feed); and basic online/offline presence status.</p>
+          <p>When you use DueToday, your cloud workspace stores only the data needed to run your planner across devices: your account display name, email, and Firebase user ID; reminder and display preferences; synced Canvas courses, assignments, live grades, teacher comments, and course announcements; weekly class timetable sessions; personal study notes and reminders; non-secret Canvas integration metadata (such as your school Canvas host, sync mode, and last sync timestamp); and basic online/offline presence status.</p>
           <p>Every student’s workspace under <code>users/{userId}</code> is isolated under their own authenticated Firebase user ID and enforced by server-side Cloud Firestore Security Rules so other students cannot read or modify your workspace.</p>
         </section>
 
         <section class="legal-section" id="privacy-sec-canvas-tokens">
-          <h2 class="heading-md">3. Canvas LMS Token Protection, Session-Only Mode &amp; No-Token .ics Option</h2>
+          <h2 class="heading-md">3. Canvas LMS Token Protection &amp; Session-Only Mode</h2>
           <p>Canvas Access Tokens are kept strictly on your own device and are <strong>never stored in Cloud Firestore</strong> — enforced both in client code and in Cloud Firestore Security Rules. On Android, tokens are encrypted using hardware-backed Android Keystore (AES-256-GCM). On the web, tokens stay in browser storage (<code>localStorage</code> by default), and signing out immediately wipes saved tokens and cached coursework from browser storage.</p>
-          <p><strong>Session-Only Mode (shared or school computers): </strong>Open <strong>Account → Canvas Auto-Sync → Connect Canvas</strong> (or <strong>Manage Canvas</strong>), select <strong>Canvas Access Token (Full + Grades)</strong>, and check <strong>“Shared / school computer (forget token when tab closes)”</strong>. The token is stored only in <code>sessionStorage</code> and clears automatically when the browser tab closes.</p>
-          <p><strong>No-Token Calendar Feed (.ics) option: </strong>Students who prefer not to generate a Canvas Access Token can connect using a read-only Canvas <code>.ics</code> Calendar Feed URL or import a local <code>.ics</code> file (parsed locally in your browser with no server required). Calendar feeds only include scheduled deadlines/events and course names — they do not include live course grades, submission statuses, teacher comments, or announcements. Because a Canvas <code>.ics</code> URL contains a private calendar identifier, treat it like a private link and do not share it publicly. Connecting a live <code>.ics</code> URL stores that URL in your private Firestore integration record so syncing works across sessions; importing a local <code>.ics</code> file does not store any feed URL.</p>
+          <p><strong>Session-Only Mode (shared or school computers): </strong>Open <strong>Account → Canvas Auto-Sync → Connect Canvas</strong> (or <strong>Manage Canvas</strong>) and check <strong>“Shared / school computer (optional — forget token when tab closes)”</strong>. The token is stored only in <code>sessionStorage</code> and clears automatically when the browser tab closes.</p>
         </section>
 
         <section class="legal-section" id="privacy-sec-sync-proxy-local">
@@ -164,7 +157,7 @@
           <h2 class="heading-md">5. Your Controls: Disconnect Canvas, Export Data &amp; Delete Your Account</h2>
           <p>You stay in control of your connection and data at all times:</p>
           <ul class="legal-list">
-            <li><strong>Disconnect Canvas in DueToday: </strong>Open <strong>Account → Canvas Auto-Sync → Manage Canvas → Disconnect</strong>. This stops automatic Canvas syncing, removes your saved Canvas token or <code>.ics</code> URL and local Canvas cache from your browser, and deletes your <code>integrations/canvas</code> connection record in Cloud Firestore. Disconnecting stops future syncs, <strong>but does not automatically delete</strong> courses, assignments, grades, or announcements that were already synced into your cloud workspace — use Delete My Data &amp; Account below if you want already-synced data removed too.</li>
+            <li><strong>Disconnect Canvas in DueToday: </strong>Open <strong>Account → Canvas Auto-Sync → Manage Canvas → Disconnect</strong>. This stops automatic Canvas syncing, removes your saved Canvas token and local Canvas cache from your browser, and deletes your <code>integrations/canvas</code> connection record in Cloud Firestore. Disconnecting stops future syncs, <strong>but does not automatically delete</strong> courses, assignments, grades, or announcements that were already synced into your cloud workspace — use Delete My Data &amp; Account below if you want already-synced data removed too.</li>
             <li><strong>Revoke Canvas access immediately: </strong>Delete the “DueToday” token anytime inside Canvas under <strong>Account/Profile → Settings → Approved Integrations</strong>.</li>
             <li><strong>Export your data: </strong>Open <strong>Account → Your Data &amp; Privacy → Export My Data (JSON)</strong> to download a copy of your account info, preferences, courses, class timetable, synced assignments, announcements, and personal notes. Canvas access tokens are intentionally excluded from exports.</li>
             <li><strong>Delete your data &amp; account: </strong>Open <strong>Account → Your Data &amp; Privacy → Delete My Data &amp; Account</strong> to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, saved Gemini chat history, Canvas connection metadata, user profile, online presence record, plus any legacy AI records from retired older versions if present), wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.</li>

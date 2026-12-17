@@ -305,7 +305,6 @@ export function buildWorkspaceSnapshot(state, nowMs = Date.now()) {
 }
 
 export const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB per image
-export const MAX_ICS_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB per .ics file
 const MAX_IMAGE_DIMENSION_INPUT_PX = 12000;
 const IMAGE_DECODE_TIMEOUT_MS = 15000;
 
@@ -334,7 +333,7 @@ export function validateImageUploadFile(file) {
   const mime = String(file.type || '').toLowerCase().trim();
 
   if (HEIC_MIME_TYPES.has(mime) || ext === 'heic' || ext === 'heif') {
-    return 'HEIC/HEIF photos aren’t supported directly in this browser. Take a screenshot or export as PNG, JPG, or WebP, or use the Paste / .ics tab.';
+    return 'HEIC/HEIF photos aren’t supported directly in this browser. Take a screenshot or export as PNG, JPG, or WebP, or use the Paste Text tab.';
   }
   if (typeof file.size === 'number') {
     if (file.size <= 0) {
@@ -351,46 +350,6 @@ export function validateImageUploadFile(file) {
     return 'Unsupported image format. Please choose a PNG, JPG, WebP, GIF, or BMP file (up to 10 MB).';
   }
   return null;
-}
-
-export function validateIcsUploadFile(file) {
-  if (!file) {
-    return 'Please select a .ics calendar file (up to 5 MB).';
-  }
-  const name = String(file.name || '').trim();
-  const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
-  const mime = String(file.type || '').toLowerCase().trim();
-  if (typeof file.size === 'number') {
-    if (file.size <= 0) {
-      return `“${name || 'Calendar file'}” is empty.`;
-    }
-    if (file.size > MAX_ICS_UPLOAD_BYTES) {
-      const mb = (file.size / (1024 * 1024)).toFixed(1);
-      return `“${name || 'Calendar file'}” is ${mb} MB. Calendar (.ics) files must be 5 MB or smaller.`;
-    }
-  }
-  const isCalendarType =
-    ext === 'ics' ||
-    ext === 'ical' ||
-    mime === 'text/calendar' ||
-    mime === 'application/ics';
-  if (!isCalendarType) {
-    return 'Unsupported file format. Please choose an iCalendar (.ics) file (up to 5 MB).';
-  }
-  return null;
-}
-
-export async function readValidatedIcsFileText(file) {
-  const err = validateIcsUploadFile(file);
-  if (err) throw new Error(err);
-  const text = await file.text();
-  if (!text || !text.trim()) {
-    throw new Error('This .ics file is empty.');
-  }
-  if (!/BEGIN:V(?:CALENDAR|EVENT)/i.test(text)) {
-    throw new Error('This file does not look like a valid .ics calendar (missing VCALENDAR data).');
-  }
-  return text;
 }
 
 export function resizeImageFileToAttachment(file, maxPx = 1600, quality = 0.82) {

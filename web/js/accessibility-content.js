@@ -10,7 +10,7 @@
  */
 
 export const ACCESSIBILITY_STATEMENT_CONTENT = {
-  revision: '2026-12-17-v1',
+  revision: '2026-12-17-v2',
   kicker: 'ACCESSIBILITY STATEMENT',
   title: 'Accessibility at DueToday',
   subtitle:
@@ -108,7 +108,7 @@ export const ACCESSIBILITY_STATEMENT_CONTENT = {
       bullets: [
         {
           lead: 'Timetable Screenshot Scanning:',
-          text: 'Browser-side OCR works best on crisp, high-contrast timetable screenshots and may misread stylized or low-resolution images. Every user can paste plain schedule text, import a .ics file, or add classes manually instead.'
+          text: 'Browser-side OCR works best on crisp, high-contrast timetable screenshots and may misread stylized or low-resolution images. Every user can paste plain schedule text or add classes manually instead.'
         },
         {
           lead: 'Third-Party Pages & Sign-In Flows:',

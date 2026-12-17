@@ -600,9 +600,15 @@ test("CanvasIntegration: owner CRUD succeeds on doc 'canvas'; list, invalid payl
     aliceDb.collection("users").doc(ALICE_UID).collection("integrations").doc("other").set(validIntegration)
   );
 
-  // Raw Canvas access tokens must never be accepted in Firestore
+  // Raw Canvas access tokens and retired .ics feed URLs/modes must never be accepted in Firestore
   await assertFails(
     canvasRef.set({ ...validIntegration, accessToken: "secret_canvas_token" })
+  );
+  await assertFails(
+    canvasRef.set({ ...validIntegration, mode: "ICS_FEED" })
+  );
+  await assertFails(
+    canvasRef.set({ ...validIntegration, icsFeedUrl: "https://hkaa.instructure.com/feeds/calendars/user_123.ics" })
   );
 
   // Owner create & get succeed
@@ -617,15 +623,27 @@ test("CanvasIntegration: owner CRUD succeeds on doc 'canvas'; list, invalid payl
     })
   );
 
-  // Reject storing raw access token on update
+  // Reject storing raw access token or .ics feed URL on update
   await assertFails(
     canvasRef.update({
       accessToken: "leaked_token",
       updatedAt: new Date(Date.now() - 450),
     })
   );
+  await assertFails(
+    canvasRef.update({
+      icsFeedUrl: "https://hkaa.instructure.com/feeds/calendars/user_123.ics",
+      updatedAt: new Date(Date.now() - 425),
+    })
+  );
 
-  // Reject invalid mode enum
+  // Reject invalid or retired mode enum
+  await assertFails(
+    canvasRef.update({
+      mode: "ICS_FEED",
+      updatedAt: new Date(Date.now() - 410),
+    })
+  );
   await assertFails(
     canvasRef.update({
       mode: "UNKNOWN_MODE",

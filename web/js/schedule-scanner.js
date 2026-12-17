@@ -2,7 +2,6 @@
 // Supports:
 //  1) On-device browser OCR (Tesseract.js) + Spatial Bounding-Box Timetable Grid Reconstructor
 //  2) 100% Exact Copy-Paste parser (Alma / school portals / spreadsheets / plain text)
-//  3) 100% Exact .ics iCalendar weekly timetable importer
 // Zero Gemini API calls. Zero server billing. Works entirely inside the user's browser.
 
 const TESSERACT_CDN_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
@@ -21,16 +20,6 @@ const DAY_PATTERNS = [
   { day: 6, re: /\b(?:saturday|sat\.?)\b/i },
   { day: 7, re: /\b(?:sunday|sun\.?)\b/i }
 ];
-
-const ICS_DAY_MAP = {
-  MO: 1,
-  TU: 2,
-  WE: 3,
-  TH: 4,
-  FR: 5,
-  SA: 6,
-  SU: 7
-};
 
 // Matches shorthand Alma & standard time ranges:
 //   "8 - 8:10am", "8:15 - 9am", "9:05 - 9:50am", "11:45am - 12:35pm",
@@ -612,16 +601,9 @@ export function reconstructScheduleFromOcrLines(ocrLines, imageWidth, imageHeigh
 const MAX_SCHEDULE_TEXT_CHARS = 250_000;
 const MAX_SCHEDULE_LINES = 2_000;
 const MAX_SCHEDULE_LINE_LEN = 500;
-const MAX_SCHEDULE_ICS_CHARS = 2_000_000;
-const MAX_SCHEDULE_ICS_EVENTS = 250;
 
 export function parseScheduleFromPlainText(rawText) {
   const rawString = String(rawText || '');
-  // Check if user pasted raw .ics content directly before plain-text cap
-  if (/BEGIN:VCALENDAR/i.test(rawString.slice(0, 4096)) || /BEGIN:VEVENT/i.test(rawString.slice(0, 8192))) {
-    return parseScheduleFromIcs(rawString);
-  }
-
   const text = rawString.slice(0, MAX_SCHEDULE_TEXT_CHARS).replace(/\r\n?/g, '\n').trim();
   if (!text) {
     return { sourceHint: '', notes: 'Paste your schedule text first.', classes: [] };
@@ -781,107 +763,7 @@ export function parseScheduleFromPlainText(rawText) {
 }
 
 // ============================================================================
-// 3. 100% EXACT .ICS CALENDAR TIMETABLE IMPORTER
-// ============================================================================
-
-function parseIcsDateTimeLocal(rawValue) {
-  const val = String(rawValue || '').trim();
-  const m = val.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?$/i);
-  if (!m) return null;
-  const year = parseInt(m[1], 10);
-  const month = parseInt(m[2], 10) - 1;
-  const day = parseInt(m[3], 10);
-  const hour = parseInt(m[4], 10);
-  const minute = parseInt(m[5], 10);
-  const isUtc = Boolean(m[7]);
-  const d = isUtc
-    ? new Date(Date.UTC(year, month, day, hour, minute, 0))
-    : new Date(year, month, day, hour, minute, 0);
-  if (Number.isNaN(d.getTime())) return null;
-  const jsDay = d.getDay(); // 0=Sun..6=Sat
-  const isoDay = jsDay === 0 ? 7 : jsDay;
-  return {
-    date: d,
-    isoDay,
-    minuteOfDay: d.getHours() * 60 + d.getMinutes()
-  };
-}
-
-export function parseScheduleFromIcs(icsText) {
-  // Unfold RFC 5545 folded lines within strict size bounds
-  const boundedIcs = String(icsText || '').slice(0, MAX_SCHEDULE_ICS_CHARS);
-  const unfolded = boundedIcs
-    .replace(/\r\n[ \t]/g, '')
-    .replace(/\n[ \t]/g, '');
-  const blocks = unfolded.split(/BEGIN:VEVENT/i).slice(1, MAX_SCHEDULE_ICS_EVENTS + 1);
-  const sessions = [];
-
-  for (const rawBlock of blocks) {
-    const endIdx = rawBlock.search(/END:VEVENT/i);
-    const body = (endIdx >= 0 ? rawBlock.slice(0, endIdx) : rawBlock).slice(0, 32_000);
-    const lines = body.split(/\r?\n/, 200);
-    let summary = '';
-    let location = '';
-    let description = '';
-    let dtStartRaw = '';
-    let dtEndRaw = '';
-    let rrule = '';
-
-    for (const line of lines) {
-      const colonIdx = line.indexOf(':');
-      if (colonIdx <= 0) continue;
-      const key = line.slice(0, colonIdx).toUpperCase().split(';')[0];
-      const value = line.slice(colonIdx + 1).trim();
-      if (key === 'SUMMARY') summary = value.replace(/\\,/g, ',').replace(/\\;/g, ';').replace(/\\n/gi, ' ');
-      else if (key === 'LOCATION') location = value.replace(/\\,/g, ',').replace(/\\;/g, ';');
-      else if (key === 'DESCRIPTION') description = value.replace(/\\n/gi, ' ');
-      else if (key === 'DTSTART') dtStartRaw = value;
-      else if (key === 'DTEND') dtEndRaw = value;
-      else if (key === 'RRULE') rrule = value;
-    }
-
-    if (!summary || !dtStartRaw) continue;
-    const start = parseIcsDateTimeLocal(dtStartRaw);
-    if (!start) continue; // skip all-day non-timed events
-    const end = parseIcsDateTimeLocal(dtEndRaw);
-    const startMin = start.minuteOfDay;
-    const endMin = end && end.minuteOfDay > startMin ? end.minuteOfDay : Math.min(1439, startMin + 45);
-    if (endMin - startMin > 360) continue;
-
-    let days = [start.isoDay];
-    const byDayMatch = rrule.match(/BYDAY=([A-Z,]+)/i);
-    if (byDayMatch) {
-      const parsedDays = byDayMatch[1]
-        .split(',')
-        .map((code) => ICS_DAY_MAP[code.trim().toUpperCase()])
-        .filter(Boolean);
-      if (parsedDays.length) days = parsedDays;
-    }
-
-    let instructor = '';
-    const teacherMatch = description.match(/(?:instructor|teacher)\s*:\s*([^\n,;]+)/i);
-    if (teacherMatch) instructor = teacherMatch[1].trim();
-
-    sessions.push({
-      className: summary,
-      courseCode: '',
-      location,
-      instructor,
-      daysOfWeek: days,
-      startMinuteOfDay: startMin,
-      endMinuteOfDay: endMin
-    });
-  }
-
-  return finalizeDraftList(
-    sessions,
-    'Exact .ics Calendar Import',
-    sessions.length ? '' : 'No timed class events were found in this .ics file.'
-  );
-}
-
-// ============================================================================
-// 4. FREE BROWSER OCR (TESSERACT.JS) IMAGE PREPROCESSOR + RUNNER
+// 3. FREE BROWSER OCR (TESSERACT.JS) IMAGE PREPROCESSOR + RUNNER
 // ============================================================================
 
 const OCR_WORKER_TIMEOUT_MS = 25000;
@@ -914,12 +796,12 @@ function loadTesseractScript() {
         else reject(new Error('Free OCR engine loaded without global Tesseract object.'));
       };
       script.onerror = () => {
-        reject(new Error('Could not load the free in-browser OCR engine. Check your connection or use the Exact Paste / .ics tab.'));
+        reject(new Error('Could not load the free in-browser OCR engine. Check your connection or use the Paste Text tab.'));
       };
       document.head.appendChild(script);
     }),
     OCR_WORKER_TIMEOUT_MS,
-    'Loading the in-browser OCR engine timed out. Check your connection or use the Paste / .ics tab.'
+    'Loading the in-browser OCR engine timed out. Check your connection or use the Paste Text tab.'
   ).catch((err) => {
     tesseractLoadPromise = null;
     throw err;
@@ -950,7 +832,7 @@ async function getOcrWorker(onProgress) {
         return worker;
       })(),
       OCR_WORKER_TIMEOUT_MS,
-      'Starting the in-browser OCR engine timed out. Try again or use the Paste / .ics tab.'
+      'Starting the in-browser OCR engine timed out. Try again or use the Paste Text tab.'
     ).catch((err) => {
       sharedOcrWorkerPromise = null;
       throw err;
@@ -1166,7 +1048,7 @@ export async function extractScheduleLocallyFromScreenshots(attachments, { onPro
       const recognized = await withTimeout(
         worker.recognize(canvas),
         OCR_RECOGNIZE_TIMEOUT_MS,
-        'Scanning this screenshot took too long. Try cropping closer to the timetable or use the Paste / .ics tab.'
+        'Scanning this screenshot took too long. Try cropping closer to the timetable or use the Paste Text tab.'
       );
       data = recognized?.data;
     } catch (err) {
@@ -1197,6 +1079,6 @@ export async function extractScheduleLocallyFromScreenshots(attachments, { onPro
     notes.join(' ') ||
       (allSessions.length
         ? 'Scanned 100% locally ($0 AI cost). Review any slot or tap Edit before importing.'
-        : 'No timetable grid could be read from this screenshot. For 100% exact results, try the "Paste / .ics" tab.')
+        : 'No timetable grid could be read from this screenshot. For 100% exact results, try the "Paste Text" tab.')
   );
 }
