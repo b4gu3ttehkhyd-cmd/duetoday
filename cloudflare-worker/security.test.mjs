@@ -15,6 +15,7 @@ import {
   jsonResponse as workerJsonResponse
 } from './worker.js';
 
+import { readFileSync } from 'node:fs';
 import {
   buildSafeCanonicalServerRedirect,
   extractClientIp as serverExtractClientIp,
@@ -24,9 +25,9 @@ import {
   isAllowedCanvasHost as serverIsAllowedCanvasHost,
   isAllowedFirebaseAppId as serverIsAllowedFirebaseAppId,
   verifyFirebaseIdToken as serverVerifyFirebaseIdToken,
-  verifyServerAppCheckAttestation,
-  evaluateServerAiEntitlement
+  verifyServerAppCheckAttestation
 } from '../server.mjs';
+import * as serverExports from '../server.mjs';
 
 import {
   buildSafeAuthContinueUrl,
@@ -577,104 +578,11 @@ test('M4: App Check minting rejects unattested requests, bad origins, and unconf
   }
 });
 
-test('L13 & L3: Server AI entitlement blocks unpaid paid-tier requests, exhausted free tier, expired buckets, and unverified admin claims', () => {
-  const nowMs = Date.UTC(2026, 11, 17, 12, 0, 0);
-
-  // Unpaid user requesting NEON denied
-  const unpaidNeon = evaluateServerAiEntitlement({
-    email: 'student@gmail.com',
-    emailVerified: true,
-    requestedModel: 'NEON',
-    subscription: null,
-    nowMs
-  });
-  assert.equal(unpaidNeon.allowed, false);
-  assert.equal(unpaidNeon.statusCode, 403);
-
-  // Exhausted free-lite user denied
-  const exhaustedFree = evaluateServerAiEntitlement({
-    email: 'student@gmail.com',
-    emailVerified: true,
-    requestedModel: 'FREE_LITE',
-    subscription: { freeLiteUsed: 100 },
-    nowMs
-  });
-  assert.equal(exhaustedFree.allowed, false);
-  assert.equal(exhaustedFree.statusCode, 403);
-
-  // Active free-lite allowed + returns +1 consume patch
-  const freeOk = evaluateServerAiEntitlement({
-    email: 'student@gmail.com',
-    emailVerified: true,
-    requestedModel: 'FREE_LITE',
-    subscription: { freeLiteUsed: 12 },
-    nowMs
-  });
-  assert.equal(freeOk.allowed, true);
-  assert.equal(freeOk.consumePatch.mode, 'freeLite');
-  assert.equal(freeOk.consumePatch.nextFreeLiteUsed, 13);
-
-  // Expired paid bucket denied even if other tier or legacy limit looks non-zero
-  const expiredNeon = evaluateServerAiEntitlement({
-    email: 'student@gmail.com',
-    emailVerified: true,
-    requestedModel: 'NEON',
-    subscription: {
-      plan: 'BUNDLE_ALL',
-      monthlyLimit: 180,
-      expiresAtMillis: nowMs + 86_400_000,
-      neonLimit: 80,
-      neonUsed: 0,
-      neonExpiresAtMillis: nowMs - 1000,
-      flashLimit: 100,
-      flashUsed: 0,
-      flashExpiresAtMillis: nowMs + 86_400_000
-    },
-    nowMs
-  });
-  assert.equal(expiredNeon.allowed, false);
-  assert.equal(expiredNeon.statusCode, 403);
-
-  // Unexpired Flash bucket allowed
-  const flashOk = evaluateServerAiEntitlement({
-    email: 'student@gmail.com',
-    emailVerified: true,
-    requestedModel: 'FLASH_38',
-    subscription: {
-      plan: 'BUNDLE_ALL',
-      monthlyLimit: 180,
-      requestsUsed: 5,
-      flashLimit: 100,
-      flashUsed: 5,
-      flashExpiresAtMillis: nowMs + 86_400_000
-    },
-    nowMs
-  });
-  assert.equal(flashOk.allowed, true);
-  assert.equal(flashOk.consumePatch.mode, 'bucket');
-  assert.equal(flashOk.consumePatch.nextUsed, 6);
-
-  // L3: Admin email with emailVerified=false gets NO admin bypass
-  const unverifiedAdmin = evaluateServerAiEntitlement({
-    email: 'jeffreythepie@gmail.com',
-    emailVerified: false,
-    requestedModel: 'NEON',
-    subscription: null,
-    nowMs
-  });
-  assert.equal(unverifiedAdmin.allowed, false);
-  assert.equal(Boolean(unverifiedAdmin.isAdmin), false);
-
-  // Verified admin gets bypass
-  const verifiedAdmin = evaluateServerAiEntitlement({
-    email: 'jeffreythepie@gmail.com',
-    emailVerified: true,
-    requestedModel: 'NEON',
-    subscription: null,
-    nowMs
-  });
-  assert.equal(verifiedAdmin.allowed, true);
-  assert.equal(verifiedAdmin.isAdmin, true);
+test('Retired paid AI proxy: server.mjs no longer exports entitlement gating or exposes /api/ai/generate routes', () => {
+  assert.equal('evaluateServerAiEntitlement' in serverExports, false);
+  const serverSource = readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
+  assert.equal(serverSource.includes('/api/ai/generate'), false);
+  assert.equal(serverSource.includes('/canvas-proxy/ai/generate'), false);
 });
 
 test('L14, L15, L16: parseCanvasIcsText pathological brackets, cleanCardTitle punctuation, and computeSafeOcrDimensions bounds are linear and capped', () => {

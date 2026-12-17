@@ -9,7 +9,7 @@
  * Security & privacy invariants:
  * - Zero inline scripts or innerHTML injection (CSP script-src 'self' compliant).
  * - Never reads or displays previous-user data, Canvas tokens, or cached workspace items.
- * - Never grants unpaid, paid, or admin access; only offers safe reload/cache-reset
+ * - Never grants account or admin access; only offers safe reload/cache-reset
  *   recovery and links to static Privacy / Accessibility pages.
  */
 (function initDueTodayBootWatchdog(globalObj) {

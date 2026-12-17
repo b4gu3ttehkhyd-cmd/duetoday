@@ -68,12 +68,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.ai.GeminiChatMessage
-import com.example.ai.ScreenAssistUiState
 import com.example.ai.StudyContextBuilder
-import com.example.data.cloud.AiModelChoice
-import com.example.data.cloud.AiPaymentOption
-import com.example.data.cloud.AiSourceMode
 import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
 import com.example.ui.theme.GlassSurfaceStyle
@@ -167,35 +162,8 @@ private fun Context.findActivity(): Activity? {
 fun GeminiStudyScreen(
     mainUiState: MainUiState,
     geminiState: GeminiStudyUiState,
-    screenAssistState: ScreenAssistUiState = ScreenAssistUiState(),
     onDismiss: () -> Unit,
     onDraftPromptChange: (String) -> Unit = {},
-    onSendPrompt: (String) -> Unit = {},
-    onPickImages: () -> Unit = {},
-    onPickFiles: () -> Unit = {},
-    onDropUris: (List<Uri>, () -> Unit) -> Unit = { _, _ -> },
-    onRemovePendingAttachment: (Int) -> Unit = {},
-    onRetryLast: () -> Unit = {},
-    onClearChat: () -> Unit = {},
-    onSelectSavedChat: (String) -> Unit = {},
-    onRenameSavedChat: (String, String) -> Unit = { _, _ -> },
-    onDeleteSavedChat: (String) -> Unit = {},
-    onSaveReplyAsNote: (GeminiChatMessage) -> Unit = {},
-    onRefreshSync: () -> Unit = {},
-    onSyncWorkspace: () -> Unit = {},
-    onOpenConnect: () -> Unit = {},
-    onToggleLiveScreen: () -> Unit = {},
-    onScanLiveScreenNow: () -> Unit = {},
-    onCancelLiveScreenSolve: () -> Unit = {},
-    onCircleLiveScreenArea: () -> Unit = {},
-    onVerifyReceiptAndUnlock: (AiPaymentOption, String, String, Uri) -> Unit = { _, _, _, _ -> },
-    onClearReceiptScanError: () -> Unit = {},
-    onSubmitAiPaymentRequest: (AiPaymentOption, String, String, Uri?, Boolean) -> Unit = { _, _, _, _, _ -> },
-    onClaimCircleTrial: () -> Unit = {},
-    onConsumeOpenToTopUp: () -> Unit = {},
-    onOpenAdminAiDialog: () -> Unit = {},
-    onSelectModel: (AiModelChoice) -> Unit = {},
-    onSelectSourceMode: (AiSourceMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current

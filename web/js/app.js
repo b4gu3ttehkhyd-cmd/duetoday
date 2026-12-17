@@ -48,24 +48,17 @@ import {
   detectPlatform
 } from './formatters.js?v=32';
 import {
-  approveAiAccessAdmin,
-  approveAiTopUpAdmin,
   clearPendingEmailLinkUrl,
   clearPresenceSessionCache,
   completeSignInWithEmailLink,
-  consumeAiRequestQuotaCloud,
-  consumeFreeLiteQuotaCloud,
   createEmailAccount,
   currentUserHasPasswordProvider,
-  deleteAiPaymentRequestAdmin,
   deleteAllUserWorkspaceDataCloud,
   deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
   deleteGeminiChatCloud,
   deletePersonalNoteCloud,
   ensureUserProfile,
-  evaluateAiAccess,
-  fetchAllAiPaymentRequestsAdmin,
   fetchAllUserPresenceAdmin,
   friendlyCloudError,
   getCanvasProxyUrl,
@@ -73,17 +66,13 @@ import {
   getPendingEmailLinkAddress,
   initFirebase,
   isAdminUser,
-  isAiAvailable,
   isOfflineFirestoreError,
   isPendingEmailLinkUrl,
   linkPasswordToCurrentUser,
-  markAiPaymentReviewedAdmin,
   markAllAnnouncementsReadCloud,
   onAuthChanged,
   purgeStaleFirestoreIndexedDb,
   reconnectCloudSync,
-  resetStudentUsageAdmin,
-  revokeAiAccessAdmin,
   saveCanvasIntegrationCloud,
   saveClassSessionsCloud,
   saveExtractedClassesBatchCloud,
@@ -96,8 +85,6 @@ import {
   signInWithEmailAccount,
   signInWithGoogleAccount,
   signOutAccount,
-  submitAiPaymentRequestCloud,
-  submitAutoVerifiedAiPaymentCloud,
   subscribeUserWorkspace,
   syncCanvasWorkspaceToCloud,
   toggleNoteFieldCloud,
@@ -111,7 +98,7 @@ import {
 import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=99';
 import {
   formatRelativePostedTime,
-  renderAdminAiModal,
+  renderAdminPresenceModal,
   renderAllAnnouncementsModal,
   renderAnnouncementDetailModal,
   renderClassModal,
@@ -139,10 +126,6 @@ import {
   parseScheduleFromIcs,
   parseScheduleFromPlainText
 } from './schedule-scanner.js?v=2';
-import {
-  normalizeAiModelChoice,
-  normalizeAiSourceMode
-} from './ai.js?v=94';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -304,8 +287,6 @@ const state = {
 
   // Gemini Study Helper state
   geminiOpen: false,
-  geminiTopUpOpen: false,
-  geminiPaywallPreselect: null,
   geminiMessages: [],
   geminiDraft: '',
   geminiAttachments: [],
@@ -314,19 +295,11 @@ const state = {
   activeGeminiChatId: null,
   activeGeminiChatTitle: '',
   geminiHistoryOpen: false,
-  selectedAiModel: loadSavedAiModelChoice(),
-  selectedAiSourceMode: loadSavedAiSourceMode(),
 
-  // AlipayHK Gemini Subscription & Admin Console state
-  aiSubscription: null,
-  aiPaymentRequest: null,
-  adminAiRequests: [],
-  adminAiLoading: false,
-  adminAiError: '',
+  // Admin Console (Active Users) state
   adminPresenceUsers: [],
   adminPresenceLoading: false,
   adminPresenceError: '',
-  adminModalTab: 'presence',
   adminNeedsEmailVerification: false,
   adminVerificationEmailSent: false,
 
@@ -410,54 +383,12 @@ let pendingItemDetailPostAnimTimer = null;
 let lastItemDetailOpenedAtMs = 0;
 let lastProgressPct = null;
 let landingAnimDone = false;
-let lastLocalQuotaCommitAtMs = 0;
 
 const CANVAS_AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 const CANVAS_BOOT_STALE_MS = 2 * 60 * 1000;
 const CANVAS_RESUME_STALE_MS = 5 * 60 * 1000;
 const CANVAS_STALE_24H_MS = 24 * 60 * 60 * 1000;
 const SW_UPDATE_THROTTLE_MS = 20 * 1000;
-
-function loadSavedAiModelChoice() {
-  try {
-    return normalizeAiModelChoice(localStorage.getItem('duetoday_ai_model'));
-  } catch {
-    return 'AUTO';
-  }
-}
-
-function saveAiModelChoice(choice) {
-  const normalized = normalizeAiModelChoice(choice);
-  try {
-    localStorage.setItem('duetoday_ai_model', normalized);
-  } catch {
-    // Ignore storage errors
-  }
-  return normalized;
-}
-
-function loadSavedAiSourceMode() {
-  try {
-    return normalizeAiSourceMode(localStorage.getItem('duetoday_ai_source_mode'));
-  } catch {
-    return 'STANDARD';
-  }
-}
-
-function saveAiSourceMode(mode) {
-  const normalized = normalizeAiSourceMode(mode);
-  try {
-    localStorage.setItem('duetoday_ai_source_mode', normalized);
-  } catch {
-    // Ignore storage errors
-  }
-  return normalized;
-}
-
-function handleSelectAiSourceMode(mode) {
-  state.selectedAiSourceMode = saveAiSourceMode(mode);
-  render();
-}
 
 function hiddenDueCoursesStorageKey(uid) {
   return uid ? `duetoday_hidden_due_courses_${uid}` : '';
@@ -608,33 +539,6 @@ function getCourseVisibilityOptions() {
     });
   }
   return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
-}
-
-function mergeIncomingAiSubscription(prevSub, incomingSub, meta) {
-  if (!incomingSub || !prevSub) return incomingSub;
-  const withinLocalCommitWindow = Date.now() - lastLocalQuotaCommitAtMs < 8000;
-  if (!meta?.fromCache && !withinLocalCommitWindow) {
-    return incomingSub;
-  }
-  const sameShape =
-    String(prevSub.plan || '') === String(incomingSub.plan || '') &&
-    Number(prevSub.monthlyLimit || 0) === Number(incomingSub.monthlyLimit || 0) &&
-    Number(prevSub.expiresAtMillis || 0) === Number(incomingSub.expiresAtMillis || 0) &&
-    Number(prevSub.neonLimit || 0) === Number(incomingSub.neonLimit || 0) &&
-    Number(prevSub.hydrogenLimit || 0) === Number(incomingSub.hydrogenLimit || 0) &&
-    Number(prevSub.flashLimit || 0) === Number(incomingSub.flashLimit || 0) &&
-    Number(prevSub.neonExpiresAtMillis || 0) === Number(incomingSub.neonExpiresAtMillis || 0) &&
-    Number(prevSub.hydrogenExpiresAtMillis || 0) === Number(incomingSub.hydrogenExpiresAtMillis || 0) &&
-    Number(prevSub.flashExpiresAtMillis || 0) === Number(incomingSub.flashExpiresAtMillis || 0);
-  if (!sameShape) return incomingSub;
-  return {
-    ...incomingSub,
-    requestsUsed: Math.max(Number(prevSub.requestsUsed || 0), Number(incomingSub.requestsUsed || 0)),
-    neonUsed: Math.max(Number(prevSub.neonUsed || 0), Number(incomingSub.neonUsed || 0)),
-    hydrogenUsed: Math.max(Number(prevSub.hydrogenUsed || 0), Number(incomingSub.hydrogenUsed || 0)),
-    flashUsed: Math.max(Number(prevSub.flashUsed || 0), Number(incomingSub.flashUsed || 0)),
-    freeLiteUsed: Math.max(Number(prevSub.freeLiteUsed || 0), Number(incomingSub.freeLiteUsed || 0))
-  };
 }
 
 function loadSavedTheme() {
@@ -1252,7 +1156,7 @@ function selectClassDay(dayIso) {
 
 let geminiHistoryToggledByUser = false;
 
-function openGeminiOverlay({ topUp = false, preselect = null, autoFocus = true } = {}) {
+function openGeminiOverlay({ autoFocus = true } = {}) {
   if (pendingGeminiCloseTimer) {
     clearTimeout(pendingGeminiCloseTimer);
     pendingGeminiCloseTimer = null;
@@ -1274,9 +1178,7 @@ function openGeminiOverlay({ topUp = false, preselect = null, autoFocus = true }
     }
   }
   state.geminiOpen = true;
-  state.geminiTopUpOpen = Boolean(topUp);
-  state.geminiPaywallPreselect = preselect || null;
-  if (!topUp && autoFocus) {
+  if (autoFocus) {
     pendingFocusGeminiInput = true;
   }
   render();
@@ -1295,14 +1197,10 @@ function closeGeminiOverlay() {
     pendingGeminiCloseTimer = setTimeout(() => {
       pendingGeminiCloseTimer = null;
       state.geminiOpen = false;
-      state.geminiTopUpOpen = false;
-      state.geminiPaywallPreselect = null;
       render();
     }, 155);
   } else {
     state.geminiOpen = false;
-    state.geminiTopUpOpen = false;
-    state.geminiPaywallPreselect = null;
     render();
   }
 }
@@ -1627,11 +1525,6 @@ function resetWorkspaceStateForAccountSwitch() {
   state.activeGeminiChatTitle = '';
   state.geminiHistoryOpen = false;
   geminiHistoryToggledByUser = false;
-  state.aiSubscription = null;
-  state.aiPaymentRequest = null;
-  state.adminAiRequests = [];
-  state.adminAiLoading = false;
-  state.adminAiError = '';
   state.adminPresenceUsers = [];
   state.adminPresenceLoading = false;
   state.adminPresenceError = '';
@@ -2186,16 +2079,6 @@ function attachWorkspaceSubscription(user) {
           state.modal = { ...state.modal, announcement: fresh };
         }
       }
-      render();
-    },
-    onAiSubscription: (sub, meta) => {
-      if (state.user?.uid !== user.uid) return;
-      state.aiSubscription = mergeIncomingAiSubscription(state.aiSubscription, sub, meta);
-      render();
-    },
-    onAiPaymentRequest: (req) => {
-      if (state.user?.uid !== user.uid) return;
-      state.aiPaymentRequest = req;
       render();
     },
     onCanvasIntegration: (cloudDoc) => {
@@ -2975,63 +2858,12 @@ async function handleDeleteSavedGeminiChat(chatId) {
   render();
 }
 
-let lastAdminAlertedReceiptTs = 0;
-
-function countAdminAttentionRequests(requests) {
-  return (requests || []).filter((r) => {
-    const st = String(r?.status || '').toUpperCase();
-    return st === 'PENDING' || (st === 'AUTO_APPROVED' && Boolean(r?.needsAdminReview));
-  }).length;
-}
-
-async function refreshAdminAiRequests({ silent = false } = {}) {
-  if (!isAdminUser(state.user)) return;
-  state.adminAiLoading = true;
-  state.adminAiError = '';
-  if (state.modal?.type === 'adminAi') renderModal();
-  try {
-    state.adminAiRequests = await fetchAllAiPaymentRequestsAdmin();
-    state.adminNeedsEmailVerification = false;
-    state.adminVerificationEmailSent = false;
-    if (silent) {
-      const attention = (state.adminAiRequests || []).filter((r) => {
-        const st = String(r?.status || '').toUpperCase();
-        return st === 'PENDING' || (st === 'AUTO_APPROVED' && Boolean(r?.needsAdminReview));
-      });
-      const newestTs = attention.reduce(
-        (mx, r) => Math.max(mx, Number(r?.updatedAtMillis || r?.createdAtMillis || 0)),
-        0
-      );
-      if (attention.length > 0 && newestTs > lastAdminAlertedReceiptTs) {
-        lastAdminAlertedReceiptTs = newestTs;
-        const autoCnt = attention.filter((r) => String(r?.status || '').toUpperCase() === 'AUTO_APPROVED').length;
-        const pendCnt = attention.filter((r) => String(r?.status || '').toUpperCase() === 'PENDING').length;
-        const msg =
-          autoCnt > 0 && pendCnt > 0
-            ? `AlipayHK Admin: ${autoCnt} auto-unlocked receipt(s) & ${pendCnt} pending to check.`
-            : autoCnt > 0
-              ? `AlipayHK Admin: ${autoCnt} auto-unlocked receipt(s) ready for review.`
-              : `AlipayHK Admin: ${pendCnt} payment request(s) waiting for review.`;
-        showToast(msg);
-      }
-    }
-  } catch (err) {
-    state.adminNeedsEmailVerification = err?.code === 'ADMIN_EMAIL_UNVERIFIED';
-    state.adminAiError = err?.message || 'Could not load student payment requests.';
-    if (!silent) showToast(state.adminAiError);
-  } finally {
-    state.adminAiLoading = false;
-    render();
-    if (state.modal?.type === 'adminAi') renderModal();
-  }
-}
-
 async function handleSendAdminVerificationEmail() {
   try {
     await sendAdminVerificationEmailCloud();
     state.adminVerificationEmailSent = true;
     showToast('Verification email sent! Check your inbox, then click I Verified.');
-    if (state.modal?.type === 'adminAi') renderModal();
+    if (state.modal?.type === 'adminPresence') renderModal();
   } catch (err) {
     showToast(err?.message || 'Could not send verification email.');
   }
@@ -3041,7 +2873,7 @@ async function refreshAdminPresence({ silent = false } = {}) {
   if (!isAdminUser(state.user)) return;
   state.adminPresenceLoading = true;
   state.adminPresenceError = '';
-  if (state.modal?.type === 'adminAi') renderModal();
+  if (state.modal?.type === 'adminPresence') renderModal();
   try {
     state.adminPresenceUsers = await fetchAllUserPresenceAdmin();
     state.adminNeedsEmailVerification = false;
@@ -3049,92 +2881,20 @@ async function refreshAdminPresence({ silent = false } = {}) {
   } catch (err) {
     if (err?.code === 'ADMIN_EMAIL_UNVERIFIED') {
       state.adminNeedsEmailVerification = true;
-      state.adminAiError = err?.message || state.adminAiError;
     }
     state.adminPresenceError = err?.message || 'Could not load active users.';
     if (!silent) showToast(state.adminPresenceError);
   } finally {
     state.adminPresenceLoading = false;
     render();
-    if (state.modal?.type === 'adminAi') renderModal();
+    if (state.modal?.type === 'adminPresence') renderModal();
   }
 }
 
-async function refreshAdminPanel({ silent = false } = {}) {
+function openAdminPresenceModal() {
   if (!isAdminUser(state.user)) return;
-  await refreshAdminPresence({ silent });
-}
-
-function openAdminAiModal() {
-  if (!isAdminUser(state.user)) return;
-  state.adminModalTab = 'presence';
-  openModal({ type: 'adminAi' });
-  refreshAdminPanel({ silent: false });
-}
-
-async function handleSubmitAiPaymentRequest({
-  requestedPlan,
-  alipayNote,
-  alipayPhone,
-  receiptImageBase64 = '',
-  receiptHash = '',
-  aiVerified = false,
-  aiSummary = '',
-  aiExtractedAmountHkd = 0
-}) {
-  if (!state.user) return;
-  await submitAiPaymentRequestCloud(state.user, {
-    requestedPlan,
-    alipayNote,
-    alipayPhone,
-    receiptImageBase64,
-    receiptHash,
-    aiVerified,
-    aiSummary,
-    aiExtractedAmountHkd
-  });
-  const labelMap = {
-    BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
-    NEON: 'Neon 4 (HK$20 · 50 req / 30d)',
-    HYDROGEN: 'Hydrogen 4 (HK$15 · 100 req / 30d)',
-    FLASH_38: 'Flash 3.8 (HK$8 · 100 req / 30d)',
-    TOPUP_100: '+100 Requests Top-Up (HK$5 · Flash / Hydrogen)'
-  };
-  const label = labelMap[requestedPlan] || 'All-in-One Bundle (HK$50)';
-  showToast(`Payment request sent for ${label}! Waiting for admin review.`);
-  render();
-}
-
-async function handleAutoUnlockWithReceipt({
-  requestedPlan,
-  alipayNote,
-  alipayPhone,
-  verification
-}) {
-  if (!state.user) return;
-  const updatedSub = await submitAutoVerifiedAiPaymentCloud(state.user, {
-    requestedPlan,
-    alipayNote,
-    alipayPhone,
-    receiptImageBase64: verification.previewBase64DataUrl,
-    receiptHash: verification.receiptHash,
-    aiSummary: verification.summary,
-    aiExtractedAmountHkd: verification.extractedAmountHkd
-  });
-  if (updatedSub) {
-    state.aiSubscription = updatedSub;
-  }
-  state.geminiTopUpOpen = false;
-  state.geminiPaywallPreselect = null;
-  const labelMap = {
-    BUNDLE_ALL: 'All-in-One Bundle',
-    NEON: 'Neon 4',
-    HYDROGEN: 'Hydrogen 4',
-    FLASH_38: 'Flash 3.8',
-    TOPUP_100: '+100 Requests Top-Up'
-  };
-  showToast(`Receipt verified & submitted for ${labelMap[requestedPlan] || 'Gemini Study Helper'} admin activation!`);
-  render();
+  openModal({ type: 'adminPresence' });
+  refreshAdminPresence({ silent: false });
 }
 
 function handleReturnToMainWebsite() {
@@ -3676,7 +3436,7 @@ function render() {
     newRail.scrollTop = prevRailScrollTop;
   }
 
-  const shouldFocusGeminiComposer = pendingFocusGeminiInput && state.geminiOpen && !state.geminiTopUpOpen && !state.modal;
+  const shouldFocusGeminiComposer = pendingFocusGeminiInput && state.geminiOpen && !state.modal;
   pendingFocusGeminiInput = false;
 
   const restoreTarget = restoreDueSearch
@@ -5831,7 +5591,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
                   {
                     type: 'button',
                     className: 'btn btn-primary btn-sm',
-                    onClick: openAdminAiModal
+                    onClick: openAdminPresenceModal
                   },
                   icon('shield', 16),
                   'View Online Users'
@@ -6720,131 +6480,16 @@ function renderModal() {
         }
       })
     );
-  } else if (state.modal.type === 'adminAi') {
+  } else if (state.modal.type === 'adminPresence') {
     modalRoot.appendChild(
-      renderAdminAiModal({
-        requests: state.adminAiRequests,
-        loading: state.adminAiLoading,
-        error: state.adminAiError,
+      renderAdminPresenceModal({
         presenceUsers: state.adminPresenceUsers,
         presenceLoading: state.adminPresenceLoading,
         presenceError: state.adminPresenceError,
-        activeTab: state.adminModalTab,
-        onTabChange: (tab) => {
-          state.adminModalTab = tab;
-        },
         needsEmailVerification: state.adminNeedsEmailVerification,
         verificationEmailSent: state.adminVerificationEmailSent,
         onSendVerificationEmail: handleSendAdminVerificationEmail,
-        onRefresh: () => refreshAdminPanel({ silent: false }),
-        onApprove: async (req, plan) => {
-          const uid = req.studentUid || req.userId || req.docId;
-          try {
-            await approveAiAccessAdmin({
-              studentUid: uid,
-              email: req.email || '',
-              displayName: req.displayName || '',
-              plan,
-              durationDays: 30,
-              resetUsage: false
-            });
-            const approvedLabels = {
-              BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
-              NEON: 'Neon 4 (HK$20 · 50 req)',
-              HYDROGEN: 'Hydrogen 4 (HK$15 · 100 req)',
-              FLASH_38: 'Flash 3.8 (HK$8 · 100 req)'
-            };
-            showToast(`Approved ${req.email || uid} for ${approvedLabels[plan] || plan}!`);
-            await refreshAdminAiRequests({ silent: true });
-          } catch (err) {
-            showToast(err?.message || 'Could not approve request.');
-          }
-        },
-        onApproveTopUp: async (req) => {
-          const uid = req.studentUid || req.userId || req.docId;
-          try {
-            await approveAiTopUpAdmin({
-              studentUid: uid,
-              email: req.email || '',
-              displayName: req.displayName || '',
-              bonusRequests: 100,
-              durationDays: 30
-            });
-            showToast(`Approved +100 requests (HK$5 · Flash/Hydrogen) for ${req.email || uid}!`);
-            await refreshAdminAiRequests({ silent: true });
-          } catch (err) {
-            showToast(err?.message || 'Could not approve +100 top-up.');
-          }
-        },
-        onResetUsage: async (req) => {
-          const uid = req.studentUid || req.userId || req.docId;
-          try {
-            await resetStudentUsageAdmin(uid);
-            showToast(`Reset active model request counters for ${req.email || uid}.`);
-            await refreshAdminAiRequests({ silent: true });
-          } catch (err) {
-            showToast(err?.message || 'Could not reset usage.');
-          }
-        },
-        onMarkReviewed: async (req) => {
-          const uid = req.studentUid || req.userId || req.docId;
-          try {
-            await markAiPaymentReviewedAdmin(uid);
-            showToast(`Marked ${req.email || uid}'s receipt as checked.`);
-            await refreshAdminAiRequests({ silent: true });
-          } catch (err) {
-            showToast(err?.message || 'Could not mark receipt as checked.');
-          }
-        },
-        onRevoke: async (req) => {
-          const uid = req.studentUid || req.userId || req.docId;
-          try {
-            await revokeAiAccessAdmin({
-              studentUid: uid,
-              email: req.email || '',
-              displayName: req.displayName || ''
-            });
-            showToast(`Revoked / rejected AI access for ${req.email || uid}.`);
-            await refreshAdminAiRequests({ silent: true });
-          } catch (err) {
-            showToast(err?.message || 'Could not update access.');
-          }
-        },
-        onDeleteRequest: async (req) => {
-          const uid = req.studentUid || req.userId || req.docId;
-          try {
-            await deleteAiPaymentRequestAdmin(uid);
-            state.adminAiRequests = (state.adminAiRequests || []).filter(
-              (r) => (r.studentUid || r.userId || r.docId) !== uid
-            );
-            showToast(`Deleted rejected request from ${req.email || uid}.`);
-            await refreshAdminAiRequests({ silent: true });
-          } catch (err) {
-            showToast(err?.message || 'Could not delete rejected request.');
-          }
-        },
-        onClearRejected: async (rejectedReqs) => {
-          const targets = Array.isArray(rejectedReqs) ? rejectedReqs : [];
-          if (!targets.length) return;
-          let deleted = 0;
-          let firstErr = null;
-          for (const req of targets) {
-            const uid = req.studentUid || req.userId || req.docId;
-            if (!uid) continue;
-            try {
-              await deleteAiPaymentRequestAdmin(uid);
-              deleted++;
-            } catch (err) {
-              if (!firstErr) firstErr = err;
-            }
-          }
-          if (deleted > 0) {
-            showToast(`Cleared ${deleted} rejected request(s).`);
-            await refreshAdminAiRequests({ silent: true });
-          } else if (firstErr) {
-            showToast(firstErr?.message || 'Could not clear rejected requests.');
-          }
-        },
+        onRefresh: () => refreshAdminPresence({ silent: false }),
         onClose: closeModal
       })
     );
@@ -7261,7 +6906,7 @@ async function bootstrap() {
 
   // Bounded 6.5s auth-state watchdog: never leave the user stuck on "Preparing your workspace…"
   // if Firebase Auth persistence or IndexedDB stalls. Falls back safely to signed-out Landing/Sign-In
-  // with zero previous-user data exposed and zero paid/admin access granted.
+  // with zero previous-user data exposed and zero account/admin access granted.
   startupAuthWatchdogTimer = setTimeout(() => {
     startupAuthWatchdogTimer = null;
     if (runId !== bootstrapRunSeq || initialAuthResolved) return;

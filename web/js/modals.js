@@ -2775,106 +2775,18 @@ export function renderAllAnnouncementsModal({
   return createModalShell(`Announcements (${announcements.length})`, onClose, body, footer);
 }
 
-export function renderAdminAiModal({
-  requests = [],
-  loading = false,
-  error = '',
+export function renderAdminPresenceModal({
   presenceUsers = [],
   presenceLoading = false,
   presenceError = '',
-  activeTab = 'presence',
-  onTabChange,
   needsEmailVerification = false,
   verificationEmailSent = false,
   onSendVerificationEmail,
   onRefresh,
-  onMarkReviewed,
-  onApprove,
-  onApproveTopUp,
-  onResetUsage,
-  onRevoke,
-  onDeleteRequest,
-  onClearRejected,
   onClose
 }) {
-  let busyUid = null;
-  let currentTab = activeTab === 'requests' ? 'requests' : 'presence';
-  const listHost = el('div', { className: 'stack-sm', style: { maxHeight: '56vh', overflowY: 'auto' } });
-
-  const openReceiptLightbox = (imageSrc, caption) => {
-    if (!imageSrc) return;
-    const overlay = el(
-      'div',
-      {
-        className: 'ai-receipt-lightbox',
-        role: 'dialog',
-        'aria-modal': 'true',
-        'aria-label': 'AlipayHK Receipt Preview',
-        onClick: (e) => {
-          if (e.target === overlay) overlay.remove();
-        }
-      },
-      el(
-        'div',
-        { className: 'ai-receipt-lightbox-inner' },
-        el(
-          'div',
-          { className: 'row-between', style: { gap: '10px', width: '100%' } },
-          el('strong', { style: { fontSize: '14px' } }, caption || 'AlipayHK Payment Receipt'),
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-outline btn-sm',
-              onClick: () => overlay.remove()
-            },
-            'Close'
-          )
-        ),
-        el('img', {
-          src: imageSrc,
-          alt: 'Full-size AlipayHK receipt screenshot',
-          className: 'ai-receipt-lightbox-img'
-        })
-      )
-    );
-    document.body.appendChild(overlay);
-  };
-
-  const formatDate = (ms) => {
-    const n = Number(ms) || 0;
-    if (!n) return 'None';
-    return new Date(n).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-  };
-
-  const nowMs = Date.now();
-  const hasAnyActiveBucket = (sub) => {
-    if (!sub) return false;
-    const explicit =
-      (Number(sub.neonLimit || 0) > 0 && Number(sub.neonExpiresAtMillis || 0) > nowMs) ||
-      (Number(sub.hydrogenLimit || 0) > 0 && Number(sub.hydrogenExpiresAtMillis || 0) > nowMs) ||
-      (Number(sub.flashLimit || 0) > 0 && Number(sub.flashExpiresAtMillis || 0) > nowMs);
-    if (explicit) return true;
-    const hasBucketFields =
-      Number(sub.neonLimit || 0) > 0 ||
-      Number(sub.hydrogenLimit || 0) > 0 ||
-      Number(sub.flashLimit || 0) > 0;
-    if (hasBucketFields) return false;
-    return (
-      ['BUNDLE_ALL', 'NEON', 'HYDROGEN', 'FLASH_38'].includes(sub.plan) &&
-      (!sub.expiresAtMillis || Number(sub.expiresAtMillis) > nowMs)
-    );
-  };
-
-  const pendingCount = requests.filter((r) => String(r.status || '').toUpperCase() === 'PENDING').length;
-  const autoNeedsCheckCount = requests.filter(
-    (r) => String(r.status || '').toUpperCase() === 'AUTO_APPROVED' && Boolean(r.needsAdminReview)
-  ).length;
-  const rejectedRequests = requests.filter((r) => String(r.status || '').toUpperCase() === 'REJECTED');
-  const activeCount = requests.filter((r) => hasAnyActiveBucket(r.subscription)).length;
   const onlineUsers = (presenceUsers || []).filter((u) => Boolean(u.online));
   const offlineUsers = (presenceUsers || []).filter((u) => !u.online);
-  const anyLoading = loading || presenceLoading;
 
   const formatPresenceAgo = (ms) => {
     const n = Number(ms) || 0;
@@ -2915,11 +2827,11 @@ export function renderAdminAiModal({
       {
         type: 'button',
         className: 'btn btn-outline btn-sm',
-        disabled: anyLoading,
+        disabled: presenceLoading,
         onClick: () => onRefresh?.()
       },
       icon('refresh', 15),
-      anyLoading ? 'Refreshing…' : 'Refresh'
+      presenceLoading ? 'Refreshing…' : 'Refresh'
     )
   );
 
@@ -2939,12 +2851,17 @@ export function renderAdminAiModal({
         el('span', {}, presenceError)
       )
     );
-  } else if (error && needsEmailVerification) {
+  } else if (needsEmailVerification) {
     presenceHost.appendChild(
       el(
         'div',
         { className: 'info-callout error', style: { flexDirection: 'column', alignItems: 'flex-start', gap: '8px' } },
-        el('span', {}, error),
+        el(
+          'span',
+          {},
+          presenceError ||
+            'Admin access requires a verified email. Sign in with Google, or click Send Verification Email below and open the link in your inbox.'
+        ),
         verificationEmailSent
           ? el('span', { style: { fontSize: '12px', fontWeight: '600' } }, 'Verification email sent — check your inbox, then click I Verified.')
           : null,
@@ -2965,7 +2882,7 @@ export function renderAdminAiModal({
             {
               type: 'button',
               className: 'btn btn-outline btn-sm',
-              disabled: anyLoading,
+              disabled: presenceLoading,
               onClick: () => onRefresh?.()
             },
             'I Verified — Refresh'
@@ -3030,367 +2947,6 @@ export function renderAdminAiModal({
         el('div', { className: 'admin-presence-section-label' }, `Recently Offline (${offlineUsers.length})`)
       );
       offlineUsers.forEach((u) => presenceHost.appendChild(buildPresenceCard(u)));
-    }
-  }
-
-  const summaryRow = el(
-    'div',
-    { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
-    el(
-      'div',
-      { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
-      el('span', { className: pendingCount > 0 ? 'badge badge-warn' : 'badge badge-neutral' }, `${pendingCount} Pending`),
-      autoNeedsCheckCount > 0
-        ? el('span', { className: 'badge badge-primary' }, `${autoNeedsCheckCount} Auto · Needs Check`)
-        : null,
-      el('span', { className: 'badge badge-tertiary' }, `${activeCount} Active Plans`),
-      el('span', { className: 'badge badge-neutral' }, `${requests.length} Total`)
-    ),
-    el(
-      'div',
-      { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
-      rejectedRequests.length > 0 && onClearRejected
-        ? el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-danger-outline btn-sm',
-              disabled: anyLoading || Boolean(busyUid),
-              onClick: async () => {
-                if (busyUid) return;
-                busyUid = '__bulk_rejected__';
-                try {
-                  await onClearRejected(rejectedRequests);
-                } finally {
-                  busyUid = null;
-                }
-              }
-            },
-            icon('trash', 14),
-            `Clear Rejected (${rejectedRequests.length})`
-          )
-        : null,
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-outline btn-sm',
-          disabled: anyLoading,
-          onClick: () => onRefresh?.()
-        },
-        icon('refresh', 15),
-        anyLoading ? 'Refreshing…' : 'Refresh'
-      )
-    )
-  );
-
-  if (error) {
-    listHost.appendChild(
-      el(
-        'div',
-        { className: 'info-callout error', style: { flexDirection: 'column', alignItems: 'flex-start', gap: '8px' } },
-        el('span', {}, error),
-        needsEmailVerification && verificationEmailSent
-          ? el('span', { style: { fontSize: '12px', fontWeight: '600' } }, 'Verification email sent — check your inbox, then click I Verified.')
-          : null,
-        needsEmailVerification
-          ? el(
-              'div',
-              { className: 'row-wrap', style: { gap: '8px' } },
-              el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'btn btn-primary btn-sm',
-                  onClick: () => onSendVerificationEmail?.()
-                },
-                'Send Verification Email'
-              ),
-              el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'btn btn-outline btn-sm',
-                  disabled: loading,
-                  onClick: () => onRefresh?.()
-                },
-                'I Verified — Refresh'
-              )
-            )
-          : null
-      )
-    );
-  }
-
-  if (loading && !requests.length) {
-    listHost.appendChild(
-      el(
-        'div',
-        { className: 'empty-state' },
-        el('strong', { className: 'heading-sm' }, 'Loading student requests…')
-      )
-    );
-  } else if (!requests.length) {
-    listHost.appendChild(
-      el(
-        'div',
-        { className: 'empty-state' },
-        el('strong', { className: 'heading-sm' }, 'No AlipayHK requests yet'),
-        el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'When students pay via AlipayHK and upload a receipt or request access, they will appear right here.')
-      )
-    );
-  } else {
-    const reqPlanLabels = {
-      BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
-      NEON: 'Neon 4 (HK$20 · 50 req / 30d)',
-      HYDROGEN: 'Hydrogen 4 (HK$15 · 100 req / 30d)',
-      FLASH_38: 'Flash 3.8 (HK$8 · 100 req / 30d)',
-      TOPUP_100: '+100 Requests Top-Up (HK$5 · Flash / Hydrogen)'
-    };
-
-    for (const req of requests) {
-      const uid = req.studentUid || req.userId || req.docId;
-      const sub = req.subscription || null;
-      const subPlan = sub?.plan || 'NONE';
-      const subActive = hasAnyActiveBucket(sub);
-      const reqPlan = String(req.requestedPlan || 'BUNDLE_ALL').toUpperCase();
-      const reqStatusUpper = String(req.status || 'PENDING').toUpperCase();
-      const isAutoApproved = reqStatusUpper === 'AUTO_APPROVED';
-      const needsCheck = isAutoApproved && Boolean(req.needsAdminReview);
-      const isTopUpReq = reqPlan === 'TOPUP_100';
-      const reqPlanLabel = reqPlanLabels[reqPlan] || reqPlanLabels.BUNDLE_ALL;
-
-      const statusBadgeClass = needsCheck
-        ? 'badge badge-primary'
-        : isAutoApproved
-          ? 'badge badge-tertiary'
-          : reqStatusUpper === 'PENDING'
-            ? 'badge badge-warn'
-            : reqStatusUpper === 'APPROVED'
-              ? 'badge badge-tertiary'
-              : 'badge badge-error';
-      const statusBadgeText = needsCheck
-        ? 'AUTO · NEEDS CHECK'
-        : isAutoApproved
-          ? 'AUTO · CHECKED'
-          : reqStatusUpper;
-
-      const runAction = async (fn) => {
-        if (busyUid) return;
-        busyUid = uid;
-        try {
-          await fn();
-        } finally {
-          busyUid = null;
-        }
-      };
-
-      const activeBucketParts = [];
-      let canTopUpStudent = false;
-      if (sub) {
-        const neonActive = Number(sub.neonLimit || 0) > 0 && Number(sub.neonExpiresAtMillis || 0) > nowMs;
-        const hydActive = Number(sub.hydrogenLimit || 0) > 0 && Number(sub.hydrogenExpiresAtMillis || 0) > nowMs;
-        const flashActive = Number(sub.flashLimit || 0) > 0 && Number(sub.flashExpiresAtMillis || 0) > nowMs;
-        if (neonActive) {
-          const left = Math.max(0, Number(sub.neonLimit || 0) - Number(sub.neonUsed || 0));
-          activeBucketParts.push(`Neon ${left}/${Number(sub.neonLimit || 0)} left`);
-        }
-        if (hydActive) {
-          const left = Math.max(0, Number(sub.hydrogenLimit || 0) - Number(sub.hydrogenUsed || 0));
-          activeBucketParts.push(`Hydrogen ${left}/${Number(sub.hydrogenLimit || 0)} left`);
-          canTopUpStudent = true;
-        }
-        if (flashActive) {
-          const left = Math.max(0, Number(sub.flashLimit || 0) - Number(sub.flashUsed || 0));
-          activeBucketParts.push(`Flash 3.8 ${left}/${Number(sub.flashLimit || 0)} left`);
-          canTopUpStudent = true;
-        }
-        if (!activeBucketParts.length && subActive) {
-          canTopUpStudent = subPlan === 'HYDROGEN' || subPlan === 'FLASH_38';
-        }
-      }
-
-      const subLine = activeBucketParts.length
-        ? `Active: ${activeBucketParts.join(' · ')} · Exp ${formatDate(sub.expiresAtMillis)}`
-        : subActive
-          ? `Active: ${subPlan === 'HYDROGEN' ? 'Hydrogen 4' : subPlan === 'NEON' ? 'Neon 4' : subPlan === 'BUNDLE_ALL' ? 'All-in-One Bundle' : 'Flash 3.8'} · ${Math.max(0, (sub.monthlyLimit || 100) - (sub.requestsUsed || 0))}/${sub.monthlyLimit || 100} left · Exp ${formatDate(sub.expiresAtMillis)}`
-          : subPlan !== 'NONE'
-            ? `Expired / Inactive (${subPlan})`
-            : 'No active AI plan';
-
-      const packButtons = [
-        { plan: 'BUNDLE_ALL', label: 'Approve HK$50 Bundle (80N+100H+100F)' },
-        { plan: 'NEON', label: 'Approve HK$20 Neon (50)' },
-        { plan: 'HYDROGEN', label: 'Approve HK$15 Hydrogen' },
-        { plan: 'FLASH_38', label: 'Approve HK$8 Flash 3.8' }
-      ];
-
-      const receiptPreview = String(req.receiptImageBase64 || '').trim();
-      const aiSummary = String(req.aiSummary || '').trim();
-      const studentTitle = req.displayName || req.email || uid;
-
-      listHost.appendChild(
-        el(
-          'div',
-          { className: `card-subtle stack-sm ai-admin-req-card${needsCheck ? ' is-needs-check' : ''}` },
-          el(
-            'div',
-            { className: 'row-between', style: { gap: '8px', alignItems: 'flex-start' } },
-            el(
-              'div',
-              { className: 'stack-sm', style: { gap: '2px', minWidth: '0' } },
-              el('strong', { style: { fontSize: '14.5px', wordBreak: 'break-word' } }, studentTitle),
-              req.email ? el('span', { className: 'muted', style: { fontSize: '12.5px', wordBreak: 'break-all' } }, req.email) : null
-            ),
-            el('span', { className: statusBadgeClass }, statusBadgeText)
-          ),
-          el(
-            'div',
-            { className: 'row-wrap', style: { gap: '6px' } },
-            el('span', { className: 'badge badge-primary' }, `Requested: ${reqPlanLabel}`),
-            req.updatedAtMillis
-              ? el('span', { className: 'muted', style: { fontSize: '12px' } }, formatRelativePostedTime(req.updatedAtMillis))
-              : null
-          ),
-          req.alipayNote
-            ? el('div', { style: { fontSize: '13px' } }, el('strong', {}, 'AlipayHK name: '), req.alipayNote)
-            : null,
-          req.alipayPhone
-            ? el(
-                'div',
-                { style: { fontSize: '13px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
-                el('strong', {}, 'AlipayHK phone: '),
-                el('span', { className: 'badge badge-neutral mono' }, req.alipayPhone)
-              )
-            : null,
-          aiSummary
-            ? el(
-                'div',
-                { className: `ai-admin-ai-summary${req.aiVerified ? ' is-verified' : ''}` },
-                el('strong', {}, req.aiVerified ? 'Gemini Auto-Check Passed: ' : 'Gemini Scan Note: '),
-                el('span', {}, aiSummary)
-              )
-            : null,
-          receiptPreview
-            ? el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'ai-admin-receipt-btn',
-                  onClick: () => openReceiptLightbox(receiptPreview, `${studentTitle} · AlipayHK Receipt`)
-                },
-                el('img', {
-                  src: receiptPreview,
-                  alt: `AlipayHK receipt from ${studentTitle}`,
-                  className: 'ai-admin-receipt-thumb'
-                }),
-                el(
-                  'div',
-                  { className: 'stack-sm', style: { gap: '2px', textAlign: 'left' } },
-                  el('strong', { style: { fontSize: '13px' } }, 'AlipayHK Receipt Screenshot'),
-                  el(
-                    'span',
-                    { className: 'muted', style: { fontSize: '12px' } },
-                    Number(req.aiExtractedAmountHkd || 0) > 0
-                      ? `Detected HK$${Number(req.aiExtractedAmountHkd).toFixed(2)} · Click to inspect full size`
-                      : 'Click to inspect full size'
-                  )
-                )
-              )
-            : null,
-          el('div', { className: 'muted', style: { fontSize: '12.5px' } }, subLine),
-          el(
-            'div',
-            { className: 'row-wrap', style: { gap: '6px', marginTop: '4px' } },
-            needsCheck && onMarkReviewed
-              ? el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'btn btn-primary btn-sm',
-                    disabled: loading,
-                    onClick: () => runAction(() => onMarkReviewed(req))
-                  },
-                  icon('check', 14),
-                  'Mark Checked'
-                )
-              : null,
-            canTopUpStudent && isTopUpReq
-              ? el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: needsCheck ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
-                    disabled: loading,
-                    onClick: () => runAction(() => onApproveTopUp?.(req))
-                  },
-                  'Approve +100 Req (HK$5)'
-                )
-              : null,
-            ...packButtons.map((btn) =>
-              el(
-                'button',
-                {
-                  type: 'button',
-                  className: !needsCheck && !isTopUpReq && reqPlan === btn.plan ? 'btn btn-primary btn-sm' : 'btn btn-tonal btn-sm',
-                  disabled: loading,
-                  onClick: () => runAction(() => onApprove?.(req, btn.plan))
-                },
-                btn.label
-              )
-            ),
-            canTopUpStudent && !isTopUpReq
-              ? el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'btn btn-tonal btn-sm',
-                    disabled: loading,
-                    onClick: () => runAction(() => onApproveTopUp?.(req))
-                  },
-                  'Approve +100 Req (HK$5)'
-                )
-              : null,
-            subActive
-              ? el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'btn btn-outline btn-sm',
-                    disabled: loading,
-                    onClick: () => runAction(() => onResetUsage?.(req))
-                  },
-                  'Reset Usage'
-                )
-              : null,
-            subActive || reqStatusUpper !== 'REJECTED'
-              ? el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'btn btn-danger-outline btn-sm',
-                    disabled: loading,
-                    onClick: () => runAction(() => onRevoke?.(req))
-                  },
-                  subActive ? 'Revoke' : 'Reject'
-                )
-              : null,
-            reqStatusUpper === 'REJECTED' && onDeleteRequest
-              ? el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'btn btn-danger-outline btn-sm',
-                    disabled: loading,
-                    onClick: () => runAction(() => onDeleteRequest(req))
-                  },
-                  icon('trash', 14),
-                  'Delete Request'
-                )
-              : null
-          )
-        )
-      );
     }
   }
 

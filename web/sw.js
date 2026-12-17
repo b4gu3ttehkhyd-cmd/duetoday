@@ -1,4 +1,4 @@
-const CACHE_NAME = 'duetoday-shell-v127';
+const CACHE_NAME = 'duetoday-shell-v128';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -118,8 +118,7 @@ self.addEventListener('fetch', (event) => {
     const isSubPage =
       url.pathname.endsWith('privacy.html') ||
       url.pathname.endsWith('terms.html') ||
-      url.pathname.endsWith('accessibility.html') ||
-      url.pathname.endsWith('circle-stage.html');
+      url.pathname.endsWith('accessibility.html');
     event.respondWith(
       fetch(request, { cache: 'no-cache' })
         .then((response) => {

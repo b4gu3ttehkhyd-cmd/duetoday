@@ -10,7 +10,7 @@
  */
 
 export const PRIVACY_POLICY_CONTENT = {
-  revision: '2026-12-17-v3',
+  revision: '2026-12-17-v4',
   eyebrow: 'PRIVACY & SECURITY',
   title: 'Privacy & Security Policy',
   subtitle:
@@ -208,13 +208,13 @@ export const PRIVACY_POLICY_CONTENT = {
           ' header solely to forward the request to Canvas.'
         ],
         [
-          'The free timetable screenshot scanner runs locally inside your browser so your schedule image stays on your device. In the web ',
+          'The free timetable screenshot scanner runs locally on your device so your schedule image never leaves your browser or phone. In the ',
           { strong: 'Gemini' },
           ' study helper, you can draft or copy a study prompt (optionally including a snapshot of your coursework only if you check that box) and open ',
           { code: 'gemini.google.com' },
-          ' in your own browser under your own Google account — the web app does not send those prompts to a DueToday AI backend. Any saved chat history stored in your private ',
+          ' in your own browser under your own Google account — DueToday is completely free, has no paid AI subscriptions, and does not send those prompts to a DueToday AI backend. Any saved chat history stored in your private ',
           { code: 'gemini_chats' },
-          ' collection from earlier versions or Android stays isolated under your user ID and is removed when you delete your account. To keep your timetable and assignments viewable on weak school Wi-Fi, the web app caches the app shell and your latest synced coursework locally in your browser; signing out removes that local cache.'
+          ' collection from earlier versions stays isolated under your user ID and is removed when you delete your account. To keep your timetable and assignments viewable on weak school Wi-Fi, the web app caches the app shell and your latest synced coursework locally in your browser; signing out removes that local cache.'
         ]
       ]
     },
@@ -251,7 +251,7 @@ export const PRIVACY_POLICY_CONTENT = {
           { strong: 'Delete your data & account: ' },
           'Open ',
           { strong: 'Account → Your Data & Privacy → Delete My Data & Account' },
-          ' to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, saved Gemini chat history, Canvas connection metadata, user profile, online presence record, and any legacy AI subscription or payment request records), wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.'
+          ' to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, saved Gemini chat history, Canvas connection metadata, user profile, online presence record, plus any legacy AI records from retired older versions if present), wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.'
         ]
       ]
     },

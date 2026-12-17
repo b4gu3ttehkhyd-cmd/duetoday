@@ -3,11 +3,8 @@ package com.example
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.ScheduleScreenshotExtractor
-import com.example.ai.ScreenAssistStateHolder
-import com.example.ai.ScreenAssistUiState
-import com.example.data.cloud.AiAccessReason
-import com.example.data.cloud.evaluateAiAccess
-import com.example.data.cloud.isAdminAiEmail
+import com.example.data.cloud.isConfiguredAdminEmailCandidate
+import com.example.data.cloud.isVerifiedAdminEmail
 import com.example.data.remote.IcsFeedParser
 import com.example.data.security.UrlSecurityValidator
 import com.example.data.workspace.GoogleWorkspaceSyncManager
@@ -80,47 +77,13 @@ class SecurityHardeningTest {
     }
 
     @Test
-    fun `L2 ScreenAssistStateHolder clearForSignOut wipes answers and workspace context`() {
-        ScreenAssistStateHolder.update {
-            ScreenAssistUiState(
-                isRunning = true,
-                latestAnswer = "Confidential solution",
-                statusText = "Ready"
-            )
-        }
-        ScreenAssistStateHolder.latestWorkspaceContext = "Private Course Work"
+    fun `L3 admin presence access requires verified email`() {
+        assertTrue(isConfiguredAdminEmailCandidate("jeffreythepie@gmail.com"))
+        assertFalse(isConfiguredAdminEmailCandidate("student@gmail.com"))
 
-        ScreenAssistStateHolder.clearForSignOut()
-
-        assertFalse(ScreenAssistStateHolder.state.value.isRunning)
-        assertEquals("", ScreenAssistStateHolder.state.value.latestAnswer)
-        assertEquals("", ScreenAssistStateHolder.latestWorkspaceContext)
-        assertNull(ScreenAssistStateHolder.latestAiSubscription)
-    }
-
-    @Test
-    fun `L3 admin AI access requires verified email`() {
-        assertFalse(isAdminAiEmail("jeffreythepie@gmail.com", isEmailVerified = false))
-        assertTrue(isAdminAiEmail("jeffreythepie@gmail.com", isEmailVerified = true))
-        assertFalse(isAdminAiEmail("student@gmail.com", isEmailVerified = true))
-
-        val unverifiedStatus = evaluateAiAccess(
-            email = "jeffreythepie@gmail.com",
-            subscription = null,
-            isEmailVerified = false
-        )
-        assertFalse(unverifiedStatus.isAdmin)
-        assertFalse(unverifiedStatus.allowed)
-        assertEquals(AiAccessReason.NO_PLAN, unverifiedStatus.reason)
-
-        val verifiedStatus = evaluateAiAccess(
-            email = "jeffreythepie@gmail.com",
-            subscription = null,
-            isEmailVerified = true
-        )
-        assertTrue(verifiedStatus.isAdmin)
-        assertTrue(verifiedStatus.allowed)
-        assertEquals(AiAccessReason.ADMIN, verifiedStatus.reason)
+        assertFalse(isVerifiedAdminEmail("jeffreythepie@gmail.com", isEmailVerified = false))
+        assertTrue(isVerifiedAdminEmail("jeffreythepie@gmail.com", isEmailVerified = true))
+        assertFalse(isVerifiedAdminEmail("student@gmail.com", isEmailVerified = true))
     }
 
     @Test

@@ -7,15 +7,8 @@ import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import com.example.ai.SavedGeminiChat
-import com.example.data.cloud.AdminAiRequestItem
-import com.example.data.cloud.AiModelChoice
-import com.example.data.cloud.AiPaymentOption
-import com.example.data.cloud.AiPlanTier
-import com.example.data.cloud.CloudAiPaymentRequest
-import com.example.data.cloud.CloudAiSubscription
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.cloud.CloudUserPresence
-import com.example.data.cloud.TOPUP_REQUESTS_AMOUNT
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.AnnouncementEntity
 import com.example.data.local.ClassSessionEntity
@@ -126,12 +119,6 @@ class CanvasRepository(
     private val _geminiChats = MutableStateFlow<List<SavedGeminiChat>>(emptyList())
     val geminiChats: StateFlow<List<SavedGeminiChat>> = _geminiChats.asStateFlow()
 
-    private val _aiSubscription = MutableStateFlow<CloudAiSubscription?>(null)
-    val aiSubscription: StateFlow<CloudAiSubscription?> = _aiSubscription.asStateFlow()
-
-    private val _aiPaymentRequest = MutableStateFlow<CloudAiPaymentRequest?>(null)
-    val aiPaymentRequest: StateFlow<CloudAiPaymentRequest?> = _aiPaymentRequest.asStateFlow()
-
     private var cloudSyncJob: Job? = null
     private var cloudMirrorJob: Job? = null
     private var cloudSyncScopeRef: CoroutineScope? = null
@@ -164,8 +151,6 @@ class CanvasRepository(
                 classScheduleDao.deleteAllSessions()
                 personalNoteDao.deleteAllNotes()
                 _geminiChats.value = emptyList()
-                _aiSubscription.value = null
-                _aiPaymentRequest.value = null
                 credentialsStore.resetForAccountSwitch(newOwnerUid = uid)
                 FocusTimerStore(appContext).clearForAccountSwitch()
                 WidgetActionAuth.rotateSecret(appContext)
@@ -200,8 +185,6 @@ class CanvasRepository(
             classScheduleDao.deleteAllSessions()
             personalNoteDao.deleteAllNotes()
             _geminiChats.value = emptyList()
-            _aiSubscription.value = null
-            _aiPaymentRequest.value = null
             credentialsStore.resetForAccountSwitch(newOwnerUid = null)
             FocusTimerStore(appContext).clearForAccountSwitch()
             WidgetActionAuth.rotateSecret(appContext)
@@ -440,34 +423,6 @@ class CanvasRepository(
                     Log.w(TAG, "Announcements sync listener warning: ${firestoreErr.message}")
                 } catch (e: Exception) {
                     Log.w(TAG, "Announcements sync listener warning: ${e.message}")
-                }
-            }
-
-            launch {
-                try {
-                    syncRepo.observeAiSubscription(uid).collect { sub ->
-                        _aiSubscription.value = sub
-                    }
-                } catch (e: CancellationException) {
-                    val firestoreErr = unwrapFirestoreException(e)
-                    if (firestoreErr == null) throw e
-                    Log.w(TAG, "AI subscription sync listener warning: ${firestoreErr.message}")
-                } catch (e: Exception) {
-                    Log.w(TAG, "AI subscription sync listener warning: ${e.message}")
-                }
-            }
-
-            launch {
-                try {
-                    syncRepo.observeAiPaymentRequest(uid).collect { req ->
-                        _aiPaymentRequest.value = req
-                    }
-                } catch (e: CancellationException) {
-                    val firestoreErr = unwrapFirestoreException(e)
-                    if (firestoreErr == null) throw e
-                    Log.w(TAG, "AI payment request listener warning: ${firestoreErr.message}")
-                } catch (e: Exception) {
-                    Log.w(TAG, "AI payment request listener warning: ${e.message}")
                 }
             }
 
@@ -2349,194 +2304,6 @@ class CanvasRepository(
         val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
         val syncRepo = cloudSync ?: return Result.success(Unit)
         return syncRepo.deleteGeminiChat(uid, chatId)
-    }
-
-    suspend fun consumeAiRequestQuota(usedModel: AiModelChoice = AiModelChoice.FLASH_38): Result<Unit> {
-        val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
-        val syncRepo = cloudSync ?: return Result.success(Unit)
-        return syncRepo.consumeAiRequestQuota(uid, usedModel, _aiSubscription.value).map { updated ->
-            if (updated != null) {
-                _aiSubscription.value = updated
-            }
-        }
-    }
-
-    suspend fun consumeFreeLiteQuota(): Result<Unit> {
-        val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
-        val syncRepo = cloudSync ?: return Result.success(Unit)
-        return syncRepo.consumeFreeLiteQuota(
-            userId = uid,
-            email = signedInEmail,
-            displayName = effectiveDisplayName(),
-            cachedSubscription = _aiSubscription.value
-        ).map { updated ->
-            if (updated != null) {
-                _aiSubscription.value = updated
-            }
-        }
-    }
-
-    suspend fun claimCircleToSearchTrial(): Result<CloudAiSubscription> {
-        val uid = signedInUserId?.takeIf { it.isNotBlank() }
-            ?: return Result.failure(IOException("Please sign in first."))
-        val syncRepo = cloudSync
-            ?: return Result.failure(IOException("Cloud sync unavailable."))
-        return syncRepo.claimCircleToSearchTrial(
-            userId = uid,
-            email = signedInEmail,
-            displayName = effectiveDisplayName(),
-            cachedSubscription = _aiSubscription.value
-        ).onSuccess { updated ->
-            _aiSubscription.value = updated
-        }
-    }
-
-    suspend fun consumeCircleToSearchTrialQuota(): Result<Unit> {
-        val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
-        val syncRepo = cloudSync ?: return Result.success(Unit)
-        return syncRepo.consumeCircleToSearchTrialQuota(uid, _aiSubscription.value).map { updated ->
-            if (updated != null) {
-                _aiSubscription.value = updated
-            }
-        }
-    }
-
-    suspend fun submitAiPaymentRequest(
-        option: AiPaymentOption,
-        alipayNote: String,
-        alipayPhone: String,
-        receiptImageBase64: String = "",
-        receiptHash: String = "",
-        aiVerified: Boolean = false,
-        aiSummary: String = "",
-        aiExtractedAmountHkd: Double = 0.0,
-        paidWithCash: Boolean = false
-    ): Result<Unit> {
-        val uid = signedInUserId?.takeIf { it.isNotBlank() }
-            ?: return Result.failure(IOException("Please sign in first."))
-        val syncRepo = cloudSync
-            ?: return Result.failure(IOException("Cloud sync unavailable."))
-        return syncRepo.submitAiPaymentRequest(
-            userId = uid,
-            email = signedInEmail,
-            displayName = effectiveDisplayName(),
-            requestedOption = option,
-            alipayNote = alipayNote,
-            alipayPhone = alipayPhone,
-            receiptImageBase64 = receiptImageBase64,
-            receiptHash = receiptHash,
-            aiVerified = aiVerified,
-            aiSummary = aiSummary,
-            aiExtractedAmountHkd = aiExtractedAmountHkd,
-            paidWithCash = paidWithCash
-        )
-    }
-
-    suspend fun submitAutoVerifiedAiPayment(
-        option: AiPaymentOption,
-        alipayNote: String,
-        alipayPhone: String,
-        receiptImageBase64: String,
-        receiptHash: String,
-        aiSummary: String,
-        aiExtractedAmountHkd: Double
-    ): Result<CloudAiSubscription?> {
-        val uid = signedInUserId?.takeIf { it.isNotBlank() }
-            ?: return Result.failure(IOException("Please sign in first."))
-        val syncRepo = cloudSync
-            ?: return Result.failure(IOException("Cloud sync unavailable."))
-        return syncRepo.submitAutoVerifiedAiPayment(
-            userId = uid,
-            email = signedInEmail,
-            displayName = effectiveDisplayName(),
-            requestedOption = option,
-            alipayNote = alipayNote,
-            alipayPhone = alipayPhone,
-            receiptImageBase64 = receiptImageBase64,
-            receiptHash = receiptHash,
-            aiSummary = aiSummary,
-            aiExtractedAmountHkd = aiExtractedAmountHkd
-        ).onSuccess { updatedSub ->
-            if (updatedSub != null) {
-                _aiSubscription.value = updatedSub
-            }
-        }
-    }
-
-    suspend fun markAiPaymentReviewedAdmin(studentUid: String): Result<Unit> {
-        val syncRepo = cloudSync
-            ?: return Result.failure(IOException("Cloud sync unavailable."))
-        return syncRepo.markAiPaymentReviewedAdmin(studentUid)
-    }
-
-    suspend fun fetchAllAiPaymentRequestsAdmin(): Result<List<AdminAiRequestItem>> {
-        val syncRepo = cloudSync
-            ?: return Result.failure(IOException("Cloud sync unavailable."))
-        return syncRepo.fetchAllAiPaymentRequestsAdmin()
-    }
-
-    suspend fun approveAiAccessAdmin(
-        studentUid: String,
-        studentEmail: String,
-        studentDisplayName: String,
-        plan: AiPlanTier,
-        durationDays: Int = 30,
-        resetUsage: Boolean = false
-    ): Result<Unit> {
-        val syncRepo = cloudSync
-            ?: return Result.failure(IOException("Cloud sync unavailable."))
-        return syncRepo.approveAiAccessAdmin(
-            studentUid = studentUid,
-            studentEmail = studentEmail,
-            studentDisplayName = studentDisplayName,
-            plan = plan,
-            durationDays = durationDays,
-            resetUsage = resetUsage
-        )
-    }
-
-    suspend fun approveAiTopUpAdmin(
-        studentUid: String,
-        studentEmail: String,
-        studentDisplayName: String,
-        bonusRequests: Int = TOPUP_REQUESTS_AMOUNT,
-        durationDays: Int = 30
-    ): Result<Unit> {
-        val syncRepo = cloudSync
-            ?: return Result.failure(IOException("Cloud sync unavailable."))
-        return syncRepo.approveAiTopUpAdmin(
-            studentUid = studentUid,
-            studentEmail = studentEmail,
-            studentDisplayName = studentDisplayName,
-            bonusRequests = bonusRequests,
-            durationDays = durationDays
-        )
-    }
-
-    suspend fun resetStudentUsageAdmin(studentUid: String): Result<Unit> {
-        val syncRepo = cloudSync
-            ?: return Result.failure(IOException("Cloud sync unavailable."))
-        return syncRepo.resetStudentUsageAdmin(studentUid)
-    }
-
-    suspend fun revokeAiAccessAdmin(
-        studentUid: String,
-        studentEmail: String,
-        studentDisplayName: String
-    ): Result<Unit> {
-        val syncRepo = cloudSync
-            ?: return Result.failure(IOException("Cloud sync unavailable."))
-        return syncRepo.revokeAiAccessAdmin(
-            studentUid = studentUid,
-            studentEmail = studentEmail,
-            studentDisplayName = studentDisplayName
-        )
-    }
-
-    suspend fun deleteAiPaymentRequestAdmin(studentUid: String): Result<Unit> {
-        val syncRepo = cloudSync
-            ?: return Result.failure(IOException("Cloud sync unavailable."))
-        return syncRepo.deleteAiPaymentRequestAdmin(studentUid)
     }
 
     suspend fun sendAdminVerificationEmail(): Result<Unit> {

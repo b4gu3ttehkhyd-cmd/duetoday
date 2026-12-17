@@ -97,7 +97,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import com.example.R
 import com.example.auth.currentUserHasPasswordLogin
 import com.example.auth.linkPasswordToCurrentAccount
-import com.example.data.cloud.isAdminAiEmail
+import com.example.data.cloud.isVerifiedAdminEmail
 import com.example.data.repository.CloudSyncStatus
 import com.example.data.security.ConnectionMode
 import com.example.reminders.ClassReminderScheduler
@@ -140,8 +140,7 @@ fun AccountCoursesScreen(
     onToggleShowCompleted: (Boolean) -> Unit,
     onUpdateAssignmentReminders: (enabled: Boolean, leadHours: Int) -> Unit,
     onOpenGeminiHelper: () -> Unit = {},
-    onOpenTopUp: () -> Unit = {},
-    onOpenAdminAiDialog: () -> Unit = {},
+    onOpenAdminPresenceDialog: () -> Unit = {},
     onOpenWidgetStudio: () -> Unit = {},
     onOpenCourseVisibility: () -> Unit = {},
     onOpenGradeVisibility: () -> Unit = {},
@@ -430,7 +429,7 @@ fun AccountCoursesScreen(
             }
         }
 
-        if (isAdminAiEmail(uiState.signedInEmail, isEmailVerified = uiState.isSignedInEmailVerified)) {
+        if (isVerifiedAdminEmail(uiState.signedInEmail, isEmailVerified = uiState.isSignedInEmailVerified)) {
             item(key = "admin_presence_console_card", contentType = "settings_card") {
                 val onlineCount = remember(geminiState.adminPresenceUsers) {
                     geminiState.adminPresenceUsers.count { it.online }
@@ -490,7 +489,7 @@ fun AccountCoursesScreen(
                         )
 
                         Button(
-                            onClick = onOpenAdminAiDialog,
+                            onClick = onOpenAdminPresenceDialog,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("account_open_admin_console_button"),

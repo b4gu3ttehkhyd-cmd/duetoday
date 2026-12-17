@@ -1,5 +1,6 @@
 package com.example.ai
 
+import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
 import org.json.JSONArray
 import org.json.JSONObject
@@ -8,6 +9,50 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.roundToInt
+
+enum class ChatRole {
+    USER,
+    ASSISTANT
+}
+
+data class GeminiAttachment(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val mimeType: String,
+    val sizeBytes: Long = 0L,
+    val badge: String,
+    val previewBitmap: Bitmap? = null,
+    val inlineBytes: ByteArray? = null,
+    val textContent: String? = null
+) {
+    val isImage: Boolean get() = previewBitmap != null
+
+    val formattedSize: String
+        get() = when {
+            sizeBytes <= 0L -> ""
+            sizeBytes < 1024L -> "$sizeBytes B"
+            sizeBytes < 1024L * 1024L -> "${(sizeBytes / 1024.0).roundToInt()} KB"
+            else -> String.format(Locale.US, "%.1f MB", sizeBytes / (1024.0 * 1024.0))
+        }
+}
+
+data class GeminiWebSource(
+    val title: String,
+    val uri: String
+)
+
+data class GeminiChatMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val role: ChatRole,
+    val text: String,
+    val attachments: List<GeminiAttachment> = emptyList(),
+    val isStreaming: Boolean = false,
+    val isError: Boolean = false,
+    val savedAsNote: Boolean = false,
+    val webSources: List<GeminiWebSource> = emptyList(),
+    val searchQueries: List<String> = emptyList()
+)
 
 @Immutable
 data class SavedGeminiChat(
