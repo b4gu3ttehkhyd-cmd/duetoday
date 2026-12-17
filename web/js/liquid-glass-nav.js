@@ -442,7 +442,7 @@ function createLiquidGlassStageController() {
   const appRoot = document.getElementById('app-root');
   if (!bgCanvas || !glCanvas) {
     document.body.classList.add('no-webgl');
-    return { notifyLayout() {}, setTheme() {} };
+    return { notifyLayout() {}, wake() {}, setTheme() {}, forceRepaint() {} };
   }
 
   const budget = isBudgetDevice();
@@ -993,8 +993,12 @@ export function setLiquidGlassPalette({
   }
 
   if (stageController) {
-    stageController.setTheme(isLight ? 'light' : 'dark');
-    stageController.forceRepaint();
+    if (typeof stageController.setTheme === 'function') {
+      stageController.setTheme(isLight ? 'light' : 'dark');
+    }
+    if (typeof stageController.forceRepaint === 'function') {
+      stageController.forceRepaint();
+    }
   }
   if (singleton && typeof singleton.forceRepaint === 'function') {
     singleton.forceRepaint(isLight);

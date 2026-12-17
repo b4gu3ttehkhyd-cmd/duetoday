@@ -3,7 +3,7 @@ import {
   ACCESSIBILITY_STATEMENT_CONTENT,
   buildAccessibilityContentNodes
 } from './accessibility-content.js?v=1';
-import { computeTriggerOriginOffset } from './motion-effects.js?v=1';
+import { applyTriggerOriginToElement } from './motion-effects.js?v=1';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -215,11 +215,7 @@ export function openAccessibilityModal({
     sheet
   );
 
-  const originOffset = computeTriggerOriginOffset(returnFocusEl);
-  if (originOffset) {
-    sheet.style.setProperty('--modal-origin-dx', `${originOffset.dx}px`);
-    sheet.style.setProperty('--modal-origin-dy', `${originOffset.dy}px`);
-  }
+  applyTriggerOriginToElement(sheet, returnFocusEl);
 
   let closeTimer = null;
   let closed = false;

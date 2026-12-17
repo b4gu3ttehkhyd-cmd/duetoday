@@ -9,7 +9,7 @@ import {
   minuteToInputTime,
   shortDayLabel
 } from './formatters.js?v=32';
-import { readValidatedIcsFileText, resizeImageFileToAttachment } from './ai.js?v=93';
+import { readValidatedIcsFileText, resizeImageFileToAttachment } from './ai.js?v=94';
 import {
   buildReminderPayloadFromDraft,
   formatScheduleSummary,

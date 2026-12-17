@@ -1,37 +1,38 @@
-const CACHE_NAME = 'duetoday-shell-v126';
+const CACHE_NAME = 'duetoday-shell-v127';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './privacy.html',
   './terms.html',
   './accessibility.html',
-  './styles.css?v=136',
+  './styles.css?v=137',
   './js/canonical-redirect.js?v=2',
-  './js/app.js?v=162',
+  './js/boot-watchdog.js?v=1',
+  './js/app.js?v=163',
   './js/privacy-theme.js?v=1',
   './js/privacy-content.js?v=2',
   './js/privacy-modal.js?v=2',
   './js/privacy-page.js?v=2',
   './js/accessibility-content.js?v=1',
-  './js/accessibility-modal.js?v=1',
+  './js/accessibility-modal.js?v=2',
   './js/accessibility-page.js?v=1',
   './js/schedule-scanner.js?v=2',
   './js/scroll-reveal.js?v=1',
   './js/wheel-scroll.js?v=1',
-  './js/liquid-glass-nav.js?v=117',
-  './js/theme-studio.js?v=111',
-  './js/ai.js?v=93',
+  './js/liquid-glass-nav.js?v=118',
+  './js/theme-studio.js?v=112',
+  './js/ai.js?v=94',
   './js/canvas.js?v=55',
-  './js/canvas-modal.js?v=59',
+  './js/canvas-modal.js?v=60',
   './js/focus-tab.js?v=58',
   './js/assignment-detail.js?v=4',
   './js/note-detail.js?v=5',
   './js/note-reminder.js?v=2',
-  './js/landing.js?v=98',
-  './js/sample-demo.js?v=2',
+  './js/landing.js?v=99',
+  './js/sample-demo.js?v=3',
   './js/onboarding.js?v=1',
-  './js/modals.js?v=105',
-  './js/firebase.js?v=93',
+  './js/modals.js?v=106',
+  './js/firebase.js?v=94',
   './js/formatters.js?v=32',
   './js/dom.js?v=86',
   './js/security-utils.js?v=2',
@@ -117,6 +118,7 @@ self.addEventListener('fetch', (event) => {
     const isSubPage =
       url.pathname.endsWith('privacy.html') ||
       url.pathname.endsWith('terms.html') ||
+      url.pathname.endsWith('accessibility.html') ||
       url.pathname.endsWith('circle-stage.html');
     event.respondWith(
       fetch(request, { cache: 'no-cache' })

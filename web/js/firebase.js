@@ -2384,23 +2384,40 @@ const FB_REDIRECT_PENDING_KEY = 'duetoday_auth_redirect_pending';
 let aiSdkLoadPromise = null;
 let loadedFirebaseConfig = null;
 
-async function loadCoreFirebaseSdk() {
+const CORE_FIREBASE_SDK_TIMEOUT_MS = 7000;
+const FIREBASE_CONFIG_FETCH_TIMEOUT_MS = 2500;
+
+async function loadCoreFirebaseSdk({ timeoutMs = CORE_FIREBASE_SDK_TIMEOUT_MS } = {}) {
   if (firebaseModules?.appMod && firebaseModules?.authMod && firebaseModules?.fsMod) {
     return firebaseModules;
   }
   const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}`;
-  const [appMod, authMod, fsMod] = await Promise.all([
-    import(`${base}/firebase-app.js`),
-    import(`${base}/firebase-auth.js`),
-    import(`${base}/firebase-firestore.js`)
-  ]);
-  firebaseModules = {
-    ...(firebaseModules || {}),
-    appMod,
-    authMod,
-    fsMod
-  };
-  return firebaseModules;
+  let timer = null;
+  try {
+    const [appMod, authMod, fsMod] = await Promise.race([
+      Promise.all([
+        import(`${base}/firebase-app.js`),
+        import(`${base}/firebase-auth.js`),
+        import(`${base}/firebase-firestore.js`)
+      ]),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`Firebase SDK load timed out after ${Math.round(timeoutMs / 1000)}s.`);
+          err.code = 'firebase/sdk-timeout';
+          reject(err);
+        }, timeoutMs);
+      })
+    ]);
+    firebaseModules = {
+      ...(firebaseModules || {}),
+      appMod,
+      authMod,
+      fsMod
+    };
+    return firebaseModules;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function buildResolvedFirebaseConfig(config) {
@@ -3037,10 +3054,30 @@ function readCachedFirebaseConfig() {
   return null;
 }
 
-async function fetchFreshFirebaseConfig() {
+async function fetchFreshFirebaseConfig({ timeoutMs = FIREBASE_CONFIG_FETCH_TIMEOUT_MS } = {}) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  let timer = null;
   try {
-    const res = await fetch(`./firebase-config.json?t=${Date.now()}`, { cache: 'no-store' });
-    if (res.ok) {
+    const fetchPromise = fetch(`./firebase-config.json?t=${Date.now()}`, {
+      cache: 'no-store',
+      ...(controller ? { signal: controller.signal } : {})
+    });
+    const res = await Promise.race([
+      fetchPromise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          try {
+            controller?.abort();
+          } catch {
+            // Ignore abort errors
+          }
+          const err = new Error(`Firebase config fetch timed out after ${timeoutMs}ms.`);
+          err.code = 'firebase/config-timeout';
+          reject(err);
+        }, timeoutMs);
+      })
+    ]);
+    if (res && res.ok) {
       const cfg = await res.json();
       if (cfg && cfg.apiKey && cfg.projectId) {
         try {
@@ -3052,7 +3089,9 @@ async function fetchFreshFirebaseConfig() {
       }
     }
   } catch {
-    // Network unavailable
+    // Network unavailable or timed out
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   return null;
 }
@@ -3093,12 +3132,15 @@ export async function initFirebase() {
   installGlobalAssertionGuard();
 
   const cachedConfig = readCachedFirebaseConfig();
-  // Prefer fresh firebase-config.json (with fast fallback to cache if offline) so updated
-  // App Check keys, webAppId, or project configs apply immediately on the first load.
-  const configPromise = Promise.race([
-    fetchFreshFirebaseConfig(),
-    new Promise((resolve) => setTimeout(() => resolve(null), 2500))
-  ]).then((fresh) => fresh || cachedConfig || fetchFreshFirebaseConfig());
+  // Prefer fresh firebase-config.json bounded to 2.5s (with fast fallback to cache if slow/offline)
+  // so updated App Check keys, webAppId, or project configs apply without ever hanging startup.
+  let configFetchTimedOut = false;
+  const configPromise = fetchFreshFirebaseConfig({ timeoutMs: FIREBASE_CONFIG_FETCH_TIMEOUT_MS }).then((fresh) => {
+    if (fresh) return fresh;
+    if (cachedConfig) return cachedConfig;
+    configFetchTimedOut = true;
+    return null;
+  });
 
   let config = null;
   let sdk = null;
@@ -3106,11 +3148,14 @@ export async function initFirebase() {
     [config, sdk] = await Promise.all([configPromise, loadCoreFirebaseSdk()]);
   } catch (err) {
     console.warn('Firebase SDK load failed:', err?.message || err);
-    return { ready: false, reason: 'sdk_load_failed' };
+    return {
+      ready: false,
+      reason: err?.code === 'firebase/sdk-timeout' ? 'sdk_load_timeout' : 'sdk_load_failed'
+    };
   }
 
   if (!config || !config.apiKey || !config.projectId) {
-    return { ready: false, reason: 'config_missing' };
+    return { ready: false, reason: configFetchTimedOut ? 'config_unavailable' : 'config_missing' };
   }
 
   loadedFirebaseConfig = config;
@@ -3147,20 +3192,20 @@ export async function initFirebase() {
       ? `${window.location.origin}${rawProxy}`
       : rawProxy;
 
-  // Run one-time stale App Check throttle IDB purge before loading firebase-app-check.js
-  // so browsers previously trapped in a 24-hour appCheck/throttled lockout recover immediately.
+  // Run one-time stale App Check throttle IDB purge in background (non-blocking) before
+  // preloading Firebase AI & App Check JS modules, so cold boot never stalls on IndexedDB or reCAPTCHA.
+  let appCheckPurgePromise = Promise.resolve();
   try {
     if (!localStorage.getItem(FB_APPCHECK_IDB_PURGED_KEY)) {
       localStorage.setItem(FB_APPCHECK_IDB_PURGED_KEY, '1');
-      await clearAppCheckThrottleStorage({ preserveConfigCache: true });
+      appCheckPurgePromise = clearAppCheckThrottleStorage({ preserveConfigCache: true }).catch(() => {});
     }
   } catch {
     // Ignore storage errors
   }
-
-  // Preload Firebase AI & App Check JS modules in background without invoking reCAPTCHA on cold boot;
-  // App Check initializes lazily on first user-triggered AI request for higher attestation trust.
-  ensureFirebaseAiReady({ initAppCheck: false }).catch(() => {});
+  appCheckPurgePromise.finally(() => {
+    ensureFirebaseAiReady({ initAppCheck: false }).catch(() => {});
+  });
 
   // Only invoke getRedirectResult when this tab explicitly initiated a redirect sign-in.
   // Calling getRedirectResult unconditionally on normal visits can stall Firebase Auth's internal

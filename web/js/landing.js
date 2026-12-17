@@ -2,7 +2,7 @@ import { el, icon } from './dom.js?v=86';
 import { formatFileSize } from './formatters.js?v=32';
 import { markScrollReveal } from './scroll-reveal.js?v=1';
 import { handlePrivacyLinkClick } from './privacy-modal.js?v=2';
-import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=1';
+import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=2';
 import { createDueTodayLogoSvg } from './motion-effects.js?v=1';
 
 function resolveApkDownload(buildInfo) {
@@ -21,12 +21,14 @@ export function renderLandingHub({
   platform,
   user,
   firebaseReady,
+  bootError = null,
   authBusy,
   authError,
   buildInfo,
   appVersion = '',
   theme,
   onToggleTheme,
+  onRetryBoot,
   onOpenSignIn,
   onGetStarted,
   onOpenDemo,
@@ -219,6 +221,25 @@ export function renderLandingHub({
             : null,
           onSignInEmail
             ? el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onSignInEmail }, 'Sign in with Email')
+            : null
+        )
+      )
+    );
+  } else if (bootError?.message) {
+    callouts.push(
+      el(
+        'div',
+        { className: 'info-callout warn', role: 'alert' },
+        el('strong', {}, 'Connection took longer than expected'),
+        el('span', {}, bootError.message),
+        el(
+          'div',
+          { className: 'row-wrap', style: { gap: '8px', marginTop: '4px' } },
+          onRetryBoot
+            ? el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onRetryBoot }, 'Retry Connection')
+            : null,
+          firebaseReady && handleSignInChooser
+            ? el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: handleSignInChooser }, 'Sign In')
             : null
         )
       )

@@ -107,8 +107,8 @@ import {
   updateShowCompletedPref,
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
-} from './firebase.js?v=93';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=98';
+} from './firebase.js?v=94';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=99';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -125,14 +125,14 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=105';
+} from './modals.js?v=106';
 import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=2';
 import {
   handleAccessibilityLinkClick,
   isAccessibilityModalOpen,
   openAccessibilityModal
-} from './accessibility-modal.js?v=1';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=2';
+} from './accessibility-modal.js?v=2';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=3';
 import { renderOnboardingWizardModal } from './onboarding.js?v=1';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -142,7 +142,7 @@ import {
 import {
   normalizeAiModelChoice,
   normalizeAiSourceMode
-} from './ai.js?v=93';
+} from './ai.js?v=94';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -155,7 +155,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=55';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=59';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=60';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -172,7 +172,7 @@ import {
   initLiquidGlassStage,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=117';
+} from './liquid-glass-nav.js?v=118';
 import {
   markScrollReveal,
   observeScrollReveals,
@@ -186,7 +186,7 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=111';
+} from './theme-studio.js?v=112';
 import { renderNoteDetailScreen } from './note-detail.js?v=5';
 import { renderAssignmentDetailScreen } from './assignment-detail.js?v=4';
 import {
@@ -264,6 +264,7 @@ const platform = detectPlatform();
 
 const state = {
   booting: true,
+  bootError: null,
   firebaseReady: false,
   user: null,
   authBusy: false,
@@ -382,8 +383,21 @@ let visibilitySyncBound = false;
 let swRegistration = null;
 let lastSwUpdateCheckMs = 0;
 let authAttemptSeq = 0;
+let bootstrapRunSeq = 0;
+let unsubAuthState = null;
+let startupAuthWatchdogTimer = null;
 let onboardingCheckedUid = '';
 let pendingOnboardingTimer = null;
+
+const STARTUP_INIT_FIREBASE_TIMEOUT_MS = 8500;
+const STARTUP_EMAIL_LINK_TIMEOUT_MS = 8000;
+const STARTUP_AUTH_WATCHDOG_TIMEOUT_MS = 6500;
+
+try {
+  window.__dueTodayBoot?.markStarted?.();
+} catch {
+  // Ignore watchdog handoff errors in restricted environments
+}
 
 // UI motion & scroll preservation state (kept separate from background sync renders)
 let pendingNavAnim = null;
@@ -3556,6 +3570,11 @@ function render() {
   }
 
   hasCompletedInitialBoot = true;
+  try {
+    window.__dueTodayBoot?.markSettled?.();
+  } catch {
+    // Ignore watchdog handoff errors
+  }
   appRoot.replaceChildren();
 
   if (state.demoMode) {
@@ -3587,6 +3606,7 @@ function render() {
         platform,
         user: state.user,
         firebaseReady: state.firebaseReady,
+        bootError: state.bootError,
         authBusy: state.authBusy,
         authError: state.authError,
         buildInfo: state.buildInfo,
@@ -3594,6 +3614,7 @@ function render() {
         theme: state.theme,
         animateEnter,
         onToggleTheme: toggleTheme,
+        onRetryBoot: handleRetryStartup,
         onOpenSignIn: () => {
           state.authError = null;
           openModal({ type: 'emailAuth', initialMode: 'chooser', intent: 'signin' });
@@ -6967,41 +6988,144 @@ function bindViewportMetrics() {
   });
 }
 
+function withStartupTimeout(promise, ms, label = 'Startup step') {
+  let timer = null;
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(`${label} timed out after ${(ms / 1000).toFixed(1).replace(/\.0$/, '')}s.`);
+        err.code = 'startup/timeout';
+        reject(err);
+      }, ms);
+    })
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function clearStartupAuthWatchdog() {
+  if (startupAuthWatchdogTimer) {
+    clearTimeout(startupAuthWatchdogTimer);
+    startupAuthWatchdogTimer = null;
+  }
+}
+
+function failStartupSafely(code, message) {
+  clearStartupAuthWatchdog();
+  authSessionGeneration += 1;
+  clearPresenceSessionCache();
+  resetWorkspaceStateForAccountSwitch();
+  activeAuthUid = '';
+  state.user = null;
+  state.authBusy = false;
+  state.booting = false;
+  state.showLanding = true;
+  state.bootError = { code, message };
+  render();
+}
+
+function handleRetryStartup() {
+  state.bootError = null;
+  state.authError = null;
+  state.booting = true;
+  render();
+  bootstrap().catch((err) => {
+    console.warn('Retry bootstrap failed:', err?.message || err);
+    failStartupSafely(
+      'startup/failed',
+      'Could not connect to DueToday right now. Check your connection and try again.'
+    );
+  });
+}
+
 async function bootstrap() {
+  const runId = ++bootstrapRunSeq;
+  clearStartupAuthWatchdog();
+  if (typeof unsubAuthState === 'function') {
+    try {
+      unsubAuthState();
+    } catch {
+      // Ignore auth listener cleanup error
+    }
+    unsubAuthState = null;
+  }
+
   applyTheme(state.theme);
   bindViewportMetrics();
   registerServiceWorker();
   fetchWebVersionInfo({ checkForUpdate: false });
   fetchBuildInfo();
 
-  let fbResult = { ready: false };
+  let fbResult = { ready: false, reason: '' };
   try {
-    fbResult = await initFirebase();
+    fbResult = await withStartupTimeout(
+      initFirebase(),
+      STARTUP_INIT_FIREBASE_TIMEOUT_MS,
+      'Firebase initialization'
+    );
   } catch (err) {
     console.warn('Bootstrap Firebase init failed:', err?.message || err);
-    fbResult = { ready: false };
+    fbResult = {
+      ready: false,
+      reason: err?.code === 'startup/timeout' ? 'init_timeout' : 'init_failed'
+    };
   }
+  if (runId !== bootstrapRunSeq) return;
+
   state.firebaseReady = Boolean(fbResult?.ready);
 
   if (!fbResult?.ready) {
+    const reason = String(fbResult?.reason || '');
+    const isTransientFailure =
+      reason === 'init_timeout' ||
+      reason === 'init_failed' ||
+      reason === 'sdk_load_timeout' ||
+      reason === 'sdk_load_failed' ||
+      reason === 'config_unavailable';
+    authSessionGeneration += 1;
+    clearPresenceSessionCache();
+    resetWorkspaceStateForAccountSwitch();
+    activeAuthUid = '';
+    state.user = null;
+    state.authBusy = false;
     state.booting = false;
+    state.showLanding = true;
+    state.bootError = isTransientFailure
+      ? {
+          code: `startup/${reason || 'firebase_unavailable'}`,
+          message:
+            reason === 'init_timeout' || reason === 'sdk_load_timeout'
+              ? 'Connecting to sign-in services timed out. Check your internet connection or school Wi-Fi and tap Retry.'
+              : 'Could not reach sign-in services right now. Tap Retry to try again, or explore the interactive demo.'
+        }
+      : null;
     render();
     return;
   }
 
-  // Handle returning from a Firebase Passwordless Email Sign-In Link
+  // Handle returning from a Firebase Passwordless Email Sign-In Link (bounded to 8s)
   if (isPendingEmailLinkUrl(window.location.href)) {
     const savedEmail = getPendingEmailLinkAddress();
     const pendingHref = window.location.href;
     if (savedEmail) {
       try {
-        await completeSignInWithEmailLink(savedEmail, pendingHref);
+        await withStartupTimeout(
+          completeSignInWithEmailLink(savedEmail, pendingHref),
+          STARTUP_EMAIL_LINK_TIMEOUT_MS,
+          'Email link sign-in'
+        );
+        if (runId !== bootstrapRunSeq) return;
         showToast('Signed in via Email Link!');
       } catch (err) {
+        if (runId !== bootstrapRunSeq) return;
         state.modal = {
           type: 'emailAuth',
           initialMode: 'emaillink',
-          initialError: err?.message || 'Could not complete sign-in with that email link. Request a fresh link below.'
+          initialError:
+            err?.code === 'startup/timeout'
+              ? 'Completing your email sign-in link timed out. Check your connection or request a fresh sign-in link below.'
+              : err?.message || 'Could not complete sign-in with that email link. Request a fresh link below.'
         };
       }
     } else {
@@ -7135,7 +7259,26 @@ async function bootstrap() {
     }
   };
 
-  onAuthChanged(async (user) => {
+  // Bounded 6.5s auth-state watchdog: never leave the user stuck on "Preparing your workspace…"
+  // if Firebase Auth persistence or IndexedDB stalls. Falls back safely to signed-out Landing/Sign-In
+  // with zero previous-user data exposed and zero paid/admin access granted.
+  startupAuthWatchdogTimer = setTimeout(() => {
+    startupAuthWatchdogTimer = null;
+    if (runId !== bootstrapRunSeq || initialAuthResolved) return;
+    console.warn('Auth state check timed out after 6.5s; falling back safely to Sign-In.');
+    failStartupSafely(
+      'auth/startup-timeout',
+      'Checking your sign-in session took longer than expected. You can sign in below or tap Retry.'
+    );
+    if (state.modal) {
+      renderModal();
+    }
+    handleInitialUrlIntent();
+  }, STARTUP_AUTH_WATCHDOG_TIMEOUT_MS);
+
+  unsubAuthState = onAuthChanged(async (user) => {
+    if (runId !== bootstrapRunSeq) return;
+    clearStartupAuthWatchdog();
     try {
       const nextUid = user?.uid || '';
       if (!user || nextUid !== activeAuthUid) {
@@ -7156,6 +7299,7 @@ async function bootstrap() {
       activeAuthUid = nextUid;
       state.user = user;
       state.booting = false;
+      state.bootError = null;
       state.authBusy = false;
 
       if (user) {
@@ -7319,4 +7463,10 @@ function initMainTabSwipeGesture() {
 initLiquidGlassStage();
 initGlobalHoverWheelScrolling();
 initMainTabSwipeGesture();
-bootstrap();
+bootstrap().catch((err) => {
+  console.warn('Unexpected bootstrap failure:', err?.message || err);
+  failStartupSafely(
+    'startup/unexpected',
+    'DueToday could not finish starting. Tap Retry to reload your sign-in connection.'
+  );
+});

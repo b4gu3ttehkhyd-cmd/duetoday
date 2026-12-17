@@ -3,7 +3,7 @@ import {
   buildStudyDigest,
   buildSuggestedPrompts,
   buildWorkspaceSnapshot
-} from './ai.js?v=93';
+} from './ai.js?v=94';
 
 export const GEMINI_WEB_URL = 'https://gemini.google.com/app';
 

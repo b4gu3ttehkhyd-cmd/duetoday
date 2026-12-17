@@ -4,7 +4,7 @@ import {
   normalizeProxyUrl,
   parseCanvasIcsText
 } from './canvas.js?v=55';
-import { readValidatedIcsFileText } from './ai.js?v=93';
+import { readValidatedIcsFileText } from './ai.js?v=94';
 
 const DEFAULT_CANVAS_HOST = 'hkaa.instructure.com';
 
