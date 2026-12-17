@@ -378,6 +378,11 @@ class MainViewModel(
     private var focusTickerJob: Job? = null
     private var lastImportUris: List<Uri> = emptyList()
     private var lastAutoSyncAttemptMillis: Long = 0L
+    private val inFlightItemToggleIds = mutableSetOf<String>()
+    private val inFlightNoteMutationIds = mutableSetOf<Long>()
+    private var isSavingClassSession: Boolean = false
+    private var isDeletingClassSession: Boolean = false
+    private var isSavingPersonalNote: Boolean = false
 
     val uiState: StateFlow<MainUiState> = combine(
         combine(repository.accountMetadata, repository.cloudSyncStatus) { acc, syncStatus -> acc to syncStatus },
@@ -1171,39 +1176,44 @@ class MainViewModel(
     }
 
     fun toggleItemCompleted(item: AcademicItemEntity) {
+        if (!inFlightItemToggleIds.add(item.id)) return
         viewModelScope.launch {
-            val prevAction = PendingUndoAction.RestoreAcademicItem(
-                itemId = item.id,
-                localCompleted = item.localCompleted,
-                canvasSubmitted = item.canvasSubmitted,
-                canvasGraded = item.canvasGraded
-            )
-            val markAsDue = item.isDone
-            if (markAsDue) {
-                repository.setItemCompletionStatus(
+            try {
+                val prevAction = PendingUndoAction.RestoreAcademicItem(
                     itemId = item.id,
-                    localCompleted = false,
-                    canvasSubmitted = false,
-                    canvasGraded = false
-                )
-            } else {
-                repository.setItemCompletionStatus(
-                    itemId = item.id,
-                    localCompleted = true,
+                    localCompleted = item.localCompleted,
                     canvasSubmitted = item.canvasSubmitted,
                     canvasGraded = item.canvasGraded
                 )
+                val markAsDue = item.isDone
+                if (markAsDue) {
+                    repository.setItemCompletionStatus(
+                        itemId = item.id,
+                        localCompleted = false,
+                        canvasSubmitted = false,
+                        canvasGraded = false
+                    )
+                } else {
+                    repository.setItemCompletionStatus(
+                        itemId = item.id,
+                        localCompleted = true,
+                        canvasSubmitted = item.canvasSubmitted,
+                        canvasGraded = item.canvasGraded
+                    )
+                }
+                controls.update {
+                    it.copy(
+                        snackbarMessage = if (markAsDue) "Marked as due" else "Marked as done",
+                        snackbarActionLabel = "Undo",
+                        snackbarEventId = it.snackbarEventId + 1L,
+                        pendingUndoAction = prevAction
+                    )
+                }
+                scheduleWorkspaceAutoSync()
+                DueTodayWidgetUpdater.refreshAllAsync(appContext)
+            } finally {
+                inFlightItemToggleIds.remove(item.id)
             }
-            controls.update {
-                it.copy(
-                    snackbarMessage = if (markAsDue) "Marked as due" else "Marked as done",
-                    snackbarActionLabel = "Undo",
-                    snackbarEventId = it.snackbarEventId + 1L,
-                    pendingUndoAction = prevAction
-                )
-            }
-            scheduleWorkspaceAutoSync()
-            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 
@@ -1424,50 +1434,64 @@ class MainViewModel(
         reminderEnabled: Boolean,
         reminderMinutesBefore: Int
     ) {
+        if (isSavingClassSession) return
+        val cleanName = className.trim()
+        if (cleanName.isEmpty() || daysOfWeek.isEmpty() || endMinuteOfDay <= startMinuteOfDay) return
+        isSavingClassSession = true
         viewModelScope.launch {
-            repository.saveClassSessions(
-                editingSessionId = editingSessionId,
-                className = className,
-                courseCode = courseCode,
-                location = location,
-                instructor = instructor,
-                daysOfWeek = daysOfWeek,
-                startMinuteOfDay = startMinuteOfDay,
-                endMinuteOfDay = endMinuteOfDay,
-                colorIndex = colorIndex,
-                reminderEnabled = reminderEnabled,
-                reminderMinutesBefore = reminderMinutesBefore
-            )
-            val firstDay = daysOfWeek.minOrNull() ?: controls.value.selectedClassDayIso
-            controls.update {
-                it.copy(
-                    showAddEditClassSheet = false,
-                    editingClassSession = null,
-                    selectedClassDayIso = firstDay,
-                    snackbarMessage = if (editingSessionId == null) {
-                        "Added $className to your schedule"
-                    } else {
-                        "Updated $className"
-                    }
+            try {
+                repository.saveClassSessions(
+                    editingSessionId = editingSessionId,
+                    className = cleanName,
+                    courseCode = courseCode,
+                    location = location,
+                    instructor = instructor,
+                    daysOfWeek = daysOfWeek,
+                    startMinuteOfDay = startMinuteOfDay.coerceIn(0, 1438),
+                    endMinuteOfDay = endMinuteOfDay.coerceIn(1, 1439),
+                    colorIndex = colorIndex,
+                    reminderEnabled = reminderEnabled,
+                    reminderMinutesBefore = reminderMinutesBefore.coerceIn(0, 180)
                 )
+                val firstDay = daysOfWeek.minOrNull() ?: controls.value.selectedClassDayIso
+                controls.update {
+                    it.copy(
+                        showAddEditClassSheet = false,
+                        editingClassSession = null,
+                        selectedClassDayIso = firstDay,
+                        snackbarMessage = if (editingSessionId == null) {
+                            "Added $cleanName to your schedule"
+                        } else {
+                            "Updated $cleanName"
+                        }
+                    )
+                }
+                scheduleWorkspaceAutoSync()
+                DueTodayWidgetUpdater.refreshAllAsync(appContext)
+            } finally {
+                isSavingClassSession = false
             }
-            scheduleWorkspaceAutoSync()
-            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 
     fun deleteClassSession(session: ClassSessionEntity) {
+        if (isDeletingClassSession) return
+        isDeletingClassSession = true
         viewModelScope.launch {
-            repository.deleteClassSession(session.id)
-            controls.update {
-                it.copy(
-                    showAddEditClassSheet = false,
-                    editingClassSession = null,
-                    snackbarMessage = "Removed ${session.className}"
-                )
+            try {
+                repository.deleteClassSession(session.id)
+                controls.update {
+                    it.copy(
+                        showAddEditClassSheet = false,
+                        editingClassSession = null,
+                        snackbarMessage = "Removed ${session.className}"
+                    )
+                }
+                scheduleWorkspaceAutoSync()
+                DueTodayWidgetUpdater.refreshAllAsync(appContext)
+            } finally {
+                isDeletingClassSession = false
             }
-            scheduleWorkspaceAutoSync()
-            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 
@@ -1511,6 +1535,7 @@ class MainViewModel(
 
     fun importScheduleFromScreenshots(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        if (_screenshotImportState.value is ScreenshotImportUiState.Scanning) return
         lastImportUris = uris
         // Close Add/Edit sheet if user launched screenshot import from there
         controls.update { it.copy(showAddEditClassSheet = false, editingClassSession = null) }
@@ -1771,85 +1796,107 @@ class MainViewModel(
         reminderEndMillis: Long? = null,
         reminderMinuteOfDay: Int? = null
     ) {
+        if (isSavingPersonalNote) return
+        if (title.trim().isEmpty()) return
+        isSavingPersonalNote = true
         viewModelScope.launch {
-            repository.savePersonalNote(
-                editingId = editingNoteId,
-                title = title,
-                body = body,
-                remindAtMillis = remindAtMillis,
-                isPinned = isPinned,
-                colorIndex = colorIndex,
-                reminderRecurrence = reminderRecurrence,
-                reminderStartMillis = reminderStartMillis,
-                reminderEndMillis = reminderEndMillis,
-                reminderMinuteOfDay = reminderMinuteOfDay
-            )
-            val isDaily = com.example.reminders.NoteReminderSchedule.isDailyRecurrence(reminderRecurrence)
-            val hasReminder = remindAtMillis != null || isDaily
-            val msg = when {
-                editingNoteId == null && isDaily -> "Saved note & daily reminder schedule"
-                editingNoteId == null && hasReminder -> "Saved note & scheduled reminder"
-                editingNoteId == null -> "Saved note"
-                isDaily -> "Updated note & daily reminder schedule"
-                hasReminder -> "Updated note & reminder"
-                else -> "Updated note"
-            }
-            controls.update {
-                it.copy(
-                    showAddEditNoteSheet = false,
-                    editingNote = null,
-                    snackbarMessage = msg
+            try {
+                repository.savePersonalNote(
+                    editingId = editingNoteId,
+                    title = title,
+                    body = body,
+                    remindAtMillis = remindAtMillis,
+                    isPinned = isPinned,
+                    colorIndex = colorIndex,
+                    reminderRecurrence = reminderRecurrence,
+                    reminderStartMillis = reminderStartMillis,
+                    reminderEndMillis = reminderEndMillis,
+                    reminderMinuteOfDay = reminderMinuteOfDay
                 )
+                val isDaily = com.example.reminders.NoteReminderSchedule.isDailyRecurrence(reminderRecurrence)
+                val hasReminder = remindAtMillis != null || isDaily
+                val msg = when {
+                    editingNoteId == null && isDaily -> "Saved note & daily reminder schedule"
+                    editingNoteId == null && hasReminder -> "Saved note & scheduled reminder"
+                    editingNoteId == null -> "Saved note"
+                    isDaily -> "Updated note & daily reminder schedule"
+                    hasReminder -> "Updated note & reminder"
+                    else -> "Updated note"
+                }
+                controls.update {
+                    it.copy(
+                        showAddEditNoteSheet = false,
+                        editingNote = null,
+                        snackbarMessage = msg
+                    )
+                }
+                scheduleWorkspaceAutoSync()
+                DueTodayWidgetUpdater.refreshAllAsync(appContext)
+            } finally {
+                isSavingPersonalNote = false
             }
-            scheduleWorkspaceAutoSync()
-            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 
     fun toggleNoteCompleted(note: PersonalNoteEntity) {
+        if (!inFlightNoteMutationIds.add(note.id)) return
         viewModelScope.launch {
-            val wasCompleted = note.isCompleted
-            repository.setNoteCompleted(note.id, !wasCompleted)
-            controls.update {
-                it.copy(
-                    snackbarMessage = if (wasCompleted) "Marked as due" else "Marked as done",
-                    snackbarActionLabel = "Undo",
-                    snackbarEventId = it.snackbarEventId + 1L,
-                    pendingUndoAction = PendingUndoAction.RestorePersonalNote(
-                        noteId = note.id,
-                        completed = wasCompleted
+            try {
+                val wasCompleted = note.isCompleted
+                repository.setNoteCompleted(note.id, !wasCompleted)
+                controls.update {
+                    it.copy(
+                        snackbarMessage = if (wasCompleted) "Marked as due" else "Marked as done",
+                        snackbarActionLabel = "Undo",
+                        snackbarEventId = it.snackbarEventId + 1L,
+                        pendingUndoAction = PendingUndoAction.RestorePersonalNote(
+                            noteId = note.id,
+                            completed = wasCompleted
+                        )
                     )
-                )
+                }
+                scheduleWorkspaceAutoSync()
+                DueTodayWidgetUpdater.refreshAllAsync(appContext)
+            } finally {
+                inFlightNoteMutationIds.remove(note.id)
             }
-            scheduleWorkspaceAutoSync()
-            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 
     fun toggleNotePinned(note: PersonalNoteEntity) {
+        if (!inFlightNoteMutationIds.add(note.id)) return
         viewModelScope.launch {
-            repository.toggleNotePinned(note)
-            scheduleWorkspaceAutoSync()
-            DueTodayWidgetUpdater.refreshAllAsync(appContext)
+            try {
+                repository.toggleNotePinned(note)
+                scheduleWorkspaceAutoSync()
+                DueTodayWidgetUpdater.refreshAllAsync(appContext)
+            } finally {
+                inFlightNoteMutationIds.remove(note.id)
+            }
         }
     }
 
     fun deletePersonalNote(note: PersonalNoteEntity) {
+        if (!inFlightNoteMutationIds.add(note.id)) return
         viewModelScope.launch {
-            repository.deletePersonalNote(note.id)
-            controls.update {
-                it.copy(
-                    selectedNoteIdForDetail = if (it.selectedNoteIdForDetail == note.id) null else it.selectedNoteIdForDetail,
-                    showAddEditNoteSheet = false,
-                    editingNote = null,
-                    snackbarMessage = "Deleted note",
-                    snackbarActionLabel = null,
-                    snackbarEventId = it.snackbarEventId + 1L,
-                    pendingUndoAction = null
-                )
+            try {
+                repository.deletePersonalNote(note.id)
+                controls.update {
+                    it.copy(
+                        selectedNoteIdForDetail = if (it.selectedNoteIdForDetail == note.id) null else it.selectedNoteIdForDetail,
+                        showAddEditNoteSheet = false,
+                        editingNote = null,
+                        snackbarMessage = "Deleted note",
+                        snackbarActionLabel = null,
+                        snackbarEventId = it.snackbarEventId + 1L,
+                        pendingUndoAction = null
+                    )
+                }
+                scheduleWorkspaceAutoSync()
+                DueTodayWidgetUpdater.refreshAllAsync(appContext)
+            } finally {
+                inFlightNoteMutationIds.remove(note.id)
             }
-            scheduleWorkspaceAutoSync()
-            DueTodayWidgetUpdater.refreshAllAsync(appContext)
         }
     }
 

@@ -2,7 +2,7 @@ import {
   formatFullDueDateTime,
   formatMinuteOfDay,
   startOfDayMillis
-} from './formatters.js?v=30';
+} from './formatters.js?v=32';
 
 export const RECURRENCE_NONE = 'NONE';
 export const RECURRENCE_DAILY = 'DAILY';
@@ -524,22 +524,75 @@ export function toTimeInputValue(minuteOfDay) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+export const MIN_REMINDER_YEAR = 2000;
+export const MAX_REMINDER_YEAR = 2100;
+
 export function parseDateInputValue(dateStr) {
   if (typeof dateStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) {
     return null;
   }
   const [y, m, d] = dateStr.trim().split('-').map(Number);
+  if (
+    !Number.isInteger(y) ||
+    !Number.isInteger(m) ||
+    !Number.isInteger(d) ||
+    y < MIN_REMINDER_YEAR ||
+    y > MAX_REMINDER_YEAR ||
+    m < 1 ||
+    m > 12 ||
+    d < 1 ||
+    d > 31
+  ) {
+    return null;
+  }
   const date = new Date(y, m - 1, d, 0, 0, 0, 0);
-  return Number.isNaN(date.getTime()) ? null : date.getTime();
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.getFullYear() !== y ||
+    date.getMonth() !== m - 1 ||
+    date.getDate() !== d
+  ) {
+    return null;
+  }
+  return date.getTime();
 }
 
 export function parseTimeInputValue(timeStr, fallback = 540) {
-  if (typeof timeStr !== 'string' || !timeStr.includes(':')) return fallback;
-  const [hStr, mStr] = timeStr.split(':');
+  if (typeof timeStr !== 'string' || !/^\d{1,2}:\d{2}$/.test(timeStr.trim())) return fallback;
+  const [hStr, mStr] = timeStr.trim().split(':');
   const h = Number(hStr);
   const m = Number(mStr);
-  if (Number.isNaN(h) || Number.isNaN(m)) return fallback;
-  return Math.max(0, Math.min(1439, Math.round(h) * 60 + Math.round(m)));
+  if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return fallback;
+  }
+  return h * 60 + m;
+}
+
+export function validateNoteReminderDraft({ enabled, repeatDaily, startDateStr, endDateStr, timeStr }) {
+  if (!enabled) return null;
+  const startDayMs = parseDateInputValue(startDateStr);
+  if (startDayMs == null) {
+    return `Enter a valid reminder date between ${MIN_REMINDER_YEAR} and ${MAX_REMINDER_YEAR}.`;
+  }
+  if (typeof timeStr !== 'string' || !/^\d{1,2}:\d{2}$/.test(timeStr.trim())) {
+    return 'Enter a valid reminder time.';
+  }
+  const [hStr, mStr] = timeStr.trim().split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return 'Enter a valid reminder time.';
+  }
+  if (repeatDaily && typeof endDateStr === 'string' && endDateStr.trim()) {
+    const endDayMs = parseDateInputValue(endDateStr);
+    if (endDayMs == null) {
+      return `Enter a valid end date between ${MIN_REMINDER_YEAR} and ${MAX_REMINDER_YEAR}, or leave it blank for Ongoing.`;
+    }
+    if (endDayMs < startDayMs) {
+      return 'End date cannot be earlier than the start date.';
+    }
+  }
+  return null;
 }
 
 export function buildReminderPayloadFromDraft(

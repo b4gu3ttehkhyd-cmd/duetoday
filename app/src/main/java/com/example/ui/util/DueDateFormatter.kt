@@ -280,12 +280,13 @@ object DueDateFormatter {
         isDone: Boolean,
         nowMillis: Long = System.currentTimeMillis()
     ): String {
-        if (dueAtMillis == null) return "No due date"
+        if (dueAtMillis == null || dueAtMillis <= 0L) return "No due date"
         if (isDone) return formatTime(dueAtMillis, isAllDay)
         if (isAllDay && isDueTodayCalendarDay(dueAtMillis, nowMillis)) return "Due today"
 
         val diffMillis = dueAtMillis - nowMillis
-        val absMinutes = abs(diffMillis) / 60_000L
+        val safeAbsDiff = if (diffMillis == Long.MIN_VALUE) Long.MAX_VALUE else abs(diffMillis)
+        val absMinutes = safeAbsDiff / 60_000L
         val absHours = absMinutes / 60L
         val absDays = absHours / 24L
 
@@ -318,7 +319,9 @@ object DueDateFormatter {
     }
 
     fun formatPoints(pointsPossible: Double?): String? {
-        if (pointsPossible == null || pointsPossible <= 0.0) return null
+        if (pointsPossible == null || pointsPossible.isNaN() || pointsPossible.isInfinite() || pointsPossible <= 0.0 || pointsPossible > 100_000.0) {
+            return null
+        }
         return if (pointsPossible % 1.0 == 0.0) {
             "${pointsPossible.toInt()} pts"
         } else {

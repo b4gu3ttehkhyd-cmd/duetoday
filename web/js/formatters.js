@@ -25,11 +25,17 @@ export function currentMinuteOfDay(nowMs = Date.now()) {
 }
 
 export function shortDayLabel(isoDay) {
-  return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][(isoDay - 1) % 7] || 'Mon';
+  const n = Number(isoDay);
+  if (!Number.isFinite(n)) return 'Mon';
+  const idx = (((Math.floor(n) - 1) % 7) + 7) % 7;
+  return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][idx] || 'Mon';
 }
 
 export function fullDayLabel(isoDay) {
-  return ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][(isoDay - 1) % 7] || 'Monday';
+  const n = Number(isoDay);
+  if (!Number.isFinite(n)) return 'Monday';
+  const idx = (((Math.floor(n) - 1) % 7) + 7) % 7;
+  return ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][idx] || 'Monday';
 }
 
 export function formatMinuteOfDay(minuteOfDay) {
@@ -62,18 +68,25 @@ export function inputTimeToMinute(value, fallback = 540) {
 }
 
 export function evaluateClassStatusToday(startMin, endMin, nowMin = currentMinuteOfDay()) {
-  if (nowMin >= startMin && nowMin < endMin) {
-    return { status: 'now', label: `Now • ${formatMinutesShort(endMin - nowMin)} left` };
+  const start = Number(startMin);
+  const end = Number(endMin);
+  const now = Number(nowMin);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(now) || end <= start) {
+    return { status: 'upcoming', label: 'Scheduled' };
   }
-  if (nowMin < startMin) {
-    const mins = startMin - nowMin;
+  if (now >= start && now < end) {
+    return { status: 'now', label: `Now • ${formatMinutesShort(end - now)} left` };
+  }
+  if (now < start) {
+    const mins = start - now;
     return { status: mins <= 45 ? 'soon' : 'upcoming', label: `In ${formatMinutesShort(mins)}` };
   }
   return { status: 'done', label: 'Done' };
 }
 
 function formatMinutesShort(totalMinutes) {
-  const safe = Math.max(1, Math.round(totalMinutes));
+  const raw = Number(totalMinutes);
+  const safe = Number.isFinite(raw) ? Math.max(1, Math.round(raw)) : 1;
   const hours = Math.floor(safe / 60);
   const mins = safe % 60;
   if (hours === 0) return `${mins}m`;
@@ -344,9 +357,18 @@ export const BUCKET_LABELS = {
 
 export const BUCKET_ORDER = ['OVERDUE', 'TODAY', 'TOMORROW', 'THIS_WEEK', 'NEXT_WEEK', 'LATER', 'UNDATED'];
 
+function toValidEpochMillis(value) {
+  if (value == null || value === '') return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0 || num > 8.64e15) return null;
+  const d = new Date(num);
+  return Number.isNaN(d.getTime()) ? null : num;
+}
+
 export function formatFullDueDateTime(epochMillis, isAllDay = false) {
-  if (epochMillis == null) return 'No due date listed';
-  const d = new Date(epochMillis);
+  const validMs = toValidEpochMillis(epochMillis);
+  if (validMs == null) return 'No due date listed';
+  const d = new Date(validMs);
   const datePart = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
   if (isAllDay) return `${datePart} • All day`;
   const timePart = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -354,13 +376,15 @@ export function formatFullDueDateTime(epochMillis, isAllDay = false) {
 }
 
 export function formatCountdownBadge(dueAtMillis, isAllDay, done, nowMs = Date.now()) {
-  if (dueAtMillis == null) return 'No due date';
+  const validDue = toValidEpochMillis(dueAtMillis);
+  if (validDue == null) return 'No due date';
+  const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
   if (done) {
     if (isAllDay) return 'All day';
-    return new Date(dueAtMillis).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return new Date(validDue).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   }
-  if (isAllDay && isDueTodayCalendarDay(dueAtMillis, nowMs)) return 'Due today';
-  const diff = dueAtMillis - nowMs;
+  if (isAllDay && isDueTodayCalendarDay(validDue, safeNow)) return 'Due today';
+  const diff = validDue - safeNow;
   const absMins = Math.floor(Math.abs(diff) / 60000);
   const absHours = Math.floor(absMins / 60);
   const absDays = Math.floor(absHours / 24);
@@ -376,20 +400,27 @@ export function formatCountdownBadge(dueAtMillis, isAllDay, done, nowMs = Date.n
   }
   if (absDays === 1) return 'Tomorrow';
   if (absDays < 7) return `In ${absDays}d`;
-  return new Date(dueAtMillis).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return new Date(validDue).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 export function formatPoints(pointsPossible) {
-  if (pointsPossible == null || Number(pointsPossible) <= 0) return null;
+  if (pointsPossible == null || pointsPossible === '') return null;
   const num = Number(pointsPossible);
+  if (!Number.isFinite(num) || num <= 0 || num > 100000) return null;
   return num % 1 === 0 ? `${Math.round(num)} pts` : `${num.toFixed(1)} pts`;
 }
 
 export function formatCourseGrade(course) {
-  const hasScore = typeof course.currentScore === 'number' && !Number.isNaN(course.currentScore);
+  if (!course) return null;
+  const rawScore = course.currentScore;
+  const hasScore =
+    typeof rawScore === 'number' &&
+    Number.isFinite(rawScore) &&
+    rawScore >= 0 &&
+    rawScore <= 999;
   const grade = typeof course.currentGrade === 'string' ? course.currentGrade.trim() : '';
   if (!hasScore && !grade) return null;
-  const scoreStr = hasScore ? `${course.currentScore % 1 === 0 ? course.currentScore.toFixed(0) : course.currentScore.toFixed(1)}%` : '';
+  const scoreStr = hasScore ? `${rawScore % 1 === 0 ? rawScore.toFixed(0) : rawScore.toFixed(1)}%` : '';
   if (grade && scoreStr) return `${grade} • ${scoreStr}`;
   return grade || scoreStr;
 }
@@ -404,10 +435,17 @@ function formatCleanScoreNumber(value) {
 
 export function formatAssignmentGrade(item) {
   if (!item) return null;
-  const score = typeof item.score === 'number' && Number.isFinite(item.score) ? item.score : null;
-  const pointsPossible = typeof item.pointsPossible === 'number' && Number.isFinite(item.pointsPossible) && item.pointsPossible > 0
-    ? item.pointsPossible
-    : null;
+  const score =
+    typeof item.score === 'number' && Number.isFinite(item.score) && item.score >= 0 && item.score <= 100000
+      ? item.score
+      : null;
+  const pointsPossible =
+    typeof item.pointsPossible === 'number' &&
+    Number.isFinite(item.pointsPossible) &&
+    item.pointsPossible > 0 &&
+    item.pointsPossible <= 100000
+      ? item.pointsPossible
+      : null;
   const cleanGrade = typeof item.grade === 'string' && item.grade.trim() ? item.grade.trim() : null;
   if (score === null && !cleanGrade) return null;
 

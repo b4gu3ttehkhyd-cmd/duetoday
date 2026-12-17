@@ -1,11 +1,11 @@
 import { el, icon } from './dom.js?v=86';
-import { COURSE_PALETTE, courseColor, formatFullDueDateTime } from './formatters.js?v=30';
+import { COURSE_PALETTE, courseColor, formatFullDueDateTime } from './formatters.js?v=32';
 import {
   computeNextTriggerMillis,
   formatNoteScheduleSummary,
   isDailyRecurringNote,
   isNoteReminderPast
-} from './note-reminder.js?v=1';
+} from './note-reminder.js?v=2';
 
 const NOTE_COLOR_NAMES = [
   'Cobalt',

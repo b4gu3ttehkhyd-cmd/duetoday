@@ -1,5 +1,5 @@
 import { el, icon, isSafeExternalUrl } from './dom.js?v=86';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=1';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=2';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -8,8 +8,8 @@ import {
   inputTimeToMinute,
   minuteToInputTime,
   shortDayLabel
-} from './formatters.js?v=31';
-import { resizeImageFileToAttachment } from './ai.js?v=92';
+} from './formatters.js?v=32';
+import { readValidatedIcsFileText, resizeImageFileToAttachment } from './ai.js?v=93';
 import {
   buildReminderPayloadFromDraft,
   formatScheduleSummary,
@@ -17,8 +17,9 @@ import {
   parseNaturalReminderPhrase,
   resolveMinuteOfDay,
   toDateInputValue,
-  toTimeInputValue
-} from './note-reminder.js?v=1';
+  toTimeInputValue,
+  validateNoteReminderDraft
+} from './note-reminder.js?v=2';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -143,8 +144,45 @@ function iosStepCard(stepNumber, heading, description, iconEl) {
   );
 }
 
-export function renderClassModal({ session, defaultDay, onClose, onSave, onDelete }) {
+function classSessionFingerprint(s) {
+  if (!s) return '';
+  return JSON.stringify([
+    s.className || '',
+    s.courseCode || '',
+    s.location || '',
+    s.instructor || '',
+    Number(s.dayOfWeek) || 1,
+    Number(s.startMinuteOfDay) || 0,
+    Number(s.endMinuteOfDay) || 0,
+    Number(s.colorIndex) || 0,
+    Boolean(s.reminderEnabled),
+    Number(s.reminderMinutesBefore) || 15,
+    Number(s.updatedAtMillis) || 0
+  ]);
+}
+
+function personalNoteFingerprint(n) {
+  if (!n) return '';
+  return JSON.stringify([
+    n.title || '',
+    n.body || '',
+    n.remindAtMillis ?? null,
+    n.reminderRecurrence ?? null,
+    n.reminderStartMillis ?? null,
+    n.reminderEndMillis ?? null,
+    n.reminderMinuteOfDay ?? null,
+    Boolean(n.pinned),
+    Boolean(n.completed),
+    Number(n.colorIndex) || 0,
+    Number(n.updatedAtMillis) || 0
+  ]);
+}
+
+export function renderClassModal({ session, defaultDay, getLatestSession, onReloadLatest, onClose, onSave, onDelete }) {
   const isEdit = Boolean(session?.docId);
+  const baseFingerprint = isEdit ? classSessionFingerprint(session) : '';
+  let conflictState = null; // null | 'updated' | 'deleted'
+  let allowOverwriteAfterConflict = false;
   const draft = {
     className: session?.className || '',
     courseCode: session?.courseCode || '',
@@ -160,6 +198,7 @@ export function renderClassModal({ session, defaultDay, onClose, onSave, onDelet
 
   let busy = false;
   const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
+  const conflictBox = el('div', { className: 'info-callout warn', role: 'alert', style: { display: 'none' } });
 
   const nameInput = el('input', {
     className: 'input',
@@ -282,6 +321,48 @@ export function renderClassModal({ session, defaultDay, onClose, onSave, onDelet
     leadSelect
   );
 
+  let deleteBtn = null;
+  function setButtonsBusy(isBusy, label) {
+    saveBtn.disabled = isBusy;
+    if (deleteBtn) deleteBtn.disabled = isBusy;
+    if (label) saveBtn.textContent = label;
+  }
+
+  function showConflict(kind, latest) {
+    conflictState = kind;
+    allowOverwriteAfterConflict = true;
+    conflictBox.textContent = '';
+    conflictBox.style.display = 'flex';
+    const msg =
+      kind === 'deleted'
+        ? 'This class was deleted in another tab or device. Cancel to discard, or tap Save as New Class to recreate it.'
+        : 'This class was updated in another tab or device while you were editing. Load the latest version to avoid overwriting newer changes, or tap Save Anyway.';
+    conflictBox.appendChild(
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '8px', width: '100%' } },
+        el('strong', {}, kind === 'deleted' ? 'Removed on another device' : 'Updated on another device'),
+        el('span', {}, msg),
+        kind === 'updated' && latest && typeof onReloadLatest === 'function'
+          ? el(
+              'div',
+              { className: 'row-wrap', style: { gap: '8px' } },
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-tonal btn-sm',
+                  onClick: () => onReloadLatest(latest)
+                },
+                'Load Latest Version'
+              )
+            )
+          : null
+      )
+    );
+    saveBtn.textContent = kind === 'deleted' ? 'Save as New Class' : 'Save Anyway';
+  }
+
   const saveBtn = el(
     'button',
     {
@@ -289,23 +370,43 @@ export function renderClassModal({ session, defaultDay, onClose, onSave, onDelet
       className: 'btn btn-primary btn-sm',
       onClick: async () => {
         if (busy) return;
-        const startMin = inputTimeToMinute(draft.startTime, 540);
-        const endMin = inputTimeToMinute(draft.endTime, 590);
+        errorBox.style.display = 'none';
+        const startMin = inputTimeToMinute(draft.startTime, -1);
+        const endMin = inputTimeToMinute(draft.endTime, -1);
         if (!draft.className.trim()) {
           showError('Please enter a class name.');
+          return;
+        }
+        if (!draft.days.size) {
+          showError('Please select at least one meeting day.');
+          return;
+        }
+        if (startMin < 0 || endMin < 0) {
+          showError('Please enter valid start and end times.');
           return;
         }
         if (endMin <= startMin) {
           showError('End time must be after start time.');
           return;
         }
+        if (isEdit && typeof getLatestSession === 'function' && !allowOverwriteAfterConflict) {
+          const latest = getLatestSession(session.docId);
+          if (!latest) {
+            showConflict('deleted', null);
+            return;
+          }
+          if (classSessionFingerprint(latest) !== baseFingerprint) {
+            showConflict('updated', latest);
+            return;
+          }
+        }
         busy = true;
-        saveBtn.disabled = true;
-        saveBtn.textContent = 'Saving…';
+        setButtonsBusy(true, 'Saving…');
         try {
+          const recreateDeleted = conflictState === 'deleted';
           await onSave({
-            editingDocId: session?.docId || null,
-            editingLocalId: session?.localId || null,
+            editingDocId: recreateDeleted ? null : session?.docId || null,
+            editingLocalId: recreateDeleted ? null : session?.localId || null,
             className: draft.className,
             courseCode: draft.courseCode,
             location: draft.location,
@@ -321,8 +422,10 @@ export function renderClassModal({ session, defaultDay, onClose, onSave, onDelet
         } catch (err) {
           showError(err?.message || 'Could not save class.');
           busy = false;
-          saveBtn.disabled = false;
-          saveBtn.textContent = isEdit ? 'Save Changes' : 'Add Class';
+          setButtonsBusy(
+            false,
+            conflictState === 'deleted' ? 'Save as New Class' : conflictState === 'updated' ? 'Save Anyway' : isEdit ? 'Save Changes' : 'Add Class'
+          );
         }
       }
     },
@@ -335,6 +438,7 @@ export function renderClassModal({ session, defaultDay, onClose, onSave, onDelet
   }
 
   const body = [
+    conflictBox,
     errorBox,
     el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Class Name *'), nameInput),
     el(
@@ -363,35 +467,49 @@ export function renderClassModal({ session, defaultDay, onClose, onSave, onDelet
 
   const footer = [];
   if (isEdit) {
-    footer.push(
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-danger-outline btn-sm',
-          style: { marginRight: 'auto' },
-          onClick: async () => {
-            if (busy) return;
-            busy = true;
-            try {
-              await onDelete(session.docId);
-              onClose();
-            } catch (err) {
-              showError(err?.message || 'Could not delete class.');
-              busy = false;
-            }
+    deleteBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-danger-outline btn-sm',
+        style: { marginRight: 'auto' },
+        onClick: async () => {
+          if (busy) return;
+          busy = true;
+          setButtonsBusy(true);
+          deleteBtn.textContent = 'Deleting…';
+          try {
+            await onDelete(session.docId);
+            onClose();
+          } catch (err) {
+            showError(err?.message || 'Could not delete class.');
+            busy = false;
+            setButtonsBusy(false);
+            deleteBtn.textContent = 'Delete';
           }
-        },
-        'Delete'
-      )
+        }
+      },
+      'Delete'
     );
+    footer.push(deleteBtn);
   }
   footer.push(
     el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
     saveBtn
   );
 
-  return createModalShell(isEdit ? 'Edit Class' : 'Add Class', onClose, body, footer);
+  const shell = createModalShell(isEdit ? 'Edit Class' : 'Add Class', onClose, body, footer);
+  shell._duetodayCheckRemoteSync = (latest) => {
+    if (!isEdit || busy) return;
+    if (!latest) {
+      if (conflictState !== 'deleted') showConflict('deleted', null);
+      return;
+    }
+    if (classSessionFingerprint(latest) !== baseFingerprint && conflictState !== 'updated') {
+      showConflict('updated', latest);
+    }
+  };
+  return shell;
 }
 
 function toDateTimeLocalValue(epochMillis) {
@@ -401,8 +519,11 @@ function toDateTimeLocalValue(epochMillis) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function renderNoteModal({ note, onClose, onSave, onDelete }) {
+export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, onSave, onDelete }) {
   const isEdit = Boolean(note?.docId);
+  const baseFingerprint = isEdit ? personalNoteFingerprint(note) : '';
+  let conflictState = null; // null | 'updated' | 'deleted'
+  let allowOverwriteAfterConflict = false;
   const nowMs = Date.now();
   const initialDaily = isDailyRecurringNote(note);
   const hasInitialReminder = note?.remindAtMillis != null || initialDaily;
@@ -717,6 +838,50 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
     swatchRow.appendChild(btn);
   });
 
+  const conflictBox = el('div', { className: 'info-callout warn', role: 'alert', style: { display: 'none' } });
+  let deleteBtn = null;
+
+  function setButtonsBusy(isBusy, label) {
+    saveBtn.disabled = isBusy;
+    if (deleteBtn) deleteBtn.disabled = isBusy;
+    if (label) saveBtn.textContent = label;
+  }
+
+  function showConflict(kind, latest) {
+    conflictState = kind;
+    allowOverwriteAfterConflict = true;
+    conflictBox.textContent = '';
+    conflictBox.style.display = 'flex';
+    const msg =
+      kind === 'deleted'
+        ? 'This note was deleted in another tab or device. Cancel to discard, or tap Save as New Note to keep a copy.'
+        : 'This note was updated in another tab or device while you were editing. Load the latest version to avoid overwriting newer changes, or tap Save Anyway.';
+    conflictBox.appendChild(
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '8px', width: '100%' } },
+        el('strong', {}, kind === 'deleted' ? 'Removed on another device' : 'Updated on another device'),
+        el('span', {}, msg),
+        kind === 'updated' && latest && typeof onReloadLatest === 'function'
+          ? el(
+              'div',
+              { className: 'row-wrap', style: { gap: '8px' } },
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-tonal btn-sm',
+                  onClick: () => onReloadLatest(latest)
+                },
+                'Load Latest Version'
+              )
+            )
+          : null
+      )
+    );
+    saveBtn.textContent = kind === 'deleted' ? 'Save as New Note' : 'Save Anyway';
+  }
+
   function showError(msg) {
     errorBox.textContent = msg;
     errorBox.style.display = 'flex';
@@ -729,9 +894,32 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
       className: 'btn btn-primary btn-sm',
       onClick: async () => {
         if (busy) return;
+        errorBox.style.display = 'none';
         if (!draft.title.trim()) {
           showError('Please enter a title for your note.');
           return;
+        }
+        const reminderErr = validateNoteReminderDraft({
+          enabled: draft.reminderEnabled,
+          repeatDaily: draft.repeatDaily,
+          startDateStr: draft.startDateStr,
+          endDateStr: draft.endDateStr,
+          timeStr: draft.timeStr
+        });
+        if (reminderErr) {
+          showError(reminderErr);
+          return;
+        }
+        if (isEdit && typeof getLatestNote === 'function' && !allowOverwriteAfterConflict) {
+          const latest = getLatestNote(note.docId);
+          if (!latest) {
+            showConflict('deleted', null);
+            return;
+          }
+          if (personalNoteFingerprint(latest) !== baseFingerprint) {
+            showConflict('updated', latest);
+            return;
+          }
         }
         const reminderPayload = buildReminderPayloadFromDraft({
           enabled: draft.reminderEnabled,
@@ -741,11 +929,11 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
           timeStr: draft.timeStr
         });
         busy = true;
-        saveBtn.disabled = true;
-        saveBtn.textContent = 'Saving…';
+        setButtonsBusy(true, 'Saving…');
         try {
+          const recreateDeleted = conflictState === 'deleted';
           await onSave({
-            editingDocId: note?.docId || null,
+            editingDocId: recreateDeleted ? null : note?.docId || null,
             title: draft.title,
             body: draft.body,
             remindAtMillis: reminderPayload.remindAtMillis,
@@ -761,8 +949,10 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
         } catch (err) {
           showError(err?.message || 'Could not save note.');
           busy = false;
-          saveBtn.disabled = false;
-          saveBtn.textContent = isEdit ? 'Save Changes' : 'Add Note';
+          setButtonsBusy(
+            false,
+            conflictState === 'deleted' ? 'Save as New Note' : conflictState === 'updated' ? 'Save Anyway' : isEdit ? 'Save Changes' : 'Add Note'
+          );
         }
       }
     },
@@ -788,6 +978,7 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
   );
 
   const body = [
+    conflictBox,
     errorBox,
     el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Title *'), titleInput),
     el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Details'), bodyInput),
@@ -803,35 +994,49 @@ export function renderNoteModal({ note, onClose, onSave, onDelete }) {
 
   const footer = [];
   if (isEdit) {
-    footer.push(
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-danger-outline btn-sm',
-          style: { marginRight: 'auto' },
-          onClick: async () => {
-            if (busy) return;
-            busy = true;
-            try {
-              await onDelete(note.docId);
-              onClose();
-            } catch (err) {
-              showError(err?.message || 'Could not delete note.');
-              busy = false;
-            }
+    deleteBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-danger-outline btn-sm',
+        style: { marginRight: 'auto' },
+        onClick: async () => {
+          if (busy) return;
+          busy = true;
+          setButtonsBusy(true);
+          deleteBtn.textContent = 'Deleting…';
+          try {
+            await onDelete(note.docId);
+            onClose();
+          } catch (err) {
+            showError(err?.message || 'Could not delete note.');
+            busy = false;
+            setButtonsBusy(false);
+            deleteBtn.textContent = 'Delete';
           }
-        },
-        'Delete'
-      )
+        }
+      },
+      'Delete'
     );
+    footer.push(deleteBtn);
   }
   footer.push(
     el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
     saveBtn
   );
 
-  return createModalShell(isEdit ? 'Edit Note' : 'New Note / Reminder', onClose, body, footer);
+  const shell = createModalShell(isEdit ? 'Edit Note' : 'New Note / Reminder', onClose, body, footer);
+  shell._duetodayCheckRemoteSync = (latest) => {
+    if (!isEdit || busy) return;
+    if (!latest) {
+      if (conflictState !== 'deleted') showConflict('deleted', null);
+      return;
+    }
+    if (personalNoteFingerprint(latest) !== baseFingerprint && conflictState !== 'updated') {
+      showConflict('updated', latest);
+    }
+  };
+  return shell;
 }
 
 export function renderScheduleScanModal({
@@ -869,7 +1074,7 @@ export function renderScheduleScanModal({
 
   const fileInput = el('input', {
     type: 'file',
-    accept: 'image/*',
+    accept: 'image/png,image/jpeg,image/webp,image/gif,image/bmp,.png,.jpg,.jpeg,.webp,.gif,.bmp',
     multiple: true,
     style: { display: 'none' },
     onChange: async (e) => {
@@ -878,12 +1083,23 @@ export function renderScheduleScanModal({
       e.target.value = '';
       if (!files.length) return;
       const slots = Math.max(0, 5 - attachments.length);
+      if (slots === 0) {
+        showError('You can attach up to 5 timetable screenshots per scan. Remove one to add another.');
+        return;
+      }
+      const errors = [];
       for (const file of files.slice(0, slots)) {
         try {
           attachments.push(await resizeImageFileToAttachment(file, 2048, 0.92));
         } catch (err) {
-          showError(err?.message || 'Could not read image.');
+          errors.push(err?.message || 'Could not read image.');
         }
+      }
+      if (files.length > slots) {
+        errors.push(`Only up to 5 screenshots can be scanned at once (${files.length - slots} skipped).`);
+      }
+      if (errors.length) {
+        showError(errors[0]);
       }
       renderPreviews();
       syncButtons();
@@ -900,7 +1116,7 @@ export function renderScheduleScanModal({
       e.target.value = '';
       if (!file) return;
       try {
-        const text = await file.text();
+        const text = await readValidatedIcsFileText(file);
         const result = onParseIcs ? onParseIcs(text) : { classes: [] };
         sourceHint = result.sourceHint || '.ics Calendar';
         metaNote = result.notes || '';

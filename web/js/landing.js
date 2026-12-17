@@ -1,7 +1,7 @@
 import { el, icon } from './dom.js?v=86';
-import { formatFileSize } from './formatters.js?v=31';
+import { formatFileSize } from './formatters.js?v=32';
 import { markScrollReveal } from './scroll-reveal.js?v=1';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=1';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=2';
 
 function resolveApkDownload(buildInfo) {
   const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';

@@ -854,50 +854,74 @@ export function parseScheduleFromIcs(icsText) {
 // 4. FREE BROWSER OCR (TESSERACT.JS) IMAGE PREPROCESSOR + RUNNER
 // ============================================================================
 
+const OCR_WORKER_TIMEOUT_MS = 25000;
+const OCR_PREPROCESS_TIMEOUT_MS = 15000;
+const OCR_RECOGNIZE_TIMEOUT_MS = 45000;
+
+function withTimeout(promise, ms, message) {
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 function loadTesseractScript() {
   if (typeof window !== 'undefined' && window.Tesseract) {
     return Promise.resolve(window.Tesseract);
   }
   if (tesseractLoadPromise) return tesseractLoadPromise;
-  tesseractLoadPromise = new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = TESSERACT_CDN_URL;
-    script.async = true;
-    script.crossOrigin = 'anonymous';
-    script.onload = () => {
-      if (window.Tesseract) resolve(window.Tesseract);
-      else reject(new Error('Free OCR engine loaded without global Tesseract object.'));
-    };
-    script.onerror = () => {
-      tesseractLoadPromise = null;
-      reject(new Error('Could not load the free in-browser OCR engine. Check your connection or use the Exact Paste / .ics tab.'));
-    };
-    document.head.appendChild(script);
+  tesseractLoadPromise = withTimeout(
+    new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = TESSERACT_CDN_URL;
+      script.async = true;
+      script.crossOrigin = 'anonymous';
+      script.onload = () => {
+        if (window.Tesseract) resolve(window.Tesseract);
+        else reject(new Error('Free OCR engine loaded without global Tesseract object.'));
+      };
+      script.onerror = () => {
+        reject(new Error('Could not load the free in-browser OCR engine. Check your connection or use the Exact Paste / .ics tab.'));
+      };
+      document.head.appendChild(script);
+    }),
+    OCR_WORKER_TIMEOUT_MS,
+    'Loading the in-browser OCR engine timed out. Check your connection or use the Paste / .ics tab.'
+  ).catch((err) => {
+    tesseractLoadPromise = null;
+    throw err;
   });
   return tesseractLoadPromise;
 }
 
 async function getOcrWorker(onProgress) {
   if (!sharedOcrWorkerPromise) {
-    sharedOcrWorkerPromise = (async () => {
-      onProgress?.('Loading free on-device OCR engine (first time only)…');
-      const Tesseract = await loadTesseractScript();
-      const worker = await Tesseract.createWorker('eng', 1, {
-        workerPath: TESSERACT_WORKER_URL,
-        corePath: TESSERACT_CORE_PATH,
-        langPath: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0_best_int',
-        logger: (m) => {
-          if (m?.status === 'recognizing text' && typeof m.progress === 'number') {
-            onProgress?.(`Reading timetable text… ${Math.round(m.progress * 100)}%`);
+    sharedOcrWorkerPromise = withTimeout(
+      (async () => {
+        onProgress?.('Loading free on-device OCR engine (first time only)…');
+        const Tesseract = await loadTesseractScript();
+        const worker = await Tesseract.createWorker('eng', 1, {
+          workerPath: TESSERACT_WORKER_URL,
+          corePath: TESSERACT_CORE_PATH,
+          langPath: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0_best_int',
+          logger: (m) => {
+            if (m?.status === 'recognizing text' && typeof m.progress === 'number') {
+              onProgress?.(`Reading timetable text… ${Math.round(m.progress * 100)}%`);
+            }
           }
-        }
-      });
-      await worker.setParameters({
-        tessedit_pageseg_mode: '11', // Sparse text: finds text inside colored timetable cards cleanly
-        preserve_interword_spaces: '1'
-      });
-      return worker;
-    })().catch((err) => {
+        });
+        await worker.setParameters({
+          tessedit_pageseg_mode: '11', // Sparse text: finds text inside colored timetable cards cleanly
+          preserve_interword_spaces: '1'
+        });
+        return worker;
+      })(),
+      OCR_WORKER_TIMEOUT_MS,
+      'Starting the in-browser OCR engine timed out. Try again or use the Paste / .ics tab.'
+    ).catch((err) => {
       sharedOcrWorkerPromise = null;
       throw err;
     });
@@ -912,24 +936,33 @@ async function getOcrWorker(onProgress) {
  * - Boosts contrast slightly while preserving faint grey text on colored cards
  */
 function preprocessImageForOcr(previewUrl) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const srcW = img.naturalWidth || img.width;
-        const srcH = img.naturalHeight || img.height;
-        const targetW = Math.min(2600, Math.max(srcW, 1800));
-        const scale = targetW / Math.max(1, srcW);
-        const w = Math.round(srcW * scale);
-        const h = Math.round(srcH * scale);
+  return withTimeout(
+    new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const srcW = img.naturalWidth || img.width;
+          const srcH = img.naturalHeight || img.height;
+          if (!Number.isFinite(srcW) || !Number.isFinite(srcH) || srcW <= 0 || srcH <= 0) {
+            reject(new Error('This screenshot could not be decoded. Try a PNG or JPG image.'));
+            return;
+          }
+          const targetW = Math.min(2600, Math.max(srcW, 1800));
+          const scale = targetW / Math.max(1, srcW);
+          const w = Math.max(1, Math.round(srcW * scale));
+          const h = Math.max(1, Math.round(srcH * scale));
 
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, 0, 0, w, h);
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) {
+            reject(new Error('Could not prepare image canvas for OCR.'));
+            return;
+          }
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, w, h);
 
         const imgData = ctx.getImageData(0, 0, w, h);
         const data = imgData.data;
@@ -962,7 +995,10 @@ function preprocessImageForOcr(previewUrl) {
     };
     img.onerror = () => reject(new Error('Could not decode schedule screenshot.'));
     img.src = previewUrl;
-  });
+  }),
+    OCR_PREPROCESS_TIMEOUT_MS,
+    'Preparing this screenshot for OCR timed out. Try a smaller PNG or JPG screenshot.'
+  );
 }
 
 function extractLinesFromTesseractResult(data) {
@@ -1070,7 +1106,23 @@ export async function extractScheduleLocallyFromScreenshots(attachments, { onPro
     onProgress?.(`Enhancing & scanning screenshot ${i + 1} of ${attachments.length}…`);
     const srcUrl = att.previewUrl || `data:${att.mimeType || 'image/jpeg'};base64,${att.base64}`;
     const { canvas, width, height } = await preprocessImageForOcr(srcUrl);
-    const { data } = await worker.recognize(canvas);
+    let data;
+    try {
+      const recognized = await withTimeout(
+        worker.recognize(canvas),
+        OCR_RECOGNIZE_TIMEOUT_MS,
+        'Scanning this screenshot took too long. Try cropping closer to the timetable or use the Paste / .ics tab.'
+      );
+      data = recognized?.data;
+    } catch (err) {
+      sharedOcrWorkerPromise = null;
+      try {
+        worker.terminate?.();
+      } catch {
+        // Ignore terminate errors
+      }
+      throw err;
+    }
     const ocrLines = extractLinesFromTesseractResult(data);
     const reconstructed = reconstructScheduleFromOcrLines(ocrLines, width, height);
     allSessions.push(...reconstructed.sessions);

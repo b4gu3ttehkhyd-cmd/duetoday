@@ -1,11 +1,11 @@
-import { canonicalAcademicKeys } from './formatters.js?v=30';
+import { canonicalAcademicKeys } from './formatters.js?v=32';
 import {
   combineDateAndMinute,
   computeNextTriggerMillis,
   effectiveDisplayTriggerMillis,
   isDailyRecurrence,
   resolveMinuteOfDay
-} from './note-reminder.js?v=1';
+} from './note-reminder.js?v=2';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
@@ -1324,8 +1324,13 @@ export async function submitAiPaymentRequestCloud(
   const plan = Object.prototype.hasOwnProperty.call(planPriceMap, rawPlan) ? rawPlan : 'BUNDLE_ALL';
   const amountHkd = planPriceMap[plan];
   const cleanNote = String(alipayNote || '').trim().slice(0, 160);
-  const cleanPhone = String(alipayPhone || '').trim().slice(0, 40);
-  const phoneDigits = cleanPhone.replace(/\D/g, '');
+  const rawPhone = String(alipayPhone || '').trim();
+  const phoneDigits = rawPhone.replace(/\D/g, '');
+  const cleanPhone = (
+    phoneDigits
+      ? `${rawPhone.startsWith('+') ? '+' : ''}${phoneDigits}`
+      : rawPhone
+  ).slice(0, 40);
   if (!cleanNote) {
     throw new Error('Please enter your AlipayHK name before requesting access.');
   }
@@ -1485,14 +1490,20 @@ export async function submitAutoVerifiedAiPaymentCloud(
   const plan = Object.prototype.hasOwnProperty.call(planPriceMap, rawPlan) ? rawPlan : 'BUNDLE_ALL';
   const amountHkd = planPriceMap[plan];
   const cleanNote = String(alipayNote || '').trim().slice(0, 160);
-  const cleanPhone = String(alipayPhone || '').trim().slice(0, 40);
+  const rawPhone = String(alipayPhone || '').trim();
+  const phoneDigits = rawPhone.replace(/\D/g, '');
+  const cleanPhone = (
+    phoneDigits
+      ? `${rawPhone.startsWith('+') ? '+' : ''}${phoneDigits}`
+      : rawPhone
+  ).slice(0, 40);
   const cleanHash = String(receiptHash || '').trim().slice(0, 128);
   const cleanPreview = String(receiptImageBase64 || '').slice(0, 235000);
   const cleanSummary = String(aiSummary || '').trim().slice(0, 400);
   const extractedAmt = Math.max(0, Math.min(10000, Number(aiExtractedAmountHkd) || 0));
 
   if (!cleanNote) throw new Error('Please enter your AlipayHK name first.');
-  if (cleanPhone.replace(/\D/g, '').length < 6) {
+  if (phoneDigits.length < 6) {
     throw new Error('Please enter the phone number linked to the AlipayHK account you paid from.');
   }
   if (cleanPreview.length < 100 || cleanHash.length < 16) {
@@ -5488,9 +5499,11 @@ export async function syncCanvasWorkspaceToCloud(uid, payload) {
 }
 
 /**
- * Self-serve account & workspace data deletion (strictly respects existing firestore.rules).
- * Deletes all owner-owned workspace documents under users/{uid} and attempts to remove the
- * Firebase Auth user if the session is recent enough.
+ * Self-serve account & workspace data deletion (strictly respects firestore.rules).
+ * Paginates and deletes all owner-owned workspace documents under users/{uid},
+ * removes user_presence/{uid}, ai_payment_requests/{uid}, and legacy users/{uid}/ai_access/subscription
+ * (deleted after users/{uid} so the post-profile-delete security rule passes),
+ * and attempts to remove the Firebase Auth user so the same email can register fresh.
  */
 export async function deleteAllUserWorkspaceDataCloud(uid) {
   if (!uid) throw new Error('No signed-in user to delete.');
@@ -5504,24 +5517,48 @@ export async function deleteAllUserWorkspaceDataCloud(uid) {
     'gemini_chats'
   ];
 
-  const deleteWrites = [];
+  let deletedDocs = 0;
+
+  // Paginate each subcollection until empty (handles >500 docs safely)
   for (const col of subcollections) {
-    try {
-      const docs = await restListCollection(`users/${uid}/${col}`, headers);
-      for (const d of docs) {
-        if (d?.docId) {
-          deleteWrites.push({ delete: restDocumentName(`users/${uid}/${col}/${d.docId}`) });
-        }
+    for (let page = 0; page < 15; page += 1) {
+      let docs = [];
+      try {
+        docs = await restListCollection(`users/${uid}/${col}`, headers);
+      } catch (err) {
+        console.warn(`Skipping ${col} listing during self-serve delete:`, err?.message || err);
+        break;
       }
-    } catch (err) {
-      console.warn(`Skipping ${col} listing during self-serve delete:`, err?.message || err);
+      const batchWrites = docs
+        .filter((d) => d?.docId)
+        .map((d) => ({ delete: restDocumentName(`users/${uid}/${col}/${d.docId}`) }));
+      if (!batchWrites.length) break;
+      await restCommitWrites(batchWrites, headers);
+      deletedDocs += batchWrites.length;
+      if (docs.length < 500) break;
     }
   }
 
-  deleteWrites.push({ delete: restDocumentName(`users/${uid}/integrations/canvas`) });
-  deleteWrites.push({ delete: restDocumentName(`users/${uid}`) });
+  // Phase 1: delete Canvas integration metadata, root profile doc, presence doc, and legacy AI payment request
+  const rootDeletes = [
+    { delete: restDocumentName(`users/${uid}/integrations/canvas`) },
+    { delete: restDocumentName(`users/${uid}`) },
+    { delete: restDocumentName(`user_presence/${uid}`) },
+    { delete: restDocumentName(`ai_payment_requests/${uid}`) }
+  ];
+  await restCommitWrites(rootDeletes, headers);
+  deletedDocs += rootDeletes.length;
 
-  await restCommitWrites(deleteWrites, headers);
+  // Phase 2: now that users/{uid} no longer exists, delete legacy users/{uid}/ai_access/subscription
+  try {
+    await restCommitWrites(
+      [{ delete: restDocumentName(`users/${uid}/ai_access/subscription`) }],
+      headers
+    );
+    deletedDocs += 1;
+  } catch (err) {
+    console.warn('Skipping legacy ai_access/subscription delete:', err?.message || err);
+  }
 
   let authDeleted = false;
   let requiresRecentLogin = false;
@@ -5543,7 +5580,7 @@ export async function deleteAllUserWorkspaceDataCloud(uid) {
   }
 
   return {
-    deletedDocs: deleteWrites.length,
+    deletedDocs,
     authDeleted,
     requiresRecentLogin
   };

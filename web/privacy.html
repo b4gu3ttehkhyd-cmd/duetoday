@@ -42,7 +42,7 @@
     rel="stylesheet"
   />
   <script src="./js/privacy-theme.js?v=1"></script>
-  <link rel="stylesheet" href="./styles.css?v=135" />
+  <link rel="stylesheet" href="./styles.css?v=136" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Skip to main content</a>
@@ -64,7 +64,7 @@
     </header>
 
     <main id="main-content" tabindex="-1" class="legal-main">
-      <article id="privacy-policy-article" data-privacy-rev="2026-12-17-v1" class="card legal-card stack-md">
+      <article id="privacy-policy-article" data-privacy-rev="2026-12-17-v2" class="card legal-card stack-md">
         <!-- PRIVACY_CONTENT_START (synced from web/js/privacy-content.js) -->
         <div class="legal-header">
           <span class="eyebrow">PRIVACY &amp; SECURITY</span>
@@ -166,7 +166,7 @@
             <li><strong>Disconnect Canvas in DueToday: </strong>Open <strong>Account → Canvas Auto-Sync → Manage Canvas → Disconnect</strong>. This stops automatic Canvas syncing, removes your saved Canvas token or <code>.ics</code> URL and local Canvas cache from your browser, and deletes your <code>integrations/canvas</code> connection record in Cloud Firestore. Disconnecting stops future syncs, <strong>but does not automatically delete</strong> courses, assignments, grades, or announcements that were already synced into your cloud workspace — use Delete My Data &amp; Account below if you want already-synced data removed too.</li>
             <li><strong>Revoke Canvas access immediately: </strong>Delete the “DueToday” token anytime inside Canvas under <strong>Account/Profile → Settings → Approved Integrations</strong>.</li>
             <li><strong>Export your data: </strong>Open <strong>Account → Your Data &amp; Privacy → Export My Data (JSON)</strong> to download a copy of your account info, preferences, courses, class timetable, synced assignments, announcements, and personal notes. Canvas access tokens are intentionally excluded from exports.</li>
-            <li><strong>Delete your data &amp; account: </strong>Open <strong>Account → Your Data &amp; Privacy → Delete My Data &amp; Account</strong> to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, saved Gemini chat history, Canvas connection metadata, and user profile), wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.</li>
+            <li><strong>Delete your data &amp; account: </strong>Open <strong>Account → Your Data &amp; Privacy → Delete My Data &amp; Account</strong> to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, saved Gemini chat history, Canvas connection metadata, user profile, online presence record, and any legacy AI subscription or payment request records), wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.</li>
           </ul>
         </section>
 
@@ -194,6 +194,6 @@
       </article>
     </main>
   </div>
-  <script type="module" src="./js/privacy-page.js?v=1"></script>
+  <script type="module" src="./js/privacy-page.js?v=2"></script>
 </body>
 </html>

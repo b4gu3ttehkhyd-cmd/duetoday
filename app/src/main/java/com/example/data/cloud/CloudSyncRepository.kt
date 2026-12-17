@@ -2140,7 +2140,7 @@ class CloudSyncRepository(
             val cleanPhone = if (isCash) {
                 "Cash (in person)"
             } else {
-                alipayPhone.trim().take(40)
+                normalizeAlipayPhone(alipayPhone)
             }
             val phoneDigits = cleanPhone.count { it.isDigit() }
             if (cleanNote.isEmpty()) {
@@ -2239,7 +2239,7 @@ class CloudSyncRepository(
             val cleanEmail = email.trim().take(200)
             val cleanName = displayName.trim().take(120)
             val cleanNote = alipayNote.trim().take(160)
-            val cleanPhone = alipayPhone.trim().take(40)
+            val cleanPhone = normalizeAlipayPhone(alipayPhone)
             val cleanHash = receiptHash.trim().take(128)
             val cleanPreview = receiptImageBase64.take(235_000)
             val cleanSummary = aiSummary.trim().take(400)
@@ -3019,6 +3019,15 @@ class CloudSyncRepository(
                 }
             }
         }
+    }
+
+    private fun normalizeAlipayPhone(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val hasLeadingPlus = trimmed.startsWith("+")
+        val digitsOnly = trimmed.filter { it.isDigit() }
+        if (digitsOnly.isEmpty()) return trimmed.take(40)
+        return (if (hasLeadingPlus) "+$digitsOnly" else digitsOnly).take(40)
     }
 
     private fun unwrapFirestoreException(error: Throwable): FirebaseFirestoreException? =

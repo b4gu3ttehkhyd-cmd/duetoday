@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.util.Log
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
@@ -14,6 +15,7 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -25,6 +27,8 @@ import kotlin.math.roundToInt
 
 private const val TAG = "ScheduleExtractor"
 private const val MAX_IMAGE_DIMENSION_PX = 2048
+private const val MAX_SCREENSHOT_BYTES = 15L * 1024L * 1024L // 15 MB per screenshot
+private const val OCR_PER_IMAGE_TIMEOUT_MS = 30_000L
 
 data class ExtractedClassDraft(
     val id: String = UUID.randomUUID().toString(),
@@ -92,7 +96,54 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
     }
 
     suspend fun decodeScreenshots(uris: List<Uri>): List<Bitmap> = withContext(Dispatchers.IO) {
-        uris.mapNotNull { uri -> decodeHighClarityBitmap(uri) }
+        val decoded = mutableListOf<Bitmap>()
+        for (uri in uris.take(5)) {
+            validateScreenshotUri(uri)
+            val bmp = decodeHighClarityBitmap(uri)
+                ?: throw IllegalArgumentException(
+                    "Couldn't read one of the selected images. Choose a clear PNG, JPG, WebP, or HEIC screenshot (up to 15 MB)."
+                )
+            decoded.add(bmp)
+        }
+        decoded
+    }
+
+    private fun validateScreenshotUri(uri: Uri) {
+        val mime = appContext.contentResolver.getType(uri)?.lowercase().orEmpty()
+        if (mime.isNotBlank() && !mime.startsWith("image/")) {
+            throw IllegalArgumentException("Unsupported file format ($mime). Please choose a PNG, JPG, WebP, or HEIC image (up to 15 MB).")
+        }
+        val isHeic = mime == "image/heic" || mime == "image/heif"
+        if (isHeic && Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            throw IllegalArgumentException("HEIC/HEIF images aren't supported on this Android version. Please save or screenshot as PNG or JPG.")
+        }
+        val sizeBytes = queryUriSizeBytes(uri)
+        if (sizeBytes != null) {
+            if (sizeBytes <= 0L) {
+                throw IllegalArgumentException("The selected image file is empty or unreadable.")
+            }
+            if (sizeBytes > MAX_SCREENSHOT_BYTES) {
+                val mb = String.format(java.util.Locale.US, "%.1f", sizeBytes / (1024.0 * 1024.0))
+                throw IllegalArgumentException("Selected screenshot is $mb MB. Images must be 15 MB or smaller.")
+            }
+        }
+    }
+
+    private fun queryUriSizeBytes(uri: Uri): Long? {
+        runCatching {
+            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                val sizeCol = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeCol >= 0 && cursor.moveToFirst() && !cursor.isNull(sizeCol)) {
+                    val v = cursor.getLong(sizeCol)
+                    if (v >= 0L) return v
+                }
+            }
+        }
+        return runCatching {
+            appContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                afd.length.takeIf { it >= 0L }
+            }
+        }.getOrNull()
     }
 
     suspend fun extractSchedule(bitmaps: List<Bitmap>): ScheduleExtractionResult = withContext(Dispatchers.Default) {
@@ -106,7 +157,9 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
         for (rawBitmap in bitmaps.take(5)) {
             val enhanced = preprocessBitmapForOcr(rawBitmap)
             try {
-                val visionText = recognizeTextOnDevice(enhanced)
+                val visionText = withTimeout(OCR_PER_IMAGE_TIMEOUT_MS) {
+                    recognizeTextOnDevice(enhanced)
+                }
                 val ocrLines = extractTightLinesFromMlKit(visionText)
                 val reconstructed = reconstructScheduleFromOcrLines(
                     ocrLines = ocrLines,

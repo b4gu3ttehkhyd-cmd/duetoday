@@ -12,7 +12,7 @@ import {
   isItemMissingOnly,
   isItemOverdue,
   parseTeacherComments
-} from './formatters.js?v=30';
+} from './formatters.js?v=32';
 
 function formatItemTypeLabel(raw) {
   const map = {

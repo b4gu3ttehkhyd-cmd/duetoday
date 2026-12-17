@@ -10,7 +10,7 @@
  */
 
 export const PRIVACY_POLICY_CONTENT = {
-  revision: '2026-12-17-v1',
+  revision: '2026-12-17-v2',
   eyebrow: 'PRIVACY & SECURITY',
   title: 'Privacy & Security Policy',
   subtitle:
@@ -251,7 +251,7 @@ export const PRIVACY_POLICY_CONTENT = {
           { strong: 'Delete your data & account: ' },
           'Open ',
           { strong: 'Account → Your Data & Privacy → Delete My Data & Account' },
-          ' to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, saved Gemini chat history, Canvas connection metadata, and user profile), wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.'
+          ' to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, saved Gemini chat history, Canvas connection metadata, user profile, online presence record, and any legacy AI subscription or payment request records), wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.'
         ]
       ]
     },

@@ -1,5 +1,5 @@
 import { el, icon } from './dom.js?v=86';
-import { PRIVACY_POLICY_CONTENT, buildPrivacyContentNodes } from './privacy-content.js?v=1';
+import { PRIVACY_POLICY_CONTENT, buildPrivacyContentNodes } from './privacy-content.js?v=2';
 
 /**
  * Standalone web/privacy.html sync guard.

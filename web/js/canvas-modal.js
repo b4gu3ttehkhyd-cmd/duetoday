@@ -3,7 +3,8 @@ import {
   normalizeCanvasHost,
   normalizeProxyUrl,
   parseCanvasIcsText
-} from './canvas.js?v=54';
+} from './canvas.js?v=55';
+import { readValidatedIcsFileText } from './ai.js?v=93';
 
 const DEFAULT_CANVAS_HOST = 'hkaa.instructure.com';
 
@@ -110,12 +111,14 @@ export function renderCanvasConnectModal({
       e.target.value = '';
       if (!file || busy) return;
       busy = true;
+      saveBtn.disabled = true;
       try {
-        const text = await file.text();
+        const text = await readValidatedIcsFileText(file);
         const snapshot = parseCanvasIcsText(text, hostInput.value);
         if (!snapshot.items.length) {
           showError('No calendar events or assignments were found inside that .ics file.');
           busy = false;
+          saveBtn.disabled = false;
           return;
         }
         await onImportIcsSnapshot(snapshot);
@@ -123,6 +126,7 @@ export function renderCanvasConnectModal({
       } catch (err) {
         showError(err?.message || 'Could not import the .ics file.');
         busy = false;
+        saveBtn.disabled = false;
       }
     }
   });

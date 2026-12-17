@@ -1435,3 +1435,90 @@ test("UserPresence: owner toggles online/offline; only verified admins can list;
   await assertSucceeds(aliceDb.collection("user_presence").doc(ALICE_UID).delete());
 });
 
+test("Self-serve account deletion: owner deletes user_presence, ai_payment_requests, and legacy ai_access/subscription only after profile removal", async () => {
+  const ts = new Date(Date.now() - 2000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID, ts));
+    await db
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("ai_access")
+      .doc("subscription")
+      .set({
+        userId: ALICE_UID,
+        email: "alice@gmail.com",
+        displayName: "Alice Student",
+        plan: "FREE",
+        monthlyLimit: 0,
+        requestsUsed: 0,
+        freeLiteUsed: 2,
+        cycleKey: "2026-12",
+        expiresAtMillis: 0,
+        approvedBy: "system",
+        createdAt: ts,
+        updatedAt: ts,
+      });
+    await db.collection("ai_payment_requests").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      email: "alice@gmail.com",
+      displayName: "Alice Student",
+      requestedPlan: "STANDARD",
+      amountHkd: 25,
+      alipayNote: "Alice",
+      alipayPhone: "+852 9123 4567",
+      status: "PENDING",
+      adminNote: "",
+      createdAtMillis: Date.now() - 2000,
+      updatedAtMillis: Date.now() - 2000,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("user_presence").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      email: "alice@gmail.com",
+      displayName: "Alice Student",
+      online: true,
+      platform: "WEB",
+      lastChangedAtMillis: Date.now() - 2000,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Active account CANNOT delete ai_access/subscription while users/{uid} still exists (prevents quota reset)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+
+  // Cross-user and unauthenticated callers can NEVER delete Alice's records
+  await assertFails(bobDb.collection("user_presence").doc(ALICE_UID).delete());
+  await assertFails(bobDb.collection("ai_payment_requests").doc(ALICE_UID).delete());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+
+  // Phase 1: Alice deletes profile, presence, and legacy payment request
+  await assertSucceeds(aliceDb.collection("user_presence").doc(ALICE_UID).delete());
+  await assertSucceeds(aliceDb.collection("ai_payment_requests").doc(ALICE_UID).delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
+
+  // Bob STILL cannot delete Alice's legacy ai_access/subscription even after Alice's profile is gone
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+
+  // Phase 2: Now that users/{uid} is deleted, Alice can cleanly delete her legacy ai_access/subscription
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+});
+
+

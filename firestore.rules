@@ -871,7 +871,9 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isAdmin() && isValidId(userId) && accessId == 'subscription';
+        allow delete: if isValidId(userId) &&
+          accessId == 'subscription' &&
+          (isAdmin() || (isOwner(userId) && !exists(/databases/$(database)/documents/users/$(userId))));
       }
     }
 

@@ -28,7 +28,7 @@ import {
   isWithinThisWeek,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=31';
+} from './formatters.js?v=32';
 import {
   approveAiAccessAdmin,
   approveAiTopUpAdmin,
@@ -89,8 +89,8 @@ import {
   updateShowCompletedPref,
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
-} from './firebase.js?v=92';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=97';
+} from './firebase.js?v=93';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=98';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -107,19 +107,19 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=104';
-import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=1';
+} from './modals.js?v=105';
+import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=2';
 import { renderInteractiveDemoShell } from './sample-demo.js?v=2';
 import { renderOnboardingWizardModal } from './onboarding.js?v=1';
 import {
   extractScheduleLocallyFromScreenshots,
   parseScheduleFromIcs,
   parseScheduleFromPlainText
-} from './schedule-scanner.js?v=1';
+} from './schedule-scanner.js?v=2';
 import {
   normalizeAiModelChoice,
   normalizeAiSourceMode
-} from './ai.js?v=92';
+} from './ai.js?v=93';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
@@ -132,7 +132,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=55';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=58';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=59';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -170,7 +170,7 @@ import {
   formatNoteScheduleSummary,
   isDailyRecurringNote,
   isNoteReminderPast
-} from './note-reminder.js?v=1';
+} from './note-reminder.js?v=2';
 
 const FALLBACK_WEB_APP_VERSION = 'v125';
 
@@ -233,6 +233,9 @@ const state = {
   announcements: [],
   syncError: null,
   cloudSyncing: false,
+  workspaceLoaded: false,
+  signOutBusy: false,
+  exportBusy: false,
 
   // Tab UI filter state
   selectedClassDay: currentIsoDayOfWeek(),
@@ -313,6 +316,12 @@ let swUpdateApplying = false;
 let swReloadTriggered = false;
 let swPromptedWorkers = new WeakSet();
 let icsStaleBootRefreshAttemptedUid = '';
+const inFlightItemToggles = new Set();
+const inFlightNoteMutations = new Set();
+let deleteAccountInFlight = false;
+let disconnectCanvasInFlight = false;
+let storageSyncBound = false;
+const CROSS_TAB_ACCOUNT_EVENT_KEY = 'duetoday_account_event_v1';
 let canvasAutoSyncTimer = null;
 let focusTickerInterval = null;
 let visibilitySyncBound = false;
@@ -1376,8 +1385,43 @@ function maybeOpenOnboardingForNewUser() {
   openModal({ type: 'onboarding' });
 }
 
+function broadcastCrossTabAccountEvent(type, uid) {
+  try {
+    localStorage.setItem(
+      CROSS_TAB_ACCOUNT_EVENT_KEY,
+      JSON.stringify({ type, uid: uid || '', at: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+function purgePerUserLocalStorage(uid) {
+  if (!uid) return;
+  const keys = [
+    onboardingSeenKey(uid),
+    geminiChatsCacheKey(uid),
+    `duetoday_hidden_due_courses_v1_${uid}`,
+    `duetoday_excluded_grade_courses_v1_${uid}`,
+    `duetoday_focus_v1_${uid}`
+  ];
+  for (const key of keys) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
 function handleExportMyData() {
-  if (!state.user) return;
+  if (!state.user || state.booting || state.exportBusy) return;
+  if (!state.workspaceLoaded) {
+    showToast('Still loading your workspace — try exporting again in a moment.');
+    return;
+  }
+  state.exportBusy = true;
+  render();
   const payload = {
     exportedAtIso: new Date().toISOString(),
     app: 'DueToday (duetodays.com)',
@@ -1418,37 +1462,48 @@ function handleExportMyData() {
     showToast('Exported your DueToday data (JSON) — Canvas tokens excluded');
   } catch (err) {
     showToast(err?.message || 'Could not export data right now');
+  } finally {
+    setTimeout(() => {
+      state.exportBusy = false;
+      render();
+    }, 1000);
   }
 }
 
 async function handleDeleteMyDataAndAccount() {
+  if (deleteAccountInFlight) return;
   const targetUser = state.user;
   if (!targetUser?.uid) return;
+  deleteAccountInFlight = true;
   const uid = targetUser.uid;
-  const result = await deleteAllUserWorkspaceDataCloud(uid);
-  // Always wipe local device tokens, cached coursework, and onboarding flag.
-  clearCanvasConnection(uid, { purgeAll: true });
-  clearPresenceSessionCache();
   try {
-    localStorage.removeItem(onboardingSeenKey(uid));
-  } catch {
-    // Ignore storage errors
-  }
-  activeAuthUid = '';
-  onboardingCheckedUid = '';
-  resetWorkspaceStateForAccountSwitch();
-  if (!result.authDeleted) {
-    await signOutAccount().catch(() => {});
-  }
-  await purgeStaleFirestoreIndexedDb().catch(() => {});
-  state.user = null;
-  state.showLanding = true;
-  state.demoMode = false;
-  render();
-  if (result.requiresRecentLogin) {
-    showToast('All cloud workspace data & local tokens deleted. Sign in once more to finish deleting the login credential.', { durationMs: 6500 });
-  } else {
-    showToast('Your DueToday data and account have been permanently deleted.', { durationMs: 5000 });
+    const result = await deleteAllUserWorkspaceDataCloud(uid);
+    // Always wipe local device tokens, cached coursework, focus/chat caches, and onboarding flag.
+    clearCanvasConnection(uid, { purgeAll: true });
+    clearPresenceSessionCache();
+    purgePerUserLocalStorage(uid);
+    broadcastCrossTabAccountEvent('deleted', uid);
+    activeAuthUid = '';
+    onboardingCheckedUid = '';
+    resetWorkspaceStateForAccountSwitch();
+    if (!result.authDeleted) {
+      await signOutAccount().catch(() => {});
+    }
+    await purgeStaleFirestoreIndexedDb().catch(() => {});
+    state.user = null;
+    state.showLanding = true;
+    state.demoMode = false;
+    render();
+    if (result.requiresRecentLogin) {
+      showToast(
+        'All cloud workspace data & local tokens deleted. Sign in once more and tap Delete My Data & Account to remove the email login so it can register fresh.',
+        { durationMs: 7500 }
+      );
+    } else {
+      showToast('Your DueToday data and account have been permanently deleted.', { durationMs: 5000 });
+    }
+  } finally {
+    deleteAccountInFlight = false;
   }
 }
 
@@ -1457,6 +1512,8 @@ function resetWorkspaceStateForAccountSwitch() {
   stopFocusTicker();
   pendingCloudCanvasMirror = null;
   cloudMirrorInFlight = false;
+  inFlightItemToggles.clear();
+  inFlightNoteMutations.clear();
   if (unsubWorkspace) {
     unsubWorkspace();
     unsubWorkspace = null;
@@ -1469,6 +1526,9 @@ function resetWorkspaceStateForAccountSwitch() {
   state.announcements = [];
   state.syncError = null;
   state.cloudSyncing = false;
+  state.workspaceLoaded = false;
+  state.signOutBusy = false;
+  state.exportBusy = false;
   state.dueSearch = '';
   state.dueCourseId = null;
   state.hiddenDueCourseIds = new Set();
@@ -1522,6 +1582,9 @@ function resetWorkspaceStateForAccountSwitch() {
 }
 
 async function handleSignOut() {
+  if (state.signOutBusy) return;
+  state.signOutBusy = true;
+  render();
   try {
     const leavingUser = state.user;
     if (leavingUser) {
@@ -1530,6 +1593,7 @@ async function handleSignOut() {
     // Always wipe device-stored Canvas tokens & cached coursework on sign-out (protects shared school computers).
     clearCanvasConnection(leavingUser?.uid, { purgeAll: true });
     clearPresenceSessionCache();
+    broadcastCrossTabAccountEvent('signout', leavingUser?.uid || '');
     activeAuthUid = '';
     resetWorkspaceStateForAccountSwitch();
     await signOutAccount();
@@ -1539,7 +1603,9 @@ async function handleSignOut() {
     showToast('Signed out · Canvas token cleared from this device');
     render();
   } catch (err) {
+    state.signOutBusy = false;
     showToast(err?.message || 'Could not sign out');
+    render();
   }
 }
 
@@ -1919,6 +1985,7 @@ function attachWorkspaceSubscription(user) {
     onProfile: (profile, meta) => {
       if (state.user?.uid !== user.uid) return;
       state.profile = profile;
+      state.workspaceLoaded = true;
       if (!profile && meta && !meta.fromCache) {
         profileEnsureAttempted = false;
         runEnsureProfile();
@@ -1934,6 +2001,7 @@ function attachWorkspaceSubscription(user) {
     },
     onCourses: (courses, meta) => {
       if (state.user?.uid !== user.uid) return;
+      state.workspaceLoaded = true;
       if (meta?.fromCache && courses.length === 0 && state.courses.length > 0) {
         return;
       }
@@ -1951,18 +2019,28 @@ function attachWorkspaceSubscription(user) {
     },
     onClasses: (classes, meta) => {
       if (state.user?.uid !== user.uid) return;
+      state.workspaceLoaded = true;
       if (meta?.fromCache && classes.length === 0 && state.classes.length > 0) {
         return;
       }
       state.classes = classes;
+      if (state.modal?.type === 'class' && state.modal.session?.docId) {
+        const latest = classes.find((c) => c.docId === state.modal.session.docId) || null;
+        modalRoot?.firstElementChild?._duetodayCheckRemoteSync?.(latest);
+      }
       render();
     },
     onNotes: (notes, meta) => {
       if (state.user?.uid !== user.uid) return;
+      state.workspaceLoaded = true;
       if (meta?.fromCache && notes.length === 0 && state.notes.length > 0) {
         return;
       }
       state.notes = notes;
+      if (state.modal?.type === 'note' && state.modal.note?.docId) {
+        const latest = notes.find((n) => n.docId === state.modal.note.docId) || null;
+        modalRoot?.firstElementChild?._duetodayCheckRemoteSync?.(latest);
+      }
       render();
     },
     onItems: (items, meta) => {
@@ -2305,22 +2383,30 @@ async function handleImportIcsSnapshot(snapshot) {
 }
 
 async function handleDisconnectCanvas() {
-  const uid = state.user?.uid;
-  stopCanvasAutoSyncLoop();
-  clearCanvasConnection(uid);
-  saveHiddenDueCourseIds(uid, new Set());
-  state.dueCourseId = null;
-  state.canvasConn = null;
-  state.canvasSyncError = null;
-  if (uid) {
-    await deleteCanvasIntegrationCloud(uid);
+  if (disconnectCanvasInFlight) return;
+  disconnectCanvasInFlight = true;
+  try {
+    const uid = state.user?.uid;
+    stopCanvasAutoSyncLoop();
+    clearCanvasConnection(uid);
+    saveHiddenDueCourseIds(uid, new Set());
+    broadcastCrossTabAccountEvent('canvas_disconnect', uid || '');
+    state.dueCourseId = null;
+    state.canvasConn = null;
+    state.canvasSyncError = null;
+    if (uid) {
+      await deleteCanvasIntegrationCloud(uid);
+    }
+    showToast('Canvas auto-sync disconnected');
+    render();
+  } finally {
+    disconnectCanvasInFlight = false;
   }
-  showToast('Canvas auto-sync disconnected');
-  render();
 }
 
 function requestToggleItem(item) {
-  if (!state.user || !item?.docId) return;
+  if (!state.user?.uid || !item?.docId) return;
+  if (inFlightItemToggles.has(item.docId)) return;
   if (isItemDone(item)) {
     executeToggleItem(item);
     return;
@@ -2335,8 +2421,10 @@ function requestToggleItem(item) {
 }
 
 async function executeToggleItem(item) {
-  if (!state.user || !item?.docId) return;
-  const uid = state.user.uid;
+  const uid = state.user?.uid;
+  if (!uid || !item?.docId) return;
+  if (inFlightItemToggles.has(item.docId)) return;
+  inFlightItemToggles.add(item.docId);
   const targetDocIds = item._duplicateDocIds?.length ? item._duplicateDocIds : [item.docId];
   const cloudDocIds = targetDocIds.filter((id) => id && !String(id).startsWith('local_'));
   const prevState = {
@@ -2361,9 +2449,13 @@ async function executeToggleItem(item) {
     if (cloudDocIds.length) {
       await updateAcademicItemStatus(uid, cloudDocIds, nextState);
     }
+    let undoRan = false;
     showToast(markAsDue ? 'Marked as due' : 'Marked as done', {
       actionLabel: 'Undo',
       onAction: async () => {
+        if (undoRan || inFlightItemToggles.has(item.docId) || state.user?.uid !== uid) return;
+        undoRan = true;
+        inFlightItemToggles.add(item.docId);
         try {
           applyLocalStatus(prevState);
           if (cloudDocIds.length) {
@@ -2371,18 +2463,24 @@ async function executeToggleItem(item) {
           }
           showToast('Undone');
         } catch (err) {
+          undoRan = false;
           showToast(err?.message || 'Could not undo');
+        } finally {
+          inFlightItemToggles.delete(item.docId);
         }
       }
     });
   } catch (err) {
     applyLocalStatus(prevState);
     showToast(err?.message || 'Could not update assignment');
+  } finally {
+    inFlightItemToggles.delete(item.docId);
   }
 }
 
 function requestToggleNote(note) {
-  if (!state.user || !note?.docId) return;
+  if (!state.user?.uid || !note?.docId) return;
+  if (inFlightNoteMutations.has(note.docId)) return;
   if (note.completed) {
     executeToggleNote(note);
     return;
@@ -2397,36 +2495,68 @@ function requestToggleNote(note) {
 }
 
 async function executeToggleNote(note) {
-  if (!state.user || !note?.docId) return;
+  const uid = state.user?.uid;
+  if (!uid || !note?.docId) return;
+  if (inFlightNoteMutations.has(note.docId)) return;
+  inFlightNoteMutations.add(note.docId);
   const prevDone = Boolean(note.completed);
   try {
-    await toggleNoteFieldCloud(state.user.uid, note, 'completed', !prevDone);
+    await toggleNoteFieldCloud(uid, note, 'completed', !prevDone);
+    let undoRan = false;
     showToast(prevDone ? 'Marked as due' : 'Marked as done', {
       actionLabel: 'Undo',
       onAction: async () => {
+        if (undoRan || inFlightNoteMutations.has(note.docId) || state.user?.uid !== uid) return;
+        undoRan = true;
+        inFlightNoteMutations.add(note.docId);
         try {
-          await toggleNoteFieldCloud(state.user.uid, note, 'completed', prevDone);
+          await toggleNoteFieldCloud(uid, note, 'completed', prevDone);
           showToast('Undone');
         } catch (err) {
+          undoRan = false;
           showToast(err?.message || 'Could not undo');
+        } finally {
+          inFlightNoteMutations.delete(note.docId);
         }
       }
     });
   } catch (err) {
     showToast(err?.message || 'Could not update note');
+  } finally {
+    inFlightNoteMutations.delete(note.docId);
+  }
+}
+
+async function handleToggleNotePin(note, { showFeedback = false } = {}) {
+  const uid = state.user?.uid;
+  if (!uid || !note?.docId) return;
+  if (inFlightNoteMutations.has(note.docId)) return;
+  inFlightNoteMutations.add(note.docId);
+  const nextPinned = !note.pinned;
+  try {
+    await toggleNoteFieldCloud(uid, note, 'pinned', nextPinned);
+    if (showFeedback) showToast(nextPinned ? 'Pinned note' : 'Unpinned note');
+  } catch (err) {
+    showToast(err?.message || 'Could not update pin');
+  } finally {
+    inFlightNoteMutations.delete(note.docId);
   }
 }
 
 function requestDeleteNote(note) {
-  if (!state.user || !note?.docId) return;
+  const uid = state.user?.uid;
+  if (!uid || !note?.docId) return;
+  if (inFlightNoteMutations.has(note.docId)) return;
   openModal({
     type: 'confirmDone',
     title: 'Delete note?',
     message: `Permanently delete "${note.title || 'Untitled Note'}"? This cannot be undone.`,
     confirmLabel: 'Delete',
     onConfirm: async () => {
+      if (inFlightNoteMutations.has(note.docId) || state.user?.uid !== uid) return;
+      inFlightNoteMutations.add(note.docId);
       try {
-        await deletePersonalNoteCloud(state.user.uid, note.docId);
+        await deletePersonalNoteCloud(uid, note.docId);
         if (state.detailNoteDocId === note.docId) {
           state.detailNoteDocId = null;
         }
@@ -2434,6 +2564,8 @@ function requestDeleteNote(note) {
         render();
       } catch (err) {
         showToast(err?.message || 'Could not delete note');
+      } finally {
+        inFlightNoteMutations.delete(note.docId);
       }
     }
   });
@@ -3785,14 +3917,7 @@ function renderWorkspaceShell(navAnim) {
         onBack: closeNoteDetailScreen,
         onEdit: (target) => openModal({ type: 'note', note: target }),
         onToggleComplete: requestToggleNote,
-        onTogglePin: async (target) => {
-          try {
-            await toggleNoteFieldCloud(state.user.uid, target, 'pinned', !target.pinned);
-            showToast(target.pinned ? 'Unpinned note' : 'Pinned note');
-          } catch (err) {
-            showToast(err?.message || 'Could not update pin');
-          }
-        },
+        onTogglePin: (target) => handleToggleNotePin(target, { showFeedback: true }),
         onDelete: requestDeleteNote,
         onStartFocus: handleStartFocusForNote,
         onCopy: async (text) => {
@@ -4096,26 +4221,29 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
             ? el(
                 'div',
                 { className: 'exam-countdown-grid' },
-                ...upcomingExams.map((it) => {
-                  const course = cMap.get(String(it.courseId ?? '')) || null;
-                  const diffHrs = Math.max(1, Math.ceil((Number(it.dueAtMillis) - nowMs) / 3600000));
-                  const countdownLabel = diffHrs < 24 ? `${diffHrs}h left` : `${Math.ceil(diffHrs / 24)}d left`;
-                  return el(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'exam-countdown-chip',
-                      onClick: () => openAssignmentDetailScreen(it, course)
-                    },
-                    el('span', { className: 'badge badge-secondary mono' }, icon('timer', 11), countdownLabel),
-                    el(
-                      'span',
-                      { className: 'exam-countdown-copy' },
-                      el('strong', {}, it.title),
-                      el('span', { className: 'muted' }, course?.name || it.courseName || 'Canvas')
-                    )
-                  );
-                })
+                ...upcomingExams
+                  .filter((it) => Number.isFinite(Number(it.dueAtMillis)) && Number(it.dueAtMillis) > 0)
+                  .map((it) => {
+                    const course = cMap.get(String(it.courseId ?? '')) || null;
+                    const diffMs = Number(it.dueAtMillis) - nowMs;
+                    const diffHrs = Number.isFinite(diffMs) ? Math.max(1, Math.ceil(diffMs / 3600000)) : 1;
+                    const countdownLabel = diffHrs < 24 ? `${diffHrs}h left` : `${Math.ceil(diffHrs / 24)}d left`;
+                    return el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'exam-countdown-chip',
+                        onClick: () => openAssignmentDetailScreen(it, course)
+                      },
+                      el('span', { className: 'badge badge-secondary mono' }, icon('timer', 11), countdownLabel),
+                      el(
+                        'span',
+                        { className: 'exam-countdown-copy' },
+                        el('strong', {}, it.title),
+                        el('span', { className: 'muted' }, course?.name || it.courseName || 'Canvas')
+                      )
+                    );
+                  })
               )
             : null
         ),
@@ -5457,20 +5585,23 @@ function renderNoteCard(note) {
             className: 'icon-btn',
             style: { width: '34px', height: '34px', color: note.pinned ? 'var(--secondary)' : 'var(--muted)' },
             'aria-label': note.pinned ? 'Unpin note' : 'Pin note',
-            onClick: async (e) => {
+            onClick: (e) => {
               e.stopPropagation();
-              try {
-                await toggleNoteFieldCloud(state.user.uid, note, 'pinned', !note.pinned);
-              } catch (err) {
-                showToast(err?.message || 'Could not update pin');
-              }
+              handleToggleNotePin(note);
             }
           },
           icon('pin', 17)
         )
       ),
       note.body
-        ? el('p', { className: 'muted', style: { margin: '0', fontSize: '13.5px', whiteSpace: 'pre-wrap' } }, note.body.slice(0, 180))
+        ? el(
+            'p',
+            {
+              className: 'muted card-note-body',
+              style: { margin: '0', fontSize: '13.5px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'break-word' }
+            },
+            note.body.slice(0, 180)
+          )
         : null,
       reminderSummary
         ? el(
@@ -5579,9 +5710,14 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
           ),
           el(
             'button',
-            { type: 'button', className: 'btn btn-outline btn-sm', onClick: handleSignOut },
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm',
+              disabled: state.signOutBusy,
+              onClick: handleSignOut
+            },
             icon('logout', 16),
-            'Sign Out'
+            state.signOutBusy ? 'Signing Out…' : 'Sign Out'
           )
         )
       ),
@@ -5825,8 +5961,26 @@ function renderReminderPreferencesCard() {
   const notifPermission = notifSupported ? Notification.permission : 'unsupported';
 
   const saveReminderPatch = async (patch, toastMsg) => {
+    const uid = state.user?.uid;
+    if (!uid) return;
+    const safePatch = { ...patch };
+    if ('morningSummaryHour' in safePatch) {
+      const h = Number(safePatch.morningSummaryHour);
+      if (!Number.isInteger(h) || h < 0 || h > 23) return;
+      safePatch.morningSummaryHour = h;
+    }
+    if ('morningSummaryMinute' in safePatch) {
+      const m = Number(safePatch.morningSummaryMinute);
+      if (!Number.isInteger(m) || m < 0 || m > 59) return;
+      safePatch.morningSummaryMinute = m;
+    }
+    if ('assignmentReminderLeadHours' in safePatch) {
+      const hrs = Number(safePatch.assignmentReminderLeadHours);
+      if (!Number.isInteger(hrs) || hrs < 1 || hrs > 168) return;
+      safePatch.assignmentReminderLeadHours = hrs;
+    }
     try {
-      await updateReminderPreferencesCloud(state.user.uid, patch);
+      await updateReminderPreferencesCloud(uid, safePatch);
       state.reminderSavedAtMs = Date.now();
       render();
       if (toastMsg) showToast(`Saved · ${toastMsg}`);
@@ -6072,16 +6226,18 @@ function renderDataAndPrivacyAccountCard() {
         {
           type: 'button',
           className: 'btn btn-outline btn-sm',
+          disabled: state.exportBusy || !state.workspaceLoaded,
           onClick: handleExportMyData
         },
         icon('download', 15),
-        'Export My Data (JSON)'
+        state.exportBusy ? 'Exporting…' : !state.workspaceLoaded ? 'Loading Data…' : 'Export My Data (JSON)'
       ),
       el(
         'button',
         {
           type: 'button',
           className: 'btn btn-danger btn-sm',
+          disabled: deleteAccountInFlight,
           onClick: () => openModal({ type: 'deleteAccount' })
         },
         icon('trash', 15),
@@ -6313,7 +6469,9 @@ function renderModal() {
         onParseText: parseScheduleFromPlainText,
         onParseIcs: parseScheduleFromIcs,
         onSaveDrafts: async (drafts) => {
-          const count = await saveExtractedClassesBatchCloud(state.user.uid, drafts);
+          const uid = state.user?.uid;
+          if (!uid) throw new Error('Please sign in before importing classes.');
+          const count = await saveExtractedClassesBatchCloud(uid, drafts);
           showToast(`Imported ${count} class ${count === 1 ? 'session' : 'sessions'}`);
         }
       })
@@ -6323,13 +6481,19 @@ function renderModal() {
       renderClassModal({
         session: state.modal.session || null,
         defaultDay: state.modal.defaultDay || state.selectedClassDay,
+        getLatestSession: (docId) => state.classes.find((c) => c.docId === docId) || null,
+        onReloadLatest: (latest) => openModal({ type: 'class', session: latest }),
         onClose: closeModal,
         onSave: async (payload) => {
-          await saveClassSessionsCloud(state.user.uid, payload);
+          const uid = state.user?.uid;
+          if (!uid) throw new Error('Please sign in before saving a class.');
+          await saveClassSessionsCloud(uid, payload);
           showToast(payload.editingDocId ? 'Class updated' : 'Class added');
         },
         onDelete: async (docId) => {
-          await deleteClassSessionCloud(state.user.uid, docId);
+          const uid = state.user?.uid;
+          if (!uid) throw new Error('Please sign in before deleting a class.');
+          await deleteClassSessionCloud(uid, docId);
           showToast('Class deleted');
         }
       })
@@ -6338,13 +6502,19 @@ function renderModal() {
     modalRoot.appendChild(
       renderNoteModal({
         note: state.modal.note || null,
+        getLatestNote: (docId) => state.notes.find((n) => n.docId === docId) || null,
+        onReloadLatest: (latest) => openModal({ type: 'note', note: latest }),
         onClose: closeModal,
         onSave: async (payload) => {
-          await savePersonalNoteCloud(state.user.uid, payload);
+          const uid = state.user?.uid;
+          if (!uid) throw new Error('Please sign in before saving a note.');
+          await savePersonalNoteCloud(uid, payload);
           showToast(payload.editingDocId ? 'Note updated' : 'Note added');
         },
         onDelete: async (docId) => {
-          await deletePersonalNoteCloud(state.user.uid, docId);
+          const uid = state.user?.uid;
+          if (!uid) throw new Error('Please sign in before deleting a note.');
+          await deletePersonalNoteCloud(uid, docId);
           if (state.detailNoteDocId === docId) {
             state.detailNoteDocId = null;
           }
@@ -6797,7 +6967,61 @@ async function bootstrap() {
     });
   }
 
+  if (!storageSyncBound) {
+    storageSyncBound = true;
+    window.addEventListener('storage', (e) => {
+      if (!e.key) return;
+      if (e.key === CROSS_TAB_ACCOUNT_EVENT_KEY && e.newValue) {
+        try {
+          const evt = JSON.parse(e.newValue);
+          if ((evt?.type === 'signout' || evt?.type === 'deleted') && state.user) {
+            if (!evt.uid || evt.uid === state.user.uid) {
+              clearCanvasConnection(state.user.uid, { purgeAll: true });
+              clearPresenceSessionCache();
+              activeAuthUid = '';
+              resetWorkspaceStateForAccountSwitch();
+              state.user = null;
+              state.showLanding = true;
+              render();
+              showToast(
+                evt.type === 'deleted'
+                  ? 'Account deleted in another tab.'
+                  : 'Signed out in another tab.'
+              );
+            }
+          } else if (evt?.type === 'canvas_disconnect' && state.user && (!evt.uid || evt.uid === state.user.uid)) {
+            stopCanvasAutoSyncLoop();
+            state.canvasConn = null;
+            state.canvasSyncError = null;
+            render();
+            showToast('Canvas disconnected in another tab.');
+          }
+        } catch {
+          // Ignore malformed cross-tab event
+        }
+      } else if (state.user?.uid && e.key === `duetoday_focus_v1_${state.user.uid}`) {
+        reconcileFocusTimer();
+        render();
+      }
+    });
+  }
+
   let initialAuthResolved = false;
+  let initialLinkHandled = false;
+  const handleInitialUrlIntent = () => {
+    if (initialLinkHandled) return;
+    initialLinkHandled = true;
+    try {
+      const hash = String(window.location.hash || '').toLowerCase();
+      const params = new URLSearchParams(window.location.search || '');
+      if (hash === '#privacy' || params.get('privacy') === '1') {
+        openPrivacyModal();
+      }
+    } catch {
+      // Never crash on malformed URL params or hashes
+    }
+  };
+
   onAuthChanged(async (user) => {
     try {
       const nextUid = user?.uid || '';
@@ -6855,6 +7079,10 @@ async function bootstrap() {
     } finally {
       initialAuthResolved = true;
       render();
+      if (state.modal) {
+        renderModal();
+      }
+      handleInitialUrlIntent();
     }
   });
 }
