@@ -93,6 +93,7 @@ import com.example.auth.createAccountWithEmail
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.sendPasswordSetupEmail
 import com.example.auth.signInWithEmailCredential
+import com.example.ui.theme.DueTodayLogoMark
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
@@ -258,14 +259,24 @@ fun AuthScreen(
                                 )
                             )
                     )
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                    Row(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(20.dp)
-                    )
+                            .padding(20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        DueTodayLogoMark(
+                            size = 38.dp,
+                            tileColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.28f),
+                            checkColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
                 }
 
                 // Editorial Headline & Subtitle

@@ -1,5 +1,6 @@
 import { el, icon } from './dom.js?v=86';
 import { PRIVACY_POLICY_CONTENT, buildPrivacyContentNodes } from './privacy-content.js?v=2';
+import { applyTriggerOriginToElement } from './motion-effects.js?v=1';
 
 /**
  * Instant in-page Privacy & Security dialog mounted on a dedicated top-layer root
@@ -258,6 +259,7 @@ export function openPrivacyModal({ triggerEl = null } = {}) {
     overlaySheet
   );
 
+  applyTriggerOriginToElement(overlaySheet, previousActiveElement);
   root.replaceChildren(overlayBackdrop);
 
   // Support sensible Browser Back behavior without changing URL or reloading the page
@@ -342,7 +344,7 @@ export function closePrivacyModal({ fromPopState = false } = {}) {
   }
 
   backdrop.classList.add('closing');
-  closingTimer = setTimeout(finishClose, 185);
+  closingTimer = setTimeout(finishClose, 150);
 }
 
 /**

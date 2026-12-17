@@ -767,14 +767,14 @@ fun DueTodayApp(
         targetState = uiState.shouldShowConnectScreen,
         transitionSpec = {
             if (targetState) {
-                (fadeIn(tween(380, easing = DueTodayMotion.EaseElegant)) +
-                    slideInVertically(tween(420, easing = DueTodayMotion.EaseElegant)) { it / 16 })
-                    .togetherWith(fadeOut(tween(260, easing = DueTodayMotion.EaseInOutStandard)))
+                (fadeIn(tween(250, easing = DueTodayMotion.EaseElegant)) +
+                    slideInVertically(tween(250, easing = DueTodayMotion.EaseElegant)) { it / 16 })
+                    .togetherWith(fadeOut(tween(145, easing = DueTodayMotion.EaseInOutStandard)))
             } else {
-                fadeIn(tween(400, easing = DueTodayMotion.EaseElegant))
+                fadeIn(tween(240, easing = DueTodayMotion.EaseElegant))
                     .togetherWith(
-                        fadeOut(tween(260, easing = DueTodayMotion.EaseInOutStandard)) +
-                            slideOutVertically(tween(280, easing = DueTodayMotion.EaseInOutStandard)) { it / 16 }
+                        fadeOut(tween(145, easing = DueTodayMotion.EaseInOutStandard)) +
+                            slideOutVertically(tween(145, easing = DueTodayMotion.EaseInOutStandard)) { it / 16 }
                     )
             }.using(SizeTransform(clip = false))
         },

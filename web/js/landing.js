@@ -2,6 +2,8 @@ import { el, icon } from './dom.js?v=86';
 import { formatFileSize } from './formatters.js?v=32';
 import { markScrollReveal } from './scroll-reveal.js?v=1';
 import { handlePrivacyLinkClick } from './privacy-modal.js?v=2';
+import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=1';
+import { createDueTodayLogoSvg } from './motion-effects.js?v=1';
 
 function resolveApkDownload(buildInfo) {
   const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';
@@ -35,6 +37,7 @@ export function renderLandingHub({
   onOpenIosGuide,
   onOpenFeedback,
   onOpenPrivacy,
+  onOpenAccessibility,
   animateEnter = false
 }) {
   const handleSignInChooser = onOpenSignIn || onSignInEmail;
@@ -139,7 +142,7 @@ export function renderLandingHub({
         className: 'icon-btn',
         'aria-label': theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
         title: theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
-        onClick: onToggleTheme
+        onClick: (e) => onToggleTheme?.(e)
       },
       icon(theme === 'dark' ? 'sun' : 'moon', 19)
     )
@@ -296,7 +299,12 @@ export function renderLandingHub({
               el(
                 'div',
                 { className: 'hero-eyebrow-row' },
-                el('span', { className: 'hero-pill' }, 'Free for HKAA students')
+                el(
+                  'span',
+                  { className: 'hero-pill hero-pill-with-mark' },
+                  createDueTodayLogoSvg({ mode: 'hero', size: 18 }),
+                  'Free for HKAA students'
+                )
               ),
               el('h1', { className: 'hero-headline' }, 'Built for Hong Kong Adventist Academy students.'),
               el(
@@ -368,7 +376,7 @@ export function renderLandingHub({
       renderCommunityAndChangelogSection({ buildInfo, appVersion, onOpenFeedback }),
       renderFaqSection(),
       renderAboutSection(),
-      renderTrustBanner({ onOpenPrivacy }),
+      renderTrustBanner({ onOpenPrivacy, onOpenAccessibility }),
       renderClosingCtaSection({
         user,
         firebaseReady,
@@ -376,7 +384,7 @@ export function renderLandingHub({
         onOpenDemo,
         onOpenWorkspace
       }),
-      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy })
+      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy, onOpenAccessibility })
     ),
     !user
       ? el(
@@ -1292,7 +1300,7 @@ function renderAboutSection() {
   );
 }
 
-function renderTrustBanner({ onOpenPrivacy } = {}) {
+function renderTrustBanner({ onOpenPrivacy, onOpenAccessibility } = {}) {
   return markScrollReveal(
     el(
       'section',
@@ -1334,7 +1342,16 @@ function renderTrustBanner({ onOpenPrivacy } = {}) {
             },
             'Read Privacy Policy'
           ),
-          el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Terms of Use')
+          el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Terms of Use'),
+          el(
+            'a',
+            {
+              href: './accessibility.html',
+              className: 'btn btn-outline btn-sm',
+              onClick: (e) => handleAccessibilityLinkClick(e, onOpenAccessibility)
+            },
+            'Accessibility'
+          )
         )
       )
     ),
@@ -1413,7 +1430,7 @@ function renderClosingCtaSection({
   );
 }
 
-function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onOpenFeedback, onOpenPrivacy }) {
+function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onOpenFeedback, onOpenPrivacy, onOpenAccessibility }) {
   const versionParts = [];
   if (appVersion) versionParts.push(`Web ${appVersion}`);
   if (buildInfo?.versionName) {
@@ -1470,6 +1487,15 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
           'Privacy Policy'
         ),
         el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use'),
+        el(
+          'a',
+          {
+            href: './accessibility.html',
+            className: 'site-footer-link',
+            onClick: (e) => handleAccessibilityLinkClick(e, onOpenAccessibility)
+          },
+          'Accessibility'
+        ),
         el(
           'button',
           {

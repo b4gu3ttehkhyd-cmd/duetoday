@@ -15,7 +15,7 @@
   />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="https://duetodays.com/privacy.html" />
-  <script src="./js/canonical-redirect.js?v=1"></script>
+  <script src="./js/canonical-redirect.js?v=2"></script>
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="DueToday (duetodays.com)" />
   <meta property="og:url" content="https://duetodays.com/privacy.html" />
@@ -56,15 +56,16 @@
             <span class="brand-tagline">Academic Planner</span>
           </div>
         </a>
-        <div class="row-gap" style="gap: 8px;">
-          <a href="./terms.html" class="btn btn-ghost btn-sm">Terms of Use</a>
+        <nav class="row-gap" style="gap: 8px;" aria-label="Legal navigation">
+          <a href="./terms.html" class="btn btn-ghost btn-sm">Terms</a>
+          <a href="./accessibility.html" class="btn btn-ghost btn-sm">Accessibility</a>
           <a href="./" class="btn btn-outline btn-sm">Back to DueToday</a>
-        </div>
+        </nav>
       </div>
     </header>
 
     <main id="main-content" tabindex="-1" class="legal-main">
-      <article id="privacy-policy-article" data-privacy-rev="2026-12-17-v2" class="card legal-card stack-md">
+      <article id="privacy-policy-article" data-privacy-rev="2026-12-17-v3" class="card legal-card stack-md">
         <!-- PRIVACY_CONTENT_START (synced from web/js/privacy-content.js) -->
         <div class="legal-header">
           <span class="eyebrow">PRIVACY &amp; SECURITY</span>
@@ -171,9 +172,10 @@
         </section>
 
         <section class="legal-section" id="privacy-sec-sharing-limits">
-          <h2 class="heading-md">6. Data Sharing, Retention &amp; Honest Security Limits</h2>
-          <p>DueToday displays zero ads and never sells, rents, or shares student data with advertisers, marketers, or data brokers. Your workspace data is retained while your account remains active or until you delete it using the self-serve deletion control.</p>
-          <p>While DueToday applies per-student Firestore isolation, read-only Canvas sync, and device-only token storage, no cloud-connected app can guarantee zero risk of bugs, device loss, or unauthorized access. Students should use strong Google/email account security, lock personal devices, enable Session-Only Mode on shared computers, and revoke Canvas tokens in Canvas if a device is lost or compromised.</p>
+          <h2 class="heading-md">6. Cookies, Browser Storage, Sharing &amp; Honest Security Limits</h2>
+          <p>DueToday displays zero ads, runs no third-party advertising trackers or marketing analytics, and never sells, rents, or shares student data with advertisers or data brokers. Because DueToday does not use advertising or cross-site tracking cookies, you will not see a tracking-cookie banner.</p>
+          <p>DueToday uses strictly essential browser storage and a Service Worker solely to run the app: <code>localStorage</code> / <code>sessionStorage</code> for your theme, local preferences, and device-only Canvas token; <code>IndexedDB</code> for Firebase Authentication sessions and offline Firestore cache; and a <code>Service Worker</code> cache so the app shell loads on weak school Wi-Fi. Firebase App Check (reCAPTCHA Enterprise on web) may set strictly security-related anti-abuse tokens when verifying requests. Signing out clears saved Canvas tokens and cached coursework from browser storage.</p>
+          <p>Your workspace data is retained while your account remains active or until you delete it using the self-serve deletion control. While DueToday applies per-student Firestore isolation, read-only Canvas sync, and device-only token storage, no cloud-connected app can guarantee zero risk of bugs, device loss, or unauthorized access. Students should use strong Google/email account security, lock personal devices, enable Session-Only Mode on shared computers, and revoke Canvas tokens in Canvas if a device is lost or compromised.</p>
         </section>
 
         <section class="legal-section" id="privacy-sec-contact">
@@ -187,6 +189,7 @@
           <div class="row-wrap" style="gap: 8px;">
             <a href="./" class="btn btn-primary btn-sm">Return to DueToday</a>
             <a href="./terms.html" class="btn btn-outline btn-sm">Read Terms of Use</a>
+            <a href="./accessibility.html" class="btn btn-outline btn-sm">Accessibility</a>
           </div>
           <span class="muted" style="font-size: 13px;">Questions? <a href="mailto:b4gu3ttehkhyd@gmail.com">b4gu3ttehkhyd@gmail.com</a></span>
         </div>

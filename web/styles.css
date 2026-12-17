@@ -202,9 +202,24 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
-select:focus-visible {
+select:focus-visible,
+summary:focus-visible,
+[role="tab"]:focus-visible,
+[tabindex]:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 button,
@@ -229,8 +244,9 @@ a:hover {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 20px;
+  gap: 14px;
   padding: 24px;
+  animation: bootScreenIn 0.22s var(--ease-expo) both;
 }
 
 .boot-brand {
@@ -238,95 +254,117 @@ a:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 104px;
-  height: 104px;
+  width: 80px;
+  height: 80px;
   isolation: isolate;
-}
-
-.boot-aura {
-  position: absolute;
-  inset: 6px;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle at 46% 62%,
-    color-mix(in srgb, var(--primary) 26%, transparent) 0%,
-    color-mix(in srgb, var(--tertiary) 14%, transparent) 44%,
-    transparent 74%
-  );
-  filter: blur(12px);
-  animation: bootAuraPulse 2.4s var(--ease-standard) infinite;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.boot-orbit {
-  position: absolute;
-  inset: 2px;
-  border-radius: 50%;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0deg,
-    transparent 215deg,
-    color-mix(in srgb, var(--primary) 24%, transparent) 275deg,
-    var(--primary) 342deg,
-    transparent 360deg
-  );
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.25px), #000 calc(100% - 1.5px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2.25px), #000 calc(100% - 1.5px));
-  animation: bootOrbitSpin 1.85s cubic-bezier(0.55, 0.14, 0.45, 0.86) infinite;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.boot-orbit::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
-  pointer-events: none;
 }
 
 .boot-logo-stage {
   position: relative;
   z-index: 2;
-  width: 72px;
-  height: 72px;
+  width: 68px;
+  height: 68px;
   display: flex;
   align-items: center;
   justify-content: center;
-  animation:
-    bootEmblemPop 0.72s var(--ease-spring) both,
-    bootEmblemFloat 3.2s var(--ease-standard) 0.72s infinite;
 }
 
-.boot-logo-svg {
-  width: 68px;
-  height: 68px;
+.dt-logo-svg {
+  display: block;
   overflow: visible;
-  filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--ink) 18%, transparent));
+  color: var(--ink);
 }
 
-.boot-check-shadow,
-.boot-check-rim,
-.boot-check-core,
-.boot-check-spec,
-.boot-check-bottom {
+.dt-logo-tile {
+  fill: color-mix(in srgb, var(--ink) 14%, transparent);
+  stroke: color-mix(in srgb, var(--ink) 22%, transparent);
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.dt-logo-check-halo {
+  stroke: var(--bg);
+}
+
+.dt-logo-check-stroke {
+  stroke: var(--primary);
+}
+
+/* Boot reveal: 9 grid tiles @ 30ms stagger (~270ms) + 250ms checkmark draw + tiny settle + wordmark (~720ms total) */
+.dt-logo-mode-boot .dt-logo-tile {
+  opacity: 0;
+  transform: scale(0.72);
+  animation: dtTileReveal 0.22s var(--ease-expo) calc(var(--tile-i, 0) * 30ms) forwards;
+}
+
+.dt-logo-mode-boot .dt-logo-check-halo,
+.dt-logo-mode-boot .dt-logo-check-stroke {
   stroke-dasharray: 102;
   stroke-dashoffset: 102;
-  animation: bootCheckDraw 0.78s var(--ease-expo) 0.08s forwards;
+  animation: dtCheckDraw 0.25s var(--ease-expo) 0.26s forwards;
 }
 
-.boot-check-shimmer {
-  stroke-dasharray: 24 88;
-  stroke-dashoffset: 112;
+.dt-logo-mode-boot {
+  animation: dtLogoSettle 0.16s var(--ease-expo) 0.52s both;
+}
+
+/* Repeat visit in the same session: shortened crisp reveal (~260ms) */
+.dt-logo-mode-boot.dt-logo-repeat .dt-logo-tile {
+  animation: dtTileReveal 0.16s var(--ease-expo) calc(var(--tile-i, 0) * 10ms) forwards;
+}
+
+.dt-logo-mode-boot.dt-logo-repeat .dt-logo-check-halo,
+.dt-logo-mode-boot.dt-logo-repeat .dt-logo-check-stroke {
+  animation: dtCheckDraw 0.18s var(--ease-expo) 0.08s forwards;
+}
+
+.dt-logo-mode-boot.dt-logo-repeat {
+  animation: none;
+}
+
+/* Loading mode: subtle grid pulse + check redraw without replaying full splash */
+.dt-logo-mode-loading .dt-logo-tile {
+  opacity: 0.9;
+  animation: dtGridPulse 1.5s var(--ease-standard) calc(var(--tile-i, 0) * 65ms) infinite;
+}
+
+.dt-logo-mode-loading .dt-logo-check-halo,
+.dt-logo-mode-loading .dt-logo-check-stroke {
+  stroke-dasharray: 102;
+  stroke-dashoffset: 0;
+  animation: dtCheckRedrawLoop 1.5s var(--ease-expo) infinite;
+}
+
+/* Landing hero badge mark: draws once quickly while text & CTA are immediately readable */
+.dt-logo-mode-hero .dt-logo-tile {
   opacity: 0;
-  animation: bootLightSweep 2.1s var(--ease-standard) 0.75s infinite;
+  transform: scale(0.75);
+  animation: dtTileReveal 0.2s var(--ease-expo) calc(var(--tile-i, 0) * 24ms) forwards;
 }
 
-.boot-caustic-ellipse {
-  transform-origin: 220px 396px;
-  animation: bootCausticPulse 2.4s var(--ease-standard) infinite;
+.dt-logo-mode-hero .dt-logo-check-halo,
+.dt-logo-mode-hero .dt-logo-check-stroke {
+  stroke-dasharray: 102;
+  stroke-dashoffset: 102;
+  animation: dtCheckDraw 0.25s var(--ease-expo) 0.22s forwards;
+}
+
+.dt-wordmark {
+  display: inline-flex;
+  align-items: baseline;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+.dt-wordmark-char {
+  display: inline-block;
+  opacity: 0;
+  transform: translate3d(0, 7px, 0);
+  animation: dtWordmarkCharUp 0.22s var(--ease-expo) calc(0.46s + var(--char-i, 0) * 24ms) forwards;
 }
 
 .boot-label {
@@ -336,123 +374,63 @@ a:hover {
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--muted);
-  animation: bootLabelReveal 0.5s var(--ease-expo) 0.16s both;
+  animation: bootLabelReveal 0.22s var(--ease-expo) 0.08s both;
 }
 
-@keyframes bootEmblemPop {
-  0% {
-    opacity: 0;
-    transform: scale(0.76) translate3d(0, 8px, 0);
-  }
-  65% {
-    opacity: 1;
-    transform: scale(1.04) translate3d(0, -1px, 0);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) translate3d(0, 0, 0);
-  }
+@keyframes bootScreenIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
-@keyframes bootEmblemFloat {
-  0%, 100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(0, -3.5px, 0) scale(1.022);
-  }
+@keyframes dtTileReveal {
+  0% { opacity: 0; transform: scale(0.72); }
+  100% { opacity: 1; transform: scale(1); }
 }
 
-@keyframes bootCheckDraw {
-  0% {
-    stroke-dashoffset: 102;
-  }
-  100% {
-    stroke-dashoffset: 0;
-  }
+@keyframes dtCheckDraw {
+  0% { stroke-dashoffset: 102; }
+  100% { stroke-dashoffset: 0; }
 }
 
-@keyframes bootLightSweep {
-  0% {
-    stroke-dashoffset: 112;
-    opacity: 0;
-  }
-  18% {
-    opacity: 0.95;
-  }
-  72% {
-    stroke-dashoffset: -42;
-    opacity: 0.9;
-  }
-  100% {
-    stroke-dashoffset: -42;
-    opacity: 0;
-  }
+@keyframes dtLogoSettle {
+  0% { transform: scale(1.025); }
+  100% { transform: scale(1); }
 }
 
-@keyframes bootOrbitSpin {
-  0% {
-    transform: rotate(0deg) scale(0.985);
-    opacity: 0.75;
-  }
-  50% {
-    transform: rotate(200deg) scale(1.015);
-    opacity: 1;
-  }
-  100% {
-    transform: rotate(360deg) scale(0.985);
-    opacity: 0.75;
-  }
+@keyframes dtWordmarkCharUp {
+  from { opacity: 0; transform: translate3d(0, 7px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
-@keyframes bootAuraPulse {
-  0%, 100% {
-    transform: scale(0.88);
-    opacity: 0.55;
-  }
-  50% {
-    transform: scale(1.1);
-    opacity: 0.95;
-  }
+@keyframes dtGridPulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.95); }
+  50% { opacity: 1; transform: scale(1); }
 }
 
-@keyframes bootCausticPulse {
-  0%, 100% {
-    opacity: 0.58;
-    transform: scale(0.94);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.08);
-  }
+@keyframes dtCheckRedrawLoop {
+  0% { stroke-dashoffset: 102; }
+  35%, 82% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: -102; }
 }
 
 @keyframes bootLabelReveal {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 6px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
+  from { opacity: 0; transform: translate3d(0, 5px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .boot-aura,
-  .boot-orbit,
-  .boot-logo-stage,
-  .boot-check-shimmer,
-  .boot-caustic-ellipse,
+  .boot-screen {
+    animation: bootScreenIn 0.14s ease-out both !important;
+  }
+  .dt-logo-svg,
+  .dt-logo-tile,
+  .dt-logo-check-halo,
+  .dt-logo-check-stroke,
+  .dt-wordmark-char,
   .boot-label {
     animation: none !important;
-  }
-  .boot-check-shadow,
-  .boot-check-rim,
-  .boot-check-core,
-  .boot-check-spec,
-  .boot-check-bottom {
-    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
     stroke-dashoffset: 0 !important;
   }
 }
@@ -491,7 +469,7 @@ a:hover {
 }
 
 .btn.is-syncing svg {
-  animation: spinRotate 0.9s linear infinite;
+  animation: spinRotate 0.88s cubic-bezier(0.45, 0.15, 0.55, 0.85) infinite;
 }
 
 .btn:disabled {
@@ -3310,7 +3288,7 @@ a:hover {
 }
 
 .modal-backdrop.closing {
-  animation: backdropFadeOut 0.19s var(--ease-standard) forwards;
+  animation: backdropFadeOut 0.15s var(--ease-standard) forwards;
   pointer-events: none;
 }
 
@@ -3344,12 +3322,13 @@ a:hover {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  transform-origin: var(--origin-x, 50%) var(--origin-y, 100%);
   animation: sheetSlideUp 0.24s var(--ease-expo) both;
   contain: layout style paint;
 }
 
 .modal-backdrop.closing .modal-sheet {
-  animation: sheetSlideDown 0.19s var(--ease-standard) forwards;
+  animation: sheetSlideDown 0.15s var(--ease-standard) forwards;
 }
 
 .modal-backdrop-center {
@@ -3361,22 +3340,24 @@ a:hover {
   max-width: 390px;
   border-radius: var(--radius-xl);
   padding: 22px;
-  animation: modalPopIn 0.24s var(--ease-spring) both;
+  transform-origin: var(--origin-x, 50%) var(--origin-y, 50%);
+  animation: modalPopIn 0.24s var(--ease-expo) both;
 }
 
 .modal-backdrop.closing .modal-sheet.modal-confirm {
-  animation: modalPopOut 0.16s var(--ease-standard) forwards;
+  animation: modalPopOut 0.15s var(--ease-standard) forwards;
 }
 
 @media (min-width: 640px) {
   .modal-sheet {
     border-radius: var(--radius-xl);
     padding: 24px;
+    transform-origin: var(--origin-x, 50%) var(--origin-y, 50%);
     animation: modalPopIn 0.24s var(--ease-expo) both;
   }
 
   .modal-backdrop.closing .modal-sheet {
-    animation: modalPopOut 0.18s var(--ease-standard) forwards;
+    animation: modalPopOut 0.15s var(--ease-standard) forwards;
   }
 }
 
@@ -3444,7 +3425,12 @@ a:hover {
   width: calc(100% - 32px);
   max-width: 440px;
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
+  align-items: stretch;
+  gap: 0;
+}
+
+.toast-root.toast-stack.is-expanded {
   gap: 8px;
 }
 
@@ -3465,11 +3451,30 @@ a:hover {
   text-align: center;
   pointer-events: auto;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  animation: toastIn 0.24s var(--ease-spring) both;
+  transform-origin: bottom center;
+  transition:
+    transform 0.24s var(--ease-expo),
+    opacity 0.22s var(--ease-expo),
+    margin-bottom 0.24s var(--ease-expo);
+  animation: toastIn 0.24s var(--ease-expo) both;
+}
+
+.toast-root.toast-stack:not(.is-expanded) .toast:not([data-depth="0"]) {
+  margin-bottom: -42px;
+  transform: translate3d(0, calc(var(--toast-depth, 0) * -6px), 0) scale(calc(1 - var(--toast-depth, 0) * 0.045));
+  opacity: calc(1 - var(--toast-depth, 0) * 0.18);
+  filter: saturate(0.92);
+}
+
+.toast-root.toast-stack.is-expanded .toast {
+  margin-bottom: 0;
+  transform: translate3d(0, 0, 0) scale(1);
+  opacity: 1;
 }
 
 .toast.closing {
-  animation: toastOut 0.18s var(--ease-standard) forwards;
+  animation: toastOut 0.14s var(--ease-standard) forwards;
+  pointer-events: none;
 }
 
 .toast-with-action {
@@ -3589,11 +3594,11 @@ a:hover {
 }
 
 .gemini-overlay.is-entering {
-  animation: geminiSlideIn 0.44s var(--ease-elegant) both;
+  animation: geminiSlideIn 0.26s var(--ease-expo) both;
 }
 
 .gemini-overlay.closing {
-  animation: geminiSlideOut 0.3s var(--ease-standard) forwards;
+  animation: geminiSlideOut 0.15s var(--ease-standard) forwards;
   pointer-events: none;
 }
 
@@ -4327,31 +4332,31 @@ a:hover {
 /* --- Cohesive Motion & Keyframes --- */
 
 .workspace-stack.anim-tab-next {
-  animation: tabSlideNext 0.42s var(--ease-elegant) both;
+  animation: tabSlideNext 0.26s var(--ease-expo) both;
   will-change: transform, opacity;
 }
 
 .workspace-stack.anim-tab-prev {
-  animation: tabSlidePrev 0.42s var(--ease-elegant) both;
+  animation: tabSlidePrev 0.26s var(--ease-expo) both;
   will-change: transform, opacity;
 }
 
 .workspace-stack.anim-tab-fade {
-  animation: tabFadeSlideIn 0.38s var(--ease-elegant) both;
+  animation: tabFadeSlideIn 0.24s var(--ease-expo) both;
   will-change: transform, opacity;
 }
 
 .day-list-anim.slide-next {
-  animation: daySlideNext 0.44s var(--ease-elegant) both;
+  animation: daySlideNext 0.24s var(--ease-expo) both;
 }
 
 .day-list-anim.slide-prev {
-  animation: daySlidePrev 0.44s var(--ease-elegant) both;
+  animation: daySlidePrev 0.24s var(--ease-expo) both;
 }
 
 .anim-stagger {
-  animation: staggerFadeUp 0.42s var(--ease-elegant) backwards;
-  animation-delay: calc(var(--stagger-i, 0) * 34ms);
+  animation: staggerFadeUp 0.26s var(--ease-expo) backwards;
+  animation-delay: calc(var(--stagger-i, 0) * 28ms);
   will-change: transform, opacity;
 }
 
@@ -4360,37 +4365,37 @@ a:hover {
  * IntersectionObserver is supported and prefers-reduced-motion is off. */
 .scroll-reveal.sr-pending {
   opacity: 0;
-  transform: translate3d(0, 18px, 0) scale(0.97);
+  transform: translate3d(0, 14px, 0) scale(0.98);
   will-change: transform, opacity;
 }
 
 .scroll-reveal.sr-animating {
   transition:
-    opacity 0.42s var(--ease-elegant) calc(var(--stagger-i, 0) * 34ms),
-    transform 0.42s var(--ease-elegant) calc(var(--stagger-i, 0) * 34ms);
+    opacity 0.26s var(--ease-expo) calc(var(--stagger-i, 0) * 28ms),
+    transform 0.26s var(--ease-expo) calc(var(--stagger-i, 0) * 28ms);
   will-change: transform, opacity;
 }
 
 .landing-inner.anim-landing-enter > * {
-  animation: staggerFadeUp 0.5s var(--ease-elegant) backwards;
-  animation-delay: calc(var(--stagger-i, 0) * 52ms);
+  animation: staggerFadeUp 0.28s var(--ease-expo) backwards;
+  animation-delay: calc(var(--stagger-i, 0) * 32ms);
 }
 
 .gemini-overlay.is-entering .ai-header-row {
-  animation: staggerFadeUp 0.42s var(--ease-elegant) 40ms both;
+  animation: staggerFadeUp 0.24s var(--ease-expo) 25ms both;
 }
 
 .gemini-overlay.is-entering .ai-free-lite-bar,
 .gemini-overlay.is-entering .ai-active-plan-bar {
-  animation: staggerFadeUp 0.44s var(--ease-elegant) 85ms both;
+  animation: staggerFadeUp 0.25s var(--ease-expo) 50ms both;
 }
 
 .gemini-overlay.is-entering .ai-model-bar {
-  animation: staggerFadeUp 0.44s var(--ease-elegant) 125ms both;
+  animation: staggerFadeUp 0.25s var(--ease-expo) 75ms both;
 }
 
 .gemini-overlay.is-entering .ai-composer-card {
-  animation: staggerFadeUp 0.48s var(--ease-elegant) 160ms both;
+  animation: staggerFadeUp 0.26s var(--ease-expo) 95ms both;
 }
 
 .ai-msg-row.user.is-new {
@@ -4482,23 +4487,35 @@ a:hover {
 }
 
 @keyframes sheetSlideUp {
-  from { opacity: 0.4; transform: translate3d(0, 36px, 0); }
+  from { opacity: 0.4; transform: translate3d(0, 28px, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @keyframes sheetSlideDown {
   from { opacity: 1; transform: translate3d(0, 0, 0); }
-  to { opacity: 0; transform: translate3d(0, 32px, 0); }
+  to { opacity: 0; transform: translate3d(0, 28px, 0); }
 }
 
 @keyframes modalPopIn {
-  from { opacity: 0; transform: scale(0.94) translate3d(0, 10px, 0); }
-  to { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
+  from {
+    opacity: 0;
+    transform: translate3d(var(--origin-dx, 0px), var(--origin-dy, 10px), 0) scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 @keyframes modalPopOut {
-  from { opacity: 1; transform: scale(1); }
-  to { opacity: 0; transform: scale(0.95); }
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(var(--origin-dx, 0px), var(--origin-dy, 10px), 0) scale(0.93);
+  }
 }
 
 @keyframes geminiSlideIn {
@@ -4568,7 +4585,7 @@ a:hover {
 
 .focus-ring-fg {
   stroke: var(--primary);
-  transition: stroke-dashoffset 0.22s linear, stroke 0.24s ease;
+  transition: stroke-dashoffset 0.24s var(--ease-expo), stroke 0.24s ease-out;
 }
 
 .focus-ring-svg.mode-short .focus-ring-fg {
@@ -7224,7 +7241,7 @@ html.cts-capturing-clean .ai-screen-dock {
   width: 45%;
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
   transform: translateX(-160%) skewX(-22deg);
-  animation: aiUpgradeShimmer 3.2s linear infinite;
+  animation: aiUpgradeShimmer 3.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   pointer-events: none;
 }
 
@@ -7324,7 +7341,7 @@ html.cts-capturing-clean .ai-screen-dock {
   width: 45%;
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
   transform: translateX(-160%) skewX(-22deg);
-  animation: aiUpgradeShimmer 3.2s linear infinite;
+  animation: aiUpgradeShimmer 3.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   pointer-events: none;
 }
 
@@ -8404,7 +8421,7 @@ html.cts-capturing-clean .ai-screen-dock {
 }
 
 .icon-btn.is-spinning svg {
-  animation: spin360 0.85s linear infinite;
+  animation: spin360 0.85s cubic-bezier(0.45, 0.15, 0.55, 0.85) infinite;
 }
 
 @keyframes spin360 {
@@ -10191,33 +10208,33 @@ body.no-webgl #app-root :is(
 }
 
 .note-detail-overlay.is-entering {
-  animation: detailOverlayIn 0.42s var(--ease-elegant) both;
+  animation: detailOverlayIn 0.26s var(--ease-expo) both;
 }
 
 .note-detail-overlay.closing {
-  animation: detailOverlayOut 0.28s var(--ease-elegant) forwards;
+  animation: detailOverlayOut 0.15s var(--ease-standard) forwards;
   pointer-events: none;
 }
 
 .note-detail-overlay.is-entering .detail-anim-stagger {
-  animation: detailCardSpringIn 0.48s var(--ease-elegant) both;
-  animation-delay: calc(35ms + var(--stagger-i, 0) * 48ms);
+  animation: detailCardSpringIn 0.26s var(--ease-expo) both;
+  animation-delay: calc(20ms + var(--stagger-i, 0) * 28ms);
   will-change: transform, opacity;
 }
 
 .note-detail-overlay.closing .detail-anim-stagger {
-  animation: detailCardExitOut 0.24s var(--ease-standard) forwards;
+  animation: detailCardExitOut 0.14s var(--ease-standard) forwards;
   will-change: transform, opacity;
 }
 
 .workspace-shell:has(> .note-detail-overlay.closing) > .workspace-main {
-  animation: detailWorkspaceReveal 0.28s var(--ease-elegant) both;
+  animation: detailWorkspaceReveal 0.16s var(--ease-expo) both;
 }
 
 @keyframes detailOverlayIn {
   from {
     opacity: 0;
-    transform: translate3d(0, 26px, 0) scale(0.965);
+    transform: translate3d(0, 22px, 0) scale(0.975);
   }
   to {
     opacity: 1;
@@ -10232,7 +10249,7 @@ body.no-webgl #app-root :is(
   }
   to {
     opacity: 0;
-    transform: translate3d(0, 44px, 0) scale(0.94);
+    transform: translate3d(0, 22px, 0) scale(0.975);
   }
 }
 
@@ -12566,5 +12583,267 @@ body:not(.no-webgl) #app-root .switch.on {
 .row-between > .item-title {
   min-width: 0;
 }
+
+/* --- High-Craft Transitions: Theme Circular Wipe, Odometer, Checkmark Draw, Swipe Actions, Delete Collapse, Drag Lift --- */
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+.theme-wipe-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+  background: var(--bg);
+  opacity: 0.36;
+  clip-path: circle(0px at var(--wipe-x, 90%) var(--wipe-y, 40px));
+  transition: clip-path 0.28s var(--ease-expo), opacity 0.28s var(--ease-expo);
+}
+
+.theme-wipe-veil.is-expanding {
+  clip-path: circle(var(--wipe-r, 150vmax) at var(--wipe-x, 90%) var(--wipe-y, 40px));
+  opacity: 0;
+}
+
+.hero-pill-with-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Rolling Number Odometer */
+.odometer {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.odometer-col {
+  display: inline-block;
+  height: 1em;
+  overflow: hidden;
+  vertical-align: -0.06em;
+}
+
+.odometer-track {
+  display: flex;
+  flex-direction: column;
+  will-change: transform;
+}
+
+.odometer-track.is-rolling {
+  transition: transform 0.26s var(--ease-expo);
+}
+
+.odometer-digit {
+  display: block;
+  height: 1em;
+  line-height: 1em;
+}
+
+.odometer-static {
+  display: inline-block;
+  line-height: 1em;
+}
+
+/* Self-drawing Checkmark (circle closes + tick draws itself) */
+.check-draw-svg {
+  display: block;
+  overflow: visible;
+}
+
+.check-draw-ring {
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-dasharray: 102;
+  stroke-dashoffset: 102;
+  opacity: 0;
+  transform: rotate(-90deg);
+  transform-origin: center;
+}
+
+.check-draw-tick {
+  stroke-dasharray: 102;
+  stroke-dashoffset: 102;
+  opacity: 0;
+}
+
+.check-draw-svg.is-checked .check-draw-tick {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+
+.check-draw-svg.is-checked.is-drawing .check-draw-ring {
+  opacity: 0.72;
+  animation: checkRingClose 0.19s var(--ease-expo) forwards;
+}
+
+.check-draw-svg.is-checked.is-drawing .check-draw-tick {
+  opacity: 1;
+  animation: checkTickDraw 0.22s var(--ease-expo) 0.06s backwards;
+}
+
+@keyframes checkRingClose {
+  0% { stroke-dashoffset: 102; opacity: 0.85; }
+  80% { stroke-dashoffset: 0; opacity: 0.65; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+
+@keyframes checkTickDraw {
+  from { stroke-dashoffset: 102; }
+  to { stroke-dashoffset: 0; }
+}
+
+/* Delete Row Collapse */
+.is-collapsing {
+  pointer-events: none;
+  opacity: 0 !important;
+  max-height: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  transform: scaleY(0.88);
+  transform-origin: top center;
+  transition:
+    max-height 0.16s var(--ease-expo),
+    opacity 0.14s var(--ease-standard),
+    transform 0.16s var(--ease-expo),
+    margin 0.16s var(--ease-expo),
+    padding 0.16s var(--ease-expo);
+}
+
+/* Swipe Actions Row */
+.swipe-row-wrap {
+  position: relative;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  transition: transform 0.22s var(--ease-expo), box-shadow 0.22s var(--ease-expo);
+}
+
+.swipe-action-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 0.14s var(--ease-standard);
+}
+
+.swipe-row-wrap.is-swiping-right .swipe-action-backdrop,
+.swipe-row-wrap.is-swiping-left .swipe-action-backdrop {
+  opacity: 1;
+}
+
+.swipe-action-pane {
+  display: flex;
+  align-items: center;
+  padding: 0 18px;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+
+.swipe-action-complete {
+  background: color-mix(in srgb, var(--tertiary, #2D8A6E) 92%, #000 8%);
+  color: #FFFFFF;
+  flex: 1;
+  justify-content: flex-start;
+}
+
+.swipe-action-complete.is-undo {
+  background: color-mix(in srgb, var(--secondary, #6B5CE7) 90%, #000 10%);
+}
+
+.swipe-action-delete {
+  background: color-mix(in srgb, var(--error, #C93B3B) 94%, #000 6%);
+  color: #FFFFFF;
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.swipe-row-wrap.is-swiping-right .swipe-action-complete {
+  opacity: 1;
+}
+
+.swipe-row-wrap.is-swiping-left .swipe-action-delete {
+  opacity: 1;
+}
+
+.swipe-action-pill {
+  display: inline-block;
+  transform: scale(calc(0.82 + min(var(--swipe-progress, 0), 1.1) * 0.22));
+  transition: transform 0.12s var(--ease-expo);
+}
+
+.swipe-card-surface {
+  position: relative;
+  z-index: 1;
+  transition: transform 0.24s var(--ease-expo);
+}
+
+.swipe-card-surface.is-swiping {
+  transition: none;
+}
+
+/* Notes Drag Lift Reorder */
+.note-drag-handle {
+  width: 34px;
+  height: 34px;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.note-drag-handle:active {
+  cursor: grabbing;
+}
+
+.drag-dots {
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: -1px;
+  user-select: none;
+}
+
+.notes-reorder-list.is-reordering > [data-note-id]:not(.is-drag-lifted) {
+  transition: transform 0.22s var(--ease-expo);
+}
+
+.swipe-row-wrap.is-drag-lifted {
+  position: relative;
+  z-index: 25;
+  overflow: visible;
+  transition: box-shadow 0.2s var(--ease-expo);
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.24), 0 4px 12px rgba(0, 0, 0, 0.14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .odometer-track.is-rolling,
+  .check-draw-ring,
+  .check-draw-tick,
+  .is-collapsing,
+  .swipe-card-surface,
+  .toast,
+  .theme-wipe-veil {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 
 

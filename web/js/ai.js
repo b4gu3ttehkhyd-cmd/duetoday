@@ -1295,8 +1295,12 @@ function decodeMimeWordHeader(value) {
   });
 }
 
+const MAX_HTML_EXTRACT_CHARS = 400_000;
+const MAX_MHTML_EXTRACT_BYTES = 15_000_000;
+
 function htmlToReadablePageText(html) {
-  const cleaned = String(html || '')
+  const bounded = String(html || '').slice(0, MAX_HTML_EXTRACT_CHARS);
+  const cleaned = bounded
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
   if (typeof DOMParser !== 'undefined') {
@@ -1328,7 +1332,10 @@ function htmlToReadablePageText(html) {
 }
 
 export function extractReadableTextFromMhtmlBuffer(arrayBuffer, fileName = 'page.mhtml') {
-  const rawBytes = new Uint8Array(arrayBuffer);
+  const fullBytes = new Uint8Array(arrayBuffer);
+  const rawBytes = fullBytes.byteLength > MAX_MHTML_EXTRACT_BYTES
+    ? fullBytes.subarray(0, MAX_MHTML_EXTRACT_BYTES)
+    : fullBytes;
   const latin1 = new TextDecoder('iso-8859-1').decode(rawBytes);
   const headerSplit = findHeaderBodySplit(latin1);
   const topHeaders = headerSplit >= 0 ? latin1.slice(0, headerSplit) : latin1.slice(0, 4096);

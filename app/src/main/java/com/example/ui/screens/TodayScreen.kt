@@ -70,6 +70,7 @@ import com.example.ui.MainUiState
 import com.example.ui.components.AnnouncementRowCard
 import com.example.ui.components.AssignmentCard
 import com.example.ui.components.GradeBadge
+import com.example.ui.theme.OdometerText
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
@@ -492,7 +493,7 @@ fun TodayScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = onPrimary.copy(alpha = 0.88f)
                             )
-                            Text(
+                            OdometerText(
                                 text = "${(animatedProgress * 100).toInt()}%",
                                 style = MonoBadgeStyle,
                                 color = onPrimary
@@ -1014,7 +1015,7 @@ private fun PulseMetric(
     emphasize: Boolean = false
 ) {
     Column(horizontalAlignment = Alignment.Start) {
-        Text(
+        OdometerText(
             text = count.toString(),
             style = if (emphasize) {
                 MonoStatStyle.copy(fontWeight = FontWeight.Bold)

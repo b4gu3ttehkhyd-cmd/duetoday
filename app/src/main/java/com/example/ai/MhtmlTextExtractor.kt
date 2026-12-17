@@ -24,8 +24,12 @@ object MhtmlTextExtractor {
     )
     private val EXCESS_BLANK_LINES = Regex("""\n{3,}""")
 
+    private const val MAX_MHTML_BYTES = 10_000_000
+    private const val MAX_HTML_CHARS = 400_000
+
     fun extractReadableText(rawBytes: ByteArray, fileName: String, maxChars: Int = 120_000): String {
-        val raw = rawBytes.toString(Charsets.ISO_8859_1)
+        val boundedBytes = if (rawBytes.size > MAX_MHTML_BYTES) rawBytes.copyOf(MAX_MHTML_BYTES) else rawBytes
+        val raw = boundedBytes.toString(Charsets.ISO_8859_1)
         val headerSplit = findHeaderBodySplit(raw)
         val topHeaders = if (headerSplit >= 0) raw.substring(0, headerSplit) else raw.take(4096)
         val subject = extractHeaderValue(topHeaders, "Subject")
@@ -68,7 +72,7 @@ object MhtmlTextExtractor {
 
         // Fallback if file had no multipart boundary (plain HTML saved with .mhtml extension)
         if (extractedSections.isEmpty()) {
-            val utf8Fallback = rawBytes.toString(Charsets.UTF_8)
+            val utf8Fallback = boundedBytes.toString(Charsets.UTF_8)
             val fallbackText = htmlToReadableText(utf8Fallback)
             if (fallbackText.isNotBlank()) {
                 extractedSections += fallbackText
@@ -157,7 +161,8 @@ object MhtmlTextExtractor {
     }
 
     private fun htmlToReadableText(html: String): String {
-        val stripped = HTML_COMMENT_REGEX.replace(SCRIPT_STYLE_REGEX.replace(html, " "), " ")
+        val boundedHtml = if (html.length > MAX_HTML_CHARS) html.substring(0, MAX_HTML_CHARS) else html
+        val stripped = HTML_COMMENT_REGEX.replace(SCRIPT_STYLE_REGEX.replace(boundedHtml, " "), " ")
         val withBreaks = BLOCK_BREAK_REGEX.replace(stripped, "\n")
         val plain = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

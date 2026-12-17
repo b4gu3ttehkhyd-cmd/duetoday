@@ -6,6 +6,13 @@ import {
   isDailyRecurrence,
   resolveMinuteOfDay
 } from './note-reminder.js?v=2';
+import {
+  buildSafeAuthContinueUrl,
+  canonicalizeEmail,
+  sanitizeDisplayName,
+  sanitizeSafeRelativePath,
+  validatePasswordBounds
+} from './security-utils.js?v=2';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
@@ -3500,14 +3507,16 @@ export async function signInWithEmailAccount(email, password) {
   if (!authInstance || !firebaseModules) {
     throw new Error('Firebase cloud sync is not configured for this preview.');
   }
-  const cleanEmail = String(email || '').trim();
-  const cleanPassword = String(password || '');
-  if (!cleanEmail || !cleanEmail.includes('@')) {
-    throw new Error('Please enter a valid Gmail or email address.');
+  const emailCheck = canonicalizeEmail(email);
+  if (!emailCheck.ok) {
+    throw new Error(emailCheck.error);
   }
-  if (cleanPassword.length < 6) {
-    throw new Error('Password must be at least 6 characters.');
+  const cleanEmail = emailCheck.email;
+  const pwdCheck = validatePasswordBounds(password);
+  if (!pwdCheck.ok) {
+    throw new Error(pwdCheck.error);
   }
+  const cleanPassword = pwdCheck.password;
   try {
     const cred = await withAuthTimeout(
       firebaseModules.authMod.signInWithEmailAndPassword(authInstance, cleanEmail, cleanPassword),
@@ -3526,15 +3535,17 @@ export async function createEmailAccount(email, password, displayName = '') {
   if (!authInstance || !firebaseModules) {
     throw new Error('Firebase cloud sync is not configured for this preview.');
   }
-  const cleanEmail = String(email || '').trim();
-  const cleanPassword = String(password || '');
-  const cleanName = String(displayName || '').trim().slice(0, 120);
-  if (!cleanEmail || !cleanEmail.includes('@')) {
-    throw new Error('Please enter a valid Gmail or email address.');
+  const emailCheck = canonicalizeEmail(email);
+  if (!emailCheck.ok) {
+    throw new Error(emailCheck.error);
   }
-  if (cleanPassword.length < 6) {
-    throw new Error('Password must be at least 6 characters.');
+  const cleanEmail = emailCheck.email;
+  const pwdCheck = validatePasswordBounds(password);
+  if (!pwdCheck.ok) {
+    throw new Error(pwdCheck.error);
   }
+  const cleanPassword = pwdCheck.password;
+  const cleanName = sanitizeDisplayName(displayName);
   try {
     const cred = await withAuthTimeout(
       firebaseModules.authMod.createUserWithEmailAndPassword(
@@ -3564,10 +3575,11 @@ export async function sendPasswordResetForEmail(email) {
   if (!authInstance || !firebaseModules) {
     throw new Error('Firebase cloud sync is not configured for this preview.');
   }
-  const cleanEmail = String(email || '').trim();
-  if (!cleanEmail || !cleanEmail.includes('@')) {
-    throw new Error('Enter your Gmail or email address first so we know where to send the link.');
+  const emailCheck = canonicalizeEmail(email);
+  if (!emailCheck.ok) {
+    throw new Error('Enter a valid Gmail or email address first so we know where to send the link.');
   }
+  const cleanEmail = emailCheck.email;
   try {
     await withAuthTimeout(
       firebaseModules.authMod.sendPasswordResetEmail(authInstance, cleanEmail),
@@ -3587,11 +3599,15 @@ export async function sendSignInLinkForEmail(email) {
   if (!authInstance || !firebaseModules) {
     throw new Error('Firebase cloud sync is not configured for this preview.');
   }
-  const cleanEmail = String(email || '').trim();
-  if (!cleanEmail || !cleanEmail.includes('@')) {
-    throw new Error('Enter your Gmail or email address first so we know where to send the sign-in link.');
+  const emailCheck = canonicalizeEmail(email);
+  if (!emailCheck.ok) {
+    throw new Error('Enter a valid Gmail or email address first so we know where to send the sign-in link.');
   }
-  const continueUrl = `${window.location.origin}${window.location.pathname}`;
+  const cleanEmail = emailCheck.email;
+  const continueUrl = buildSafeAuthContinueUrl({
+    origin: typeof window !== 'undefined' ? window.location.origin : '',
+    pathname: typeof window !== 'undefined' ? window.location.pathname : '/'
+  });
   try {
     await withAuthTimeout(
       firebaseModules.authMod.sendSignInLinkToEmail(authInstance, cleanEmail, {
@@ -3635,8 +3651,8 @@ export function getPendingEmailLinkAddress() {
 export function clearPendingEmailLinkUrl() {
   try {
     if (typeof window !== 'undefined' && window.history?.replaceState) {
-      const cleanUrl = `${window.location.origin}${window.location.pathname}`;
-      window.history.replaceState({}, document.title, cleanUrl);
+      const safePath = sanitizeSafeRelativePath(window.location.pathname);
+      window.history.replaceState({}, document.title, safePath);
     }
   } catch {
     // Ignore history errors
@@ -3647,10 +3663,11 @@ export async function completeSignInWithEmailLink(email, href = '') {
   if (!authInstance || !firebaseModules) {
     throw new Error('Firebase cloud sync is not configured for this preview.');
   }
-  const cleanEmail = String(email || '').trim();
-  if (!cleanEmail || !cleanEmail.includes('@')) {
+  const emailCheck = canonicalizeEmail(email);
+  if (!emailCheck.ok) {
     throw new Error('Please enter the Gmail or email address that received this sign-in link.');
   }
+  const cleanEmail = emailCheck.email;
   const targetUrl = href || (typeof window !== 'undefined' ? window.location.href : '');
   try {
     const result = await withAuthTimeout(
@@ -3687,10 +3704,11 @@ export async function linkPasswordToCurrentUser(password) {
   if (!user || !user.email) {
     throw new Error('You must be signed in with an email address first.');
   }
-  const cleanPassword = String(password || '');
-  if (cleanPassword.length < 6) {
-    throw new Error('Password must be at least 6 characters.');
+  const pwdCheck = validatePasswordBounds(password);
+  if (!pwdCheck.ok) {
+    throw new Error(pwdCheck.error);
   }
+  const cleanPassword = pwdCheck.password;
   const { authMod } = firebaseModules;
   const credential = authMod.EmailAuthProvider.credential(user.email, cleanPassword);
   try {
@@ -4065,8 +4083,8 @@ export async function ensureUserProfile(user) {
   if (!user?.uid) return;
   const profileFields = {
     userId: user.uid,
-    displayName: (user.displayName || '').trim().slice(0, 120),
-    email: (user.email || '').trim().slice(0, 200),
+    displayName: sanitizeDisplayName(user.displayName || ''),
+    email: String(user.email || '').trim().toLowerCase().slice(0, 200),
     showCompletedInToday: true,
     classRemindersEnabled: false,
     morningSummaryEnabled: true,

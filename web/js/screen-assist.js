@@ -3619,7 +3619,7 @@ export function createScreenAssistController({
       .gem-shell.is-solving::before {
         height: 3.5px;
         opacity: 0.92;
-        animation: gemAuraSlide 1.6s linear infinite;
+        animation: gemAuraSlide 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
       }
       @keyframes gemAuraSlide {
         0% { background-position: 0% 50%; }

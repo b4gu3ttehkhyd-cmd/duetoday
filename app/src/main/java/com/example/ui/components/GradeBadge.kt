@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.MonoBadgeStyle
+import com.example.ui.theme.OdometerText
 import com.example.ui.util.CourseGradeDisplay
 import com.example.ui.util.GradeTier
 
@@ -36,7 +37,7 @@ fun GradeBadge(
         color = containerColor.copy(alpha = 0.84f),
         modifier = modifier
     ) {
-        Text(
+        OdometerText(
             text = grade.label,
             style = MonoBadgeStyle,
             color = contentColor,

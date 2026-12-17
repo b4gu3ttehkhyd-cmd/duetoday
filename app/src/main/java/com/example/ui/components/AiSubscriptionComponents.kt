@@ -39,7 +39,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -360,7 +359,7 @@ fun FreeGeminiLiteStatusRow(
         initialValue = -0.6f,
         targetValue = 1.8f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, easing = LinearEasing),
+            animation = tween(durationMillis = 3200, easing = DueTodayMotion.EaseInOutStandard),
             repeatMode = RepeatMode.Restart
         ),
         label = "upgrade_shimmer"

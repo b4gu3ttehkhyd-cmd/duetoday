@@ -53,8 +53,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
 import androidx.compose.ui.graphics.Color
+import com.example.ui.theme.AnimatedCheckCircle
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.MonoBadgeStyle
+import com.example.ui.theme.OdometerText
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
@@ -192,21 +194,18 @@ fun AssignmentCard(
                     .minimumInteractiveComponentSize()
                     .testTag("toggle_done_${item.id}")
             ) {
-                if (item.isDone) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = stringResource(R.string.cd_mark_item_due),
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.RadioButtonUnchecked,
-                        contentDescription = stringResource(R.string.cd_mark_item_done),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                AnimatedCheckCircle(
+                    checked = item.isDone,
+                    contentDescription = if (item.isDone) {
+                        stringResource(R.string.cd_mark_item_due)
+                    } else {
+                        stringResource(R.string.cd_mark_item_done)
+                    },
+                    checkedTint = MaterialTheme.colorScheme.tertiary,
+                    uncheckedTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    checkMarkColor = MaterialTheme.colorScheme.onTertiary,
+                    size = 24.dp
+                )
             }
 
             Column(
@@ -354,11 +353,9 @@ fun AssignmentCard(
                                         tint = gradeTint,
                                         modifier = Modifier.size(12.dp)
                                     )
-                                    Text(
+                                    OdometerText(
                                         text = gradeDisplay.compactBadge,
                                         style = MonoBadgeStyle,
-                                        maxLines = 1,
-                                        softWrap = false,
                                         color = gradeTint
                                     )
                                 }
@@ -377,11 +374,9 @@ fun AssignmentCard(
                                     tint = gradeTint,
                                     modifier = Modifier.size(13.dp)
                                 )
-                                Text(
+                                OdometerText(
                                     text = gradeDisplay.compactBadge,
                                     style = MonoBadgeStyle,
-                                    maxLines = 1,
-                                    softWrap = false,
                                     color = gradeTint
                                 )
                             }

@@ -11,14 +11,23 @@ import java.util.Locale
  */
 object UrlSecurityValidator {
 
+    private const val MAX_URL_LENGTH = 2_048
+    private const val MAX_HTML_INPUT_CHARS = 120_000
+    private const val MAX_HTML_OUTPUT_CHARS = 8_000
     private val HTML_TAG_REGEX = Regex("<[^>]*>")
     private val MULTI_WHITESPACE_REGEX = Regex("[ \\t\\x0B\\f]+")
     private val MULTI_NEWLINE_REGEX = Regex("\\n{3,}")
+
+    private fun hasUnsafeUrlCharacters(value: String): Boolean =
+        value.length > MAX_URL_LENGTH || value.any { it.isISOControl() || it.isWhitespace() }
 
     fun normalizeAndValidateCanvasBaseUrl(rawInput: String): Result<String> {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) {
             return Result.failure(IllegalArgumentException("Enter your school's Canvas URL (e.g., myschool.instructure.com)."))
+        }
+        if (hasUnsafeUrlCharacters(trimmed)) {
+            return Result.failure(IllegalArgumentException("Enter a valid school Canvas address without spaces or control characters."))
         }
 
         val withScheme = when {
@@ -54,6 +63,9 @@ object UrlSecurityValidator {
         if (trimmed.isEmpty()) {
             return Result.failure(IllegalArgumentException("Paste your Canvas Calendar Feed (.ics) link."))
         }
+        if (hasUnsafeUrlCharacters(trimmed)) {
+            return Result.failure(IllegalArgumentException("The calendar feed link is too long or contains invalid characters."))
+        }
 
         val withScheme = when {
             trimmed.startsWith("https://", ignoreCase = true) -> trimmed
@@ -76,7 +88,9 @@ object UrlSecurityValidator {
 
     fun isSafeExternalWebUrl(rawUrl: String?): Boolean {
         if (rawUrl.isNullOrBlank()) return false
-        val parsed = rawUrl.trim().toHttpUrlOrNull() ?: return false
+        val trimmed = rawUrl.trim()
+        if (hasUnsafeUrlCharacters(trimmed)) return false
+        val parsed = trimmed.toHttpUrlOrNull() ?: return false
         if (!parsed.isHttps) return false
         return validateSafeHttpsHost(parsed).isSuccess
     }
@@ -164,7 +178,8 @@ object UrlSecurityValidator {
      */
     fun stripHtmlToPlainText(rawHtml: String?): String {
         if (rawHtml.isNullOrBlank()) return ""
-        val withLineBreaks = rawHtml
+        val bounded = if (rawHtml.length > MAX_HTML_INPUT_CHARS) rawHtml.substring(0, MAX_HTML_INPUT_CHARS) else rawHtml
+        val withLineBreaks = bounded
             .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
             .replace(Regex("</(p|div|li|h[1-6]|tr)>", RegexOption.IGNORE_CASE), "\n")
             .replace(Regex("<li[^>]*>", RegexOption.IGNORE_CASE), "• ")
@@ -191,5 +206,6 @@ object UrlSecurityValidator {
             .joinToString("\n")
             .let { MULTI_NEWLINE_REGEX.replace(it, "\n\n") }
             .trim()
+            .take(MAX_HTML_OUTPUT_CHARS)
     }
 }

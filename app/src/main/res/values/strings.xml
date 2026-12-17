@@ -785,4 +785,11 @@
     <string name="theme_studio_glass_crystal_clear">Crystal Clear</string>
     <string name="theme_studio_reset_cta">Reset B&amp;W</string>
     <string name="theme_studio_done_cta">Done</string>
+
+    <!-- Legal & Accessibility Links -->
+    <string name="account_legal_accessibility_section">Privacy, Terms &amp; Accessibility</string>
+    <string name="account_accessibility_summary">Read how DueToday handles student data, review our Accessibility Statement, or report an accessibility issue.</string>
+    <string name="account_accessibility_statement">Accessibility Statement</string>
+    <string name="account_privacy_policy">Privacy &amp; Security Policy</string>
+    <string name="account_terms_of_use">Terms of Use</string>
 </resources>

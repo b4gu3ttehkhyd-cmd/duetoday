@@ -10,7 +10,7 @@
  */
 
 export const PRIVACY_POLICY_CONTENT = {
-  revision: '2026-12-17-v2',
+  revision: '2026-12-17-v3',
   eyebrow: 'PRIVACY & SECURITY',
   title: 'Privacy & Security Policy',
   subtitle:
@@ -257,13 +257,24 @@ export const PRIVACY_POLICY_CONTENT = {
     },
     {
       id: 'sharing-limits',
-      heading: '6. Data Sharing, Retention & Honest Security Limits',
+      heading: '6. Cookies, Browser Storage, Sharing & Honest Security Limits',
       paragraphs: [
         [
-          'DueToday displays zero ads and never sells, rents, or shares student data with advertisers, marketers, or data brokers. Your workspace data is retained while your account remains active or until you delete it using the self-serve deletion control.'
+          'DueToday displays zero ads, runs no third-party advertising trackers or marketing analytics, and never sells, rents, or shares student data with advertisers or data brokers. Because DueToday does not use advertising or cross-site tracking cookies, you will not see a tracking-cookie banner.'
         ],
         [
-          'While DueToday applies per-student Firestore isolation, read-only Canvas sync, and device-only token storage, no cloud-connected app can guarantee zero risk of bugs, device loss, or unauthorized access. Students should use strong Google/email account security, lock personal devices, enable Session-Only Mode on shared computers, and revoke Canvas tokens in Canvas if a device is lost or compromised.'
+          'DueToday uses strictly essential browser storage and a Service Worker solely to run the app: ',
+          { code: 'localStorage' },
+          ' / ',
+          { code: 'sessionStorage' },
+          ' for your theme, local preferences, and device-only Canvas token; ',
+          { code: 'IndexedDB' },
+          ' for Firebase Authentication sessions and offline Firestore cache; and a ',
+          { code: 'Service Worker' },
+          ' cache so the app shell loads on weak school Wi-Fi. Firebase App Check (reCAPTCHA Enterprise on web) may set strictly security-related anti-abuse tokens when verifying requests. Signing out clears saved Canvas tokens and cached coursework from browser storage.'
+        ],
+        [
+          'Your workspace data is retained while your account remains active or until you delete it using the self-serve deletion control. While DueToday applies per-student Firestore isolation, read-only Canvas sync, and device-only token storage, no cloud-connected app can guarantee zero risk of bugs, device loss, or unauthorized access. Students should use strong Google/email account security, lock personal devices, enable Session-Only Mode on shared computers, and revoke Canvas tokens in Canvas if a device is lost or compromised.'
         ]
       ]
     },
@@ -463,7 +474,8 @@ export function buildPrivacyContentNodes({
           'div',
           { className: 'row-wrap', style: { gap: '8px' } },
           el('a', { href: './', className: 'btn btn-primary btn-sm' }, 'Return to DueToday'),
-          el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Read Terms of Use')
+          el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Read Terms of Use'),
+          el('a', { href: './accessibility.html', className: 'btn btn-outline btn-sm' }, 'Accessibility')
         ),
         el(
           'span',
@@ -553,6 +565,7 @@ ${sectionsHtml}
           <div class="row-wrap" style="gap: 8px;">
             <a href="./" class="btn btn-primary btn-sm">Return to DueToday</a>
             <a href="./terms.html" class="btn btn-outline btn-sm">Read Terms of Use</a>
+            <a href="./accessibility.html" class="btn btn-outline btn-sm">Accessibility</a>
           </div>
           <span class="muted" style="font-size: 13px;">Questions? <a href="mailto:${escapeHtml(data.contactEmail)}">${escapeHtml(data.contactEmail)}</a></span>
         </div>`;

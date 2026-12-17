@@ -17,7 +17,7 @@
   />
   <meta name="robots" content="index, follow, max-image-preview:large" />
   <link rel="canonical" href="https://duetodays.com/" />
-  <script src="./js/canonical-redirect.js?v=1"></script>
+  <script src="./js/canonical-redirect.js?v=2"></script>
 
   <!-- Open Graph / Social Share Metadata -->
   <meta property="og:type" content="website" />
@@ -121,12 +121,16 @@
   <link rel="modulepreload" href="./js/modals.js?v=105" />
   <link rel="modulepreload" href="./js/privacy-content.js?v=2" />
   <link rel="modulepreload" href="./js/privacy-modal.js?v=2" />
+  <link rel="modulepreload" href="./js/accessibility-content.js?v=1" />
+  <link rel="modulepreload" href="./js/accessibility-modal.js?v=1" />
   <link rel="modulepreload" href="./js/sample-demo.js?v=2" />
   <link rel="modulepreload" href="./js/onboarding.js?v=1" />
   <link rel="modulepreload" href="./js/formatters.js?v=32" />
   <link rel="modulepreload" href="./js/assignment-detail.js?v=4" />
   <link rel="modulepreload" href="./js/note-detail.js?v=5" />
   <link rel="modulepreload" href="./js/note-reminder.js?v=2" />
+  <link rel="modulepreload" href="./js/security-utils.js?v=2" />
+  <link rel="modulepreload" href="./js/motion-effects.js?v=1" />
   <noscript>
     <style>
       .boot-screen { display: none !important; }
@@ -140,46 +144,33 @@
   <div id="app-root" class="app-root">
     <div class="boot-screen" aria-live="polite">
       <div class="boot-brand">
-        <div class="boot-aura" aria-hidden="true"></div>
-        <div class="boot-orbit" aria-hidden="true"></div>
         <div class="boot-logo-stage">
-          <svg class="boot-logo-svg" viewBox="0 0 512 512" role="img" aria-label="DueToday">
-            <defs>
-              <linearGradient id="bootGlassCore" x1="15%" y1="10%" x2="85%" y2="95%">
-                <stop offset="0%" stop-color="#4A4A58" stop-opacity="0.92" />
-                <stop offset="42%" stop-color="#14141C" stop-opacity="0.96" />
-                <stop offset="82%" stop-color="#282834" stop-opacity="0.94" />
-                <stop offset="100%" stop-color="#EAEAF4" stop-opacity="0.95" />
-              </linearGradient>
-              <linearGradient id="bootCrystalRim" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95" />
-                <stop offset="40%" stop-color="#B8B8C8" stop-opacity="0.72" />
-                <stop offset="72%" stop-color="#FFFFFF" stop-opacity="0.96" />
-                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="1" />
-              </linearGradient>
-              <linearGradient id="bootTopSpec" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88" />
-                <stop offset="65%" stop-color="#FFFFFF" stop-opacity="0.12" />
-                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
-              </linearGradient>
-              <radialGradient id="bootCausticGlow" cx="43%" cy="76%" r="36%">
-                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.85" />
-                <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.22" />
-                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
-              </radialGradient>
-              <filter id="bootOpticBloom" x="-24%" y="-24%" width="148%" height="148%">
-                <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#FFFFFF" flood-opacity="0.34" />
-              </filter>
-            </defs>
-            <ellipse class="boot-caustic-ellipse" cx="220" cy="396" rx="112" ry="38" fill="url(#bootCausticGlow)" />
-            <path class="boot-check-shadow" pathLength="100" d="M114 274 L214 374 L402 152" fill="none" stroke="#08080C" stroke-opacity="0.55" stroke-width="112" stroke-linecap="round" stroke-linejoin="round" />
-            <path class="boot-check-rim" pathLength="100" d="M114 274 L214 374 L402 152" fill="none" stroke="url(#bootCrystalRim)" stroke-width="102" stroke-linecap="round" stroke-linejoin="round" filter="url(#bootOpticBloom)" />
-            <path class="boot-check-core" pathLength="100" d="M114 274 L214 374 L402 152" fill="none" stroke="url(#bootGlassCore)" stroke-width="80" stroke-linecap="round" stroke-linejoin="round" />
-            <path class="boot-check-spec" pathLength="100" d="M106 258 L214 358 L392 142" fill="none" stroke="url(#bootTopSpec)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
-            <path class="boot-check-bottom" pathLength="100" d="M138 308 L214 384 L388 182" fill="none" stroke="#FFFFFF" stroke-opacity="0.82" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" />
-            <path class="boot-check-shimmer" pathLength="100" d="M114 274 L214 374 L402 152" fill="none" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" />
+          <svg class="dt-logo-svg dt-logo-mode-boot" viewBox="0 0 96 96" width="68" height="68" role="img" aria-label="DueToday">
+            <g class="dt-logo-grid">
+              <rect class="dt-logo-tile" x="14" y="14" width="20" height="20" rx="5.5" style="--tile-i: 0" />
+              <rect class="dt-logo-tile" x="38" y="14" width="20" height="20" rx="5.5" style="--tile-i: 1" />
+              <rect class="dt-logo-tile" x="62" y="14" width="20" height="20" rx="5.5" style="--tile-i: 2" />
+              <rect class="dt-logo-tile" x="14" y="38" width="20" height="20" rx="5.5" style="--tile-i: 3" />
+              <rect class="dt-logo-tile" x="38" y="38" width="20" height="20" rx="5.5" style="--tile-i: 4" />
+              <rect class="dt-logo-tile" x="62" y="38" width="20" height="20" rx="5.5" style="--tile-i: 5" />
+              <rect class="dt-logo-tile" x="14" y="62" width="20" height="20" rx="5.5" style="--tile-i: 6" />
+              <rect class="dt-logo-tile" x="38" y="62" width="20" height="20" rx="5.5" style="--tile-i: 7" />
+              <rect class="dt-logo-tile" x="62" y="62" width="20" height="20" rx="5.5" style="--tile-i: 8" />
+            </g>
+            <path class="dt-logo-check-halo" pathLength="100" d="M24 51 L41 68 L74 30" fill="none" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" />
+            <path class="dt-logo-check-stroke" pathLength="100" d="M24 51 L41 68 L74 30" fill="none" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </div>
+        <span class="dt-wordmark" aria-label="DueToday">
+          <span class="dt-wordmark-char" aria-hidden="true" style="--char-i: 0">D</span>
+          <span class="dt-wordmark-char" aria-hidden="true" style="--char-i: 1">u</span>
+          <span class="dt-wordmark-char" aria-hidden="true" style="--char-i: 2">e</span>
+          <span class="dt-wordmark-char" aria-hidden="true" style="--char-i: 3">T</span>
+          <span class="dt-wordmark-char" aria-hidden="true" style="--char-i: 4">o</span>
+          <span class="dt-wordmark-char" aria-hidden="true" style="--char-i: 5">d</span>
+          <span class="dt-wordmark-char" aria-hidden="true" style="--char-i: 6">a</span>
+          <span class="dt-wordmark-char" aria-hidden="true" style="--char-i: 7">y</span>
+        </span>
       </div>
       <p class="boot-label">Preparing your workspace…</p>
     </div>
@@ -216,7 +207,8 @@
           <p>
             <a href="./downloads/DueToday.apk">Download DueToday Android APK</a> ·
             <a href="./privacy.html">Privacy &amp; Security Policy</a> ·
-            <a href="./terms.html">Terms of Use</a>
+            <a href="./terms.html">Terms of Use</a> ·
+            <a href="./accessibility.html">Accessibility Statement</a>
           </p>
         </section>
 
@@ -238,9 +230,12 @@
     </noscript>
   </div>
 
-  <div id="modal-root" aria-live="polite"></div>
-  <div id="privacy-modal-root" aria-live="polite"></div>
-  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+  <div id="modal-root"></div>
+  <div id="privacy-modal-root"></div>
+  <div id="accessibility-modal-root"></div>
+  <div id="live-status-region" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="live-alert-region" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+  <div id="toast-root" class="toast-root" role="status" aria-live="polite" aria-atomic="false"></div>
 
   <script type="module" src="./js/app.js?v=162"></script>
 </body>

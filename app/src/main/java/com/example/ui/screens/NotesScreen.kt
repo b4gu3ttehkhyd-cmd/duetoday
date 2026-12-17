@@ -46,6 +46,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +58,7 @@ import com.example.ui.NotesFilter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
+import com.example.ui.theme.AnimatedCheckCircle
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.MonoBadgeStyle
@@ -95,7 +98,8 @@ fun NotesScreen(
                 Text(
                     text = stringResource(R.string.notes_title),
                     style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Text(
                     text = stringResource(
@@ -314,18 +318,13 @@ fun PersonalNoteCard(
                     .padding(start = 2.dp)
                     .testTag("note_check_${note.id}")
             ) {
-                Icon(
-                    imageVector = if (note.isCompleted) {
-                        Icons.Filled.CheckCircle
-                    } else {
-                        Icons.Outlined.RadioButtonUnchecked
-                    },
+                AnimatedCheckCircle(
+                    checked = note.isCompleted,
                     contentDescription = stringResource(R.string.cd_mark_note_done),
-                    tint = if (note.isCompleted) {
-                        MaterialTheme.colorScheme.tertiary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
+                    checkedTint = MaterialTheme.colorScheme.tertiary,
+                    uncheckedTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    checkMarkColor = MaterialTheme.colorScheme.onTertiary,
+                    size = 24.dp
                 )
             }
 

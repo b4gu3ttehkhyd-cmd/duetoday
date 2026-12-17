@@ -65,6 +65,20 @@ const BUILD_INFO_CACHE_TTL_MS = 5 * 60 * 1000;
 const WEB_VERSION_CACHE_TTL_MS = 60 * 1000;
 const WEB_VERSION_FORCE_COOLDOWN_MS = 10 * 1000;
 
+const MAX_JWT_LENGTH = 8192;
+const MAX_CANVAS_PATH_LENGTH = 512;
+const MAX_CANVAS_QUERY_LENGTH = 2048;
+const MAX_CANVAS_RESPONSE_BYTES = 5 * 1024 * 1024;
+const CANVAS_UPSTREAM_TIMEOUT_MS = 15_000;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const MAX_RATE_BUCKETS = 2048;
+const RATE_LIMITS = {
+  appcheckIp: { limit: 30, windowMs: RATE_LIMIT_WINDOW_MS },
+  appcheckUid: { limit: 20, windowMs: RATE_LIMIT_WINDOW_MS },
+  canvasIp: { limit: 180, windowMs: RATE_LIMIT_WINDOW_MS },
+  canvasUid: { limit: 120, windowMs: RATE_LIMIT_WINDOW_MS }
+};
+
 let cachedJwks = null;
 let cachedJwksExpiresAtMs = 0;
 let cachedSaFingerprint = '';
@@ -76,6 +90,60 @@ let cachedBuildInfoExpiresAtMs = 0;
 let cachedUpstreamWebVersion = null;
 let cachedUpstreamWebVersionExpiresAtMs = 0;
 let lastWebVersionFetchAtMs = 0;
+const rateLimitStore = new Map();
+
+function extractClientIp(req) {
+  if (process.env.TRUST_CF_CONNECTING_IP === 'true') {
+    const cfIp = String(req?.headers?.['cf-connecting-ip'] || '').trim();
+    if (cfIp && cfIp.length <= 64) return cfIp;
+  }
+  // Never trust spoofable X-Forwarded-For / X-Real-IP headers for rate limiting.
+  const remote = String(req?.socket?.remoteAddress || '').trim();
+  return remote && remote.length <= 64 ? remote : 'unknown';
+}
+
+function checkRateLimit(bucketKey, limit, windowMs = RATE_LIMIT_WINDOW_MS, nowMs = Date.now()) {
+  if (!bucketKey || limit <= 0) return { allowed: true, retryAfterSec: 0 };
+  if (rateLimitStore.size > MAX_RATE_BUCKETS) {
+    for (const [k, entry] of rateLimitStore.entries()) {
+      if (nowMs >= entry.resetAt) rateLimitStore.delete(k);
+      if (rateLimitStore.size <= MAX_RATE_BUCKETS / 2) break;
+    }
+  }
+  let entry = rateLimitStore.get(bucketKey);
+  if (!entry || nowMs >= entry.resetAt) {
+    entry = { count: 0, resetAt: nowMs + windowMs };
+    rateLimitStore.set(bucketKey, entry);
+  }
+  entry.count += 1;
+  if (entry.count > limit) {
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - nowMs) / 1000))
+    };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function resetRateLimitsForTest() {
+  rateLimitStore.clear();
+}
+
+function hasDisallowedQueryToken(search) {
+  if (!search) return false;
+  try {
+    const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+    for (const key of params.keys()) {
+      const lower = String(key || '').trim().toLowerCase();
+      if (lower === 'access_token' || lower === 'token' || lower === 'authorization') {
+        return true;
+      }
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
 
 function getDownloadsUpstreamBase() {
   const raw = String(process.env.DUETODAY_DOWNLOADS_ORIGIN || DEFAULT_DOWNLOADS_UPSTREAM_BASE).trim().replace(/\/+$/, '');
@@ -255,9 +323,8 @@ function isAllowedCanvasHost(rawHost) {
   if (!host.includes('.') || host.startsWith('.') || host.endsWith('.') || host.includes('..')) return false;
   if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return false;
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false;
-  if (getAllowedCanvasHosts().includes(host)) return true;
-  // Allow standard Instructure Canvas subdomains (e.g. school.instructure.com)
-  return /^[a-z0-9-]+\.instructure\.com$/.test(host);
+  // Strictly allow only configured school Canvas hosts (default: hkaa.instructure.com)
+  return getAllowedCanvasHosts().includes(host);
 }
 
 async function fetchGoogleSecureTokenJwks(forceRefresh = false) {
@@ -284,8 +351,12 @@ async function fetchGoogleSecureTokenJwks(forceRefresh = false) {
   return keys;
 }
 
-async function verifyFirebaseIdToken(idToken, expectedProjectId) {
-  const parts = String(idToken || '').trim().split('.');
+async function verifyFirebaseIdToken(idToken, expectedProjectId, options = {}) {
+  const tokenText = String(idToken || '').trim();
+  if (!tokenText || tokenText.length > MAX_JWT_LENGTH) {
+    throw new Error('Malformed or oversized Firebase ID token.');
+  }
+  const parts = tokenText.split('.');
   if (parts.length !== 3) {
     throw new Error('Malformed Firebase ID token.');
   }
@@ -298,11 +369,19 @@ async function verifyFirebaseIdToken(idToken, expectedProjectId) {
     throw new Error('Unreadable Firebase ID token payload.');
   }
 
-  if (header?.alg !== 'RS256' || typeof header?.kid !== 'string' || !header.kid.trim()) {
+  if (
+    !header ||
+    typeof header !== 'object' ||
+    header.alg !== 'RS256' ||
+    (header.typ !== undefined && header.typ !== 'JWT') ||
+    typeof header.kid !== 'string' ||
+    !header.kid.trim() ||
+    header.kid.length > 128
+  ) {
     throw new Error('Unsupported Firebase ID token algorithm or missing kid.');
   }
 
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowSec = typeof options.nowSec === 'number' ? options.nowSec : Math.floor(Date.now() / 1000);
   const expectedIssuer = `https://securetoken.google.com/${expectedProjectId}`;
   if (payload?.aud !== expectedProjectId) {
     throw new Error('Firebase ID token project audience mismatch.');
@@ -319,15 +398,27 @@ async function verifyFirebaseIdToken(idToken, expectedProjectId) {
   if (typeof payload?.iat !== 'number' || payload.iat > nowSec + 300) {
     throw new Error('Firebase ID token issued-at timestamp is invalid.');
   }
+  if (typeof payload?.auth_time !== 'number' || payload.auth_time > nowSec + 300) {
+    throw new Error('Firebase ID token auth_time is invalid.');
+  }
 
-  let keys = await fetchGoogleSecureTokenJwks(false);
+  let keys = Array.isArray(options.jwksOverride)
+    ? options.jwksOverride
+    : await fetchGoogleSecureTokenJwks(false);
   let jwk = keys.find((k) => k?.kid === header.kid);
-  if (!jwk) {
+  if (!jwk && !Array.isArray(options.jwksOverride)) {
     keys = await fetchGoogleSecureTokenJwks(true);
     jwk = keys.find((k) => k?.kid === header.kid);
   }
   if (!jwk) {
     throw new Error('Signing key for Firebase ID token was not found.');
+  }
+  if (
+    jwk.kty !== 'RSA' ||
+    (jwk.alg && jwk.alg !== 'RS256') ||
+    (jwk.use && jwk.use !== 'sig')
+  ) {
+    throw new Error('Signing key parameters are not valid for RS256 verification.');
   }
 
   const publicKey = await crypto.webcrypto.subtle.importKey(
@@ -354,13 +445,27 @@ async function verifyFirebaseIdToken(idToken, expectedProjectId) {
 function isAllowedFirebaseAppId(appId, projectId) {
   const clean = String(appId || '').trim();
   if (!/^1:\d+:(web|android):[a-fA-F0-9]+$/.test(clean)) return false;
+  const explicitList = String(process.env.ALLOWED_APP_IDS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (explicitList.length > 0) {
+    return explicitList.includes(clean);
+  }
   if (projectId === DUETODAY_DEFAULT_PROJECT_ID) {
     return (
       clean.startsWith(`1:${DUETODAY_DEFAULT_PROJECT_NUMBER}:web:`) ||
       clean.startsWith(`1:${DUETODAY_DEFAULT_PROJECT_NUMBER}:android:`)
     );
   }
-  return true;
+  const envProjNum = String(process.env.FIREBASE_PROJECT_NUMBER || '').trim();
+  if (envProjNum) {
+    return (
+      clean.startsWith(`1:${envProjNum}:web:`) ||
+      clean.startsWith(`1:${envProjNum}:android:`)
+    );
+  }
+  return false;
 }
 
 function parseServiceAccountFromEnv() {
@@ -496,6 +601,15 @@ function readRequestBody(req, maxBytes = 64 * 1024) {
 }
 
 async function handleAppCheckTokenProxy(req, res) {
+  const clientIp = extractClientIp(req);
+  const ipLimit = checkRateLimit(`appcheck:ip:${clientIp}`, RATE_LIMITS.appcheckIp.limit);
+  if (!ipLimit.allowed) {
+    sendJson(res, 429, { error: 'Too many token requests. Please try again shortly.' }, false, {
+      'Retry-After': String(ipLimit.retryAfterSec)
+    });
+    return;
+  }
+
   const authHeader = String(req.headers.authorization || '').trim();
   if (!authHeader.startsWith('Bearer ') || authHeader.length < 20) {
     sendJson(res, 401, { error: 'Missing Firebase Auth Bearer token.' });
@@ -505,7 +619,7 @@ async function handleAppCheckTokenProxy(req, res) {
 
   let body;
   try {
-    body = JSON.parse(await readRequestBody(req));
+    body = JSON.parse(await readRequestBody(req, 4096));
   } catch {
     sendJson(res, 400, { error: 'Request body must be valid JSON.' });
     return;
@@ -518,10 +632,19 @@ async function handleAppCheckTokenProxy(req, res) {
     return;
   }
 
+  let verified;
   try {
-    await verifyFirebaseIdToken(firebaseIdToken, projectId);
+    verified = await verifyFirebaseIdToken(firebaseIdToken, projectId);
   } catch (err) {
     sendJson(res, 401, { error: `Unauthorized: ${err.message}` });
+    return;
+  }
+
+  const uidLimit = checkRateLimit(`appcheck:uid:${verified.uid}`, RATE_LIMITS.appcheckUid.limit);
+  if (!uidLimit.allowed) {
+    sendJson(res, 429, { error: 'Too many token requests for this account.' }, false, {
+      'Retry-After': String(uidLimit.retryAfterSec)
+    });
     return;
   }
 
@@ -641,6 +764,27 @@ async function handleCanvasProxyRequest(req, res, subPathname, search, method) {
     return;
   }
 
+  if (subPathname.length > MAX_CANVAS_PATH_LENGTH || String(search || '').length > MAX_CANVAS_QUERY_LENGTH) {
+    sendJson(res, 414, { error: 'Request URL exceeds allowed length.' });
+    return;
+  }
+
+  if (hasDisallowedQueryToken(search)) {
+    sendJson(res, 400, {
+      error: 'Pass Canvas credentials in the Authorization header, never in URL query parameters.'
+    });
+    return;
+  }
+
+  const clientIp = extractClientIp(req);
+  const ipLimit = checkRateLimit(`canvas:ip:${clientIp}`, RATE_LIMITS.canvasIp.limit);
+  if (!ipLimit.allowed) {
+    sendJson(res, 429, { error: 'Too many Canvas sync requests. Please wait a moment.' }, false, {
+      'Retry-After': String(ipLimit.retryAfterSec)
+    });
+    return;
+  }
+
   const firebaseAuthHeader = String(req.headers['x-firebase-auth'] || '').trim();
   const firebaseIdToken = firebaseAuthHeader.startsWith('Bearer ')
     ? firebaseAuthHeader.slice('Bearer '.length).trim()
@@ -651,10 +795,19 @@ async function handleCanvasProxyRequest(req, res, subPathname, search, method) {
   }
 
   const expectedProjectId = String(process.env.FIREBASE_PROJECT_ID || DUETODAY_DEFAULT_PROJECT_ID).trim();
+  let verified;
   try {
-    await verifyFirebaseIdToken(firebaseIdToken, expectedProjectId);
+    verified = await verifyFirebaseIdToken(firebaseIdToken, expectedProjectId);
   } catch (err) {
     sendJson(res, 401, { error: `Firebase sign-in verification failed: ${err.message}` });
+    return;
+  }
+
+  const uidLimit = checkRateLimit(`canvas:uid:${verified.uid}`, RATE_LIMITS.canvasUid.limit);
+  if (!uidLimit.allowed) {
+    sendJson(res, 429, { error: 'Too many Canvas sync requests for this account.' }, false, {
+      'Retry-After': String(uidLimit.retryAfterSec)
+    });
     return;
   }
 
@@ -685,7 +838,8 @@ async function handleCanvasProxyRequest(req, res, subPathname, search, method) {
     let upstream = await fetch(targetUrl, {
       method: 'GET',
       headers: forwardHeaders,
-      redirect: 'manual'
+      redirect: 'manual',
+      signal: AbortSignal.timeout(CANVAS_UPSTREAM_TIMEOUT_MS)
     });
 
     if (upstream.status >= 300 && upstream.status < 400) {
@@ -695,12 +849,14 @@ async function handleCanvasProxyRequest(req, res, subPathname, search, method) {
         if (
           redirected.protocol === 'https:' &&
           redirected.hostname.toLowerCase() === canvasHost &&
-          ALLOWED_CANVAS_PATH_PATTERNS.some((rx) => rx.test(redirected.pathname))
+          ALLOWED_CANVAS_PATH_PATTERNS.some((rx) => rx.test(redirected.pathname)) &&
+          !hasDisallowedQueryToken(redirected.search)
         ) {
           upstream = await fetch(redirected.toString(), {
             method: 'GET',
             headers: forwardHeaders,
-            redirect: 'manual'
+            redirect: 'manual',
+            signal: AbortSignal.timeout(CANVAS_UPSTREAM_TIMEOUT_MS)
           });
         } else {
           sendJson(res, 502, { error: 'Blocked cross-domain Canvas redirect.' });
@@ -712,12 +868,24 @@ async function handleCanvasProxyRequest(req, res, subPathname, search, method) {
       }
     }
 
+    const declaredLen = Number(upstream.headers.get('content-length') || 0);
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_CANVAS_RESPONSE_BYTES) {
+      sendJson(res, 502, { error: 'Canvas response exceeded maximum allowed size.' });
+      return;
+    }
+
     const buf = Buffer.from(await upstream.arrayBuffer());
+    if (buf.length > MAX_CANVAS_RESPONSE_BYTES) {
+      sendJson(res, 502, { error: 'Canvas response exceeded maximum allowed size.' });
+      return;
+    }
+
     res.writeHead(upstream.status, {
       'Content-Type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
       'Content-Length': buf.length,
-      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'Cache-Control': 'private, no-store, no-cache, must-revalidate',
       Pragma: 'no-cache',
+      Vary: 'Origin, Authorization, X-Canvas-Host, X-Firebase-Auth',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer'
     });
@@ -802,14 +970,17 @@ function buildFirebaseWebConfig() {
   return {};
 }
 
-function sendJson(res, statusCode, payload, isHead = false) {
+function sendJson(res, statusCode, payload, isHead = false, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
+    'Cache-Control': 'private, no-store, no-cache, must-revalidate',
+    Pragma: 'no-cache',
+    Vary: 'Origin, Authorization, X-Canvas-Host, X-Firebase-Auth',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
-    'Content-Length': Buffer.byteLength(body)
+    'Content-Length': Buffer.byteLength(body),
+    ...extraHeaders
   });
   res.end(isHead ? undefined : body);
 }
@@ -838,6 +1009,38 @@ function serveFile(res, filePath, isHead = false) {
     res.end('Internal Server Error');
   });
   stream.pipe(res);
+}
+
+function buildSafeCanonicalServerRedirect(rawPathname = '/', rawSearch = '') {
+  const str = String(rawPathname || '/').trim();
+  let cleanPath = '/';
+  if (
+    str &&
+    str.length <= 512 &&
+    str.startsWith('/') &&
+    !str.startsWith('//') &&
+    !/[\r\n\t\\]/.test(str) &&
+    !/^\/+[a-z][a-z0-9+.-]*:/i.test(str) &&
+    !/%2f|%5c|%252f|%255c|%00|%0a|%0d/i.test(str) &&
+    !str.split('/').some((seg) => seg === '..' || seg === '.')
+  ) {
+    const collapsed = str.replace(/\/{2,}/g, '/');
+    cleanPath = collapsed === '/index.html' ? '/' : collapsed;
+  }
+  const safeSearch =
+    typeof rawSearch === 'string' && rawSearch.startsWith('?') && !/[\r\n]/.test(rawSearch)
+      ? rawSearch
+      : '';
+  const location = `https://duetodays.com${cleanPath}${safeSearch}`;
+  try {
+    const parsed = new URL(location);
+    if (parsed.origin !== 'https://duetodays.com') {
+      return 'https://duetodays.com/';
+    }
+  } catch {
+    return 'https://duetodays.com/';
+  }
+  return location;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -870,8 +1073,7 @@ const server = http.createServer(async (req, res) => {
     !pathname.startsWith('/canvas-proxy/') &&
     (hostNoPort === 'www.duetodays.com' || (hostNoPort === 'duetodays.com' && forwardedProto === 'http'))
   ) {
-    const cleanPath = pathname === '/index.html' ? '/' : parsedUrl.pathname;
-    const location = `https://duetodays.com${cleanPath}${parsedUrl.search || ''}`;
+    const location = buildSafeCanonicalServerRedirect(parsedUrl.pathname, parsedUrl.search);
     res.writeHead(301, {
       Location: location,
       'Cache-Control': 'public, max-age=3600',
@@ -1047,14 +1249,31 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`DueToday web server listening on http://${HOST}:${PORT}`);
-});
+const isMainModule =
+  Boolean(process.argv[1]) && path.resolve(process.argv[1]) === __filename;
 
-function shutdown() {
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(0), 2000).unref();
+if (isMainModule) {
+  server.listen(PORT, HOST, () => {
+    console.log(`DueToday web server listening on http://${HOST}:${PORT}`);
+  });
+
+  function shutdown() {
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref();
+  }
+
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+export {
+  server,
+  buildSafeCanonicalServerRedirect,
+  extractClientIp,
+  checkRateLimit,
+  resetRateLimitsForTest,
+  hasDisallowedQueryToken,
+  isAllowedCanvasHost,
+  isAllowedFirebaseAppId,
+  verifyFirebaseIdToken
+};

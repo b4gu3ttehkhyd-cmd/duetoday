@@ -590,18 +590,28 @@ export function reconstructScheduleFromOcrLines(ocrLines, imageWidth, imageHeigh
 // 2. 100% EXACT PLAIN-TEXT / ALMA COPY-PASTE PARSER
 // ============================================================================
 
+const MAX_SCHEDULE_TEXT_CHARS = 250_000;
+const MAX_SCHEDULE_LINES = 2_000;
+const MAX_SCHEDULE_LINE_LEN = 500;
+const MAX_SCHEDULE_ICS_CHARS = 2_000_000;
+const MAX_SCHEDULE_ICS_EVENTS = 250;
+
 export function parseScheduleFromPlainText(rawText) {
-  const text = String(rawText || '').replace(/\r\n?/g, '\n').trim();
+  const rawString = String(rawText || '');
+  // Check if user pasted raw .ics content directly before plain-text cap
+  if (/BEGIN:VCALENDAR/i.test(rawString.slice(0, 4096)) || /BEGIN:VEVENT/i.test(rawString.slice(0, 8192))) {
+    return parseScheduleFromIcs(rawString);
+  }
+
+  const text = rawString.slice(0, MAX_SCHEDULE_TEXT_CHARS).replace(/\r\n?/g, '\n').trim();
   if (!text) {
     return { sourceHint: '', notes: 'Paste your schedule text first.', classes: [] };
   }
 
-  // Check if user pasted raw .ics content directly
-  if (/BEGIN:VCALENDAR/i.test(text) || /BEGIN:VEVENT/i.test(text)) {
-    return parseScheduleFromIcs(text);
-  }
-
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const lines = text
+    .split('\n', MAX_SCHEDULE_LINES)
+    .map((l) => l.trim().slice(0, MAX_SCHEDULE_LINE_LEN))
+    .filter(Boolean);
   const sessions = [];
 
   // Check for Tab-Separated Table (e.g., copied directly from Alma / Excel / Google Sheets!)
@@ -779,17 +789,18 @@ function parseIcsDateTimeLocal(rawValue) {
 }
 
 export function parseScheduleFromIcs(icsText) {
-  // Unfold RFC 5545 folded lines
-  const unfolded = String(icsText || '')
+  // Unfold RFC 5545 folded lines within strict size bounds
+  const boundedIcs = String(icsText || '').slice(0, MAX_SCHEDULE_ICS_CHARS);
+  const unfolded = boundedIcs
     .replace(/\r\n[ \t]/g, '')
     .replace(/\n[ \t]/g, '');
-  const blocks = unfolded.split(/BEGIN:VEVENT/i).slice(1);
+  const blocks = unfolded.split(/BEGIN:VEVENT/i).slice(1, MAX_SCHEDULE_ICS_EVENTS + 1);
   const sessions = [];
 
   for (const rawBlock of blocks) {
     const endIdx = rawBlock.search(/END:VEVENT/i);
-    const body = endIdx >= 0 ? rawBlock.slice(0, endIdx) : rawBlock;
-    const lines = body.split(/\r?\n/);
+    const body = (endIdx >= 0 ? rawBlock.slice(0, endIdx) : rawBlock).slice(0, 32_000);
+    const lines = body.split(/\r?\n/, 200);
     let summary = '';
     let location = '';
     let description = '';

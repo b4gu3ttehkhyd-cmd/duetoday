@@ -34,33 +34,57 @@ export function renderCanvasConnectModal({
         : 'token';
   let sessionOnly = Boolean(connection?.sessionOnly);
 
-  const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
-  const showError = (msg) => {
-    errorBox.replaceChildren(el('span', {}, msg));
+  const errorBox = el('div', {
+    id: 'canvas-connect-error',
+    className: 'info-callout error',
+    role: 'alert',
+    'aria-live': 'assertive',
+    style: { display: 'none' }
+  });
+  const showError = (msg, invalidEl = null) => {
+    errorBox.replaceChildren(
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px', alignItems: 'flex-start' } },
+        el('span', { 'aria-hidden': 'true', style: { flexShrink: '0', marginTop: '1px' } }, icon('error', 16)),
+        el('span', {}, msg)
+      )
+    );
     errorBox.style.display = 'flex';
+    if (invalidEl && invalidEl instanceof HTMLElement) {
+      invalidEl.setAttribute('aria-invalid', 'true');
+      invalidEl.focus();
+    }
   };
   const clearError = () => {
     errorBox.style.display = 'none';
+    hostInput.removeAttribute('aria-invalid');
+    tokenInput.removeAttribute('aria-invalid');
+    icsUrlInput.removeAttribute('aria-invalid');
   };
 
   const initialHost = (connection?.schoolHost || '').trim() || DEFAULT_CANVAS_HOST;
 
   const hostInput = el('input', {
+    id: 'canvas-host-input',
     className: 'input',
     type: 'text',
     autocomplete: 'off',
     spellcheck: 'false',
+    required: true,
     placeholder: DEFAULT_CANVAS_HOST,
     value: initialHost
   });
 
   // Never pre-fill a stored Canvas token back into DOM input.value so unlocked screens can't leak it.
   const tokenInput = el('input', {
+    id: 'canvas-token-input',
     className: 'input',
     type: 'password',
     autocomplete: 'off',
     spellcheck: 'false',
     'data-lpignore': 'true',
+    'aria-describedby': 'canvas-token-hint',
     placeholder: hasSavedToken
       ? 'Token saved on this device — paste a new token to replace'
       : 'Paste your Canvas Access Token',
@@ -68,6 +92,7 @@ export function renderCanvasConnectModal({
   });
 
   const sessionOnlyCheckbox = el('input', {
+    id: 'canvas-session-only-checkbox',
     type: 'checkbox',
     checked: sessionOnly,
     style: { width: '16px', height: '16px', accentColor: 'var(--primary)', marginTop: '2px', flexShrink: '0' },
@@ -90,16 +115,21 @@ export function renderCanvasConnectModal({
   );
 
   hostInput.addEventListener('input', () => {
+    hostInput.removeAttribute('aria-invalid');
     openCanvasSettingsLink.href = buildCanvasSettingsUrl(hostInput.value);
   });
+  tokenInput.addEventListener('input', () => tokenInput.removeAttribute('aria-invalid'));
 
   const icsUrlInput = el('input', {
+    id: 'canvas-ics-url-input',
     className: 'input',
     type: 'url',
     autocomplete: 'off',
+    'aria-describedby': 'canvas-ics-hint',
     placeholder: `https://${DEFAULT_CANVAS_HOST}/feeds/calendars/user_....ics`,
     value: connection?.icsFeedUrl || ''
   });
+  icsUrlInput.addEventListener('input', () => icsUrlInput.removeAttribute('aria-invalid'));
 
   const icsFileInput = el('input', {
     type: 'file',
@@ -156,11 +186,11 @@ export function renderCanvasConnectModal({
           const typedToken = tokenInput.value.trim();
           const token = typedToken || (hasSavedToken ? connection.accessToken : '');
           if (!host) {
-            showError('Enter your school Canvas URL (for example: hkaa.instructure.com).');
+            showError('Enter your school Canvas URL (for example: hkaa.instructure.com).', hostInput);
             return;
           }
           if (!token) {
-            showError('Paste your Canvas Access Token first.');
+            showError('Paste your Canvas Access Token first.', tokenInput);
             return;
           }
           busy = true;
@@ -184,7 +214,7 @@ export function renderCanvasConnectModal({
         } else {
           const feedUrl = icsUrlInput.value.trim();
           if (!feedUrl || !feedUrl.startsWith('https://') || !feedUrl.includes('.ics')) {
-            showError('Paste a valid Canvas Calendar Feed URL ending in .ics.');
+            showError('Paste a valid Canvas Calendar Feed URL ending in .ics.', icsUrlInput);
             return;
           }
           busy = true;
@@ -252,7 +282,7 @@ export function renderCanvasConnectModal({
         el(
           'div',
           { className: 'field' },
-          el('label', { className: 'field-label' }, 'School Canvas URL'),
+          el('label', { className: 'field-label', for: 'canvas-host-input' }, 'School Canvas URL (required)'),
           hostInput
         )
       );
@@ -260,13 +290,13 @@ export function renderCanvasConnectModal({
         el(
           'div',
           { className: 'field' },
-          el('label', { className: 'field-label' }, 'Canvas Access Token'),
+          el('label', { className: 'field-label', for: 'canvas-token-input' }, 'Canvas Access Token (required)'),
           tokenInput,
           openCanvasSettingsLink,
           el(
             'span',
-            { className: 'muted', style: { fontSize: '12px' } },
-            'In Canvas → Account → Settings → Approved Integrations → "+ New Access Token". Tip: set an expiration date — you can revoke the token anytime in Canvas Settings.'
+            { id: 'canvas-token-hint', className: 'muted', style: { fontSize: '12px' } },
+            'In Canvas → Account → Settings → Approved Integrations → "+ New Access Token". Read-only sync; stays on this device only and can be revoked anytime in Canvas Settings.'
           )
         )
       );
@@ -281,7 +311,7 @@ export function renderCanvasConnectModal({
           el(
             'div',
             { className: 'stack-sm', style: { gap: '2px' } },
-            el('strong', { style: { fontSize: '13px' } }, 'Shared / school computer (forget token when tab closes)'),
+            el('strong', { style: { fontSize: '13px' } }, 'Shared / school computer (optional — forget token when tab closes)'),
             el(
               'span',
               { className: 'muted', style: { fontSize: '12px' } },
@@ -295,11 +325,11 @@ export function renderCanvasConnectModal({
         el(
           'div',
           { className: 'field' },
-          el('label', { className: 'field-label' }, 'Canvas Calendar Feed URL (.ics)'),
+          el('label', { className: 'field-label', for: 'canvas-ics-url-input' }, 'Canvas Calendar Feed URL (.ics, required for live feed)'),
           icsUrlInput,
           el(
             'span',
-            { className: 'muted', style: { fontSize: '12px' } },
+            { id: 'canvas-ics-hint', className: 'muted', style: { fontSize: '12px' } },
             'Read-only calendar feed (no Canvas API token needed). In Canvas: open Calendar → Calendar Feed (bottom right) and copy the .ics link.'
           )
         )

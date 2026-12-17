@@ -4,11 +4,20 @@
  */
 
 import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=32';
+import {
+  safeJsonParse,
+  sanitizeImportedText,
+  splitCanvasBracketSummary
+} from './security-utils.js?v=2';
 
 const LEGACY_STORAGE_KEY = 'duetoday_canvas_conn_v1';
 const STORAGE_KEY_PREFIX = 'duetoday_canvas_conn_v2_';
 const DATA_CACHE_KEY_PREFIX = 'duetoday_canvas_data_v1_';
 const CANVAS_FETCH_TIMEOUT_MS = 12000;
+const MAX_HTML_STRIP_CHARS = 120_000;
+const MAX_ICS_TEXT_CHARS = 2_000_000;
+const MAX_ICS_LINES = 25_000;
+const MAX_ICS_EVENTS = 1_000;
 
 function dataCacheKeyForUid(uid) {
   const cleanUid = String(uid || '').trim();
@@ -19,7 +28,7 @@ export function loadCachedCanvasData(uid = null) {
   try {
     const raw = localStorage.getItem(dataCacheKeyForUid(uid));
     if (!raw) return null;
-    const parsed = JSON.parse(raw);
+    const parsed = safeJsonParse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
     return {
       courses: Array.isArray(parsed.courses) ? parsed.courses : [],
@@ -148,7 +157,7 @@ export function loadSavedCanvasConnection(uid = null) {
     if (typeof sessionStorage !== 'undefined') {
       const sessionRaw = sessionStorage.getItem(key);
       if (sessionRaw) {
-        const parsed = normalizeCanvasConnectionRecord(JSON.parse(sessionRaw));
+        const parsed = normalizeCanvasConnectionRecord(safeJsonParse(sessionRaw, { maxBytes: 16_384 }));
         if (parsed) return { ...parsed, sessionOnly: true };
       }
     }
@@ -156,7 +165,7 @@ export function loadSavedCanvasConnection(uid = null) {
     if (typeof localStorage !== 'undefined') {
       const localRaw = localStorage.getItem(key);
       if (localRaw) {
-        const parsed = normalizeCanvasConnectionRecord(JSON.parse(localRaw));
+        const parsed = normalizeCanvasConnectionRecord(safeJsonParse(localRaw, { maxBytes: 16_384 }));
         if (parsed) return { ...parsed, sessionOnly: false };
       }
     }
@@ -207,10 +216,11 @@ function stableColorIndex(seedText, fallback = 0) {
 
 function stripHtmlToPlain(rawHtml) {
   if (!rawHtml || typeof rawHtml !== 'string') return '';
-  if (!rawHtml.includes('<') && !rawHtml.includes('&')) {
-    return rawHtml.trim().slice(0, 8000);
+  const bounded = rawHtml.length > MAX_HTML_STRIP_CHARS ? rawHtml.slice(0, MAX_HTML_STRIP_CHARS) : rawHtml;
+  if (!bounded.includes('<') && !bounded.includes('&')) {
+    return bounded.trim().slice(0, 8000);
   }
-  return rawHtml
+  return bounded
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<br\s*\/?>/gi, '\n')
@@ -1095,28 +1105,31 @@ export async function fetchCanvasIcsViaProxy({ icsFeedUrl, proxyUrl, getFirebase
  */
 export function parseCanvasIcsText(rawText, schoolHost = '') {
   const nowMs = Date.now();
+  const boundedRaw = String(rawText || '').slice(0, MAX_ICS_TEXT_CHARS);
   // Unfold RFC 5545 continuation lines (CRLF or LF followed by space/tab)
-  const unfolded = String(rawText || '').replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '');
-  const lines = unfolded.split(/\r?\n/);
+  const unfolded = boundedRaw.replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '');
+  const lines = unfolded.split(/\r?\n/, MAX_ICS_LINES);
 
   const events = [];
   let current = null;
 
   for (const line of lines) {
     if (line === 'BEGIN:VEVENT') {
+      if (events.length >= MAX_ICS_EVENTS) break;
       current = {};
       continue;
     }
     if (line === 'END:VEVENT') {
       if (current) events.push(current);
       current = null;
+      if (events.length >= MAX_ICS_EVENTS) break;
       continue;
     }
     if (!current) continue;
     const colonIdx = line.indexOf(':');
     if (colonIdx <= 0) continue;
     const left = line.slice(0, colonIdx);
-    const val = line.slice(colonIdx + 1);
+    const val = line.slice(colonIdx + 1).slice(0, 16_000);
     const [propName, ...paramParts] = left.split(';');
     const key = propName.toUpperCase();
     current[key] = { value: val, params: paramParts.join(';') };
@@ -1126,17 +1139,13 @@ export function parseCanvasIcsText(rawText, schoolHost = '') {
   const items = [];
 
   for (const ev of events) {
-    const rawSummary = unescapeIcsText(ev.SUMMARY?.value || '').trim();
+    const rawSummary = sanitizeImportedText(unescapeIcsText(ev.SUMMARY?.value || ''), 600);
     if (!rawSummary) continue;
 
-    // Canvas formats summaries like "Lab Report 3 [AP Biology]"
-    let title = rawSummary;
-    let courseName = 'Canvas';
-    const bracketMatch = rawSummary.match(/^(.*)\[([^\]]+)\]\s*$/);
-    if (bracketMatch && bracketMatch[1].trim() && bracketMatch[2].trim()) {
-      title = bracketMatch[1].trim();
-      courseName = bracketMatch[2].trim();
-    }
+    // Canvas formats summaries like "Lab Report 3 [AP Biology]" (linear-time parse, zero backtracking)
+    const { title: parsedTitle, courseName: parsedCourse } = splitCanvasBracketSummary(rawSummary);
+    const title = sanitizeImportedText(parsedTitle, 400);
+    const courseName = sanitizeImportedText(parsedCourse || 'Canvas', 200) || 'Canvas';
 
     const courseKey = courseName.toLowerCase();
     if (!courseByKey.has(courseKey)) {
@@ -1153,9 +1162,9 @@ export function parseCanvasIcsText(rawText, schoolHost = '') {
     const course = courseByKey.get(courseKey);
 
     const parsedDate = parseIcsDate(ev.DTSTART?.value, ev.DTSTART?.params);
-    const uid = String(ev.UID?.value || `${course.courseId}_${title}_${parsedDate.millis ?? 0}`).trim();
+    const uid = sanitizeImportedText(ev.UID?.value || `${course.courseId}_${title}_${parsedDate.millis ?? 0}`, 220);
     const rawUrl = unescapeIcsText(ev.URL?.value || '').trim();
-    const desc = unescapeIcsText(ev.DESCRIPTION?.value || '').trim().slice(0, 8000);
+    const desc = sanitizeImportedText(unescapeIcsText(ev.DESCRIPTION?.value || ''), 8000);
 
     items.push({
       itemId: `ics_${uid}`.slice(0, 256),

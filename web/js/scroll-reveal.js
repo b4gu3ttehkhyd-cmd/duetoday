@@ -127,8 +127,8 @@ export function observeScrollReveals(
     rootMargin = '0px 0px -20px 0px',
     threshold = 0.01,
     maxStaggerIndex = 5,
-    staggerStepMs = 34,
-    animDurationMs = 420
+    staggerStepMs = 28,
+    animDurationMs = 260
   } = {}
 ) {
   const prevCleanup = activeControllers.get(controllerId);

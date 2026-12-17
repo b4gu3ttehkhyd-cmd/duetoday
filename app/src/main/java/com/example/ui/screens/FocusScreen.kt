@@ -1,9 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import com.example.ui.theme.DueTodayMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -300,7 +300,7 @@ private fun FocusDialCard(
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = focusState.progressFraction,
-        animationSpec = tween(durationMillis = 220, easing = LinearEasing),
+        animationSpec = tween(durationMillis = 240, easing = DueTodayMotion.EaseElegant),
         label = "focus_ring_progress"
     )
     val trackColor = MaterialTheme.colorScheme.surfaceVariant

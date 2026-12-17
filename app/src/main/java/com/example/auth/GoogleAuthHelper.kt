@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import java.security.MessageDigest
+import java.text.Normalizer
+import java.util.Locale
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -61,6 +63,55 @@ private const val AUTH_RETRY_ATTEMPT_TIMEOUT_MS = 10_000L
 private const val AUTH_NETWORK_TIMEOUT_MS = 15_000L
 private const val SIGN_OUT_CLEANUP_TIMEOUT_MS = 4_000L
 private const val SIGN_OUT_CLEAR_TIMEOUT_MS = 2_500L
+private const val MAX_EMAIL_LENGTH = 254
+private const val MAX_EMAIL_LOCAL_LENGTH = 64
+private const val MIN_PASSWORD_LENGTH = 6
+private const val MAX_PASSWORD_LENGTH = 1_024
+private const val MAX_DISPLAY_NAME_LENGTH = 80
+private val INVISIBLE_OR_BIDI_REGEX = Regex("[\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF]")
+private val ASCII_EMAIL_REGEX = Regex("^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)+$")
+
+internal fun canonicalizeAuthEmail(rawEmail: String): Result<String> {
+    val normalized = Normalizer.normalize(rawEmail, Normalizer.Form.NFKC)
+        .replace(INVISIBLE_OR_BIDI_REGEX, "")
+        .trim()
+        .lowercase(Locale.US)
+    if (normalized.isEmpty()) {
+        return Result.failure(IllegalArgumentException("Please enter a valid Gmail or email address."))
+    }
+    if (normalized.length > MAX_EMAIL_LENGTH) {
+        return Result.failure(IllegalArgumentException("Email address is too long (max $MAX_EMAIL_LENGTH characters)."))
+    }
+    if (normalized.any { it.code > 0x7F }) {
+        return Result.failure(IllegalArgumentException("Use standard ASCII letters and numbers in your email address."))
+    }
+    val atIdx = normalized.indexOf('@')
+    if (atIdx <= 0 || atIdx != normalized.lastIndexOf('@') || atIdx > MAX_EMAIL_LOCAL_LENGTH) {
+        return Result.failure(IllegalArgumentException("Please enter a valid Gmail or email address."))
+    }
+    if (!ASCII_EMAIL_REGEX.matches(normalized)) {
+        return Result.failure(IllegalArgumentException("Please enter a valid Gmail or email address."))
+    }
+    return Result.success(normalized)
+}
+
+internal fun validateAuthPassword(password: String): Result<String> {
+    if (password.length < MIN_PASSWORD_LENGTH) {
+        return Result.failure(IllegalArgumentException("Password must be at least $MIN_PASSWORD_LENGTH characters."))
+    }
+    if (password.length > MAX_PASSWORD_LENGTH) {
+        return Result.failure(IllegalArgumentException("Password is too long (max $MAX_PASSWORD_LENGTH characters)."))
+    }
+    return Result.success(password)
+}
+
+internal fun sanitizeAuthDisplayName(rawName: String): String {
+    return Normalizer.normalize(rawName, Normalizer.Form.NFKC)
+        .replace(INVISIBLE_OR_BIDI_REGEX, "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .take(MAX_DISPLAY_NAME_LENGTH)
+}
 
 private val signOutInFlight = AtomicBoolean(false)
 
@@ -441,13 +492,12 @@ fun signInWithEmailCredential(
         onAuthError("Firebase configuration missing: add app/google-services.json before building.")
         return null
     }
-    val cleanEmail = email.trim()
-    if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
-        onAuthError("Please enter a valid Gmail or email address.")
+    val cleanEmail = canonicalizeAuthEmail(email).getOrElse {
+        onAuthError(it.message ?: "Please enter a valid Gmail or email address.")
         return null
     }
-    if (password.length < 6) {
-        onAuthError("Password must be at least 6 characters.")
+    val validPassword = validateAuthPassword(password).getOrElse {
+        onAuthError(it.message ?: "Password must be at least 6 characters.")
         return null
     }
 
@@ -455,7 +505,7 @@ fun signInWithEmailCredential(
         var settled = false
         try {
             executeFirebaseSignInWithRetry("signInWithEmailAndPassword") {
-                Firebase.auth.signInWithEmailAndPassword(cleanEmail, password)
+                Firebase.auth.signInWithEmailAndPassword(cleanEmail, validPassword)
             }
             warmUpAppCheckIfSignedIn()
             settled = true
@@ -498,22 +548,21 @@ fun createAccountWithEmail(
         onAuthError("Firebase configuration missing: add app/google-services.json before building.")
         return null
     }
-    val cleanEmail = email.trim()
-    val cleanName = displayName.trim().take(120)
-    if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
-        onAuthError("Please enter a valid Gmail or email address.")
+    val cleanEmail = canonicalizeAuthEmail(email).getOrElse {
+        onAuthError(it.message ?: "Please enter a valid Gmail or email address.")
         return null
     }
-    if (password.length < 6) {
-        onAuthError("Password must be at least 6 characters.")
+    val validPassword = validateAuthPassword(password).getOrElse {
+        onAuthError(it.message ?: "Password must be at least 6 characters.")
         return null
     }
+    val cleanName = sanitizeAuthDisplayName(displayName)
 
     return scope.launch {
         var settled = false
         try {
             val user = executeFirebaseSignInWithRetry("createUserWithEmailAndPassword") {
-                Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password)
+                Firebase.auth.createUserWithEmailAndPassword(cleanEmail, validPassword)
             } ?: Firebase.auth.currentUser
             if (cleanName.isNotEmpty() && user != null) {
                 runCatching {
@@ -562,9 +611,8 @@ fun sendPasswordSetupEmail(
         onError("Firebase configuration missing: add app/google-services.json before building.")
         return
     }
-    val cleanEmail = email.trim()
-    if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
-        onError("Enter your Gmail or email address first so we know where to send the link.")
+    val cleanEmail = canonicalizeAuthEmail(email).getOrElse {
+        onError("Enter a valid Gmail or email address first so we know where to send the link.")
         return
     }
 
@@ -623,14 +671,14 @@ fun linkPasswordToCurrentAccount(
         onError("Sign in with an email address first.")
         return
     }
-    if (password.length < 6) {
-        onError("Password must be at least 6 characters.")
+    val validPassword = validateAuthPassword(password).getOrElse {
+        onError(it.message ?: "Password must be at least 6 characters.")
         return
     }
 
     scope.launch {
         try {
-            val credential = EmailAuthProvider.getCredential(email, password)
+            val credential = EmailAuthProvider.getCredential(email, validPassword)
             try {
                 user.linkWithCredential(credential).await()
             } catch (recentErr: Exception) {

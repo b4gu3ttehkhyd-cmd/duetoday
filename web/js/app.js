@@ -1,5 +1,23 @@
 import { el, icon } from './dom.js?v=86';
 import {
+  applyTriggerOriginToElement,
+  attachNoteDragLift,
+  collapseRowAndRun,
+  consumeJustCompleted,
+  createCheckmarkSvg,
+  createDueTodayLogoSvg,
+  createOdometerNode,
+  createToastStackController,
+  createWordmarkLettersNode,
+  installTriggerOriginTracker,
+  markCheckCompletedNow,
+  runThemeCircularWipe,
+  sortBySavedNoteOrder,
+  wrapCardWithSwipeActions
+} from './motion-effects.js?v=1';
+
+installTriggerOriginTracker();
+import {
   BUCKET_LABELS,
   BUCKET_ORDER,
   canonicalAcademicKeys,
@@ -109,6 +127,11 @@ import {
   renderScheduleScanModal
 } from './modals.js?v=105';
 import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=2';
+import {
+  handleAccessibilityLinkClick,
+  isAccessibilityModalOpen,
+  openAccessibilityModal
+} from './accessibility-modal.js?v=1';
 import { renderInteractiveDemoShell } from './sample-demo.js?v=2';
 import { renderOnboardingWizardModal } from './onboarding.js?v=1';
 import {
@@ -205,6 +228,37 @@ const TABS = [
 const appRoot = document.getElementById('app-root');
 const modalRoot = document.getElementById('modal-root');
 const toastRoot = document.getElementById('toast-root');
+const liveStatusRegion = document.getElementById('live-status-region');
+const liveAlertRegion = document.getElementById('live-alert-region');
+let lastModalTriggerEl = null;
+let activeModalFocusTrap = null;
+
+function announceLiveRegion(region, message) {
+  if (!region) return;
+  const text = String(message || '').trim();
+  if (!text) return;
+  region.textContent = '';
+  requestAnimationFrame(() => {
+    region.textContent = text;
+  });
+}
+
+function announceStatus(message) {
+  announceLiveRegion(liveStatusRegion, message);
+}
+
+function announceAlert(message) {
+  announceLiveRegion(liveAlertRegion, message);
+}
+
+function openAccessibilityModalWithLinks(options = {}) {
+  openAccessibilityModal({
+    ...options,
+    onOpenPrivacy: openPrivacyModal,
+    onOpenFeedback: ({ category = 'accessibility' } = {}) =>
+      openModal({ type: 'feedback', initialCategory: category })
+  });
+}
 
 const platform = detectPlatform();
 
@@ -604,76 +658,46 @@ function resetCustomTheme() {
   showToast('Reset to Obsidian & White');
 }
 
-function toggleTheme(opts) {
+function toggleTheme(eventOrOpts, maybeOpts) {
+  const isEvent =
+    eventOrOpts &&
+    typeof eventOrOpts === 'object' &&
+    ('clientX' in eventOrOpts || 'currentTarget' in eventOrOpts || eventOrOpts instanceof Element);
+  const triggerEvt = isEvent ? eventOrOpts : null;
+  const opts = isEvent ? maybeOpts : eventOrOpts;
   const shouldRerender = opts && typeof opts === 'object' && 'rerender' in opts ? Boolean(opts.rerender) : true;
   const targetPresetId = state.theme === 'dark' ? 'crystal_light' : 'obsidian_white';
   const preset = THEME_PRESETS.find((p) => p.id === targetPresetId);
-  if (preset) {
-    updateCustomTheme(
-      {
-        presetId: preset.id,
-        bgHex: preset.bgHex,
-        accentHex: preset.accentHex,
-        secondaryHex: preset.secondaryHex,
-        tintHex: preset.tintHex,
-        tintDensity: preset.tintDensity
-      },
-      { rerender: shouldRerender }
-    );
-  } else {
-    applyTheme(state.theme === 'dark' ? 'light' : 'dark');
-    if (shouldRerender) render();
-  }
+
+  runThemeCircularWipe(triggerEvt, () => {
+    if (preset) {
+      updateCustomTheme(
+        {
+          presetId: preset.id,
+          bgHex: preset.bgHex,
+          accentHex: preset.accentHex,
+          secondaryHex: preset.secondaryHex,
+          tintHex: preset.tintHex,
+          tintDensity: preset.tintDensity
+        },
+        { rerender: shouldRerender }
+      );
+    } else {
+      applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+      if (shouldRerender) render();
+    }
+  });
 }
 
-let activeToastTimer = null;
+let toastStackController = null;
+let hasCompletedInitialBoot = false;
 
-function showToast(message, { actionLabel = null, onAction = null, durationMs } = {}) {
+function showToast(message, options = {}) {
   if (!toastRoot || !message) return;
-  if (activeToastTimer) {
-    clearTimeout(activeToastTimer);
-    activeToastTimer = null;
+  if (!toastStackController) {
+    toastStackController = createToastStackController(toastRoot, el);
   }
-  toastRoot.replaceChildren();
-
-  let actionHandled = false;
-  const node = el(
-    'div',
-    { className: `toast${actionLabel ? ' toast-with-action' : ''}` },
-    el('span', { className: 'toast-message' }, message),
-    actionLabel && typeof onAction === 'function'
-      ? el(
-          'button',
-          {
-            type: 'button',
-            className: 'toast-action-btn',
-            onClick: async () => {
-              if (actionHandled) return;
-              actionHandled = true;
-              if (activeToastTimer) {
-                clearTimeout(activeToastTimer);
-                activeToastTimer = null;
-              }
-              node.remove();
-              await onAction();
-            }
-          },
-          actionLabel
-        )
-      : null
-  );
-
-  toastRoot.appendChild(node);
-  const timeout = durationMs !== undefined ? durationMs : (actionLabel ? 6000 : 3200);
-  if (timeout > 0) {
-    activeToastTimer = setTimeout(() => {
-      activeToastTimer = null;
-      node.classList.add('closing');
-      setTimeout(() => {
-        if (node.parentNode) node.remove();
-      }, 180);
-    }, timeout);
-  }
+  toastStackController.push(message, options);
 }
 
 async function copyText(text, successMsg) {
@@ -943,6 +967,14 @@ function openModal(modalDescriptor) {
     clearTimeout(pendingModalCloseTimer);
     pendingModalCloseTimer = null;
   }
+  const activeEl = document.activeElement;
+  if (
+    activeEl instanceof HTMLElement &&
+    activeEl !== document.body &&
+    (!modalRoot || !modalRoot.contains(activeEl))
+  ) {
+    lastModalTriggerEl = activeEl;
+  }
   state.modal = modalDescriptor;
   renderModal();
 }
@@ -1022,7 +1054,7 @@ function closeAssignmentDetailScreen() {
       pendingItemDetailCloseTimer = null;
       clearDetailItemState();
       render();
-    }, 240);
+    }, 155);
   } else {
     clearDetailItemState();
     render();
@@ -1121,6 +1153,25 @@ async function refreshAssignmentSubmissionWeb(item, { silent = false } = {}) {
   }
 }
 
+function detachModalFocusTrap() {
+  if (activeModalFocusTrap) {
+    document.removeEventListener('keydown', activeModalFocusTrap, true);
+    activeModalFocusTrap = null;
+  }
+}
+
+function restoreModalFocus() {
+  const trigger = lastModalTriggerEl;
+  lastModalTriggerEl = null;
+  if (trigger && typeof trigger.focus === 'function' && document.contains(trigger)) {
+    try {
+      trigger.focus({ preventScroll: true });
+    } catch {
+      trigger.focus();
+    }
+  }
+}
+
 function closeModal() {
   const backdrop = modalRoot?.querySelector('.modal-backdrop');
   if (!state.modal && !backdrop && (!modalRoot || !modalRoot.childNodes.length)) return;
@@ -1128,16 +1179,19 @@ function closeModal() {
     clearTimeout(pendingModalCloseTimer);
     pendingModalCloseTimer = null;
   }
+  detachModalFocusTrap();
   if (backdrop) {
     backdrop.classList.add('closing');
     pendingModalCloseTimer = setTimeout(() => {
       pendingModalCloseTimer = null;
       state.modal = null;
       renderModal();
-    }, 190);
+      restoreModalFocus();
+    }, 150);
   } else {
     state.modal = null;
     renderModal();
+    restoreModalFocus();
   }
 }
 
@@ -1230,7 +1284,7 @@ function closeGeminiOverlay() {
       state.geminiTopUpOpen = false;
       state.geminiPaywallPreselect = null;
       render();
-    }, 310);
+    }, 155);
   } else {
     state.geminiOpen = false;
     state.geminiTopUpOpen = false;
@@ -1271,7 +1325,7 @@ function closeNoteDetailScreen() {
       pendingNoteDetailCloseTimer = null;
       state.detailNoteDocId = null;
       render();
-    }, 240);
+    }, 155);
   } else {
     state.detailNoteDocId = null;
     render();
@@ -1280,7 +1334,7 @@ function closeNoteDetailScreen() {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (isPrivacyModalOpen()) {
+    if (isPrivacyModalOpen() || isAccessibilityModalOpen()) {
       return;
     }
     if (state.modal) {
@@ -2445,6 +2499,7 @@ async function executeToggleItem(item) {
   };
 
   try {
+    if (!markAsDue) markCheckCompletedNow(item.docId);
     applyLocalStatus(nextState);
     if (cloudDocIds.length) {
       await updateAcademicItemStatus(uid, cloudDocIds, nextState);
@@ -2501,6 +2556,7 @@ async function executeToggleNote(note) {
   inFlightNoteMutations.add(note.docId);
   const prevDone = Boolean(note.completed);
   try {
+    if (!prevDone) markCheckCompletedNow(note.docId);
     await toggleNoteFieldCloud(uid, note, 'completed', !prevDone);
     let undoRan = false;
     showToast(prevDone ? 'Marked as due' : 'Marked as done', {
@@ -2556,7 +2612,10 @@ function requestDeleteNote(note) {
       if (inFlightNoteMutations.has(note.docId) || state.user?.uid !== uid) return;
       inFlightNoteMutations.add(note.docId);
       try {
-        await deletePersonalNoteCloud(uid, note.docId);
+        const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(note.docId)
+          : String(note.docId).replace(/"/g, '\\"');
+        await collapseRowAndRun(`[data-row-id="${escapedId}"]`, () => deletePersonalNoteCloud(uid, note.docId));
         if (state.detailNoteDocId === note.docId) {
           state.detailNoteDocId = null;
         }
@@ -3367,156 +3426,25 @@ function courseMapById() {
   return map;
 }
 
-function createBootScreenNode(labelText = 'Loading DueToday…') {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svgEl = (tag, attrs = {}) => {
-    const node = document.createElementNS(ns, tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      node.setAttribute(k, String(v));
-    }
-    return node;
-  };
-
-  const svg = svgEl('svg', {
-    class: 'boot-logo-svg',
-    viewBox: '0 0 512 512',
-    role: 'img',
-    'aria-label': 'DueToday'
-  });
-
-  const defs = svgEl('defs');
-  const addLinear = (id, x1, y1, x2, y2, stops) => {
-    const g = svgEl('linearGradient', { id, x1, y1, x2, y2 });
-    for (const [offset, color, opacity] of stops) {
-      g.appendChild(svgEl('stop', { offset, 'stop-color': color, 'stop-opacity': opacity }));
-    }
-    defs.appendChild(g);
-  };
-
-  addLinear('bootGlassCore', '15%', '10%', '85%', '95%', [
-    ['0%', '#4A4A58', '0.92'],
-    ['42%', '#14141C', '0.96'],
-    ['82%', '#282834', '0.94'],
-    ['100%', '#EAEAF4', '0.95']
-  ]);
-  addLinear('bootCrystalRim', '0%', '0%', '100%', '100%', [
-    ['0%', '#FFFFFF', '0.95'],
-    ['40%', '#B8B8C8', '0.72'],
-    ['72%', '#FFFFFF', '0.96'],
-    ['100%', '#FFFFFF', '1']
-  ]);
-  addLinear('bootTopSpec', '0%', '0%', '0%', '100%', [
-    ['0%', '#FFFFFF', '0.88'],
-    ['65%', '#FFFFFF', '0.12'],
-    ['100%', '#FFFFFF', '0']
-  ]);
-
-  const caustic = svgEl('radialGradient', { id: 'bootCausticGlow', cx: '43%', cy: '76%', r: '36%' });
-  for (const [offset, color, opacity] of [
-    ['0%', '#FFFFFF', '0.85'],
-    ['45%', '#FFFFFF', '0.22'],
-    ['100%', '#FFFFFF', '0']
-  ]) {
-    caustic.appendChild(svgEl('stop', { offset, 'stop-color': color, 'stop-opacity': opacity }));
-  }
-  defs.appendChild(caustic);
-
-  const filter = svgEl('filter', {
-    id: 'bootOpticBloom',
-    x: '-24%',
-    y: '-24%',
-    width: '148%',
-    height: '148%'
-  });
-  filter.appendChild(
-    svgEl('feDropShadow', {
-      dx: '0',
-      dy: '14',
-      stdDeviation: '16',
-      'flood-color': '#FFFFFF',
-      'flood-opacity': '0.34'
-    })
-  );
-  defs.appendChild(filter);
-  svg.appendChild(defs);
-
-  svg.appendChild(
-    svgEl('ellipse', {
-      class: 'boot-caustic-ellipse',
-      cx: '220',
-      cy: '396',
-      rx: '112',
-      ry: '38',
-      fill: 'url(#bootCausticGlow)'
-    })
-  );
-
-  const paths = [
-    {
-      class: 'boot-check-shadow',
-      d: 'M114 274 L214 374 L402 152',
-      stroke: '#08080C',
-      'stroke-opacity': '0.55',
-      'stroke-width': '112'
-    },
-    {
-      class: 'boot-check-rim',
-      d: 'M114 274 L214 374 L402 152',
-      stroke: 'url(#bootCrystalRim)',
-      'stroke-width': '102',
-      filter: 'url(#bootOpticBloom)'
-    },
-    {
-      class: 'boot-check-core',
-      d: 'M114 274 L214 374 L402 152',
-      stroke: 'url(#bootGlassCore)',
-      'stroke-width': '80'
-    },
-    {
-      class: 'boot-check-spec',
-      d: 'M106 258 L214 358 L392 142',
-      stroke: 'url(#bootTopSpec)',
-      'stroke-width': '18'
-    },
-    {
-      class: 'boot-check-bottom',
-      d: 'M138 308 L214 384 L388 182',
-      stroke: '#FFFFFF',
-      'stroke-opacity': '0.82',
-      'stroke-width': '10'
-    },
-    {
-      class: 'boot-check-shimmer',
-      d: 'M114 274 L214 374 L402 152',
-      stroke: '#FFFFFF',
-      'stroke-opacity': '0.9',
-      'stroke-width': '22'
-    }
-  ];
-
-  for (const p of paths) {
-    svg.appendChild(
-      svgEl('path', {
-        ...p,
-        pathLength: '100',
-        fill: 'none',
-        'stroke-linecap': 'round',
-        'stroke-linejoin': 'round'
-      })
-    );
-  }
+function createBootScreenNode(labelText = 'Loading DueToday…', { mode = 'boot' } = {}) {
+  const effectiveMode = mode === 'loading' || hasCompletedInitialBoot ? 'loading' : 'boot';
+  const logoSvg = createDueTodayLogoSvg({ mode: effectiveMode, size: 68 });
+  const wordmark = createWordmarkLettersNode('DueToday');
 
   return el(
     'div',
-    { className: 'boot-screen', 'aria-live': 'polite' },
+    {
+      className: `boot-screen${effectiveMode === 'loading' ? ' is-loading-mode' : ''}`,
+      'aria-live': 'polite'
+    },
     el(
       'div',
       { className: 'boot-brand' },
-      el('div', { className: 'boot-aura', 'aria-hidden': 'true' }),
-      el('div', { className: 'boot-orbit', 'aria-hidden': 'true' }),
-      el('div', { className: 'boot-logo-stage' }, svg)
+      el('div', { className: 'boot-logo-stage' }, logoSvg)
     ),
-    el('p', { className: 'boot-label' }, labelText)
+    effectiveMode === 'boot'
+      ? wordmark
+      : el('p', { className: 'boot-label' }, labelText)
   );
 }
 
@@ -3556,17 +3484,18 @@ function render() {
       if (labelEl) labelEl.textContent = 'Loading DueToday…';
       return;
     }
-    appRoot.replaceChildren(createBootScreenNode('Loading DueToday…'));
+    appRoot.replaceChildren(createBootScreenNode('Loading DueToday…', { mode: hasCompletedInitialBoot ? 'loading' : 'boot' }));
     return;
   }
 
+  hasCompletedInitialBoot = true;
   appRoot.replaceChildren();
 
   if (state.demoMode) {
     appRoot.appendChild(
       renderInteractiveDemoShell({
         theme: state.theme,
-        onToggleTheme: () => toggleTheme({ rerender: false }),
+        onToggleTheme: (e) => toggleTheme(e, { rerender: false }),
         onExitDemo: () => {
           state.demoMode = false;
           render();
@@ -3623,7 +3552,8 @@ function render() {
         },
         onOpenIosGuide: () => openModal({ type: 'ios' }),
         onOpenFeedback: ({ category = 'bug' } = {}) => openModal({ type: 'feedback', initialCategory: category }),
-        onOpenPrivacy: openPrivacyModal
+        onOpenPrivacy: openPrivacyModal,
+        onOpenAccessibility: openAccessibilityModalWithLinks
       })
     );
     observeScrollReveals(appRoot, {
@@ -3836,16 +3766,25 @@ function renderWorkspaceShell(navAnim) {
           : '';
   const shouldStagger = Boolean(stackAnimClass);
   const mainStack = el('div', { className: `workspace-stack${stackAnimClass}` });
-  const main = el('main', { className: 'workspace-main' }, mainStack);
+  const main = el('main', { id: 'main-content', tabIndex: '-1', className: 'workspace-main' }, mainStack);
   if (state.syncError) {
     mainStack.appendChild(
       el(
         'div',
-        { className: 'info-callout warn row-between', style: { gap: '10px', alignItems: 'center' } },
+        {
+          className: 'info-callout warn row-between',
+          role: 'alert',
+          style: { gap: '10px', alignItems: 'center' }
+        },
         el(
           'div',
           { className: 'stack-sm', style: { gap: '2px' } },
-          el('strong', {}, 'Sync notice'),
+          el(
+            'strong',
+            { className: 'row-gap', style: { gap: '6px', alignItems: 'center' } },
+            icon('alert', 15),
+            'Sync notice'
+          ),
           el('span', {}, state.syncError)
         ),
         el(
@@ -3995,7 +3934,8 @@ function renderWorkspaceShell(navAnim) {
     }
   }
 
-  return el('div', { className: 'workspace-shell' }, desktopRail, main, fab, screenDock, mobileNav, assignmentDetailOverlay, noteDetailOverlay, geminiOverlay);
+  const skipLink = el('a', { href: '#main-content', className: 'skip-link' }, 'Skip to main content');
+  return el('div', { className: 'workspace-shell' }, skipLink, desktopRail, main, fab, screenDock, mobileNav, assignmentDetailOverlay, noteDetailOverlay, geminiOverlay);
 }
 
 function renderMobileFab() {
@@ -4166,7 +4106,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
             'div',
             { className: 'row-between', style: { fontSize: '12.5px', color: 'rgba(255,255,255,0.85)' } },
             el('span', {}, todayTotal > 0 ? `${completedToday.length} of ${todayTotal} done today` : 'All clear for today'),
-            el('span', { className: 'mono' }, `${progressPct}%`)
+            createOdometerNode('today:progress', `${progressPct}%`, { className: 'mono' })
           ),
           el('div', { className: 'progress-track' }, progressFillEl)
         )
@@ -4583,7 +4523,7 @@ function pulseMetric(value, label, { isAlert = false } = {}) {
   return el(
     'div',
     { className: `pulse-metric${isAlert ? ' is-alert' : ''}` },
-    el('span', { className: 'pulse-metric-value' }, String(value)),
+    el('span', { className: 'pulse-metric-value' }, createOdometerNode(`pulse:${label}`, value)),
     el('span', { className: 'pulse-metric-label' }, label)
   );
 }
@@ -5356,7 +5296,7 @@ function renderAcademicItemCard(item, courseMap) {
         className: `item-grade-pill ${gradeTone}`,
         title: `Grade: ${gradeDisplay.primaryText}${gradeDisplay.secondaryText ? ` (${gradeDisplay.secondaryText})` : ''}`
       },
-      gradeDisplay.compactBadge
+      createOdometerNode(`grade:${item.docId || item.itemId || item.title}`, gradeDisplay.compactBadge)
     );
   }
 
@@ -5409,7 +5349,8 @@ function renderAcademicItemCard(item, courseMap) {
   if (missing) cardClasses.push('is-missing');
   else if (unsubmittedLate) cardClasses.push('is-late');
 
-  return el(
+  const animateCheck = consumeJustCompleted(item.docId);
+  const cardEl = el(
     'div',
     {
       className: cardClasses.join(' '),
@@ -5427,7 +5368,7 @@ function renderAcademicItemCard(item, courseMap) {
           requestToggleItem(item);
         }
       },
-      done ? icon('check', 16) : null
+      createCheckmarkSvg(done, animateCheck)
     ),
     el(
       'div',
@@ -5456,6 +5397,12 @@ function renderAcademicItemCard(item, courseMap) {
         : null
     )
   );
+
+  return wrapCardWithSwipeActions(cardEl, {
+    done,
+    onToggleComplete: () => requestToggleItem(item),
+    itemId: item.docId || item.itemId || ''
+  });
 }
 
 /* ---------- NOTES TAB ---------- */
@@ -5523,14 +5470,21 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
     )
   );
 
-  if (filtered.length) {
-    container.appendChild(
-      el(
-        'div',
-        { className: 'stack-sm' },
-        ...filtered.map((n, idx) => markScrollReveal(renderNoteCard(n), `notes:item:${state.noteFilter}:${n.docId || idx}`))
+  const noteOrderKey = state.user?.uid ? `duetoday_note_order_v1_${state.user.uid}_${state.noteFilter}` : '';
+  const orderedNotes = sortBySavedNoteOrder(filtered, noteOrderKey);
+
+  if (orderedNotes.length) {
+    const listEl = el(
+      'div',
+      { className: 'stack-sm notes-reorder-list' },
+      ...orderedNotes.map((n, idx) =>
+        markScrollReveal(renderNoteCard(n, { enableDrag: orderedNotes.length > 1 }), `notes:item:${state.noteFilter}:${n.docId || idx}`)
       )
     );
+    if (orderedNotes.length > 1) {
+      attachNoteDragLift(listEl, { storageKey: noteOrderKey, onAnnounce: announceStatus });
+    }
+    container.appendChild(listEl);
   } else {
     container.appendChild(
       markScrollReveal(
@@ -5546,12 +5500,14 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
   }
 }
 
-function renderNoteCard(note) {
+function renderNoteCard(note, { enableDrag = false } = {}) {
   const done = Boolean(note.completed);
   const isRecurring = isDailyRecurringNote(note);
   const reminderSummary = formatNoteScheduleSummary(note);
   const isPast = isNoteReminderPast(note);
-  return el(
+  const animateCheck = consumeJustCompleted(note.docId);
+
+  const cardEl = el(
     'div',
     {
       className: `item-card${done ? ' done' : ''}`,
@@ -5569,7 +5525,7 @@ function renderNoteCard(note) {
           requestToggleNote(note);
         }
       },
-      done ? icon('check', 16) : null
+      createCheckmarkSvg(done, animateCheck)
     ),
     el(
       'div',
@@ -5579,18 +5535,35 @@ function renderNoteCard(note) {
         { className: 'row-between', style: { alignItems: 'flex-start' } },
         el('h3', { className: 'item-title' }, note.title),
         el(
-          'button',
-          {
-            type: 'button',
-            className: 'icon-btn',
-            style: { width: '34px', height: '34px', color: note.pinned ? 'var(--secondary)' : 'var(--muted)' },
-            'aria-label': note.pinned ? 'Unpin note' : 'Pin note',
-            onClick: (e) => {
-              e.stopPropagation();
-              handleToggleNotePin(note);
-            }
-          },
-          icon('pin', 17)
+          'div',
+          { className: 'row-gap', style: { gap: '2px', flexShrink: '0' } },
+          enableDrag
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'icon-btn note-drag-handle drag-handle-btn',
+                  title: 'Drag or press Up/Down arrow keys to reorder',
+                  'aria-label': `Reorder ${note.title}. Use Up or Down arrow keys to move.`,
+                  onClick: (e) => e.stopPropagation()
+                },
+                el('span', { className: 'drag-dots', 'aria-hidden': 'true' }, '⋮⋮')
+              )
+            : null,
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'icon-btn',
+              style: { color: note.pinned ? 'var(--secondary)' : 'var(--muted)' },
+              'aria-label': note.pinned ? 'Unpin note' : 'Pin note',
+              onClick: (e) => {
+                e.stopPropagation();
+                handleToggleNotePin(note);
+              }
+            },
+            icon('pin', 17)
+          )
         )
       ),
       note.body
@@ -5616,6 +5589,15 @@ function renderNoteCard(note) {
         : null
     )
   );
+
+  const wrapped = wrapCardWithSwipeActions(cardEl, {
+    done,
+    onToggleComplete: () => requestToggleNote(note),
+    onDelete: () => requestDeleteNote(note),
+    itemId: note.docId || ''
+  });
+  if (note.docId) wrapped.dataset.noteId = String(note.docId);
+  return wrapped;
 }
 
 /* ---------- ACCOUNT TAB ---------- */
@@ -6259,7 +6241,16 @@ function renderDataAndPrivacyAccountCard() {
           },
           'Privacy & Security Policy'
         ),
-        el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use')
+        el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use'),
+        el(
+          'a',
+          {
+            href: './accessibility.html',
+            className: 'site-footer-link',
+            onClick: (e) => handleAccessibilityLinkClick(e, openAccessibilityModalWithLinks)
+          },
+          'Accessibility'
+        )
       ),
       el(
         'span',
@@ -6354,8 +6345,13 @@ function renderCanvasAccountCard() {
     state.canvasSyncError
       ? el(
           'div',
-          { className: 'info-callout error' },
-          el('strong', {}, 'Last sync issue'),
+          { className: 'info-callout error', role: 'alert' },
+          el(
+            'strong',
+            { className: 'row-gap', style: { gap: '6px', alignItems: 'center' } },
+            icon('alert', 15),
+            'Last sync issue'
+          ),
           el('span', {}, state.canvasSyncError)
         )
       : null,
@@ -6765,6 +6761,54 @@ function renderModal() {
       })
     );
   }
+  const activeSheet = modalRoot?.querySelector('.modal-sheet');
+  detachModalFocusTrap();
+  if (activeSheet) {
+    applyTriggerOriginToElement(activeSheet);
+    if (!activeSheet.hasAttribute('tabindex')) {
+      activeSheet.setAttribute('tabindex', '-1');
+    }
+    const getFocusable = () =>
+      Array.from(
+        activeSheet.querySelectorAll(
+          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((node) => node instanceof HTMLElement && node.offsetParent !== null);
+
+    activeModalFocusTrap = (event) => {
+      if (event.key !== 'Tab' || !modalRoot?.contains(activeSheet)) return;
+      const focusable = getFocusable();
+      if (!focusable.length) {
+        event.preventDefault();
+        activeSheet.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey) {
+        if (document.activeElement === first || !activeSheet.contains(document.activeElement)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !activeSheet.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', activeModalFocusTrap, true);
+
+    requestAnimationFrame(() => {
+      if (!modalRoot?.contains(activeSheet)) return;
+      if (activeSheet.contains(document.activeElement)) return;
+      const focusable = getFocusable();
+      const target = focusable[0] || activeSheet;
+      try {
+        target.focus({ preventScroll: true });
+      } catch {
+        target.focus();
+      }
+    });
+  }
 }
 
 /* ---------- BOOTSTRAP ---------- */
@@ -7016,6 +7060,8 @@ async function bootstrap() {
       const params = new URLSearchParams(window.location.search || '');
       if (hash === '#privacy' || params.get('privacy') === '1') {
         openPrivacyModal();
+      } else if (hash === '#accessibility' || params.get('accessibility') === '1') {
+        openAccessibilityModalWithLinks();
       }
     } catch {
       // Never crash on malformed URL params or hashes
@@ -7126,6 +7172,7 @@ function initMainTabSwipeGesture() {
         state.detailItemKey ||
         state.modal ||
         isPrivacyModalOpen() ||
+        isAccessibilityModalOpen() ||
         (modalRoot && modalRoot.children.length > 0)
       ) {
         swipe = null;

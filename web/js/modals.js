@@ -1623,9 +1623,16 @@ export function renderEmailAuthModal({
   const successBox = el('div', { className: 'info-callout', style: { display: 'none' }, role: 'status' });
   const googleStatusBox = el('div', { className: 'info-callout', style: { display: 'none' }, role: 'status' });
 
-  const showError = (msg, { showRetryGoogle = false } = {}) => {
+  const showError = (msg, { showRetryGoogle = false, invalidEl = null } = {}) => {
     successBox.style.display = 'none';
-    const children = [el('span', {}, msg)];
+    const children = [
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px', alignItems: 'flex-start' } },
+        el('span', { 'aria-hidden': 'true', style: { flexShrink: '0', marginTop: '1px' } }, icon('error', 16)),
+        el('span', {}, msg)
+      )
+    ];
     if (showRetryGoogle && onGoogleFallback) {
       children.push(
         el(
@@ -1654,15 +1661,27 @@ export function renderEmailAuthModal({
     }
     errorBox.replaceChildren(...children);
     errorBox.style.display = 'flex';
+    if (invalidEl && invalidEl instanceof HTMLElement) {
+      invalidEl.setAttribute('aria-invalid', 'true');
+    }
   };
   const showSuccess = (msg) => {
     errorBox.style.display = 'none';
-    successBox.replaceChildren(el('span', {}, msg));
+    successBox.replaceChildren(
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px', alignItems: 'flex-start' } },
+        el('span', { 'aria-hidden': 'true', style: { flexShrink: '0', marginTop: '1px' } }, icon('check', 16)),
+        el('span', {}, msg)
+      )
+    );
     successBox.style.display = 'flex';
   };
   const clearBanners = () => {
     errorBox.style.display = 'none';
     successBox.style.display = 'none';
+    emailInput?.removeAttribute?.('aria-invalid');
+    passwordInput?.removeAttribute?.('aria-invalid');
   };
 
   function cancelGoogleFlow() {
@@ -1760,14 +1779,17 @@ export function renderEmailAuthModal({
   );
 
   const emailInput = el('input', {
+    id: 'auth-email-field',
     type: 'email',
     className: 'input',
     placeholder: 'you@gmail.com',
     autocomplete: 'email',
     inputmode: 'email',
     autocapitalize: 'none',
-    spellcheck: 'false'
+    spellcheck: 'false',
+    required: true
   });
+  emailInput.addEventListener('input', () => emailInput.removeAttribute('aria-invalid'));
 
   const passwordInput = el('input', {
     type: 'password',
@@ -1776,6 +1798,7 @@ export function renderEmailAuthModal({
     autocomplete: 'current-password',
     'aria-describedby': 'auth-password-rules'
   });
+  passwordInput.addEventListener('input', () => passwordInput.removeAttribute('aria-invalid'));
 
   const togglePasswordBtn = el(
     'button',
@@ -1970,12 +1993,12 @@ export function renderEmailAuthModal({
         const password = passwordInput.value;
         const displayName = nameInput.value.trim();
         if (!email || !email.includes('@')) {
-          showError('Please enter a valid Gmail or email address.');
+          showError('Please enter a valid Gmail or email address.', { invalidEl: emailInput });
           emailInput.focus();
           return;
         }
         if (mode !== 'emaillink' && password.length < 6) {
-          showError('Password must be at least 6 characters.');
+          showError('Password must be at least 6 characters.', { invalidEl: passwordInput });
           passwordInput.focus();
           return;
         }
@@ -3730,34 +3753,59 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
       iconName: 'chat',
       subject: 'DueToday Student Quote (With Permission)',
       placeholder: 'Share a short honest quote about how you use DueToday (e.g., Canvas deadlines, schedule, grades, or focus timer).'
+    },
+    {
+      id: 'accessibility',
+      label: 'Accessibility Issue',
+      iconName: 'shield',
+      subject: 'DueToday Accessibility Feedback',
+      placeholder: 'Describe the screen, control, contrast, keyboard, or screen-reader issue you encountered and your device/browser.'
     }
   ];
 
   let activeCategory = categories.some((c) => c.id === initialCategory) ? initialCategory : 'bug';
   let quotePermission = false;
 
-  const statusBox = el('div', { className: 'info-callout', style: { display: 'none' } });
+  const statusBox = el('div', {
+    className: 'info-callout',
+    role: 'status',
+    'aria-live': 'polite',
+    style: { display: 'none' }
+  });
   const showStatus = (msg, tone = '') => {
     statusBox.className = tone ? `info-callout ${tone}` : 'info-callout';
-    statusBox.replaceChildren(el('span', {}, msg));
+    statusBox.setAttribute('role', tone === 'warn' || tone === 'error' ? 'alert' : 'status');
+    statusBox.setAttribute('aria-live', tone === 'warn' || tone === 'error' ? 'assertive' : 'polite');
+    statusBox.replaceChildren(
+      el(
+        'div',
+        { className: 'row-gap', style: { gap: '8px', alignItems: 'flex-start' } },
+        el('span', { 'aria-hidden': 'true', style: { flexShrink: '0', marginTop: '1px' } }, icon(tone === 'warn' || tone === 'error' ? 'error' : 'check', 16)),
+        el('span', {}, msg)
+      )
+    );
     statusBox.style.display = 'flex';
   };
   const clearStatus = () => {
     statusBox.style.display = 'none';
+    messageInput?.removeAttribute?.('aria-invalid');
   };
 
   const nameInput = el('input', {
+    id: 'feedback-sender-input',
     className: 'input',
     type: 'text',
     maxLength: 80,
-    autocomplete: 'off',
+    autocomplete: 'name',
     placeholder: 'Optional — e.g., Alex C., Grade 10 (or leave blank)'
   });
 
   const messageInput = el('textarea', {
+    id: 'feedback-message-input',
     className: 'textarea',
     rows: 4,
     maxLength: 2000,
+    required: true,
     placeholder: categories.find((c) => c.id === activeCategory)?.placeholder || ''
   });
   messageInput.addEventListener('input', clearStatus);
@@ -3827,6 +3875,7 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
   function validateDraft() {
     const message = messageInput.value.trim();
     if (!message) {
+      messageInput.setAttribute('aria-invalid', 'true');
       showStatus('Please write a short message first so your email draft is ready to send.', 'warn');
       messageInput.focus();
       return null;
