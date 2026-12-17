@@ -61,8 +61,7 @@ export function renderLandingHub({
         'button',
         { type: 'button', className: 'btn hero-btn-primary', onClick: onOpenWorkspace },
         icon('today', 18),
-        'Open My Workspace',
-        icon('arrowRight', 16)
+        'Open My Workspace'
       )
     );
     if (onOpenDemo) {
@@ -287,24 +286,13 @@ export function renderLandingHub({
               el(
                 'div',
                 { className: 'hero-eyebrow-row' },
-                el(
-                  'span',
-                  { className: 'hero-pill' },
-                  el('span', { className: 'hero-pill-dot', 'aria-hidden': 'true' }),
-                  'HONG KONG ADVENTIST ACADEMY • CANVAS LMS'
-                ),
-                el(
-                  'span',
-                  { className: 'hero-free-badge' },
-                  icon('check', 13),
-                  'Free for HKAA students'
-                )
+                el('span', { className: 'hero-pill' }, 'Free for HKAA students')
               ),
               el('h1', { className: 'hero-headline' }, 'Built for Hong Kong Adventist Academy students.'),
               el(
                 'p',
                 { className: 'hero-subtitle' },
-                'Sync your Canvas assignments, live grades, exam countdowns, and weekly timetable in one calm place — across web, Android, and iPhone.'
+                'For Hong Kong Adventist Academy and Canvas LMS — sync assignments, live grades, exam countdowns, and your weekly timetable in one calm place across web, Android, and iPhone.'
               ),
               el('div', { className: 'hero-cta-row' }, ...heroCtas),
               el(
@@ -388,7 +376,7 @@ export function renderLandingHub({
             'div',
             { className: 'mobile-sticky-cta-copy' },
             el('strong', {}, 'DueToday'),
-            el('span', {}, 'Free for HKAA students · Read-only sync')
+            el('span', {}, 'Free for HKAA students, read-only sync')
           ),
           el(
             'div',
@@ -442,15 +430,10 @@ function renderHeroPreviewWindow({ onOpenDemo }) {
       { className: 'hero-window-bar' },
       el('div', { className: 'hero-window-dots', 'aria-hidden': 'true' }, el('span'), el('span'), el('span')),
       el(
-        'div',
-        { className: 'row-gap', style: { gap: '8px' } },
-        el('span', { className: 'hero-example-tag' }, 'EXAMPLE DATA'),
-        el(
-          'span',
-          { className: 'hero-window-status' },
-          icon('check', 12),
-          'Synced • Canvas LMS'
-        )
+        'span',
+        { className: 'hero-window-status' },
+        icon('check', 12),
+        'Synced / Canvas LMS'
       )
     ),
     el(
@@ -461,19 +444,25 @@ function renderHeroPreviewWindow({ onOpenDemo }) {
         { className: 'hero-mini-pulse' },
         el(
           'div',
+          { className: 'hero-mini-pulse-head' },
+          el('span', { className: 'hero-example-tag' }, 'EXAMPLE DATA'),
+          el('span', { className: 'hero-mini-pulse-caption' }, 'Sample student day')
+        ),
+        el(
+          'div',
           { className: 'hero-mini-stats' },
           el('div', { className: 'hero-mini-stat' }, el('strong', {}, '6'), el('span', {}, 'Classes Today')),
           el('div', { className: 'hero-mini-stat' }, el('strong', {}, '2'), el('span', {}, 'Due Today')),
-          el('div', { className: 'hero-mini-stat' }, el('strong', {}, '94%'), el('span', {}, 'Sample Avg'))
+          el('div', { className: 'hero-mini-stat hero-mini-stat-avg' }, el('strong', {}, '94%'), el('span', {}, 'Sample Avg'))
         ),
         el('div', { className: 'hero-mini-bar', 'aria-hidden': 'true' }, el('div', { className: 'hero-mini-bar-fill' }))
       ),
       el(
         'div',
         { className: 'hero-mini-list' },
-        heroPreviewItem('#2E8B73', 'AP Chemistry · Period 3', '10:15 AM – 11:00 AM · Science Lab 2', 'In 20m', 'live', 'timer'),
-        heroPreviewItem('#D96B43', 'Chapter 6 Worksheet: Quadratics', 'Algebra II · Canvas Assignment · 25 pts', 'Due 11:59 PM', 'urgent', 'due'),
-        heroPreviewItem('#4A7BD0', 'Biology Quiz Revision', 'Pinned reminder · Focus timer linked', 'Synced', 'info', 'check')
+        heroPreviewItem('#2E8B73', 'AP Chemistry, Period 3', '10:15 AM – 11:00 AM, Science Lab 2', 'In 20m', 'live', 'timer'),
+        heroPreviewItem('#D96B43', 'Chapter 6 Worksheet: Quadratics', 'Algebra II, Canvas Assignment, 25 pts', 'Due 11:59 PM', 'urgent', 'due'),
+        heroPreviewItem('#4A7BD0', 'Biology Quiz Revision', 'Pinned reminder, focus timer linked', 'Synced', 'info', 'check')
       ),
       el(
         'div',
@@ -488,8 +477,7 @@ function renderHeroPreviewWindow({ onOpenDemo }) {
           ? el(
               'button',
               { type: 'button', className: 'hero-preview-launch-btn', onClick: onOpenDemo },
-              'Open Demo',
-              icon('arrowRight', 13)
+              'Open Demo'
             )
           : el('span', { className: 'mono', style: { fontSize: '10.5px', opacity: '0.85' } }, 'Sample')
       )
@@ -513,13 +501,12 @@ function heroPreviewItem(accentColor, title, subtitle, pillText, pillType, statu
 }
 
 function renderFeaturesSection() {
+  const leadFeature = {
+    title: 'Canvas LMS Sync & Live Grades',
+    desc: 'Connect via read-only Canvas API token or no-token .ics calendar feed to keep assignments, course grades, announcements, and teacher comments in one clean place.'
+  };
+
   const features = [
-    {
-      iconName: 'cloud',
-      tone: '',
-      title: 'Canvas LMS Sync & Live Grades',
-      desc: 'Connect via read-only Canvas API token or no-token .ics calendar feed to keep assignments, course grades, announcements, and teacher comments in one clean place.'
-    },
     {
       iconName: 'error',
       tone: 'terracotta',
@@ -552,6 +539,12 @@ function renderFeaturesSection() {
     }
   ];
 
+  const leadPreviewRows = [
+    { color: '#2E8B73', course: 'AP Chemistry', meta: 'Lab Report 4, due Thu', grade: '93%' },
+    { color: '#D96B43', course: 'Algebra II', meta: 'Chapter 6 Worksheet, 25 pts', grade: '91%' },
+    { color: '#4A7BD0', course: 'English Literature', meta: 'Essay Draft, comment posted', grade: '95%' }
+  ];
+
   return el(
     'section',
     { id: 'features', className: 'landing-section', 'aria-label': 'Core features' },
@@ -564,7 +557,7 @@ function renderFeaturesSection() {
         el(
           'p',
           { className: 'section-intro-desc' },
-          'Built around real school weeks: overdue triage, exam countdowns, weekly summaries, deadline reminders, and offline access when hallway Wi-Fi drops.'
+          'Built around typical school weeks: overdue triage, exam countdowns, weekly summaries, deadline reminders, and offline access when hallway Wi-Fi drops.'
         )
       ),
       'landing:features-intro'
@@ -572,16 +565,59 @@ function renderFeaturesSection() {
     el(
       'div',
       { className: 'feature-grid' },
+      markScrollReveal(
+        el(
+          'article',
+          { className: 'feature-card feature-card-lead' },
+          el(
+            'div',
+            { className: 'feature-lead-copy' },
+            el('span', { className: 'feature-lead-kicker' }, 'Read-only Canvas integration'),
+            el('h3', { className: 'heading-md' }, leadFeature.title),
+            el('p', {}, leadFeature.desc),
+            el(
+              'div',
+              { className: 'feature-lead-meta' },
+              el('span', { className: 'badge badge-neutral' }, 'Access Token or .ics Feed'),
+              el('span', { className: 'badge badge-neutral' }, 'Courses, Grades, Announcements')
+            )
+          ),
+          el(
+            'div',
+            { className: 'feature-lead-preview', 'aria-label': 'Sample synced Canvas courses preview' },
+            el(
+              'div',
+              { className: 'feature-lead-preview-head' },
+              el('span', { className: 'mono' }, 'Example course snapshot'),
+              el('span', { className: 'mono muted' }, 'Read-only')
+            ),
+            ...leadPreviewRows.map((row) =>
+              el(
+                'div',
+                { className: 'feature-lead-row', style: { borderLeftColor: row.color } },
+                el(
+                  'div',
+                  { className: 'feature-lead-row-copy' },
+                  el('strong', {}, row.course),
+                  el('span', { className: 'muted' }, row.meta)
+                ),
+                el('span', { className: 'mono feature-lead-grade' }, row.grade)
+              )
+            )
+          )
+        ),
+        'landing:feature:0'
+      ),
       ...features.map((f, idx) =>
         markScrollReveal(
           el(
             'article',
-            { className: 'feature-card' },
+            { className: `feature-card${idx >= 3 ? ' feature-card-half' : ''}` },
             el('div', { className: `platform-icon-box${f.tone ? ` ${f.tone}` : ''}` }, icon(f.iconName, 22)),
             el('h3', { className: 'heading-md' }, f.title),
             el('p', {}, f.desc)
           ),
-          `landing:feature:${idx}`
+          `landing:feature:${idx + 1}`
         )
       )
     )
@@ -619,7 +655,7 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
               'div',
               { className: 'showcase-connector', 'aria-hidden': 'true' },
               el('span', { className: 'showcase-pulse-dot' }),
-              el('span', { className: 'mono showcase-connector-label' }, 'GET · Read-Only')
+              el('span', { className: 'mono showcase-connector-label' }, 'GET / Read-Only')
             ),
             el(
               'div',
@@ -645,7 +681,6 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
           el(
             'div',
             { className: 'showcase-copy stack-sm' },
-            el('span', { className: 'eyebrow' }, 'LIVE READ-ONLY ARCHITECTURE'),
             el('h3', { className: 'heading-md' }, 'See how read-only Canvas sync works'),
             el(
               'p',
@@ -693,7 +728,6 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
           el(
             'div',
             { className: 'showcase-copy stack-sm' },
-            el('span', { className: 'eyebrow' }, 'ON-DEVICE TIMETABLE IMPORT'),
             el('h3', { className: 'heading-md' }, 'Turn a timetable screenshot into a weekly schedule'),
             el(
               'p',
@@ -741,7 +775,6 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
           el(
             'div',
             { className: 'stack-sm', style: { gap: '2px' } },
-            el('span', { className: 'eyebrow' }, 'BUILT-IN ANIMATED PREVIEW'),
             el('h2', { className: 'heading-md' }, 'See Canvas sync & timetable scanning in action')
           ),
           el('div', { className: 'segmented', role: 'tablist', 'aria-label': 'Interactive preview mode' }, tabSyncBtn, tabScanBtn)
@@ -905,12 +938,7 @@ function renderCanvasWalkthroughSection() {
         el(
           'article',
           { className: 'workflow-step canvas-step-card' },
-          el(
-            'div',
-            { className: 'row-between' },
-            el('span', { className: 'workflow-num' }, step.num),
-            el('span', { className: 'canvas-step-icon', 'aria-hidden': 'true' }, icon(step.iconName, 17))
-          ),
+          el('span', { className: 'canvas-step-icon', 'aria-hidden': 'true' }, icon(step.iconName, 17)),
           el('h3', { className: 'heading-md' }, step.title),
           el('div', { className: 'canvas-path-chip mono' }, step.path),
           el('p', {}, step.desc)
@@ -989,7 +1017,7 @@ function renderCanvasWalkthroughSection() {
                 'div',
                 { className: 'stack-sm', style: { gap: '2px' } },
                 el('h3', { className: 'heading-md' }, 'Canvas Access Token'),
-                el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Full sync · Read-only · Device-only')
+                el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Full sync, read-only, device-only')
               )
             ),
             el('span', { className: 'badge badge-tertiary' }, icon('check', 12), 'Full Sync')
@@ -1020,7 +1048,7 @@ function renderCanvasWalkthroughSection() {
                 'div',
                 { className: 'stack-sm', style: { gap: '2px' } },
                 el('h3', { className: 'heading-md' }, 'Calendar Feed (.ics)'),
-                el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'No token needed · Deadlines only')
+                el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'No token needed, deadlines only')
               )
             ),
             el('span', { className: 'badge badge-neutral' }, icon('today', 12), 'No Token')
@@ -1042,10 +1070,10 @@ function renderCanvasWalkthroughSection() {
 
 function renderCommunityAndChangelogSection({ buildInfo, appVersion = '', onOpenFeedback }) {
   const statusBadgeText = appVersion
-    ? `Live · Web ${appVersion}`
+    ? `Live / Web ${appVersion}`
     : buildInfo?.versionName
-      ? `Live · Android v${buildInfo.versionName}`
-      : 'Live · Active';
+      ? `Live / Android v${buildInfo.versionName}`
+      : 'Live / Active';
 
   const updates = [
     {
@@ -1078,12 +1106,7 @@ function renderCommunityAndChangelogSection({ buildInfo, appVersion = '', onOpen
           el(
             'div',
             { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
-            el(
-              'div',
-              { className: 'stack-sm', style: { gap: '2px' } },
-              el('span', { className: 'eyebrow' }, 'CHANGELOG & STATUS'),
-              el('h2', { className: 'heading-md' }, 'Recent updates')
-            ),
+            el('h2', { className: 'heading-md' }, 'Recent updates'),
             el('span', { className: 'badge badge-tertiary' }, icon('check', 12), statusBadgeText)
           ),
           el(
@@ -1122,12 +1145,11 @@ function renderCommunityAndChangelogSection({ buildInfo, appVersion = '', onOpen
         el(
           'article',
           { className: 'card stack-md proof-card' },
-          el('span', { className: 'eyebrow' }, 'STUDENT FEEDBACK'),
           el('h2', { className: 'heading-md' }, 'Built with HKAA students'),
           el(
             'p',
             { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.6' } },
-            'DueToday is actively tested and improved with real student feedback rather than fake reviews or inflated numbers. Verified student quotes and adoption milestones will only be published here with permission.'
+            'DueToday is actively tested and improved with direct student feedback rather than fake reviews or inflated numbers. Verified student quotes and adoption milestones will only be published here with permission.'
           ),
           el(
             'div',
@@ -1197,7 +1219,6 @@ function renderFaqSection() {
       el(
         'div',
         { className: 'section-intro' },
-        el('span', { className: 'eyebrow' }, 'HELP & FAQ'),
         el('h2', { className: 'heading-lg' }, 'Common questions'),
         el(
           'p',
@@ -1238,7 +1259,7 @@ function renderAboutSection() {
       el(
         'div',
         { className: 'about-card-main' },
-        el('span', { className: 'eyebrow' }, 'MADE BY A STUDENT AT HKAA'),
+        el('span', { className: 'section-kicker' }, 'Made by a student at HKAA'),
         el('h2', { className: 'heading-md' }, 'Built by Jeffrey, Grade 10 at Hong Kong Adventist Academy'),
         el(
           'p',
@@ -1273,7 +1294,7 @@ function renderTrustBanner() {
           'div',
           { className: 'row-gap', style: { gap: '8px' } },
           icon('shield', 18),
-          el('span', { className: 'eyebrow', style: { color: 'var(--tertiary)' } }, 'PRIVACY-FIRST ARCHITECTURE')
+          el('span', { className: 'trust-kicker' }, 'Privacy and security')
         ),
         el('h2', { className: 'heading-md' }, 'Your academic data stays strictly yours'),
         el(
@@ -1294,7 +1315,7 @@ function renderTrustBanner() {
         el(
           'div',
           { className: 'row-wrap', style: { gap: '8px' } },
-          el('a', { href: './privacy.html', className: 'btn btn-sm trust-privacy-btn' }, 'Read Privacy Policy', icon('arrowRight', 15)),
+          el('a', { href: './privacy.html', className: 'btn btn-sm trust-privacy-btn' }, 'Read Privacy Policy'),
           el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Terms of Use')
         )
       )
@@ -1317,7 +1338,7 @@ function renderClosingCtaSection({
     el(
       'div',
       { className: 'closing-cta-copy' },
-      el('span', { className: 'hero-pill' }, el('span', { className: 'hero-pill-dot', 'aria-hidden': 'true' }), 'FREE FOR HKAA STUDENTS'),
+      el('span', { className: 'hero-pill' }, 'Free for HKAA students'),
       el('h2', { className: 'closing-cta-heading' }, 'Bring your Canvas assignments, grades, and timetable together.'),
       el(
         'p',
@@ -1341,8 +1362,7 @@ function renderClosingCtaSection({
             'button',
             { type: 'button', className: 'btn hero-btn-primary', onClick: onOpenWorkspace },
             icon('today', 18),
-            'Open My Workspace',
-            icon('arrowRight', 16)
+            'Open My Workspace'
           )
         : [
             el(
@@ -1384,7 +1404,7 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
   } else if (buildInfo?.commitSha) {
     versionParts.push(`Build ${String(buildInfo.commitSha).slice(0, 7)}`);
   }
-  const buildLabel = versionParts.length ? versionParts.join(' · ') : 'Web App Ready';
+  const buildLabel = versionParts.length ? versionParts.join(' / ') : 'Web App Ready';
   const currentYear = new Date().getFullYear();
   return el(
     'footer',
@@ -1445,7 +1465,7 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
     el(
       'div',
       { className: 'site-footer-bottom' },
-      el('span', {}, `© ${currentYear} DueToday (duetodays.com) · Made by Jeffrey · Independent student project`),
+      el('span', {}, `© ${currentYear} DueToday (duetodays.com), made by Jeffrey, independent student project`),
       el('span', { className: 'mono', style: { fontSize: '12px' } }, buildLabel)
     )
   );
@@ -1568,7 +1588,7 @@ function renderIosCard({ platform, onOpenIosGuide }) {
       el(
         'p',
         { className: 'muted', style: { margin: '0', fontSize: '14px' } },
-        'Not on the App Store — add DueToday directly from Safari to your Home Screen as a full-screen web app with real-time cloud sync.'
+        'Not on the App Store — add DueToday directly from Safari to your Home Screen as a full-screen web app with live cloud sync.'
       )
     ),
     el(
@@ -1620,7 +1640,7 @@ function renderWebCard({ platform, user, firebaseReady, onOpenSignIn, onOpenWork
     el(
       'div',
       { className: 'meta-strip' },
-      el('span', { className: 'badge badge-neutral' }, 'Real-Time Sync'),
+      el('span', { className: 'badge badge-neutral' }, 'Live Cloud Sync'),
       el('span', { className: 'badge badge-neutral' }, 'School Wi-Fi Friendly'),
       el('span', { className: 'badge badge-neutral' }, 'Offline Cache')
     ),
