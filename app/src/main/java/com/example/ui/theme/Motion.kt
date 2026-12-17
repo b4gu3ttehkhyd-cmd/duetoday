@@ -1,5 +1,8 @@
 package com.example.ui.theme
 
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
@@ -26,10 +29,13 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -49,6 +55,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -121,12 +128,14 @@ fun Modifier.pressScale(
     interactionSource: InteractionSource,
     pressedScale: Float = 0.975f
 ): Modifier = composed {
+    val reducedMotion = rememberReducedMotionEnabled()
     val isPressed by interactionSource.collectIsPressedAsState()
+    if (reducedMotion) return@composed this
     val scale by animateFloatAsState(
         targetValue = if (isPressed) pressedScale else 1f,
         animationSpec = spring(
-            dampingRatio = 0.55f,
-            stiffness = 420f
+            dampingRatio = 0.72f,
+            stiffness = 480f
         ),
         label = "press_scale"
     )
@@ -145,6 +154,8 @@ fun Modifier.staggeredEntrance(
     key: Any? = Unit,
     offsetYPx: Float = 22f
 ): Modifier = composed {
+    val reducedMotion = rememberReducedMotionEnabled()
+    if (reducedMotion) return@composed this
     val progress = remember(key) { Animatable(0f) }
     LaunchedEffect(key) {
         val delayMs = (index.coerceIn(0, 6)) * 28
@@ -175,8 +186,9 @@ val LocalTabEnteredAtMs = compositionLocalOf { 0L }
  */
 fun Modifier.tabStaggeredEntrance(
     index: Int,
-    offsetYDp: Float = 26f
+    offsetYDp: Float = 18f
 ): Modifier = composed {
+    val reducedMotion = rememberReducedMotionEnabled()
     val entranceKey = LocalTabEntranceKey.current
     val enteredAtMs = LocalTabEnteredAtMs.current
     val density = LocalDensity.current
@@ -186,14 +198,13 @@ fun Modifier.tabStaggeredEntrance(
         if (entranceKey <= 0 || enteredAtMs <= 0L) Long.MAX_VALUE
         else (SystemClock.uptimeMillis() - enteredAtMs).coerceAtLeast(0L)
     }
-    val shouldAnimate = initialElapsedMs < 460L
-    val alphaAnim = remember(entranceKey) { Animatable(if (shouldAnimate) 0f else 1f) }
-    val bounceAnim = remember(entranceKey) { Animatable(if (shouldAnimate) 0f else 1f) }
-    val scaleAnim = remember(entranceKey) { Animatable(if (shouldAnimate) 0.93f else 1f) }
+    val shouldAnimate = !reducedMotion && initialElapsedMs < 460L
+    val alphaAnim = remember(entranceKey, reducedMotion) { Animatable(if (shouldAnimate) 0f else 1f) }
+    val slideAnim = remember(entranceKey, reducedMotion) { Animatable(if (shouldAnimate) 0f else 1f) }
 
-    LaunchedEffect(entranceKey) {
+    LaunchedEffect(entranceKey, reducedMotion) {
         if (shouldAnimate) {
-            val delayMs = ((index.coerceIn(0, 8)) * 38L - initialElapsedMs).coerceAtLeast(0L)
+            val delayMs = ((index.coerceIn(0, 6)) * 24L - initialElapsedMs).coerceAtLeast(0L)
             if (delayMs > 0L) {
                 delay(delayMs)
             }
@@ -201,26 +212,17 @@ fun Modifier.tabStaggeredEntrance(
                 alphaAnim.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(
-                        durationMillis = 220,
+                        durationMillis = 190,
                         easing = DueTodayMotion.EaseElegant
                     )
                 )
             }
             launch {
-                bounceAnim.animateTo(
+                slideAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.56f,
-                        stiffness = 340f
-                    )
-                )
-            }
-            launch {
-                scaleAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.54f,
-                        stiffness = 320f
+                    animationSpec = tween(
+                        durationMillis = 220,
+                        easing = DueTodayMotion.EaseOutExpo
                     )
                 )
             }
@@ -229,13 +231,10 @@ fun Modifier.tabStaggeredEntrance(
 
     this.graphicsLayer {
         val a = alphaAnim.value.coerceIn(0f, 1f)
-        val b = bounceAnim.value
-        val s = scaleAnim.value
-        if (a < 0.999f || abs(1f - b) > 0.0005f || abs(1f - s) > 0.0005f) {
+        val b = slideAnim.value
+        if (a < 0.999f || abs(1f - b) > 0.0005f) {
             alpha = a
             translationY = (1f - b) * offsetYPx
-            scaleX = s
-            scaleY = s
         }
     }
 }
@@ -248,16 +247,18 @@ fun Modifier.tabStaggeredEntrance(
 fun Modifier.detailSectionEntrance(
     index: Int,
     key: Any?,
-    offsetYDp: Float = 26f
+    offsetYDp: Float = 22f
 ): Modifier = composed {
+    val reducedMotion = rememberReducedMotionEnabled()
+    if (reducedMotion) return@composed this
     val density = LocalDensity.current
     val offsetYPx = remember(density, offsetYDp) { with(density) { offsetYDp.dp.toPx() } }
     val alphaAnim = remember(key) { Animatable(0f) }
     val slideAnim = remember(key) { Animatable(0f) }
-    val scaleAnim = remember(key) { Animatable(0.935f) }
+    val scaleAnim = remember(key) { Animatable(0.96f) }
 
     LaunchedEffect(key) {
-        val delayMs = (index.coerceIn(0, 8)) * 45L
+        val delayMs = (index.coerceIn(0, 7)) * 34L
         if (delayMs > 0L) {
             delay(delayMs)
         }
@@ -265,7 +266,7 @@ fun Modifier.detailSectionEntrance(
             alphaAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = 220,
+                    durationMillis = 200,
                     easing = DueTodayMotion.EaseElegant
                 )
             )
@@ -274,8 +275,8 @@ fun Modifier.detailSectionEntrance(
             slideAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = 0.62f,
-                    stiffness = 340f
+                    dampingRatio = 0.78f,
+                    stiffness = 380f
                 )
             )
         }
@@ -283,8 +284,8 @@ fun Modifier.detailSectionEntrance(
             scaleAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = 0.60f,
-                    stiffness = 320f
+                    dampingRatio = 0.78f,
+                    stiffness = 360f
                 )
             )
         }
@@ -304,57 +305,55 @@ fun Modifier.detailSectionEntrance(
 }
 
 /**
- * Bouncy spring directional tab transition: the incoming tab glides in from ±36dp and scales
- * from 0.965 -> 1.0 with an elastic spring overshoot & settle, while the outgoing tab tucks away cleanly.
+ * Crisp directional tab transition (under 220ms) honoring reduced motion.
  */
-fun webTabTransition(isForward: Boolean, density: Density): ContentTransform {
-    val shiftPx = with(density) { 36.dp.toPx().roundToInt() }
-    val exitShiftPx = with(density) { 18.dp.toPx().roundToInt() }
-    val enterSlide = slideInHorizontally(
-        animationSpec = spring<IntOffset>(
-            dampingRatio = 0.66f,
-            stiffness = 360f
+fun webTabTransition(isForward: Boolean, density: Density, reducedMotion: Boolean = false): ContentTransform {
+    if (reducedMotion) {
+        return ContentTransform(
+            targetContentEnter = fadeIn(animationSpec = tween(durationMillis = 120)),
+            initialContentExit = fadeOut(animationSpec = tween(durationMillis = 90)),
+            sizeTransform = SizeTransform(clip = false)
         )
+    }
+    val shiftPx = with(density) { 24.dp.toPx().roundToInt() }
+    val exitShiftPx = with(density) { 14.dp.toPx().roundToInt() }
+    val enterSlide = slideInHorizontally(
+        animationSpec = tween(durationMillis = 210, easing = DueTodayMotion.EaseElegant)
     ) { if (isForward) shiftPx else -shiftPx }
     val enterFade = fadeIn(
-        animationSpec = tween(durationMillis = 240, easing = DueTodayMotion.EaseElegant)
-    )
-    val enterScale = scaleIn(
-        initialScale = 0.965f,
-        animationSpec = spring(
-            dampingRatio = 0.62f,
-            stiffness = 340f
-        )
+        animationSpec = tween(durationMillis = 190, easing = DueTodayMotion.EaseElegant)
     )
     val exitSlide = slideOutHorizontally(
-        animationSpec = tween(durationMillis = 120, easing = DueTodayMotion.EaseInOutStandard)
+        animationSpec = tween(durationMillis = 115, easing = DueTodayMotion.EaseInOutStandard)
     ) { if (isForward) -exitShiftPx else exitShiftPx }
     val exitFade = fadeOut(
-        animationSpec = tween(durationMillis = 110, easing = DueTodayMotion.EaseInOutStandard)
-    )
-    val exitScale = scaleOut(
-        targetScale = 0.975f,
-        animationSpec = tween(durationMillis = 120, easing = DueTodayMotion.EaseInOutStandard)
+        animationSpec = tween(durationMillis = 105, easing = DueTodayMotion.EaseInOutStandard)
     )
 
     return ContentTransform(
-        targetContentEnter = enterSlide + enterFade + enterScale,
-        initialContentExit = exitSlide + exitFade + exitScale,
+        targetContentEnter = enterSlide + enterFade,
+        initialContentExit = exitSlide + exitFade,
         sizeTransform = SizeTransform(clip = false)
     )
 }
 
 /**
- * Bouncy spring FAB pop-in matching Web's `--ease-spring` overshoot (`scale 0.78 -> 1`, `translateY 16dp -> 0`).
+ * Subtle FAB pop-in, honoring reduced motion.
  */
-fun webFabPopTransition(density: Density): ContentTransform {
-    val risePx = with(density) { 16.dp.toPx().roundToInt() }
-    val popSpring = spring<Float>(dampingRatio = 0.52f, stiffness = 380f)
-    val enter = fadeIn(animationSpec = tween(durationMillis = 190, easing = DueTodayMotion.EaseElegant)) +
-        scaleIn(initialScale = 0.78f, animationSpec = popSpring) +
-        slideInVertically(animationSpec = spring<IntOffset>(dampingRatio = 0.52f, stiffness = 380f)) { risePx }
-    val exit = fadeOut(animationSpec = tween(durationMillis = 120, easing = DueTodayMotion.EaseInOutStandard)) +
-        scaleOut(targetScale = 0.84f, animationSpec = tween(durationMillis = 120, easing = DueTodayMotion.EaseInOutStandard))
+fun webFabPopTransition(density: Density, reducedMotion: Boolean = false): ContentTransform {
+    if (reducedMotion) {
+        return ContentTransform(
+            targetContentEnter = fadeIn(animationSpec = tween(durationMillis = 120)),
+            initialContentExit = fadeOut(animationSpec = tween(durationMillis = 90)),
+            sizeTransform = SizeTransform(clip = false)
+        )
+    }
+    val risePx = with(density) { 12.dp.toPx().roundToInt() }
+    val enter = fadeIn(animationSpec = tween(durationMillis = 180, easing = DueTodayMotion.EaseElegant)) +
+        scaleIn(initialScale = 0.88f, animationSpec = tween(durationMillis = 200, easing = DueTodayMotion.EaseOutExpo)) +
+        slideInVertically(animationSpec = tween(durationMillis = 200, easing = DueTodayMotion.EaseOutExpo)) { risePx }
+    val exit = fadeOut(animationSpec = tween(durationMillis = 110, easing = DueTodayMotion.EaseInOutStandard)) +
+        scaleOut(targetScale = 0.90f, animationSpec = tween(durationMillis = 110, easing = DueTodayMotion.EaseInOutStandard))
     return ContentTransform(
         targetContentEnter = enter,
         initialContentExit = exit,
@@ -363,29 +362,36 @@ fun webFabPopTransition(density: Density): ContentTransform {
 }
 
 /**
- * Directional tab switching transition tuned to crisp 250ms entrance / 145ms exit.
+ * Directional tab switching transition tuned to crisp 220ms entrance / 135ms exit.
  */
-fun elegantTabTransition(isForward: Boolean): ContentTransform {
+fun elegantTabTransition(isForward: Boolean, reducedMotion: Boolean = false): ContentTransform {
+    if (reducedMotion) {
+        return ContentTransform(
+            targetContentEnter = fadeIn(animationSpec = tween(durationMillis = 120)),
+            initialContentExit = fadeOut(animationSpec = tween(durationMillis = 90)),
+            sizeTransform = SizeTransform(clip = false)
+        )
+    }
     val enterSlide = slideInHorizontally(
-        animationSpec = tween(durationMillis = 250, easing = DueTodayMotion.EaseElegant)
+        animationSpec = tween(durationMillis = 220, easing = DueTodayMotion.EaseElegant)
     ) { width -> if (isForward) width / 16 else -width / 16 }
     val enterFade = fadeIn(
-        animationSpec = tween(durationMillis = 240, easing = DueTodayMotion.EaseElegant)
+        animationSpec = tween(durationMillis = 210, easing = DueTodayMotion.EaseElegant)
     )
     val enterScale = scaleIn(
         initialScale = 0.985f,
-        animationSpec = tween(durationMillis = 250, easing = DueTodayMotion.EaseElegant)
+        animationSpec = tween(durationMillis = 220, easing = DueTodayMotion.EaseElegant)
     )
 
     val exitSlide = slideOutHorizontally(
-        animationSpec = tween(durationMillis = 145, easing = DueTodayMotion.EaseInOutStandard)
+        animationSpec = tween(durationMillis = 135, easing = DueTodayMotion.EaseInOutStandard)
     ) { width -> if (isForward) -width / 22 else width / 22 }
     val exitFade = fadeOut(
-        animationSpec = tween(durationMillis = 135, easing = DueTodayMotion.EaseInOutStandard)
+        animationSpec = tween(durationMillis = 125, easing = DueTodayMotion.EaseInOutStandard)
     )
     val exitScale = scaleOut(
         targetScale = 0.988f,
-        animationSpec = tween(durationMillis = 145, easing = DueTodayMotion.EaseInOutStandard)
+        animationSpec = tween(durationMillis = 135, easing = DueTodayMotion.EaseInOutStandard)
     )
 
     return ContentTransform(
@@ -403,14 +409,14 @@ fun <S> directionalSlideTransition(
 ): AnimatedContentTransitionScope<S>.() -> ContentTransform = {
     val forward = isForward(initialState, targetState)
     val enterSlide = slideInHorizontally(
-        animationSpec = tween(durationMillis = 240, easing = DueTodayMotion.EaseElegant)
+        animationSpec = tween(durationMillis = 220, easing = DueTodayMotion.EaseElegant)
     ) { width -> if (forward) width / 14 else -width / 14 }
     val exitSlide = slideOutHorizontally(
-        animationSpec = tween(durationMillis = 145, easing = DueTodayMotion.EaseInOutStandard)
+        animationSpec = tween(durationMillis = 135, easing = DueTodayMotion.EaseInOutStandard)
     ) { width -> if (forward) -width / 18 else width / 18 }
 
-    (enterSlide + fadeIn(animationSpec = tween(230, easing = DueTodayMotion.EaseElegant)))
-        .togetherWith(exitSlide + fadeOut(animationSpec = tween(140, easing = DueTodayMotion.EaseInOutStandard)))
+    (enterSlide + fadeIn(animationSpec = tween(210, easing = DueTodayMotion.EaseElegant)))
+        .togetherWith(exitSlide + fadeOut(animationSpec = tween(130, easing = DueTodayMotion.EaseInOutStandard)))
         .using(SizeTransform(clip = false))
 }
 
@@ -418,31 +424,89 @@ fun <S> directionalSlideTransition(
  * Smooth pop + fade transition for numbers, labels, and badges.
  */
 fun tickerContentTransform(): ContentTransform = ContentTransform(
-    targetContentEnter = fadeIn(animationSpec = tween(220, easing = DueTodayMotion.EaseElegant)) + scaleIn(
-        initialScale = 0.93f,
-        animationSpec = tween(220, easing = DueTodayMotion.EaseElegant)
+    targetContentEnter = fadeIn(animationSpec = tween(200, easing = DueTodayMotion.EaseElegant)) + scaleIn(
+        initialScale = 0.94f,
+        animationSpec = tween(200, easing = DueTodayMotion.EaseElegant)
     ),
-    initialContentExit = fadeOut(animationSpec = tween(140, easing = DueTodayMotion.EaseInOutStandard)) + scaleOut(
-        targetScale = 0.94f,
-        animationSpec = tween(140, easing = DueTodayMotion.EaseInOutStandard)
+    initialContentExit = fadeOut(animationSpec = tween(125, easing = DueTodayMotion.EaseInOutStandard)) + scaleOut(
+        targetScale = 0.95f,
+        animationSpec = tween(125, easing = DueTodayMotion.EaseInOutStandard)
     ),
     sizeTransform = SizeTransform(clip = false)
 )
 
+/**
+ * Crossfade + subtle scale icon transition when state-toggling icons change (pin/visibility).
+ * Falls back immediately to standard Icon when system reduced motion is enabled.
+ */
+@Composable
+fun CrossfadeIcon(
+    imageVector: ImageVector,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    tint: Color = LocalContentColor.current
+) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    if (reducedMotion) {
+        Icon(
+            imageVector = imageVector,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            tint = tint
+        )
+        return
+    }
+    AnimatedContent(
+        targetState = imageVector,
+        transitionSpec = {
+            (fadeIn(animationSpec = tween(durationMillis = 170, easing = DueTodayMotion.EaseElegant)) +
+                scaleIn(initialScale = 0.84f, animationSpec = tween(durationMillis = 170, easing = DueTodayMotion.EaseElegant)))
+                .togetherWith(
+                    fadeOut(animationSpec = tween(durationMillis = 110, easing = DueTodayMotion.EaseInOutStandard)) +
+                        scaleOut(targetScale = 0.88f, animationSpec = tween(durationMillis = 110, easing = DueTodayMotion.EaseInOutStandard))
+                )
+        },
+        label = "crossfade_icon"
+    ) { iconVec ->
+        Icon(
+            imageVector = iconVec,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            tint = tint
+        )
+    }
+}
+
+private fun readReducedMotionSetting(context: android.content.Context): Boolean = runCatching {
+    Settings.Global.getFloat(
+        context.contentResolver,
+        Settings.Global.ANIMATOR_DURATION_SCALE,
+        1f
+    ) == 0f
+}.getOrDefault(false)
+
 @Composable
 fun rememberReducedMotionEnabled(): Boolean {
     val context = LocalContext.current
-    return remember(context) {
-        try {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f
-            ) == 0f
-        } catch (_: Throwable) {
-            false
+    var reduced by remember(context) { mutableStateOf(readReducedMotionSetting(context)) }
+    DisposableEffect(context) {
+        val resolver = context.contentResolver
+        val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                reduced = readReducedMotionSetting(context)
+            }
+        }
+        runCatching {
+            if (uri != null) {
+                resolver.registerContentObserver(uri, false, observer)
+            }
+        }
+        onDispose {
+            runCatching { resolver.unregisterContentObserver(observer) }
         }
     }
+    return reduced
 }
 
 /**

@@ -85,6 +85,7 @@ import com.example.data.security.UrlSecurityValidator
 import com.example.ui.components.AsyncButtonContent
 import com.example.ui.components.errorShake
 import com.example.ui.components.rememberAsyncButtonPhase
+import com.example.ui.theme.CrossfadeIcon
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
@@ -271,7 +272,7 @@ fun ConnectScreen(
                             },
                             trailingIcon = {
                                 IconButton(onClick = { showToken = !showToken }) {
-                                    Icon(
+                                    CrossfadeIcon(
                                         imageVector = if (showToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                         contentDescription = stringResource(R.string.connect_toggle_token_visibility)
                                     )

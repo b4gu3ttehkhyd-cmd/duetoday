@@ -97,6 +97,7 @@ import com.example.auth.signInWithEmailCredential
 import com.example.ui.components.AsyncButtonContent
 import com.example.ui.components.errorShake
 import com.example.ui.components.rememberAsyncButtonPhase
+import com.example.ui.theme.CrossfadeIcon
 import com.example.ui.theme.DueTodayLogoMark
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
@@ -671,7 +672,7 @@ fun AuthScreen(
                                 ),
                                 trailingIcon = {
                                     IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                        Icon(
+                                        CrossfadeIcon(
                                             imageVector = if (passwordVisible) {
                                                 Icons.Outlined.VisibilityOff
                                             } else {

@@ -77,6 +77,7 @@ import com.example.data.local.PersonalNoteEntity
 import com.example.ui.components.CopyFeedbackContent
 import com.example.ui.components.HoldToConfirmDestructiveButton
 import com.example.ui.theme.CourseAccentPalette
+import com.example.ui.theme.CrossfadeIcon
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.ui.theme.LiquidGlassButton
@@ -229,7 +230,7 @@ fun NoteDetailScreen(
                                 accentColor = if (note.isPinned) MaterialTheme.colorScheme.secondary else null,
                                 modifier = Modifier.testTag("note_detail_pin_button")
                             ) {
-                                Icon(
+                                CrossfadeIcon(
                                     imageVector = if (note.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                                     contentDescription = stringResource(R.string.cd_pin_note),
                                     tint = if (note.isPinned) {

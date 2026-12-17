@@ -12,14 +12,16 @@ import {
   createOdometerNode,
   createToastStackController,
   createWordmarkLettersNode,
+  crossfadeSwapIcon,
   installTriggerOriginTracker,
   isAsyncActionSuccess,
   markAsyncActionSuccess,
   markCheckCompletedNow,
   runThemeCircularWipe,
   sortBySavedNoteOrder,
+  syncStageFocus,
   wrapCardWithSwipeActions
-} from './motion-effects.js?v=2';
+} from './motion-effects.js?v=3';
 
 installTriggerOriginTracker();
 import {
@@ -101,7 +103,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=94';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=99';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=100';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -118,13 +120,13 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=107';
-import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=2';
+} from './modals.js?v=108';
+import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=3';
 import {
   handleAccessibilityLinkClick,
   isAccessibilityModalOpen,
   openAccessibilityModal
-} from './accessibility-modal.js?v=2';
+} from './accessibility-modal.js?v=3';
 import { renderInteractiveDemoShell } from './sample-demo.js?v=3';
 import { renderOnboardingWizardModal } from './onboarding.js?v=1';
 import {
@@ -142,7 +144,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=55';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=61';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=62';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -166,6 +168,7 @@ import {
   resetScrollRevealScope
 } from './scroll-reveal.js?v=1';
 import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=1';
+import { applyRubberBandContainers, initRubberBandScrolling } from './rubber-band.js?v=1';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -182,7 +185,7 @@ import {
   isNoteReminderPast
 } from './note-reminder.js?v=2';
 
-const FALLBACK_WEB_APP_VERSION = 'v126';
+const FALLBACK_WEB_APP_VERSION = 'v127';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -590,6 +593,7 @@ function toggleTheme(eventOrOpts, maybeOpts) {
   const targetPresetId = state.theme === 'dark' ? 'crystal_light' : 'obsidian_white';
   const preset = THEME_PRESETS.find((p) => p.id === targetPresetId);
 
+  lastThemeIconSwapAtMs = Date.now();
   runThemeCircularWipe(triggerEvt, () => {
     if (preset) {
       updateCustomTheme(
@@ -612,6 +616,10 @@ function toggleTheme(eventOrOpts, maybeOpts) {
 
 let toastStackController = null;
 let hasCompletedInitialBoot = false;
+const visitedTabScopes = new Set();
+let lastThemeIconSwapAtMs = 0;
+const recentPinToggleAtMs = new Map();
+const recentAnnReadToggleAtMs = new Map();
 
 function showToast(message, options = {}) {
   if (!toastRoot || !message) return;
@@ -1121,6 +1129,7 @@ function closeModal() {
   detachModalFocusTrap();
   if (backdrop) {
     backdrop.classList.add('closing');
+    syncStageFocus(false);
     pendingModalCloseTimer = setTimeout(() => {
       pendingModalCloseTimer = null;
       state.modal = null;
@@ -1129,6 +1138,7 @@ function closeModal() {
     }, 150);
   } else {
     state.modal = null;
+    syncStageFocus(false);
     renderModal();
     restoreModalFocus();
   }
@@ -1516,6 +1526,7 @@ async function handleDeleteMyDataAndAccount() {
 }
 
 function resetWorkspaceStateForAccountSwitch() {
+  visitedTabScopes.clear();
   stopCanvasAutoSyncLoop();
   stopFocusTicker();
   pendingCloudCanvasMirror = null;
@@ -2507,31 +2518,43 @@ async function executeToggleNote(note) {
   if (inFlightNoteMutations.has(note.docId)) return;
   inFlightNoteMutations.add(note.docId);
   const prevDone = Boolean(note.completed);
+  const nextDone = !prevDone;
+  const targetDocId = note.docId;
+
+  const applyLocalCompleted = (completedVal) => {
+    state.notes = state.notes.map((n) => (n.docId === targetDocId ? { ...n, completed: completedVal } : n));
+    render();
+  };
+
   try {
-    if (!prevDone) markCheckCompletedNow(note.docId);
-    await toggleNoteFieldCloud(uid, note, 'completed', !prevDone);
+    if (nextDone) markCheckCompletedNow(targetDocId);
+    applyLocalCompleted(nextDone);
+    await toggleNoteFieldCloud(uid, note, 'completed', nextDone);
     let undoRan = false;
     showToast(prevDone ? 'Marked as due' : 'Marked as done', {
       actionLabel: 'Undo',
       onAction: async () => {
-        if (undoRan || inFlightNoteMutations.has(note.docId) || state.user?.uid !== uid) return;
+        if (undoRan || inFlightNoteMutations.has(targetDocId) || state.user?.uid !== uid) return;
         undoRan = true;
-        inFlightNoteMutations.add(note.docId);
+        inFlightNoteMutations.add(targetDocId);
+        applyLocalCompleted(prevDone);
         try {
           await toggleNoteFieldCloud(uid, note, 'completed', prevDone);
           showToast('Undone');
         } catch (err) {
           undoRan = false;
+          applyLocalCompleted(nextDone);
           showToast(err?.message || 'Could not undo');
         } finally {
-          inFlightNoteMutations.delete(note.docId);
+          inFlightNoteMutations.delete(targetDocId);
         }
       }
     });
   } catch (err) {
+    applyLocalCompleted(prevDone);
     showToast(err?.message || 'Could not update note');
   } finally {
-    inFlightNoteMutations.delete(note.docId);
+    inFlightNoteMutations.delete(targetDocId);
   }
 }
 
@@ -2540,14 +2563,21 @@ async function handleToggleNotePin(note, { showFeedback = false } = {}) {
   if (!uid || !note?.docId) return;
   if (inFlightNoteMutations.has(note.docId)) return;
   inFlightNoteMutations.add(note.docId);
-  const nextPinned = !note.pinned;
+  const targetDocId = note.docId;
+  const prevPinned = Boolean(note.pinned);
+  const nextPinned = !prevPinned;
+  recentPinToggleAtMs.set(targetDocId, Date.now());
+  state.notes = state.notes.map((n) => (n.docId === targetDocId ? { ...n, pinned: nextPinned } : n));
+  render();
   try {
     await toggleNoteFieldCloud(uid, note, 'pinned', nextPinned);
     if (showFeedback) showToast(nextPinned ? 'Pinned note' : 'Unpinned note');
   } catch (err) {
+    state.notes = state.notes.map((n) => (n.docId === targetDocId ? { ...n, pinned: prevPinned } : n));
+    render();
     showToast(err?.message || 'Could not update pin');
   } finally {
-    inFlightNoteMutations.delete(note.docId);
+    inFlightNoteMutations.delete(targetDocId);
   }
 }
 
@@ -2928,16 +2958,24 @@ async function setAnnouncementReadState(announcement, nextRead) {
   if (!state.user || !announcement) return;
   const uid = state.user.uid;
   const key = announcement.announcementId || announcement.docId;
+  const prevRead = Boolean(announcement.read);
+  const desiredRead = Boolean(nextRead);
+  recentAnnReadToggleAtMs.set(String(key), Date.now());
   state.announcements = state.announcements.map((a) =>
-    (a.announcementId || a.docId) === key ? { ...a, read: Boolean(nextRead) } : a
+    (a.announcementId || a.docId) === key ? { ...a, read: desiredRead } : a
   );
   saveCachedCanvasData(uid, { courses: state.courses, items: state.items, announcements: state.announcements });
   render();
   if (announcement.docId && !String(announcement.docId).startsWith('local_')) {
     try {
-      await updateAnnouncementReadCloud(uid, announcement.docId, Boolean(nextRead));
+      await updateAnnouncementReadCloud(uid, announcement.docId, desiredRead);
     } catch (err) {
-      console.warn('Could not update announcement read state in cloud:', err?.message || err);
+      state.announcements = state.announcements.map((a) =>
+        (a.announcementId || a.docId) === key ? { ...a, read: prevRead } : a
+      );
+      saveCachedCanvasData(uid, { courses: state.courses, items: state.items, announcements: state.announcements });
+      render();
+      showToast(err?.message || 'Could not save announcement read state');
     }
   }
 }
@@ -2961,6 +2999,9 @@ async function handleToggleAnnouncementRead(announcement) {
 async function handleMarkAllAnnouncementsRead() {
   if (!state.user) return;
   const uid = state.user.uid;
+  const prevReadByKey = new Map(
+    state.announcements.map((a) => [a.announcementId || a.docId, Boolean(a.read)])
+  );
   const unreadDocIds = state.announcements
     .filter((a) => !a.read && a.docId && !String(a.docId).startsWith('local_'))
     .map((a) => a.docId);
@@ -2971,7 +3012,14 @@ async function handleMarkAllAnnouncementsRead() {
     try {
       await markAllAnnouncementsReadCloud(uid, unreadDocIds);
     } catch (err) {
-      console.warn('Could not mark all announcements read in cloud:', err?.message || err);
+      state.announcements = state.announcements.map((a) => ({
+        ...a,
+        read: prevReadByKey.get(a.announcementId || a.docId) ?? Boolean(a.read)
+      }));
+      saveCachedCanvasData(uid, { courses: state.courses, items: state.items, announcements: state.announcements });
+      render();
+      showToast(err?.message || 'Could not mark announcements read in cloud');
+      return;
     }
   }
   showToast('All announcements marked read');
@@ -3421,11 +3469,19 @@ function render() {
   }
 
   const switchedTab = navAnim === 'tab-next' || navAnim === 'tab-prev' || navAnim === 'tab-fade';
-  if (switchedTab) {
+  const isFirstTabVisit = !visitedTabScopes.has(state.activeTab);
+  if (switchedTab && isFirstTabVisit) {
     resetScrollRevealScope(state.activeTab);
   }
 
-  appRoot.appendChild(renderWorkspaceShell(navAnim));
+  appRoot.appendChild(renderWorkspaceShell(navAnim, isFirstTabVisit));
+  visitedTabScopes.add(state.activeTab);
+
+  if (navAnim === 'item-detail-in' || navAnim === 'note-detail-in') {
+    const enteringOverlay = appRoot.querySelector('.note-detail-overlay.is-entering');
+    if (enteringOverlay) applyTriggerOriginToElement(enteringOverlay);
+  }
+  applyRubberBandContainers(appRoot);
 
   const newMain = appRoot.querySelector('.workspace-main');
   if (newMain) {
@@ -3552,7 +3608,7 @@ function getDesktopRailSliderTrack() {
   return track;
 }
 
-function renderWorkspaceShell(navAnim) {
+function renderWorkspaceShell(navAnim = null, isFirstTabVisit = false) {
   const railName = state.profile?.displayName || state.user?.displayName || 'DueToday Student';
   const railEmail = state.profile?.email || state.user?.email || '';
   const railInitial = (railName.trim()[0] || 'D').toUpperCase();
@@ -3603,7 +3659,11 @@ function renderWorkspaceShell(navAnim) {
       el(
         'button',
         { type: 'button', className: 'rail-btn', onClick: toggleTheme },
-        icon(state.theme === 'dark' ? 'sun' : 'moon', 18),
+        el(
+          'span',
+          { className: `dt-icon-slot${Date.now() - lastThemeIconSwapAtMs < 450 ? ' dt-icon-swap' : ''}` },
+          icon(state.theme === 'dark' ? 'sun' : 'moon', 18)
+        ),
         state.theme === 'dark' ? 'Light Mode' : 'Dark Mode'
       )
     )
@@ -3618,7 +3678,7 @@ function renderWorkspaceShell(navAnim) {
         : navAnim === 'tab-fade'
           ? ' anim-tab-fade'
           : '';
-  const shouldStagger = Boolean(stackAnimClass);
+  const shouldStagger = Boolean(stackAnimClass) && isFirstTabVisit;
   const mainStack = el('div', { className: `workspace-stack${stackAnimClass}` });
   const main = el('main', { id: 'main-content', tabIndex: '-1', className: 'workspace-main' }, mainStack);
   if (state.syncError) {
@@ -4438,7 +4498,17 @@ function renderAnnouncementRowCard(ann) {
             className: 'btn btn-ghost btn-xs',
             onClick: () => handleToggleAnnouncementRead(ann)
           },
-          icon('check', 13),
+          el(
+            'span',
+            {
+              className: `dt-icon-slot${
+                Date.now() - (recentAnnReadToggleAtMs.get(String(ann?.announcementId || ann?.docId || '')) || 0) < 450
+                  ? ' dt-icon-swap'
+                  : ''
+              }`
+            },
+            icon(ann?.read ? 'check' : 'mail', 13)
+          ),
           ann?.read ? 'Mark unread' : 'Mark read'
         ),
         el(
@@ -4552,8 +4622,7 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
                 'button',
                 {
                   type: 'button',
-                  className: 'btn btn-ghost btn-sm',
-                  style: { minHeight: '30px', padding: '0 8px' },
+                  className: 'btn btn-ghost btn-xs',
                   onClick: () => selectClassDay(todayIso)
                 },
                 'Back to Today'
@@ -5405,7 +5474,15 @@ function renderNoteCard(note, { enableDrag = false } = {}) {
                 handleToggleNotePin(note);
               }
             },
-            icon('pin', 17)
+            el(
+              'span',
+              {
+                className: `dt-icon-slot${
+                  Date.now() - (recentPinToggleAtMs.get(note.docId) || 0) < 450 ? ' dt-icon-swap' : ''
+                }`
+              },
+              icon('pin', 17)
+            )
           )
         )
       ),
@@ -5505,48 +5582,52 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
         ),
         el(
           'div',
-          { className: 'row-wrap' },
+          { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
           el(
-            'button',
-            {
-              type: 'button',
-              className: `btn btn-tonal btn-sm${state.cloudSyncing ? ' dt-btn-busy' : cloudSyncedOk ? ' dt-btn-success' : ''}`,
-              disabled: state.cloudSyncing,
-              'aria-busy': String(state.cloudSyncing),
-              onClick: handleRetryCloudSync
-            },
-            state.cloudSyncing ? createButtonSpinnerNode(16) : cloudSyncedOk ? createButtonCheckNode(16) : icon('refresh', 16),
-            state.cloudSyncing ? 'Syncing Cloud…' : cloudSyncedOk ? 'Synced' : 'Sync Cloud'
+            'div',
+            { className: 'account-secondary-actions' },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: `btn btn-tonal btn-sm${state.cloudSyncing ? ' dt-btn-busy' : cloudSyncedOk ? ' dt-btn-success' : ''}`,
+                disabled: state.cloudSyncing,
+                'aria-busy': String(state.cloudSyncing),
+                onClick: handleRetryCloudSync
+              },
+              state.cloudSyncing ? createButtonSpinnerNode(16) : cloudSyncedOk ? createButtonCheckNode(16) : icon('refresh', 16),
+              state.cloudSyncing ? 'Syncing Cloud…' : cloudSyncedOk ? 'Synced' : 'Sync Cloud'
+            ),
+            !hasPasswordLogin && email
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-outline btn-sm',
+                    onClick: () => openModal({ type: 'linkPassword' })
+                  },
+                  icon('lock', 16),
+                  'Set School Login Password'
+                )
+              : null,
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-outline btn-sm',
+                onClick: () => checkForAppUpdate({ silent: false, forceReload: true })
+              },
+              icon('refresh', 16),
+              state.availableWebVersion && state.availableWebVersion !== getDisplayedWebVersion()
+                ? `Update Web (${state.availableWebVersion})`
+                : 'Update Web App'
+            )
           ),
-          !hasPasswordLogin && email
-            ? el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'btn btn-tonal btn-sm',
-                  onClick: () => openModal({ type: 'linkPassword' })
-                },
-                icon('lock', 16),
-                'Set School Login Password'
-              )
-            : null,
           el(
             'button',
             {
               type: 'button',
-              className: 'btn btn-outline btn-sm',
-              onClick: () => checkForAppUpdate({ silent: false, forceReload: true })
-            },
-            icon('refresh', 16),
-            state.availableWebVersion && state.availableWebVersion !== getDisplayedWebVersion()
-              ? `Update Web (${state.availableWebVersion})`
-              : 'Update Web App'
-          ),
-          el(
-            'button',
-            {
-              type: 'button',
-              className: `btn btn-outline btn-sm${state.signOutBusy ? ' dt-btn-busy' : ''}`,
+              className: `btn btn-ghost btn-sm${state.signOutBusy ? ' dt-btn-busy' : ''}`,
               disabled: state.signOutBusy,
               'aria-busy': String(state.signOutBusy),
               title: state.signOutBusy ? 'Signing you out…' : '',
@@ -5645,9 +5726,15 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
             'aria-label': 'Show completed items in Today',
             className: `switch${showCompleted ? ' on' : ''}`,
             onClick: async () => {
+              const prevShow = Boolean(showCompleted);
+              const nextShow = !prevShow;
+              state.profile = { ...(state.profile || {}), showCompletedInToday: nextShow };
+              render();
               try {
-                await updateShowCompletedPref(state.user.uid, !showCompleted);
+                await updateShowCompletedPref(state.user.uid, nextShow);
               } catch (err) {
+                state.profile = { ...(state.profile || {}), showCompletedInToday: prevShow };
+                render();
                 showToast(err?.message || 'Could not save preference');
               }
             }
@@ -5665,7 +5752,11 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
           el(
             'button',
             { type: 'button', className: 'btn btn-outline btn-sm', onClick: toggleTheme },
-            icon(state.theme === 'dark' ? 'sun' : 'moon', 16),
+            el(
+              'span',
+              { className: `dt-icon-slot${Date.now() - lastThemeIconSwapAtMs < 450 ? ' dt-icon-swap' : ''}` },
+              icon(state.theme === 'dark' ? 'sun' : 'moon', 16)
+            ),
             state.theme === 'dark' ? 'Light Mode' : 'Dark Mode'
           )
         ),
@@ -5820,12 +5911,16 @@ function renderReminderPreferencesCard() {
       if (!Number.isInteger(hrs) || hrs < 1 || hrs > 168) return;
       safePatch.assignmentReminderLeadHours = hrs;
     }
+    const prevProfile = state.profile ? { ...state.profile } : {};
+    state.profile = { ...prevProfile, ...safePatch };
+    state.reminderSavedAtMs = Date.now();
+    render();
     try {
       await updateReminderPreferencesCloud(uid, safePatch);
-      state.reminderSavedAtMs = Date.now();
-      render();
       if (toastMsg) showToast(`Saved · ${toastMsg}`);
     } catch (err) {
+      state.profile = prevProfile;
+      render();
       showToast(err?.message || 'Could not save reminder preference');
     }
   };
@@ -5901,7 +5996,7 @@ function renderReminderPreferencesCard() {
           {
             className: 'input',
             'aria-label': 'Morning summary time',
-            style: { width: 'auto', minHeight: '34px', padding: '4px 10px', fontSize: '13px' },
+            style: { width: 'auto', minHeight: '44px', padding: '4px 10px', fontSize: '13px' },
             disabled: !morningEnabled,
             onChange: (e) => {
               const [h, m] = String(e.target.value).split(':').map(Number);
@@ -5944,7 +6039,7 @@ function renderReminderPreferencesCard() {
           {
             className: 'input',
             'aria-label': 'Assignment reminder lead time',
-            style: { width: 'auto', minHeight: '34px', padding: '4px 10px', fontSize: '13px' },
+            style: { width: 'auto', minHeight: '44px', padding: '4px 10px', fontSize: '13px' },
             disabled: !assignEnabled,
             onChange: (e) => saveReminderPatch({ assignmentReminderLeadHours: Number(e.target.value) }, 'Reminder lead time')
           },
@@ -6083,19 +6178,7 @@ function renderDataAndPrivacyAccountCard() {
           state.exportBusy ? createButtonSpinnerNode(15) : exportDoneOk ? createButtonCheckNode(15) : icon('download', 15),
           state.exportBusy ? 'Exporting…' : exportDoneOk ? 'Exported' : !state.workspaceLoaded ? 'Loading Data…' : 'Export My Data (JSON)'
         );
-      })(),
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-danger btn-sm',
-          disabled: deleteAccountInFlight,
-          title: deleteAccountInFlight ? 'Account deletion is currently in progress' : '',
-          onClick: () => openModal({ type: 'deleteAccount' })
-        },
-        icon('trash', 15),
-        'Delete My Data & Account'
-      )
+      })()
     ),
     !state.workspaceLoaded
       ? el(
@@ -6104,6 +6187,24 @@ function renderDataAndPrivacyAccountCard() {
           'Export unlocks as soon as your synced workspace finishes loading.'
         )
       : null,
+    el('hr', { className: 'account-danger-divider' }),
+    el(
+      'div',
+      { className: 'account-danger-row' },
+      el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Permanently delete your DueToday cloud workspace & login'),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-danger-outline btn-sm',
+          disabled: deleteAccountInFlight,
+          title: deleteAccountInFlight ? 'Account deletion is currently in progress' : '',
+          onClick: () => openModal({ type: 'deleteAccount' })
+        },
+        icon('trash', 15),
+        'Delete My Data & Account'
+      )
+    ),
     el(
       'div',
       { className: 'row-between', style: { flexWrap: 'wrap', gap: '12px', fontSize: '13px', paddingTop: '4px' } },
@@ -6265,7 +6366,15 @@ function renderCanvasAccountCard() {
 function renderModal() {
   if (!modalRoot) return;
   modalRoot.replaceChildren();
-  if (!state.modal) return;
+  if (!state.modal) {
+    syncStageFocus(false);
+    return;
+  }
+  const isCriticalModal =
+    state.modal.type === 'deleteAccount' ||
+    state.modal.type === 'canvasConnect' ||
+    (state.modal.type === 'confirmDone' && Boolean(state.modal.destructive));
+  syncStageFocus(true, { critical: isCriticalModal });
 
   if (state.modal.type === 'ios') {
     modalRoot.appendChild(
@@ -6523,6 +6632,7 @@ function renderModal() {
   detachModalFocusTrap();
   if (activeSheet) {
     applyTriggerOriginToElement(activeSheet);
+    applyRubberBandContainers(modalRoot);
     if (!activeSheet.hasAttribute('tabindex')) {
       activeSheet.setAttribute('tabindex', '-1');
     }
@@ -7132,6 +7242,7 @@ function initMainTabSwipeGesture() {
 
 initLiquidGlassStage();
 initGlobalHoverWheelScrolling();
+initRubberBandScrolling();
 initMainTabSwipeGesture();
 bootstrap().catch((err) => {
   console.warn('Unexpected bootstrap failure:', err?.message || err);

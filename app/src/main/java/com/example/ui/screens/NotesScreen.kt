@@ -59,6 +59,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
 import com.example.ui.theme.AnimatedCheckCircle
+import com.example.ui.theme.CrossfadeIcon
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.MonoBadgeStyle
@@ -404,7 +405,7 @@ fun PersonalNoteCard(
                 onClick = onTogglePin,
                 modifier = Modifier.testTag("note_pin_${note.id}")
             ) {
-                Icon(
+                CrossfadeIcon(
                     imageVector = if (note.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                     contentDescription = stringResource(R.string.cd_pin_note),
                     tint = pinTint,

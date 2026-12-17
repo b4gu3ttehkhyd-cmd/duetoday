@@ -10,7 +10,7 @@
  */
 
 export const ACCESSIBILITY_STATEMENT_CONTENT = {
-  revision: '2026-12-17-v2',
+  revision: '2026-12-17-v3',
   kicker: 'ACCESSIBILITY STATEMENT',
   title: 'Accessibility at DueToday',
   subtitle:
@@ -39,7 +39,7 @@ export const ACCESSIBILITY_STATEMENT_CONTENT = {
     {
       icon: 'mail',
       title: 'Report a Barrier',
-      body: 'Hit something hard to read, tap, or navigate? Email b4gu3ttehkhyd@gmail.com or use Feedback → Accessibility Issue.'
+      body: 'Hit something hard to read, tap, or navigate? Email duetodaysupport@gmail.com or use Feedback → Accessibility Issue.'
     }
   ],
   sections: [
@@ -133,7 +133,7 @@ export const ACCESSIBILITY_STATEMENT_CONTENT = {
       bullets: [
         {
           lead: 'Email:',
-          text: 'Send a message to b4gu3ttehkhyd@gmail.com with the subject "DueToday Accessibility Feedback".'
+          text: 'Send a message to duetodaysupport@gmail.com with the subject "DueToday Accessibility Feedback".'
         },
         {
           lead: 'In-App Feedback:',
@@ -146,9 +146,9 @@ export const ACCESSIBILITY_STATEMENT_CONTENT = {
       ]
     }
   ],
-  contactEmail: 'b4gu3ttehkhyd@gmail.com',
+  contactEmail: 'duetodaysupport@gmail.com',
   contactNote:
-    'Related pages: read our Privacy & Security Policy or Terms of Use, or email b4gu3ttehkhyd@gmail.com anytime.'
+    'Related pages: read our Privacy & Security Policy or Terms of Use, or email duetodaysupport@gmail.com anytime.'
 };
 
 function escapeHtml(value) {

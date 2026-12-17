@@ -2,7 +2,7 @@ import { el, icon } from './dom.js?v=86';
 import {
   ACCESSIBILITY_STATEMENT_CONTENT,
   buildAccessibilityContentNodes
-} from './accessibility-content.js?v=1';
+} from './accessibility-content.js?v=2';
 
 /**
  * Standalone web/accessibility.html sync guard.

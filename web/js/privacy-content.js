@@ -10,13 +10,13 @@
  */
 
 export const PRIVACY_POLICY_CONTENT = {
-  revision: '2026-12-17-v5',
+  revision: '2026-12-17-v6',
   eyebrow: 'PRIVACY & SECURITY',
   title: 'Privacy & Security Policy',
   subtitle:
     'Plain-language summary first, followed by the full policy verified against DueToday’s code.',
   updatedDate: 'Updated December 17, 2026',
-  contactEmail: 'b4gu3ttehkhyd@gmail.com',
+  contactEmail: 'duetodaysupport@gmail.com',
   badges: [
     { label: 'Updated December 17, 2026', tone: 'neutral' },
     { label: 'Zero Ads / Device-Only Canvas Tokens', tone: 'tertiary' },
@@ -245,7 +245,7 @@ export const PRIVACY_POLICY_CONTENT = {
       paragraphs: [
         [
           'For school IT review, privacy questions, or manual assistance with data deletion, contact Jeffrey at ',
-          { link: { text: 'b4gu3ttehkhyd@gmail.com', href: 'mailto:b4gu3ttehkhyd@gmail.com' } },
+          { link: { text: 'duetodaysupport@gmail.com', href: 'mailto:duetodaysupport@gmail.com' } },
           '.'
         ]
       ]

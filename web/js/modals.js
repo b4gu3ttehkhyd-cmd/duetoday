@@ -1,5 +1,5 @@
 import { el, icon, isSafeExternalUrl } from './dom.js?v=86';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=2';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=3';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -16,7 +16,7 @@ import {
   flashButtonCopied,
   setButtonAsyncFeedback,
   triggerErrorShake
-} from './motion-effects.js?v=2';
+} from './motion-effects.js?v=3';
 import { resizeImageFileToAttachment } from './ai.js?v=94';
 import {
   buildReminderPayloadFromDraft,
@@ -704,8 +704,7 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
     'button',
     {
       type: 'button',
-      className: 'btn btn-ghost btn-sm',
-      style: { minHeight: '28px', padding: '0 8px' },
+      className: 'btn btn-ghost btn-xs',
       onClick: () => {
         draft.endDateStr = '';
         endDateInput.value = '';
@@ -1760,7 +1759,7 @@ export function renderConfirmDialogModal({
   const backdrop = el(
     'div',
     {
-      className: 'modal-backdrop modal-backdrop-center',
+      className: `modal-backdrop modal-backdrop-center${destructive ? ' modal-backdrop--critical' : ''}`,
       role: 'alertdialog',
       'aria-modal': 'true',
       'aria-label': title,
@@ -3548,7 +3547,7 @@ export function renderDeleteAccountModal({ email = '', onClose, onConfirmDelete 
     onClose();
   };
 
-  return createModalShell(
+  const deleteShell = createModalShell(
     'Delete My Data & Account',
     safeClose,
     [
@@ -3584,9 +3583,11 @@ export function renderDeleteAccountModal({ email = '', onClose, onConfirmDelete 
       deleteBtn
     ]
   );
+  deleteShell.classList.add('modal-backdrop--critical');
+  return deleteShell;
 }
 
-const FEEDBACK_RECIPIENT = 'b4gu3ttehkhyd@gmail.com';
+const FEEDBACK_RECIPIENT = 'duetodaysupport@gmail.com';
 
 export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }) {
   const categories = [
@@ -3748,30 +3749,57 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
     return buildDraftParts();
   }
 
-  function renderTabs() {
+  function renderTabs({ focusActive = false } = {}) {
     const meta = getCategoryMeta();
     messageInput.placeholder = meta.placeholder;
     permissionRow.style.display = activeCategory === 'quote' ? 'flex' : 'none';
-    tabsHost.replaceChildren(
-      ...categories.map((cat) =>
-        el(
-          'button',
-          {
-            type: 'button',
-            role: 'tab',
-            'aria-selected': activeCategory === cat.id ? 'true' : 'false',
-            className: `seg-btn${activeCategory === cat.id ? ' active' : ''}`,
-            onClick: () => {
-              activeCategory = cat.id;
-              clearStatus();
-              renderTabs();
-            }
+    const tabButtons = categories.map((cat, idx) => {
+      const selected = activeCategory === cat.id;
+      return el(
+        'button',
+        {
+          type: 'button',
+          role: 'tab',
+          tabIndex: selected ? '0' : '-1',
+          'aria-selected': selected ? 'true' : 'false',
+          className: `seg-btn${selected ? ' active' : ''}`,
+          onClick: () => {
+            activeCategory = cat.id;
+            clearStatus();
+            renderTabs({ focusActive: true });
           },
-          icon(cat.iconName, 14),
-          cat.label
-        )
-      )
-    );
+          onKeydown: (e) => {
+            let nextIdx = -1;
+            if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+              nextIdx = (idx + 1) % categories.length;
+            } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+              nextIdx = (idx - 1 + categories.length) % categories.length;
+            } else if (e.key === 'Home') {
+              nextIdx = 0;
+            } else if (e.key === 'End') {
+              nextIdx = categories.length - 1;
+            }
+            if (nextIdx >= 0) {
+              e.preventDefault();
+              activeCategory = categories[nextIdx].id;
+              clearStatus();
+              renderTabs({ focusActive: true });
+            }
+          }
+        },
+        icon(cat.iconName, 14),
+        cat.label
+      );
+    });
+    tabsHost.replaceChildren(...tabButtons);
+    if (focusActive) {
+      const activeIdx = Math.max(0, categories.findIndex((c) => c.id === activeCategory));
+      try {
+        tabButtons[activeIdx]?.focus({ preventScroll: true });
+      } catch {
+        tabButtons[activeIdx]?.focus();
+      }
+    }
   }
   renderTabs();
 

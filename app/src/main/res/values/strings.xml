@@ -630,4 +630,6 @@
     <string name="account_accessibility_statement">Accessibility Statement</string>
     <string name="account_privacy_policy">Privacy &amp; Security Policy</string>
     <string name="account_terms_of_use">Terms of Use</string>
+    <string name="account_contact_support">Contact Support (duetodaysupport@gmail.com)</string>
+    <string name="account_support_email">duetodaysupport@gmail.com</string>
 </resources>

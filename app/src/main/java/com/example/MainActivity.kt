@@ -172,6 +172,7 @@ import com.example.ui.theme.LocalTabEnteredAtMs
 import com.example.ui.theme.LocalTabEntranceKey
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.rememberReducedMotionEnabled
 import com.example.ui.theme.webFabPopTransition
 import com.example.ui.theme.webTabTransition
 import kotlin.math.abs
@@ -754,9 +755,10 @@ fun DueTodayApp(
                         }
                     },
                     floatingActionButton = {
+                        val reducedMotion = rememberReducedMotionEnabled()
                         AnimatedContent(
                             targetState = fabMode,
-                            transitionSpec = { webFabPopTransition(density) },
+                            transitionSpec = { webFabPopTransition(density, reducedMotion = reducedMotion) },
                             label = "main_fab_transition"
                         ) { mode ->
                             when (mode) {
@@ -1216,7 +1218,8 @@ private fun MainTabContent(
     val latestSelectedTab by rememberUpdatedState(selectedTab)
     val latestOnSwipeToTab by rememberUpdatedState(onSwipeToTab)
 
-    // Per-tab entrance version & timestamp so only the newly entered tab plays Web's staggerFadeUp
+    val reducedMotion = rememberReducedMotionEnabled()
+    // Per-tab entrance version & timestamp so only the first tab entry plays staggered reveal
     val tabEntranceMeta = remember {
         mutableStateMapOf<AppTab, Pair<Int, Long>>().apply {
             put(selectedTab, 1 to SystemClock.uptimeMillis())
@@ -1224,8 +1227,9 @@ private fun MainTabContent(
     }
     var lastObservedTab by remember { mutableStateOf(selectedTab) }
     if (selectedTab != lastObservedTab) {
-        val nextKey = (tabEntranceMeta[selectedTab]?.first ?: 0) + 1
-        tabEntranceMeta[selectedTab] = nextKey to SystemClock.uptimeMillis()
+        if (selectedTab !in tabEntranceMeta) {
+            tabEntranceMeta[selectedTab] = 1 to SystemClock.uptimeMillis()
+        }
         lastObservedTab = selectedTab
     }
 
@@ -1303,7 +1307,11 @@ private fun MainTabContent(
             transitionSpec = {
                 val prevIdx = tabOrder.indexOf(initialState).coerceAtLeast(0)
                 val nextIdx = tabOrder.indexOf(targetState).coerceAtLeast(0)
-                webTabTransition(isForward = nextIdx >= prevIdx, density = density)
+                webTabTransition(
+                    isForward = nextIdx >= prevIdx,
+                    density = density,
+                    reducedMotion = reducedMotion
+                )
             },
             modifier = Modifier.fillMaxSize(),
             label = "web_main_tab_transition"

@@ -7,7 +7,7 @@ import {
   attachHoldToConfirm,
   setButtonAsyncFeedback,
   triggerErrorShake
-} from './motion-effects.js?v=2';
+} from './motion-effects.js?v=3';
 
 const DEFAULT_CANVAS_HOST = 'hkaa.instructure.com';
 
@@ -273,7 +273,7 @@ export function renderCanvasConnectModal({
   const backdrop = el(
     'div',
     {
-      className: 'modal-backdrop',
+      className: 'modal-backdrop modal-backdrop--critical',
       role: 'dialog',
       'aria-modal': 'true',
       'aria-label': 'Connect Canvas Auto-Sync',

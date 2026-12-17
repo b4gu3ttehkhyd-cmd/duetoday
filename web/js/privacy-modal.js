@@ -1,6 +1,7 @@
 import { el, icon } from './dom.js?v=86';
-import { PRIVACY_POLICY_CONTENT, buildPrivacyContentNodes } from './privacy-content.js?v=2';
-import { applyTriggerOriginToElement } from './motion-effects.js?v=2';
+import { PRIVACY_POLICY_CONTENT, buildPrivacyContentNodes } from './privacy-content.js?v=3';
+import { applyTriggerOriginToElement, syncStageFocus } from './motion-effects.js?v=3';
+import { applyRubberBandContainers } from './rubber-band.js?v=1';
 
 /**
  * Instant in-page Privacy & Security dialog mounted on a dedicated top-layer root
@@ -261,6 +262,8 @@ export function openPrivacyModal({ triggerEl = null } = {}) {
 
   applyTriggerOriginToElement(overlaySheet, previousActiveElement);
   root.replaceChildren(overlayBackdrop);
+  syncStageFocus(true);
+  applyRubberBandContainers(root);
 
   // Support sensible Browser Back behavior without changing URL or reloading the page
   try {
@@ -326,6 +329,7 @@ export function closePrivacyModal({ fromPopState = false } = {}) {
       backdrop.parentNode.removeChild(backdrop);
     }
     unlockBackgroundScroll();
+    syncStageFocus(false);
     if (restoreTarget && restoreTarget.isConnected && typeof restoreTarget.focus === 'function') {
       try {
         restoreTarget.focus();

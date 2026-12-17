@@ -2,8 +2,9 @@ import { el, icon } from './dom.js?v=86';
 import {
   ACCESSIBILITY_STATEMENT_CONTENT,
   buildAccessibilityContentNodes
-} from './accessibility-content.js?v=1';
-import { applyTriggerOriginToElement } from './motion-effects.js?v=2';
+} from './accessibility-content.js?v=2';
+import { applyTriggerOriginToElement, syncStageFocus } from './motion-effects.js?v=3';
+import { applyRubberBandContainers } from './rubber-band.js?v=1';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -160,7 +161,7 @@ export function openAccessibilityModal({
   const sheet = el(
     'div',
     {
-      className: 'modal-sheet privacy-modal-sheet',
+      className: 'modal-sheet modal-sheet-privacy privacy-modal-sheet',
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': headingId,
@@ -257,6 +258,7 @@ export function openAccessibilityModal({
     }
     document.removeEventListener('keydown', onKeyDown, true);
     document.body.style.overflow = prevOverflow;
+    syncStageFocus(false);
     if (backdrop.parentNode === root) {
       root.removeChild(backdrop);
     }
@@ -308,6 +310,8 @@ export function openAccessibilityModal({
 
   activeController = controller;
   root.replaceChildren(backdrop);
+  syncStageFocus(true);
+  applyRubberBandContainers(root);
   document.body.style.overflow = 'hidden';
   document.addEventListener('keydown', onKeyDown, true);
 

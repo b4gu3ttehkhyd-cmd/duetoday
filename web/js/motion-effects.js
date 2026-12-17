@@ -91,6 +91,35 @@ export function applyTriggerOriginToElement(targetEl, triggerEl = null) {
 }
 
 /**
+ * Quietly dims the underlying workspace shell while a modal/confirmation dialog is active
+ * so user attention stays focused on a single decision.
+ */
+export function syncStageFocus(isStaged, { critical = false } = {}) {
+  if (typeof document === 'undefined') return;
+  const appRoot = document.getElementById('app-root');
+  if (!appRoot) return;
+  appRoot.classList.toggle('is-modal-staged', Boolean(isStaged));
+  appRoot.classList.toggle('is-modal-staged-critical', Boolean(isStaged && critical));
+}
+
+/**
+ * Crossfades an icon node inside a slot with subtle scale & blur instead of hard swapping.
+ * Falls back to an immediate replace under prefers-reduced-motion.
+ */
+export function crossfadeSwapIcon(slotEl, nextIconNode, { animate = true } = {}) {
+  if (!(slotEl instanceof Element) || !nextIconNode) return;
+  if (!animate || isReducedMotion()) {
+    slotEl.replaceChildren(nextIconNode);
+    return;
+  }
+  const wrapper = document.createElement('span');
+  wrapper.className = 'dt-icon-swap';
+  wrapper.setAttribute('aria-hidden', 'true');
+  wrapper.appendChild(nextIconNode);
+  slotEl.replaceChildren(wrapper);
+}
+
+/**
  * Dark/Light circular wipe spreading from the tapped theme toggle button.
  * Uses View Transitions API when available, with a smooth radial veil fallback.
  */
