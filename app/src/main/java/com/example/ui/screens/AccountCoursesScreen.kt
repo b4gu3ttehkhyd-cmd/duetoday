@@ -1111,7 +1111,7 @@ fun AccountCoursesScreen(
                     if (uiState.account.isConnected) {
                         val canvasSyncPhase = rememberAsyncButtonPhase(
                             isBusy = uiState.isSyncing,
-                            hasError = !uiState.errorMessage.isNullOrBlank()
+                            hasError = !uiState.syncError.isNullOrBlank() || !uiState.connectError.isNullOrBlank()
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),

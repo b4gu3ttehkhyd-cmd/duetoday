@@ -260,7 +260,7 @@ fun TodayScreen(
                 if (uiState.account.isConnected) {
                     val syncPhase = rememberAsyncButtonPhase(
                         isBusy = uiState.isSyncing,
-                        hasError = !uiState.errorMessage.isNullOrBlank()
+                        hasError = !uiState.syncError.isNullOrBlank() || !uiState.connectError.isNullOrBlank()
                     )
                     FilledTonalButton(
                         onClick = { if (!uiState.isSyncing) onSyncNow() },

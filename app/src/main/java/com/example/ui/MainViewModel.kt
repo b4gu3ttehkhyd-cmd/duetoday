@@ -202,6 +202,7 @@ private data class UiControlState(
     val showConnectOverlay: Boolean = false,
     val isSyncing: Boolean = false,
     val connectError: String? = null,
+    val syncError: String? = null,
     val snackbarMessage: String? = null,
     val snackbarActionLabel: String? = null,
     val snackbarEventId: Long = 0L,
@@ -258,6 +259,7 @@ data class MainUiState(
     val canDismissConnectScreen: Boolean = false,
     val isSyncing: Boolean = false,
     val connectError: String? = null,
+    val syncError: String? = null,
     val snackbarMessage: String? = null,
     val snackbarActionLabel: String? = null,
     val snackbarEventId: Long = 0L,
@@ -556,6 +558,7 @@ class MainViewModel(
             canDismissConnectScreen = hasEnteredApp,
             isSyncing = ctrl.isSyncing,
             connectError = ctrl.connectError,
+            syncError = ctrl.syncError,
             snackbarMessage = ctrl.snackbarMessage,
             snackbarActionLabel = ctrl.snackbarActionLabel,
             snackbarEventId = ctrl.snackbarEventId,
@@ -963,7 +966,7 @@ class MainViewModel(
     fun connectWithToken(rawDomain: String, rawToken: String) {
         if (controls.value.isSyncing) return
         viewModelScope.launch {
-            controls.update { it.copy(isSyncing = true, connectError = null) }
+            controls.update { it.copy(isSyncing = true, connectError = null, syncError = null) }
             try {
                 val result = withTimeout(45_000L) {
                     repository.connectWithAccessToken(rawDomain, rawToken)
@@ -975,6 +978,7 @@ class MainViewModel(
                                 isSyncing = false,
                                 showConnectOverlay = false,
                                 connectError = null,
+                                syncError = null,
                                 selectedTab = AppTab.TODAY,
                                 snackbarMessage = "Synced ${summary.itemCount} items across ${summary.courseCount} courses"
                             )
@@ -1008,7 +1012,7 @@ class MainViewModel(
     fun syncCanvas(silentOnSuccess: Boolean = false) {
         if (controls.value.isSyncing || !repository.accountMetadata.value.isConnected) return
         viewModelScope.launch {
-            controls.update { it.copy(isSyncing = true) }
+            controls.update { it.copy(isSyncing = true, syncError = null) }
             try {
                 val result = withTimeout(45_000L) {
                     repository.syncNow()
@@ -1018,6 +1022,7 @@ class MainViewModel(
                         controls.update {
                             it.copy(
                                 isSyncing = false,
+                                syncError = null,
                                 snackbarMessage = if (silentOnSuccess) {
                                     it.snackbarMessage
                                 } else {
@@ -1029,19 +1034,23 @@ class MainViewModel(
                         DueTodayWidgetUpdater.refreshAllAsync(appContext)
                     },
                     onFailure = { error ->
+                        val message = error.message ?: "Sync failed. Showing cached data."
                         controls.update {
                             it.copy(
                                 isSyncing = false,
-                                snackbarMessage = error.message ?: "Sync failed. Showing cached data."
+                                syncError = message,
+                                snackbarMessage = message
                             )
                         }
                     }
                 )
             } catch (e: TimeoutCancellationException) {
+                val timeoutMessage = "Sync timed out. Showing your saved data."
                 controls.update {
                     it.copy(
                         isSyncing = false,
-                        snackbarMessage = "Sync timed out. Showing your saved data."
+                        syncError = timeoutMessage,
+                        snackbarMessage = timeoutMessage
                     )
                 }
             } catch (e: CancellationException) {
