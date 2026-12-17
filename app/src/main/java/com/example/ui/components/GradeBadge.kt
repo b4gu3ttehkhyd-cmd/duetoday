@@ -33,11 +33,7 @@ fun GradeBadge(
 
     Surface(
         shape = androidx.compose.foundation.shape.CircleShape,
-        color = containerColor.copy(alpha = 0.88f),
-        border = androidx.compose.foundation.BorderStroke(
-            width = 0.8.dp,
-            color = contentColor.copy(alpha = 0.18f)
-        ),
+        color = containerColor.copy(alpha = 0.84f),
         modifier = modifier
     ) {
         Text(

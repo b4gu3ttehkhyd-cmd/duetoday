@@ -110,7 +110,7 @@ fun AnnouncementRowCard(
                 style = if (!announcement.isRead) GlassSurfaceStyle.CARD else GlassSurfaceStyle.SUBTLE_CARD,
                 cornerRadiusDp = 22.dp,
                 accentColor = accent,
-                elevation = if (!announcement.isRead) 7.dp else 3.dp
+                elevation = if (!announcement.isRead) 2.dp else 0.dp
             )
             .clickable(
                 interactionSource = cardInteraction,
@@ -135,14 +135,6 @@ fun AnnouncementRowCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    if (!announcement.isRead) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                        )
-                    }
                     Box(
                         modifier = Modifier
                             .size(8.dp)
@@ -161,7 +153,7 @@ fun AnnouncementRowCard(
                 Spacer(modifier = Modifier.width(8.dp))
 
                 Text(
-                    text = relativePosted,
+                    text = if (!announcement.isRead) "New, $relativePosted" else relativePosted,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (!announcement.isRead) {
                         MaterialTheme.colorScheme.primary

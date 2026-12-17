@@ -16,22 +16,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -195,120 +194,125 @@ fun CourseVisibilitySheet(
                     )
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 380.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    items(
-                        items = options,
-                        key = { "vis_${it.courseId}" }
-                    ) { option ->
-                        val isActive = if (isGradesTab) option.isCountedInGrades else option.isShownInAll
-                        val accent = courseAccentColor(option.colorIndex)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .liquidGlassSurface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    style = if (isActive) GlassSurfaceStyle.CARD else GlassSurfaceStyle.SUBTLE_CARD,
-                                    cornerRadiusDp = 18.dp,
-                                    accentColor = accent,
-                                    elevation = if (isActive) 4.dp else 0.dp
-                                )
-                                .clickable {
-                                    if (isGradesTab) {
-                                        onToggleCourseGrade(option.courseId)
-                                    } else {
-                                        onToggleCourse(option.courseId)
-                                    }
-                                }
-                                .minimumInteractiveComponentSize()
-                                .testTag("course_visibility_row_${option.courseId}")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 380.dp)
+                    ) {
+                        itemsIndexed(
+                            items = options,
+                            key = { _, it -> "vis_${it.courseId}" }
+                        ) { index, option ->
+                            val isActive = if (isGradesTab) option.isCountedInGrades else option.isShownInAll
+                            val accent = courseAccentColor(option.colorIndex)
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
                                     modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isActive) accent else accent.copy(alpha = 0.4f)
-                                        )
-                                )
-
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = option.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (isActive) {
-                                            MaterialTheme.colorScheme.onSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (isGradesTab) {
-                                        val gradeSub = when {
-                                            !option.isCountedInGrades -> stringResource(R.string.course_grades_excluded_sub)
-                                            !option.gradeLabel.isNullOrBlank() -> option.gradeLabel
-                                            else -> stringResource(R.string.course_grades_none_sub)
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .clickable {
+                                            if (isGradesTab) {
+                                                onToggleCourseGrade(option.courseId)
+                                            } else {
+                                                onToggleCourse(option.courseId)
+                                            }
                                         }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                        .testTag("course_visibility_row_${option.courseId}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isActive) accent else accent.copy(alpha = 0.4f)
+                                            )
+                                    )
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
                                         Text(
-                                            text = gradeSub,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            text = option.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (isActive) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                    } else {
-                                        val subParts = buildList {
-                                            if (option.courseCode.isNotBlank() && option.courseCode != option.name) {
-                                                add(option.courseCode)
+                                        if (isGradesTab) {
+                                            val gradeSub = when {
+                                                !option.isCountedInGrades -> stringResource(R.string.course_grades_excluded_sub)
+                                                !option.gradeLabel.isNullOrBlank() -> option.gradeLabel
+                                                else -> stringResource(R.string.course_grades_none_sub)
                                             }
-                                            if (option.itemCount > 0) {
-                                                add(
-                                                    stringResource(
-                                                        R.string.course_visibility_assignments_count,
-                                                        option.itemCount
-                                                    )
-                                                )
-                                            }
-                                        }
-                                        if (subParts.isNotEmpty()) {
                                             Text(
-                                                text = subParts.joinToString(" • "),
+                                                text = gradeSub,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                        } else {
+                                            val subParts = buildList {
+                                                if (option.courseCode.isNotBlank() && option.courseCode != option.name) {
+                                                    add(option.courseCode)
+                                                }
+                                                if (option.itemCount > 0) {
+                                                    add(
+                                                        stringResource(
+                                                            R.string.course_visibility_assignments_count,
+                                                            option.itemCount
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                            if (subParts.isNotEmpty()) {
+                                                Text(
+                                                    text = subParts.joinToString(", "),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
-                                }
 
-                                if (isGradesTab) {
-                                    LiquidGlassToggle(
-                                        checked = option.isCountedInGrades,
-                                        onCheckedChange = { onToggleCourseGrade(option.courseId) },
-                                        accentColor = accent,
-                                        modifier = Modifier.testTag("course_grade_switch_${option.courseId}")
-                                    )
-                                } else {
-                                    Checkbox(
-                                        checked = option.isShownInAll,
-                                        onCheckedChange = { onToggleCourse(option.courseId) },
-                                        modifier = Modifier.testTag("course_visibility_checkbox_${option.courseId}")
+                                    if (isGradesTab) {
+                                        LiquidGlassToggle(
+                                            checked = option.isCountedInGrades,
+                                            onCheckedChange = { onToggleCourseGrade(option.courseId) },
+                                            accentColor = accent,
+                                            modifier = Modifier.testTag("course_grade_switch_${option.courseId}")
+                                        )
+                                    } else {
+                                        Checkbox(
+                                            checked = option.isShownInAll,
+                                            onCheckedChange = { onToggleCourse(option.courseId) },
+                                            modifier = Modifier.testTag("course_visibility_checkbox_${option.courseId}")
+                                        )
+                                    }
+                                }
+                                if (index < options.lastIndex) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                        modifier = Modifier.padding(horizontal = 14.dp)
                                     )
                                 }
                             }

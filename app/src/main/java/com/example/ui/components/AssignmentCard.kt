@@ -163,7 +163,7 @@ fun AssignmentCard(
                 style = if (item.isDone) GlassSurfaceStyle.SUBTLE_CARD else GlassSurfaceStyle.CARD,
                 cornerRadiusDp = 22.dp,
                 accentColor = cardAccent,
-                elevation = if (item.isDone) 2.dp else 7.dp
+                elevation = if (item.isDone) 0.dp else 2.dp
             )
             .clickable(
                 interactionSource = cardInteraction,
@@ -178,10 +178,10 @@ fun AssignmentCard(
                 .drawBehind {
                     drawRect(
                         color = accentStripeColor,
-                        size = Size(width = 5.dp.toPx(), height = size.height)
+                        size = Size(width = 4.dp.toPx(), height = size.height)
                     )
                 }
-                .padding(start = 5.dp),
+                .padding(start = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Completion checkbox with 48dp touch target
@@ -220,47 +220,53 @@ fun AssignmentCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    Text(
+                        text = item.courseName,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(accent)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = item.courseName,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    )
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    Surface(
-                        shape = CircleShape,
-                        color = badgeContainer.copy(alpha = 0.86f)
-                    ) {
+                    val badgeLabel = when {
+                        isMissing -> stringResource(R.string.detail_status_missing)
+                        isSubmittedLate -> stringResource(R.string.detail_status_submitted_late)
+                        item.canvasSubmitted || (item.canvasGraded && !item.canvasMissing) ->
+                            stringResource(R.string.detail_status_submitted)
+                        isUnsubmittedLate && !countdownText.startsWith("Late") ->
+                            stringResource(R.string.detail_status_late)
+                        else -> countdownText
+                    }
+                    val isUrgentBadge = isMissing || isUnsubmittedLate || isDueToday || isSubmittedLate
+
+                    if (isUrgentBadge) {
+                        Surface(
+                            shape = CircleShape,
+                            color = badgeContainer.copy(alpha = 0.86f)
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                style = MonoBadgeStyle,
+                                color = badgeContent,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    } else {
                         Text(
-                            text = when {
-                                isMissing -> stringResource(R.string.detail_status_missing)
-                                isSubmittedLate -> stringResource(R.string.detail_status_submitted_late)
-                                item.canvasSubmitted || (item.canvasGraded && !item.canvasMissing) ->
-                                    stringResource(R.string.detail_status_submitted)
-                                isUnsubmittedLate && !countdownText.startsWith("Late") ->
-                                    stringResource(R.string.detail_status_late)
-                                else -> countdownText
-                            },
+                            text = badgeLabel,
                             style = MonoBadgeStyle,
-                            color = badgeContent,
+                            color = if (item.isDone) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            softWrap = false
                         )
                     }
                 }
@@ -308,24 +314,14 @@ fun AssignmentCard(
                     }
 
                     if (pointsText != null && gradeDisplay == null) {
-                        Row(
-                            modifier = Modifier.align(Alignment.CenterVertically),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "•",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                            )
-                            Text(
-                                text = pointsText,
-                                style = MonoBadgeStyle,
-                                maxLines = 1,
-                                softWrap = false,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = pointsText,
+                            style = MonoBadgeStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
                     }
 
                     if (gradeDisplay != null) {
@@ -334,20 +330,44 @@ fun AssignmentCard(
                             isLate -> MaterialTheme.colorScheme.secondary
                             else -> MaterialTheme.colorScheme.tertiary
                         }
-                        val gradeBg = when {
-                            isGradedMissing -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
-                            isLate -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                            else -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
-                        }
-                        Surface(
-                            modifier = Modifier
-                                .align(Alignment.CenterVertically)
-                                .testTag("assignment_grade_pill_${item.id}"),
-                            shape = CircleShape,
-                            color = gradeBg
-                        ) {
+                        if (isGradedMissing || isLate) {
+                            val gradeBg = if (isGradedMissing) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .testTag("assignment_grade_pill_${item.id}"),
+                                shape = CircleShape,
+                                color = gradeBg
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Grade,
+                                        contentDescription = null,
+                                        tint = gradeTint,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = gradeDisplay.compactBadge,
+                                        style = MonoBadgeStyle,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        color = gradeTint
+                                    )
+                                }
+                            }
+                        } else {
                             Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .testTag("assignment_grade_pill_${item.id}"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -355,7 +375,7 @@ fun AssignmentCard(
                                     imageVector = Icons.Outlined.Grade,
                                     contentDescription = null,
                                     tint = gradeTint,
-                                    modifier = Modifier.size(12.dp)
+                                    modifier = Modifier.size(13.dp)
                                 )
                                 Text(
                                     text = gradeDisplay.compactBadge,

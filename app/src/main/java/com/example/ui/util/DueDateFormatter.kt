@@ -151,7 +151,7 @@ object DueDateFormatter {
         return when {
             nowMinute in startMinute until endMinute -> {
                 val minsLeft = endMinute - nowMinute
-                ClassLiveStatus.HAPPENING_NOW to "Now • ${formatMinutesShort(minsLeft)} left"
+                ClassLiveStatus.HAPPENING_NOW to "Now, ${formatMinutesShort(minsLeft)} left"
             }
             nowMinute < startMinute -> {
                 val minsUntil = startMinute - nowMinute
@@ -189,10 +189,10 @@ object DueDateFormatter {
         val date = Date(epochMillis)
         val datePart = fullDateFormat.get()!!.format(date)
         return if (isAllDay) {
-            "$datePart • All day"
+            "$datePart, All day"
         } else {
             val timePart = timeFormat.get()!!.format(date)
-            "$datePart • $timePart"
+            "$datePart, $timePart"
         }
     }
 
@@ -376,7 +376,7 @@ object DueDateFormatter {
                 cleanGrade.removeSuffix("%").trim().toDoubleOrNull()?.let { abs(it - pctVal) < 0.2 } == true
 
             val secondary = when {
-                cleanGrade != null && !gradeDuplicatesScore && !gradeDuplicatesPct -> "$cleanGrade • $pctStr"
+                cleanGrade != null && !gradeDuplicatesScore && !gradeDuplicatesPct -> "$cleanGrade ($pctStr)"
                 cleanGrade != null && gradeDuplicatesPct -> cleanGrade
                 else -> pctStr
             }
@@ -420,7 +420,7 @@ object DueDateFormatter {
         val date = Date(epochMillis)
         val datePart = shortMonthDayFormat.get()!!.format(date)
         val timePart = timeFormat.get()!!.format(date)
-        return "$datePart • $timePart"
+        return "$datePart, $timePart"
     }
 
     fun startOfDayMillis(epochMillis: Long): Long {

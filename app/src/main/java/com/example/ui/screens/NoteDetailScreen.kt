@@ -211,18 +211,11 @@ fun NoteDetailScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = stringResource(R.string.note_detail_eyebrow),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                                Text(
-                                    text = stringResource(R.string.note_detail_screen_title),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                            }
+                            Text(
+                                text = stringResource(R.string.note_detail_screen_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
                         }
 
                         Row(
@@ -297,7 +290,7 @@ fun NoteDetailScreen(
                                     style = GlassSurfaceStyle.CARD,
                                     cornerRadiusDp = 26.dp,
                                     accentColor = if (isReminderPast) MaterialTheme.colorScheme.error else accent,
-                                    elevation = 8.dp
+                                    elevation = 2.dp
                                 )
                         ) {
                             Column(
@@ -306,102 +299,96 @@ fun NoteDetailScreen(
                                     .drawBehind {
                                         drawRect(
                                             color = if (note.isCompleted) accent.copy(alpha = 0.4f) else accent,
-                                            size = Size(width = 6.dp.toPx(), height = size.height)
+                                            size = Size(width = 4.dp.toPx(), height = size.height)
                                         )
                                     }
-                                    .padding(start = 22.dp, end = 18.dp, top = 18.dp, bottom = 20.dp),
+                                    .padding(start = 20.dp, end = 18.dp, top = 18.dp, bottom = 20.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    // Completion badge
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (note.isCompleted) {
-                                            MaterialTheme.colorScheme.tertiaryContainer
+                                    Text(
+                                        text = if (note.isCompleted) {
+                                            stringResource(R.string.note_detail_status_done)
                                         } else {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        }
-                                    ) {
-                                        Text(
-                                            text = if (note.isCompleted) {
-                                                stringResource(R.string.note_detail_status_done)
-                                            } else {
-                                                stringResource(R.string.note_detail_status_todo)
-                                            },
-                                            style = MonoBadgeStyle,
-                                            color = if (note.isCompleted) {
-                                                MaterialTheme.colorScheme.onTertiaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            },
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
+                                            stringResource(R.string.note_detail_status_todo)
+                                        },
+                                        style = MonoBadgeStyle,
+                                        color = if (note.isCompleted) {
+                                            MaterialTheme.colorScheme.tertiary
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    )
 
                                     if (note.isPinned) {
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                        Row(
+                                            modifier = Modifier.align(Alignment.CenterVertically),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.PushPin,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                                Text(
-                                                    text = stringResource(R.string.note_detail_status_pinned),
-                                                    style = MonoBadgeStyle,
-                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                                )
-                                            }
+                                            Icon(
+                                                imageVector = Icons.Filled.PushPin,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.note_detail_status_pinned),
+                                                style = MonoBadgeStyle,
+                                                color = MaterialTheme.colorScheme.secondary
+                                            )
                                         }
                                     }
 
                                     if (reminderFormatted != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = when {
-                                                note.isCompleted -> MaterialTheme.colorScheme.surfaceVariant
-                                                isReminderPast -> MaterialTheme.colorScheme.errorContainer
-                                                else -> MaterialTheme.colorScheme.secondaryContainer
+                                        val reminderLabel = when {
+                                            isReminderPast -> stringResource(R.string.note_detail_status_reminder_overdue)
+                                            isDaily -> stringResource(R.string.note_detail_status_reminder_daily)
+                                            else -> stringResource(R.string.note_detail_status_reminder_scheduled)
+                                        }
+                                        if (isReminderPast && !note.isCompleted) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.errorContainer
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isDaily) Icons.Outlined.EventRepeat else Icons.Outlined.NotificationsActive,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                    Text(
+                                                        text = reminderLabel,
+                                                        style = MonoBadgeStyle,
+                                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                                    )
+                                                }
                                             }
-                                        ) {
+                                        } else {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.align(Alignment.CenterVertically),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = if (isDaily) Icons.Outlined.EventRepeat else Icons.Outlined.NotificationsActive,
                                                     contentDescription = null,
-                                                    tint = when {
-                                                        note.isCompleted -> MaterialTheme.colorScheme.onSurfaceVariant
-                                                        isReminderPast -> MaterialTheme.colorScheme.onErrorContainer
-                                                        else -> MaterialTheme.colorScheme.onSecondaryContainer
-                                                    },
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(13.dp)
                                                 )
                                                 Text(
-                                                    text = when {
-                                                        isReminderPast -> stringResource(R.string.note_detail_status_reminder_overdue)
-                                                        isDaily -> stringResource(R.string.note_detail_status_reminder_daily)
-                                                        else -> stringResource(R.string.note_detail_status_reminder_scheduled)
-                                                    },
+                                                    text = reminderLabel,
                                                     style = MonoBadgeStyle,
-                                                    color = when {
-                                                        note.isCompleted -> MaterialTheme.colorScheme.onSurfaceVariant
-                                                        isReminderPast -> MaterialTheme.colorScheme.onErrorContainer
-                                                        else -> MaterialTheme.colorScheme.onSecondaryContainer
-                                                    }
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                         }
@@ -439,7 +426,7 @@ fun NoteDetailScreen(
                                     shape = RoundedCornerShape(24.dp),
                                     style = GlassSurfaceStyle.CARD,
                                     cornerRadiusDp = 24.dp,
-                                    elevation = 6.dp
+                                    elevation = 2.dp
                                 )
                         ) {
                             Column(
@@ -520,7 +507,7 @@ fun NoteDetailScreen(
                                     shape = RoundedCornerShape(24.dp),
                                     style = GlassSurfaceStyle.SUBTLE_CARD,
                                     cornerRadiusDp = 24.dp,
-                                    elevation = 4.dp
+                                    elevation = 1.dp
                                 )
                         ) {
                             Column(

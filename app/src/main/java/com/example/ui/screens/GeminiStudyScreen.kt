@@ -278,7 +278,7 @@ fun GeminiStudyScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "In-App Browser · gemini.google.com",
+                            text = "In-App Browser, gemini.google.com",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -348,18 +348,11 @@ fun GeminiStudyScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.tertiaryContainer
-                            ) {
-                                Text(
-                                    text = "Free · Your Account",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
+                            Text(
+                                text = "Free, Your Account",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
                         }
 
                         Text(

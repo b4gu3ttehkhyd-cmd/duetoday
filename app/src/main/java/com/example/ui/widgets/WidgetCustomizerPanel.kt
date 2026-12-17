@@ -18,8 +18,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -76,7 +76,6 @@ fun WidgetCustomizerPanel(
     ) {
         // 1. One-Tap Samsung Presets
         CustomizerSectionCard(
-            eyebrow = "ONE-TAP LOOKS",
             title = "Samsung One UI Presets"
         ) {
             Row(
@@ -89,8 +88,9 @@ fun WidgetCustomizerPanel(
                     Surface(
                         shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clickable { onConfigChange(preset.apply(config)) }
                             .testTag("widget_preset_${preset.id}")
                     ) {
@@ -117,7 +117,6 @@ fun WidgetCustomizerPanel(
 
         // 2. Theme, Accent & Transparency (Samsung One UI style)
         CustomizerSectionCard(
-            eyebrow = "SURFACE & COLOR",
             title = "Theme, Palette & Transparency"
         ) {
             Text(
@@ -168,6 +167,7 @@ fun WidgetCustomizerPanel(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clickable { onConfigChange(config.copy(accentPreset = accent)) }
                             .testTag("widget_accent_${accent.id}")
                     ) {
@@ -191,7 +191,7 @@ fun WidgetCustomizerPanel(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 accent == WidgetAccentPreset.DYNAMIC -> Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    imageVector = Icons.Outlined.Palette,
                                     contentDescription = accent.label,
                                     tint = iconTint,
                                     modifier = Modifier.size(16.dp)
@@ -262,7 +262,6 @@ fun WidgetCustomizerPanel(
 
         // 3. Shape, Border & Layout Density
         CustomizerSectionCard(
-            eyebrow = "ONE UI GEOMETRY",
             title = "Corners, Border & Density"
         ) {
             Text(
@@ -346,13 +345,12 @@ fun WidgetCustomizerPanel(
 
         // 4. Content & Widget-Specific Controls
         CustomizerSectionCard(
-            eyebrow = "CONTENT & INTERACTION",
             title = "${config.kind.title} Options"
         ) {
             if (config.kind != DueTodayWidgetKind.FOCUS_TIMER) {
                 CustomizerToggleRow(
                     title = "Show widget header",
-                    subtitle = "Display title and date/category eyebrow at top",
+                    subtitle = "Display title and date/category label at top",
                     checked = config.showHeader,
                     onCheckedChange = { onConfigChange(config.copy(showHeader = it)) },
                     testTag = "widget_show_header_switch"
@@ -376,17 +374,17 @@ fun WidgetCustomizerPanel(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
             val interactionTip = when (config.kind) {
                 DueTodayWidgetKind.TODAY_OVERVIEW ->
-                    "Scrollable task list · Tap any task row to check it off right on your Home screen."
+                    "Scrollable task list. Tap any task row to check it off right on your Home screen."
                 DueTodayWidgetKind.CLASS_SCHEDULE ->
-                    "Scrollable daily timetable · Tap ◀ / ▶ on the widget to browse every day of the week."
+                    "Scrollable daily timetable. Tap previous or next on the widget to browse every day of the week."
                 DueTodayWidgetKind.DEADLINES_LIST ->
-                    "Scrollable deadlines list · Tap any row to check off, or tap the filter pill to switch views."
+                    "Scrollable deadlines list. Tap any row to check off, or tap the filter label to switch views."
                 DueTodayWidgetKind.FOCUS_TIMER ->
                     "Tap Play/Pause, Reset, Mode (Focus/Break), or +5m directly on your Home screen."
                 DueTodayWidgetKind.PINNED_NOTES ->
-                    "Scrollable notes list · Tap any note to mark done, or tap the top filter label to cycle views."
+                    "Scrollable notes list. Tap any note to mark done, or tap the top filter label to cycle views."
                 DueTodayWidgetKind.GRADES_PULSE ->
-                    "Scrollable Canvas grades · Tap the Avg pill on the widget to toggle percentages vs letter grades."
+                    "Scrollable Canvas grades. Tap the Avg label on the widget to toggle percentages vs letter grades."
             }
             Text(
                 text = interactionTip,
@@ -565,8 +563,11 @@ fun WidgetCustomizerPanel(
                             }
                         }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            sortedCourses.forEach { course ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            sortedCourses.forEachIndexed { index, course ->
+                                if (index > 0) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                                }
                                 val isCounted = !config.excludedGradeCourseIds.contains(course.id)
                                 val gradeDisplay = GradeFormatter.formatCourseGrade(course)
                                 val accent = courseAccentColor(course.colorIndex)
@@ -579,76 +580,56 @@ fun WidgetCustomizerPanel(
                                     onConfigChange(config.copy(excludedGradeCourseIds = nextExcluded))
                                 }
 
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isCounted) {
-                                        MaterialTheme.colorScheme.surface
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                    },
-                                    border = BorderStroke(
-                                        width = 1.dp,
-                                        color = if (isCounted) {
-                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                                        } else {
-                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                                        }
-                                    ),
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable { toggleCourse(!isCounted) }
                                         .minimumInteractiveComponentSize()
-                                        .testTag("widget_grade_course_row_${course.id}")
+                                        .padding(vertical = 8.dp)
+                                        .testTag("widget_grade_course_row_${course.id}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Row(
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isCounted) accent else accent.copy(alpha = 0.35f))
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(10.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isCounted) accent else accent.copy(alpha = 0.35f))
+                                        Text(
+                                            text = course.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (isCounted) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = course.name,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = if (isCounted) {
-                                                    MaterialTheme.colorScheme.onSurface
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = if (!isCounted) {
-                                                    "Grades turned off · excluded from avg"
-                                                } else if (gradeDisplay != null) {
-                                                    "Current: ${gradeDisplay.label}"
-                                                } else {
-                                                    "No grade posted"
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        LiquidGlassToggle(
-                                            checked = isCounted,
-                                            onCheckedChange = toggleCourse,
-                                            modifier = Modifier.testTag("widget_grade_course_switch_${course.id}")
+                                        Text(
+                                            text = if (!isCounted) {
+                                                "Grades turned off, excluded from avg"
+                                            } else if (gradeDisplay != null) {
+                                                "Current: ${gradeDisplay.label}"
+                                            } else {
+                                                "No grade posted"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    LiquidGlassToggle(
+                                        checked = isCounted,
+                                        onCheckedChange = toggleCourse,
+                                        modifier = Modifier.testTag("widget_grade_course_switch_${course.id}")
+                                    )
                                 }
                             }
                         }
@@ -663,7 +644,6 @@ fun WidgetCustomizerPanel(
 
 @Composable
 private fun CustomizerSectionCard(
-    eyebrow: String,
     title: String,
     content: @Composable () -> Unit
 ) {
@@ -674,7 +654,7 @@ private fun CustomizerSectionCard(
                 shape = RoundedCornerShape(24.dp),
                 style = GlassSurfaceStyle.CARD,
                 cornerRadiusDp = 24.dp,
-                elevation = 6.dp
+                elevation = 2.dp
             )
     ) {
         Column(
@@ -683,18 +663,11 @@ private fun CustomizerSectionCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    text = eyebrow,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             content()
         }
     }

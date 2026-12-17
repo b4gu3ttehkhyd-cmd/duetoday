@@ -36,7 +36,7 @@ object GradeFormatter {
         }
 
         val label = when {
-            letter != null && scoreText != null -> "$letter • $scoreText"
+            letter != null && scoreText != null -> "$letter ($scoreText)"
             letter != null -> letter
             scoreText != null -> scoreText
             else -> return null

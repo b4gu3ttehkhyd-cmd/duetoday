@@ -143,7 +143,7 @@ fun AssignmentDetailScreen(
     }
     val syncedFormatted = remember(item.syncedAtMillis) {
         if (item.syncedAtMillis > 0L) {
-            "${DueDateFormatter.formatRelativeSyncTime(item.syncedAtMillis)} • ${DueDateFormatter.formatShortDateTime(item.syncedAtMillis)}"
+            "${DueDateFormatter.formatRelativeSyncTime(item.syncedAtMillis)}, ${DueDateFormatter.formatShortDateTime(item.syncedAtMillis)}"
         } else {
             null
         }
@@ -171,12 +171,8 @@ fun AssignmentDetailScreen(
         else -> stringResource(R.string.detail_status_pending)
     }
 
-    val eyebrowText = remember(itemTypeLabel, courseCode) {
-        if (courseCode != null) {
-            "${itemTypeLabel.uppercase(Locale.US)} · $courseCode"
-        } else {
-            "CANVAS ${itemTypeLabel.uppercase(Locale.US)}"
-        }
+    val topSubtitleText = remember(itemTypeLabel, courseCode) {
+        if (courseCode != null) "$itemTypeLabel, $courseCode" else null
     }
 
     val openCanvasUrl: () -> Unit = {
@@ -233,19 +229,21 @@ fun AssignmentDetailScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f, fill = false)) {
                                 Text(
-                                    text = eyebrowText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
                                     text = stringResource(R.string.assignment_detail_screen_title),
                                     style = MaterialTheme.typography.titleLarge,
                                     color = MaterialTheme.colorScheme.onBackground,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (topSubtitleText != null) {
+                                    Text(
+                                        text = topSubtitleText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
 
@@ -320,7 +318,7 @@ fun AssignmentDetailScreen(
                                     style = GlassSurfaceStyle.CARD,
                                     cornerRadiusDp = 26.dp,
                                     accentColor = if (isMissing || isGradedMissing) MaterialTheme.colorScheme.error else accent,
-                                    elevation = 8.dp
+                                    elevation = 2.dp
                                 )
                         ) {
                             Column(
@@ -335,99 +333,85 @@ fun AssignmentDetailScreen(
                                             } else {
                                                 accent
                                             },
-                                            size = Size(width = 6.dp.toPx(), height = size.height)
+                                            size = Size(width = 4.dp.toPx(), height = size.height)
                                         )
                                     }
-                                    .padding(start = 22.dp, end = 18.dp, top = 18.dp, bottom = 20.dp),
+                                    .padding(start = 20.dp, end = 18.dp, top = 18.dp, bottom = 20.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(accent)
-                                    )
-                                    Text(
-                                        text = if (courseCode != null) "$courseTitle · $courseCode" else courseTitle,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = if (courseCode != null) "$courseTitle, $courseCode" else courseTitle,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
 
                                 FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = when {
-                                            isMissing || isGradedMissing -> MaterialTheme.colorScheme.errorContainer
-                                            isLate -> MaterialTheme.colorScheme.secondaryContainer
-                                            item.isDone -> MaterialTheme.colorScheme.tertiaryContainer
-                                            else -> MaterialTheme.colorScheme.primaryContainer
-                                        }
-                                    ) {
-                                        Text(
-                                            text = statusText,
-                                            style = MonoBadgeStyle,
-                                            color = when {
-                                                isMissing || isGradedMissing -> MaterialTheme.colorScheme.onErrorContainer
-                                                isLate -> MaterialTheme.colorScheme.onSecondaryContainer
-                                                item.isDone -> MaterialTheme.colorScheme.onTertiaryContainer
-                                                else -> MaterialTheme.colorScheme.onPrimaryContainer
-                                            },
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
-
-                                    if (countdownLabel != null) {
+                                    val isUrgentStatus = isMissing || isGradedMissing || isLate
+                                    if (isUrgentStatus) {
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant
+                                            color = if (isMissing || isGradedMissing) {
+                                                MaterialTheme.colorScheme.errorContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.secondaryContainer
+                                            }
                                         ) {
                                             Text(
-                                                text = countdownLabel,
+                                                text = statusText,
                                                 style = MonoBadgeStyle,
-                                                color = if (isMissing || isLate) {
-                                                    MaterialTheme.colorScheme.error
+                                                color = if (isMissing || isGradedMissing) {
+                                                    MaterialTheme.colorScheme.onErrorContainer
                                                 } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                    MaterialTheme.colorScheme.onSecondaryContainer
                                                 },
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                             )
                                         }
-                                    }
-
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant
-                                    ) {
+                                    } else {
                                         Text(
-                                            text = itemTypeLabel,
+                                            text = statusText,
                                             style = MonoBadgeStyle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            color = if (item.isDone) {
+                                                MaterialTheme.colorScheme.tertiary
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                            modifier = Modifier.align(Alignment.CenterVertically)
                                         )
                                     }
 
+                                    if (countdownLabel != null) {
+                                        Text(
+                                            text = countdownLabel,
+                                            style = MonoBadgeStyle,
+                                            color = if (isMissing || isLate) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.align(Alignment.CenterVertically)
+                                        )
+                                    }
+
+                                    Text(
+                                        text = itemTypeLabel,
+                                        style = MonoBadgeStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    )
+
                                     if (points != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant
-                                        ) {
-                                            Text(
-                                                text = points,
-                                                style = MonoBadgeStyle,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                            )
-                                        }
+                                        Text(
+                                            text = points,
+                                            style = MonoBadgeStyle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.align(Alignment.CenterVertically)
+                                        )
                                     }
                                 }
 
@@ -466,7 +450,7 @@ fun AssignmentDetailScreen(
                                         style = GlassSurfaceStyle.ACCENT_CARD,
                                         cornerRadiusDp = 24.dp,
                                         accentColor = gradeAccent,
-                                        elevation = 8.dp
+                                        elevation = 2.dp
                                     )
                                     .testTag("detail_grade_card")
                             ) {
@@ -474,13 +458,13 @@ fun AssignmentDetailScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .drawBehind {
-                                            drawRect(color = gradeAccent.copy(alpha = 0.08f))
+                                            drawRect(color = gradeAccent.copy(alpha = 0.06f))
                                             drawRect(
                                                 color = gradeAccent,
-                                                size = Size(width = 6.dp.toPx(), height = size.height)
+                                                size = Size(width = 4.dp.toPx(), height = size.height)
                                             )
                                         }
-                                        .padding(start = 22.dp, end = 18.dp, top = 16.dp, bottom = 16.dp),
+                                        .padding(start = 20.dp, end = 18.dp, top = 16.dp, bottom = 16.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -536,23 +520,11 @@ fun AssignmentDetailScreen(
 
                                     if (gradeDisplay?.secondaryText != null) {
                                         Spacer(modifier = Modifier.width(12.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .liquidGlassSurface(
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    style = GlassSurfaceStyle.SUBTLE_CARD,
-                                                    cornerRadiusDp = 12.dp,
-                                                    accentColor = gradeAccent,
-                                                    elevation = 2.dp
-                                                )
-                                        ) {
-                                            Text(
-                                                text = gradeDisplay.secondaryText,
-                                                style = MonoBadgeStyle.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                            )
-                                        }
+                                        Text(
+                                            text = gradeDisplay.secondaryText,
+                                            style = MonoBadgeStyle.copy(fontWeight = FontWeight.SemiBold),
+                                            color = gradeIconTint
+                                        )
                                     }
                                 }
                             }
@@ -567,7 +539,7 @@ fun AssignmentDetailScreen(
                                     shape = RoundedCornerShape(24.dp),
                                     style = GlassSurfaceStyle.CARD,
                                     cornerRadiusDp = 24.dp,
-                                    elevation = 6.dp
+                                    elevation = 2.dp
                                 )
                         ) {
                             Column(
@@ -594,7 +566,7 @@ fun AssignmentDetailScreen(
                                                 append("\n")
                                                 append(courseTitle)
                                                 dueFormatted?.let {
-                                                    append(" • Due ")
+                                                    append(", Due ")
                                                     append(it)
                                                 }
                                                 if (item.descriptionPlain.isNotBlank()) {
@@ -655,7 +627,7 @@ fun AssignmentDetailScreen(
                                         shape = RoundedCornerShape(24.dp),
                                         style = GlassSurfaceStyle.CARD,
                                         cornerRadiusDp = 24.dp,
-                                        elevation = 6.dp
+                                        elevation = 2.dp
                                     )
                             ) {
                                 Column(
@@ -680,23 +652,14 @@ fun AssignmentDetailScreen(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Text(
-                                                text = stringResource(R.string.detail_comments_title),
+                                                text = if (teacherComments.isNotEmpty()) {
+                                                    "${stringResource(R.string.detail_comments_title)} (${teacherComments.size})"
+                                                } else {
+                                                    stringResource(R.string.detail_comments_title)
+                                                },
                                                 style = MaterialTheme.typography.titleSmall,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
-                                            if (teacherComments.isNotEmpty()) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = MaterialTheme.colorScheme.primaryContainer
-                                                ) {
-                                                    Text(
-                                                        text = teacherComments.size.toString(),
-                                                        style = MonoBadgeStyle,
-                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                            }
                                         }
 
                                         if (canRefreshSubmission) {
@@ -725,42 +688,36 @@ fun AssignmentDetailScreen(
 
                                     if (teacherComments.isNotEmpty()) {
                                         Column(
-                                            verticalArrangement = Arrangement.spacedBy(10.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .testTag("detail_comments_list")
                                         ) {
-                                            teacherComments.forEach { comment ->
+                                            teacherComments.forEachIndexed { index, comment ->
+                                                if (index > 0) {
+                                                    HorizontalDivider(
+                                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                                        modifier = Modifier.padding(vertical = 10.dp)
+                                                    )
+                                                }
                                                 TeacherCommentCard(comment = comment)
                                             }
                                         }
                                     } else if (isRefreshingSubmission) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .liquidGlassSurface(
-                                                    shape = RoundedCornerShape(18.dp),
-                                                    style = GlassSurfaceStyle.SUBTLE_CARD,
-                                                    cornerRadiusDp = 18.dp,
-                                                    elevation = 2.dp
-                                                )
+                                        Row(
+                                            modifier = Modifier.padding(vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(16.dp),
-                                                    strokeWidth = 2.dp,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                                Text(
-                                                    text = stringResource(R.string.detail_comments_loading),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.detail_comments_loading),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
                                     } else {
                                         Text(
@@ -783,7 +740,7 @@ fun AssignmentDetailScreen(
                                     shape = RoundedCornerShape(24.dp),
                                     style = GlassSurfaceStyle.SUBTLE_CARD,
                                     cornerRadiusDp = 24.dp,
-                                    elevation = 4.dp
+                                    elevation = 1.dp
                                 )
                         ) {
                             Column(
@@ -1084,69 +1041,56 @@ private fun AssignmentMetadataRow(
 @Composable
 private fun TeacherCommentCard(comment: SubmissionComment) {
     val initial = comment.authorName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "T"
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .liquidGlassSurface(
-                shape = RoundedCornerShape(18.dp),
-                style = GlassSurfaceStyle.SUBTLE_CARD,
-                cornerRadiusDp = 18.dp,
-                elevation = 2.dp
-            )
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = initial,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
                     Text(
-                        text = comment.authorName,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = initial,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
-
-                comment.createdAtMillis?.let { ts ->
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = DueDateFormatter.formatShortDateTime(ts),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            SelectionContainer {
                 Text(
-                    text = comment.comment,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = comment.authorName,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
+
+            comment.createdAtMillis?.let { ts ->
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = DueDateFormatter.formatShortDateTime(ts),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        SelectionContainer {
+            Text(
+                text = comment.comment,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }

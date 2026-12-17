@@ -93,11 +93,6 @@ fun NotesScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.notes_eyebrow),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-                Text(
                     text = stringResource(R.string.notes_title),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground
@@ -160,7 +155,7 @@ fun NotesScreen(
                             shape = RoundedCornerShape(26.dp),
                             style = GlassSurfaceStyle.CARD,
                             cornerRadiusDp = 26.dp,
-                            elevation = 8.dp
+                            elevation = 2.dp
                         )
                 ) {
                     Column(
@@ -292,7 +287,7 @@ fun PersonalNoteCard(
                 style = if (note.isCompleted) GlassSurfaceStyle.SUBTLE_CARD else GlassSurfaceStyle.CARD,
                 cornerRadiusDp = 22.dp,
                 accentColor = if (isReminderPast) MaterialTheme.colorScheme.error else accent,
-                elevation = if (note.isCompleted) 2.dp else 7.dp
+                elevation = if (note.isCompleted) 0.dp else 2.dp
             )
             .clickable(
                 interactionSource = cardInteraction,
@@ -307,10 +302,10 @@ fun PersonalNoteCard(
                 .drawBehind {
                     drawRect(
                         color = accentStripeColor,
-                        size = Size(width = 5.dp.toPx(), height = size.height)
+                        size = Size(width = 4.dp.toPx(), height = size.height)
                     )
                 }
-                .padding(start = 5.dp),
+                .padding(start = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
@@ -362,37 +357,44 @@ fun PersonalNoteCard(
 
                 if (reminderTimeFormatted != null) {
                     Spacer(modifier = Modifier.height(2.dp))
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = when {
-                            note.isCompleted -> MaterialTheme.colorScheme.surfaceVariant
-                            isReminderPast -> MaterialTheme.colorScheme.errorContainer
-                            else -> MaterialTheme.colorScheme.secondaryContainer
+                    if (isReminderPast && !note.isCompleted) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.errorContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isDaily) Icons.Outlined.EventRepeat else Icons.Outlined.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = reminderTimeFormatted,
+                                    style = MonoBadgeStyle,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
                         }
-                    ) {
+                    } else {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = if (isDaily) Icons.Outlined.EventRepeat else Icons.Outlined.NotificationsActive,
                                 contentDescription = null,
-                                tint = when {
-                                    note.isCompleted -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    isReminderPast -> MaterialTheme.colorScheme.onErrorContainer
-                                    else -> MaterialTheme.colorScheme.onSecondaryContainer
-                                },
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = reminderTimeFormatted,
                                 style = MonoBadgeStyle,
-                                color = when {
-                                    note.isCompleted -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    isReminderPast -> MaterialTheme.colorScheme.onErrorContainer
-                                    else -> MaterialTheme.colorScheme.onSecondaryContainer
-                                }
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

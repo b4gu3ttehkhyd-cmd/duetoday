@@ -196,23 +196,14 @@ fun ClassScheduleScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.classes_eyebrow),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                    Text(
-                        text = stringResource(R.string.classes_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.classes_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
 
                 Spacer(modifier = Modifier.width(10.dp))
 
@@ -309,24 +300,16 @@ fun ClassScheduleScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         if (dayIsToday) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.classes_today_badge),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
+                            Text(
+                                text = stringResource(R.string.classes_today_badge),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         } else {
                             TextButton(
                                 onClick = { onSelectDay(todayIso) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .height(32.dp)
-                                    .testTag("classes_back_to_today_button")
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("classes_back_to_today_button")
                             ) {
                                 Text(stringResource(R.string.classes_back_to_today))
                             }
@@ -517,7 +500,7 @@ fun ClassScheduleScreen(
                         style = GlassSurfaceStyle.CARD,
                         cornerRadiusDp = 24.dp,
                         accentColor = if (uiState.account.classRemindersEnabled) MaterialTheme.colorScheme.tertiary else null,
-                        elevation = 6.dp
+                        elevation = 2.dp
                     )
             ) {
                 Column(
@@ -638,10 +621,8 @@ fun ClassScheduleScreen(
                                         )
                                         TextButton(
                                             onClick = { showMorningTimePicker = true },
-                                            contentPadding = PaddingValues(0.dp),
-                                            modifier = Modifier
-                                                .height(28.dp)
-                                                .testTag("morning_summary_time_button")
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                            modifier = Modifier.testTag("morning_summary_time_button")
                                         ) {
                                             Text(
                                                 text = stringResource(R.string.classes_morning_summary_time, timeFormatted),
@@ -736,7 +717,7 @@ fun IosStyleClassCard(
             add(DueDateFormatter.formatTimeRange(session.startMinuteOfDay, session.endMinuteOfDay))
             if (session.location.isNotBlank()) add(session.location)
             if (session.instructor.isNotBlank()) add(session.instructor)
-        }.joinToString(" • ")
+        }.joinToString(", ")
     }
 
     val borderColor = if (liveStatus?.first == ClassLiveStatus.HAPPENING_NOW) {
@@ -755,7 +736,7 @@ fun IosStyleClassCard(
                 style = GlassSurfaceStyle.CARD,
                 cornerRadiusDp = 22.dp,
                 accentColor = if (liveStatus?.first == ClassLiveStatus.HAPPENING_NOW) MaterialTheme.colorScheme.tertiary else accent,
-                elevation = 7.dp
+                elevation = 2.dp
             )
             .clickable(
                 interactionSource = classInteraction,
@@ -803,25 +784,31 @@ fun IosStyleClassCard(
                             GradeBadge(grade = matchedGrade, compact = true)
                         }
                         if (liveStatus != null) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = when (liveStatus.first) {
-                                    ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.secondaryContainer
-                                    ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.primaryContainer
-                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                            if (liveStatus.first == ClassLiveStatus.HAPPENING_NOW) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = liveStatus.second,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
                                 }
-                            ) {
+                            } else {
                                 Text(
                                     text = liveStatus.second,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = when (liveStatus.first) {
-                                        ClassLiveStatus.HAPPENING_NOW -> MaterialTheme.colorScheme.onSecondaryContainer
-                                        ClassLiveStatus.STARTING_SOON -> MaterialTheme.colorScheme.onPrimaryContainer
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    style = MonoBadgeStyle,
+                                    color = if (liveStatus.first == ClassLiveStatus.STARTING_SOON) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    softWrap = false
                                 )
                             }
                         }

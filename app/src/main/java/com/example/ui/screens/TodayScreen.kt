@@ -126,7 +126,7 @@ fun TodayScreen(
     }
     val todayIso = remember(nowMillis) { DueDateFormatter.currentIsoDayOfWeek(nowMillis) }
     val nowMinute = remember(nowMillis) { DueDateFormatter.currentMinuteOfDay(nowMillis) }
-    val headerDateLabel = remember(nowMillis) { DueDateFormatter.formatHeaderDate(nowMillis).uppercase() }
+    val headerDateLabel = remember(nowMillis) { DueDateFormatter.formatHeaderDate(nowMillis) }
     val totalTodayTasks = uiState.dueTodayPendingItems.size + uiState.dueTodayCompletedItems.size
     val doneTodayTasks = uiState.dueTodayCompletedItems.size
     val progress = if (totalTodayTasks > 0) doneTodayTasks.toFloat() / totalTodayTasks.toFloat() else 1f
@@ -196,18 +196,20 @@ fun TodayScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when {
-                                        uiState.isSyncing -> MaterialTheme.colorScheme.secondary
-                                        uiState.account.isConnected || uiState.allItems.isNotEmpty() -> MaterialTheme.colorScheme.tertiary
-                                        else -> MaterialTheme.colorScheme.outline
-                                    }
-                                )
-                        )
+                        if (uiState.isSyncing || uiState.account.isConnected || uiState.allItems.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (uiState.isSyncing) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.tertiary
+                                        }
+                                    )
+                            )
+                        }
                         Text(
                             text = when {
                                 uiState.account.isConnected -> stringResource(
@@ -227,20 +229,20 @@ fun TodayScreen(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .liquidGlassSurface(
-                            shape = CircleShape,
-                            style = GlassSurfaceStyle.BUTTON,
-                            cornerRadiusDp = 22.dp,
-                            elevation = 4.dp
-                        ),
-                    contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = onOpenWidgetStudio,
+                    modifier = Modifier.testTag("today_widgets_button")
                 ) {
-                    IconButton(
-                        onClick = onOpenWidgetStudio,
-                        modifier = Modifier.testTag("today_widgets_button")
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .liquidGlassSurface(
+                                shape = CircleShape,
+                                style = GlassSurfaceStyle.BUTTON,
+                                cornerRadiusDp = 20.dp,
+                                elevation = 1.dp
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Widgets,
@@ -323,10 +325,10 @@ fun TodayScreen(
                     buildString {
                         append("v").append(availableUpdate.versionName)
                         if (availableUpdate.shortSha.isNotBlank()) {
-                            append(" • ").append(availableUpdate.shortSha)
+                            append(", ").append(availableUpdate.shortSha)
                         }
                         if (availableUpdate.formattedSize.isNotBlank()) {
-                            append(" • ").append(availableUpdate.formattedSize)
+                            append(", ").append(availableUpdate.formattedSize)
                         }
                     }
                 }
@@ -338,7 +340,7 @@ fun TodayScreen(
                             style = GlassSurfaceStyle.ACCENT_CARD,
                             cornerRadiusDp = 24.dp,
                             accentColor = MaterialTheme.colorScheme.secondary,
-                            elevation = 8.dp
+                            elevation = 2.dp
                         )
                         .testTag("today_update_banner")
                 ) {
@@ -369,11 +371,6 @@ fun TodayScreen(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Text(
-                                    text = stringResource(R.string.app_update_banner_eyebrow),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
                                 Text(
                                     text = stringResource(R.string.app_update_banner_title, versionBadge),
                                     style = MaterialTheme.typography.titleSmall,
@@ -434,38 +431,12 @@ fun TodayScreen(
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = Color.Transparent,
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .tabStaggeredEntrance(1)
                     .clip(MaterialTheme.shapes.large)
                     .background(pulseGradient)
-                    .drawBehind {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.14f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(size.width * 0.88f, size.height * 0.18f),
-                                radius = size.height * 0.95f
-                            ),
-                            radius = size.height * 0.95f,
-                            center = Offset(size.width * 0.88f, size.height * 0.18f)
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.08f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(size.width * 0.14f, size.height * 0.92f),
-                                radius = size.height * 0.75f
-                            ),
-                            radius = size.height * 0.75f,
-                            center = Offset(size.width * 0.14f, size.height * 0.92f)
-                        )
-                    }
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -497,7 +468,7 @@ fun TodayScreen(
                             } else {
                                 onPrimary.copy(alpha = 0.8f)
                             },
-                            glowColor = if (hasOverdue) SoftCrimson.copy(alpha = 0.62f) else null
+                            emphasize = hasOverdue
                         )
                         PulseMetric(
                             count = uiState.thisWeekPendingCount,
@@ -564,7 +535,7 @@ fun TodayScreen(
                             shape = RoundedCornerShape(22.dp),
                             style = GlassSurfaceStyle.SUBTLE_CARD,
                             cornerRadiusDp = 22.dp,
-                            elevation = 3.dp
+                            elevation = 1.dp
                         )
                 ) {
                     Row(
@@ -724,7 +695,7 @@ fun TodayScreen(
                             shape = RoundedCornerShape(24.dp),
                             style = GlassSurfaceStyle.SUBTLE_CARD,
                             cornerRadiusDp = 24.dp,
-                            elevation = 4.dp
+                            elevation = 1.dp
                         )
                 ) {
                     Column(
@@ -871,7 +842,7 @@ fun TodayScreen(
                             shape = RoundedCornerShape(22.dp),
                             style = GlassSurfaceStyle.SUBTLE_CARD,
                             cornerRadiusDp = 22.dp,
-                            elevation = 3.dp
+                            elevation = 1.dp
                         )
                         .clickable(
                             interactionSource = notesEmptyInteraction,
@@ -992,7 +963,7 @@ private fun IosGradeGridCard(
                 style = GlassSurfaceStyle.CARD,
                 cornerRadiusDp = 22.dp,
                 accentColor = accent,
-                elevation = 6.dp
+                elevation = 2.dp
             )
             .clickable(
                 interactionSource = gradeInteraction,
@@ -1040,20 +1011,13 @@ private fun PulseMetric(
     label: String,
     valueColor: Color,
     labelColor: Color,
-    glowColor: Color? = null
+    emphasize: Boolean = false
 ) {
     Column(horizontalAlignment = Alignment.Start) {
         Text(
             text = count.toString(),
-            style = if (glowColor != null) {
-                MonoStatStyle.copy(
-                    fontWeight = FontWeight.Bold,
-                    shadow = Shadow(
-                        color = glowColor,
-                        offset = Offset.Zero,
-                        blurRadius = 20f
-                    )
-                )
+            style = if (emphasize) {
+                MonoStatStyle.copy(fontWeight = FontWeight.Bold)
             } else {
                 MonoStatStyle
             },
@@ -1063,7 +1027,7 @@ private fun PulseMetric(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (glowColor != null) FontWeight.SemiBold else FontWeight.Medium
+                fontWeight = if (emphasize) FontWeight.SemiBold else FontWeight.Medium
             ),
             color = labelColor
         )

@@ -150,30 +150,17 @@ fun FocusScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = stringResource(R.string.focus_eyebrow),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                    Text(
-                        text = stringResource(R.string.focus_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.focus_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
 
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = accentColor.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = focusState.mode.label,
-                        style = MonoBadgeStyle,
-                        color = accentColor,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
+                Text(
+                    text = focusState.mode.label,
+                    style = MonoBadgeStyle,
+                    color = if (focusState.isRunning) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
@@ -348,7 +335,7 @@ private fun FocusDialCard(
                 style = GlassSurfaceStyle.CARD,
                 cornerRadiusDp = 28.dp,
                 accentColor = accentColor,
-                elevation = 10.dp
+                elevation = 3.dp
             )
             .testTag("focus_dial_card")
     ) {
@@ -572,7 +559,7 @@ private fun FocusTaskLinkerCard(
                 shape = RoundedCornerShape(24.dp),
                 style = GlassSurfaceStyle.CARD,
                 cornerRadiusDp = 24.dp,
-                elevation = 6.dp
+                elevation = 2.dp
             )
             .testTag("focus_task_card")
     ) {
@@ -783,7 +770,7 @@ private fun FocusStatsCard(
                 style = GlassSurfaceStyle.CARD,
                 cornerRadiusDp = 24.dp,
                 accentColor = accentColor,
-                elevation = 6.dp
+                elevation = 2.dp
             )
             .testTag("focus_stats_card")
     ) {
@@ -924,7 +911,7 @@ private fun FocusHistoryRow(entry: FocusSessionEntry) {
                 shape = RoundedCornerShape(20.dp),
                 style = GlassSurfaceStyle.CARD,
                 cornerRadiusDp = 20.dp,
-                elevation = 4.dp
+                elevation = 1.dp
             )
     ) {
         Row(
@@ -954,7 +941,7 @@ private fun FocusHistoryRow(entry: FocusSessionEntry) {
                         overflow = TextOverflow.Ellipsis
                     )
                     val meta = if (entry.courseName.isNotBlank()) {
-                        "${entry.courseName} • $timeText"
+                        "${entry.courseName}, $timeText"
                     } else {
                         timeText
                     }
@@ -968,17 +955,13 @@ private fun FocusHistoryRow(entry: FocusSessionEntry) {
                 }
             }
 
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.primaryContainer
-            ) {
-                Text(
-                    text = stringResource(R.string.focus_minutes_chip, entry.durationMinutes),
-                    style = MonoBadgeStyle,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Text(
+                text = stringResource(R.string.focus_minutes_chip, entry.durationMinutes),
+                style = MonoBadgeStyle,
+                color = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }

@@ -32,10 +32,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AdminPanelSettings
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudSync
@@ -57,6 +55,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +65,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -180,21 +180,12 @@ fun AccountCoursesScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(key = "courses_header", contentType = "header") {
-            Column(
-                modifier = Modifier.tabStaggeredEntrance(0),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.account_eyebrow),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-                Text(
-                    text = stringResource(R.string.account_title_ios),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-            }
+            Text(
+                text = stringResource(R.string.account_title_ios),
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.tabStaggeredEntrance(0)
+            )
         }
 
         // Google / Gmail Cross-Device Sync Card
@@ -213,7 +204,7 @@ fun AccountCoursesScreen(
                         style = GlassSurfaceStyle.CARD,
                         cornerRadiusDp = 26.dp,
                         accentColor = MaterialTheme.colorScheme.primary,
-                        elevation = 8.dp
+                        elevation = 2.dp
                     )
                     .testTag("google_account_sync_card")
             ) {
@@ -291,22 +282,6 @@ fun AccountCoursesScreen(
                                     },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        if (cloudStatus is CloudSyncStatus.Synced) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.tertiaryContainer
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.account_cloud_active_badge),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                 )
                             }
                         }
@@ -395,27 +370,21 @@ fun AccountCoursesScreen(
                             )
                         }
                     } else if (hasPasswordLogin) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Lock,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.account_email_login_ready_badge),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.account_email_login_ready_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
@@ -451,7 +420,7 @@ fun AccountCoursesScreen(
                             style = GlassSurfaceStyle.ACCENT_CARD,
                             cornerRadiusDp = 26.dp,
                             accentColor = MaterialTheme.colorScheme.primary,
-                            elevation = 8.dp
+                            elevation = 2.dp
                         )
                         .padding(18.dp)
                         .testTag("account_admin_console_card")
@@ -479,25 +448,15 @@ fun AccountCoursesScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
+                            Text(
+                                text = "$onlineCount Online",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = if (onlineCount > 0) {
-                                    MaterialTheme.colorScheme.tertiaryContainer
+                                    MaterialTheme.colorScheme.tertiary
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
+                                    MaterialTheme.colorScheme.onSurfaceVariant
                                 }
-                            ) {
-                                Text(
-                                    text = "$onlineCount Online",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (onlineCount > 0) {
-                                        MaterialTheme.colorScheme.onTertiaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
+                            )
                         }
 
                         Text(
@@ -547,7 +506,7 @@ fun AccountCoursesScreen(
                         style = GlassSurfaceStyle.ACCENT_CARD,
                         cornerRadiusDp = 26.dp,
                         accentColor = MaterialTheme.colorScheme.primary,
-                        elevation = 8.dp
+                        elevation = 2.dp
                     )
                     .testTag("account_widgets_studio_card")
             ) {
@@ -584,17 +543,11 @@ fun AccountCoursesScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 if (placedCount > 0) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = MaterialTheme.colorScheme.tertiaryContainer
-                                    ) {
-                                        Text(
-                                            text = "$placedCount active",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
+                                    Text(
+                                        text = "$placedCount active",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.tertiary
+                                    )
                                 }
                             }
                             Text(
@@ -641,7 +594,7 @@ fun AccountCoursesScreen(
                         style = GlassSurfaceStyle.CARD,
                         cornerRadiusDp = 26.dp,
                         accentColor = if (availableUpdate != null) MaterialTheme.colorScheme.secondary else null,
-                        elevation = 7.dp
+                        elevation = 2.dp
                     )
                     .testTag("account_app_updates_card")
             ) {
@@ -715,7 +668,7 @@ fun AccountCoursesScreen(
                                             append(" (").append(availableUpdate.shortSha).append(")")
                                         }
                                         if (availableUpdate.formattedSize.isNotBlank()) {
-                                            append(" • ").append(availableUpdate.formattedSize)
+                                            append(", ").append(availableUpdate.formattedSize)
                                         }
                                     }
                                     Text(
@@ -826,7 +779,7 @@ fun AccountCoursesScreen(
                         style = GlassSurfaceStyle.CARD,
                         cornerRadiusDp = 26.dp,
                         accentColor = if (isWsConnected) MaterialTheme.colorScheme.tertiary else null,
-                        elevation = 7.dp
+                        elevation = 2.dp
                     )
                     .testTag("workspace_connector_sync_card")
             ) {
@@ -849,11 +802,7 @@ fun AccountCoursesScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = if (isWsConnected) {
-                                        Icons.Outlined.EventAvailable
-                                    } else {
-                                        Icons.Outlined.AutoAwesome
-                                    },
+                                    imageVector = Icons.Outlined.EventAvailable,
                                     contentDescription = null,
                                     tint = if (isWsConnected) {
                                         MaterialTheme.colorScheme.onTertiaryContainer
@@ -938,18 +887,14 @@ fun AccountCoursesScreen(
 
                     // Gemini app connector guidance tip when connected
                     if (isWsConnected) {
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = stringResource(R.string.workspace_sync_gemini_tip),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        Text(
+                            text = stringResource(R.string.workspace_sync_gemini_tip),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1024,7 +969,7 @@ fun AccountCoursesScreen(
                         shape = RoundedCornerShape(26.dp),
                         style = GlassSurfaceStyle.CARD,
                         cornerRadiusDp = 26.dp,
-                        elevation = 7.dp
+                        elevation = 2.dp
                     )
             ) {
                 Column(
@@ -1074,7 +1019,7 @@ fun AccountCoursesScreen(
                             if (uiState.account.isConnected) {
                                 val subtitle = buildString {
                                     if (uiState.account.studentName.isNotBlank()) {
-                                        append(uiState.account.studentName).append(" • ")
+                                        append(uiState.account.studentName).append(", ")
                                     }
                                     append(uiState.account.schoolHost)
                                 }
@@ -1102,33 +1047,23 @@ fun AccountCoursesScreen(
                             }
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (uiState.account.isConnected) {
-                                MaterialTheme.colorScheme.tertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            }
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    if (uiState.account.isConnected) {
-                                        R.string.account_canvas_auto_sync_on
-                                    } else {
-                                        R.string.account_canvas_not_connected_badge
-                                    }
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (uiState.account.isConnected) {
-                                    MaterialTheme.colorScheme.onTertiaryContainer
+                        Text(
+                            text = stringResource(
+                                if (uiState.account.isConnected) {
+                                    R.string.account_canvas_auto_sync_on
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
+                                    R.string.account_canvas_not_connected_badge
+                                }
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (uiState.account.isConnected) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
 
                     if (uiState.account.isConnected) {
@@ -1246,7 +1181,7 @@ fun AccountCoursesScreen(
                         style = GlassSurfaceStyle.CARD,
                         cornerRadiusDp = 24.dp,
                         accentColor = MaterialTheme.colorScheme.secondary,
-                        elevation = 6.dp
+                        elevation = 2.dp
                     )
             ) {
                 Column(
@@ -1373,7 +1308,7 @@ fun AccountCoursesScreen(
                         shape = RoundedCornerShape(24.dp),
                         style = GlassSurfaceStyle.CARD,
                         cornerRadiusDp = 24.dp,
-                        elevation = 6.dp
+                        elevation = 2.dp
                     )
             ) {
                 Row(
@@ -1457,133 +1392,131 @@ fun AccountCoursesScreen(
                 }
             }
         } else {
-            items(
-                items = uiState.courses,
-                key = { "course_${it.id}" },
-                contentType = { "course_card" }
-            ) { course ->
-                val (pendingCount, overdueCount, gradeDisplay) = courseStats[course.id]
-                    ?: Triple(0, 0, null)
-                val accent = courseAccentColor(course.colorIndex)
-
-                val courseInteraction = remember { MutableInteractionSource() }
+            item(key = "enrolled_courses_list_card", contentType = "course_list_card") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pressScale(courseInteraction, pressedScale = 0.985f)
                         .liquidGlassSurface(
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(24.dp),
                             style = GlassSurfaceStyle.CARD,
-                            cornerRadiusDp = 22.dp,
-                            accentColor = accent,
-                            elevation = 6.dp
+                            cornerRadiusDp = 24.dp,
+                            elevation = 2.dp
                         )
-                        .clickable(
-                            interactionSource = courseInteraction,
-                            indication = ripple(),
-                            onClick = { onCourseClick(course.id) }
-                        )
-                        .testTag("course_card_${course.id}")
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(accent)
-                        )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        uiState.courses.forEachIndexed { index, course ->
+                            val (pendingCount, overdueCount, gradeDisplay) = courseStats[course.id]
+                                ?: Triple(0, 0, null)
+                            val accent = courseAccentColor(course.colorIndex)
+                            val courseInteraction = remember { MutableInteractionSource() }
 
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = course.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .pressScale(courseInteraction, pressedScale = 0.99f)
+                                    .clickable(
+                                        interactionSource = courseInteraction,
+                                        indication = ripple(),
+                                        onClick = { onCourseClick(course.id) }
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                                    .testTag("course_card_${course.id}"),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                if (course.courseCode.isNotBlank() && course.courseCode != course.name) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                )
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
                                     Text(
-                                        text = course.courseCode,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = course.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (course.courseCode.isNotBlank() && course.courseCode != course.name) {
+                                            Text(
+                                                text = course.courseCode,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (overdueCount > 0) {
+                                            Text(
+                                                text = stringResource(R.string.courses_overdue_count, overdueCount),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        } else if (pendingCount > 0) {
+                                            Text(
+                                                text = stringResource(R.string.courses_due_count, pendingCount),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.secondary
+                                            )
+                                        } else {
+                                            Text(
+                                                text = stringResource(R.string.courses_all_caught_up),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.tertiary
+                                            )
+                                        }
+                                        if (uiState.hiddenDueCourseIds.contains(course.id)) {
+                                            Text(
+                                                text = stringResource(R.string.course_visibility_hidden_badge),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 }
-                                if (overdueCount > 0) {
+
+                                if (uiState.excludedGradeCourseIds.contains(course.id)) {
                                     Text(
-                                        text = stringResource(R.string.courses_overdue_count, overdueCount),
+                                        text = stringResource(R.string.course_grades_off_badge),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.error
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable(onClick = onOpenGradeVisibility)
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                            .testTag("course_grade_off_badge_${course.id}")
                                     )
-                                } else if (pendingCount > 0) {
-                                    Text(
-                                        text = stringResource(R.string.courses_due_count, pendingCount),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.secondary
+                                } else if (gradeDisplay != null) {
+                                    GradeBadge(
+                                        grade = gradeDisplay,
+                                        modifier = Modifier.testTag("course_grade_badge_${course.id}")
                                     )
                                 } else {
                                     Text(
-                                        text = stringResource(R.string.courses_all_caught_up),
+                                        text = stringResource(R.string.courses_no_grade),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.tertiary
-                                    )
-                                }
-                                if (uiState.hiddenDueCourseIds.contains(course.id)) {
-                                    Text(
-                                        text = "• ${stringResource(R.string.course_visibility_hidden_badge)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                     )
                                 }
                             }
-                        }
 
-                        if (uiState.excludedGradeCourseIds.contains(course.id)) {
-                            Surface(
-                                onClick = onOpenGradeVisibility,
-                                shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.testTag("course_grade_off_badge_${course.id}")
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.course_grades_off_badge),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            if (index < uiState.courses.lastIndex) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier.padding(horizontal = 16.dp)
                                 )
                             }
-                        } else if (gradeDisplay != null) {
-                            GradeBadge(
-                                grade = gradeDisplay,
-                                modifier = Modifier.testTag("course_grade_badge_${course.id}")
-                            )
-                        } else {
-                            Text(
-                                text = stringResource(R.string.courses_no_grade),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                            )
                         }
-
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                            contentDescription = stringResource(R.string.cd_open_course_schedule),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }

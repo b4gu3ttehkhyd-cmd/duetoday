@@ -176,7 +176,7 @@
     <string name="schedule_filter_done">Done</string>
     <string name="due_filter_all_statuses">All</string>
     <string name="due_filter_missing_count">Missing (%1$d)</string>
-    <string name="due_filter_graded_missing_count">Graded · Missing (%1$d)</string>
+    <string name="due_filter_graded_missing_count">Graded, Missing (%1$d)</string>
     <string name="due_filter_late_count">Late (%1$d)</string>
     <string name="schedule_empty_title">No matching deadlines</string>
     <string name="schedule_empty_body">Try clearing your search or switching filters, or sync your school Canvas account.</string>
@@ -241,10 +241,10 @@
     <string name="confirm_mark_done_body">Mark \"%1$s\" as done? You can undo right after or mark it as due again anytime.</string>
     <string name="detail_open_in_canvas">Open in Canvas</string>
     <string name="detail_status_submitted">Submitted</string>
-    <string name="detail_status_submitted_late">Submitted · Late</string>
+    <string name="detail_status_submitted_late">Submitted late</string>
     <string name="detail_status_graded">Graded</string>
-    <string name="detail_status_graded_late">Graded · Late</string>
-    <string name="detail_status_graded_missing">Graded · Missing</string>
+    <string name="detail_status_graded_late">Graded, Late</string>
+    <string name="detail_status_graded_missing">Graded, Missing</string>
     <string name="detail_status_missing">Missing</string>
     <string name="detail_status_late">Late</string>
     <string name="detail_status_done_local">Checked off</string>
@@ -280,7 +280,7 @@
     <!-- Notes & Personal To-Dos -->
     <string name="notes_eyebrow">PERSONAL PLANNER</string>
     <string name="notes_title">Notes &amp; Reminders</string>
-    <string name="notes_subtitle">%1$d to do • %2$d with reminders</string>
+    <string name="notes_subtitle">%1$d to do, %2$d with reminders</string>
     <string name="notes_filter_active">To Do</string>
     <string name="notes_filter_reminders">Reminders</string>
     <string name="notes_filter_pinned">Pinned</string>
@@ -369,7 +369,7 @@
     <string name="import_retry">Try Again</string>
     <string name="import_pick_other">Pick Another</string>
     <string name="import_review_title">Review Extracted Schedule</string>
-    <string name="import_review_summary">%1$d of %2$d classes selected • %3$d weekly sessions</string>
+    <string name="import_review_summary">%1$d of %2$d classes selected, %3$d weekly sessions</string>
     <string name="import_mode_label">Existing schedule</string>
     <string name="import_mode_add">Add to current</string>
     <string name="import_mode_replace">Replace current</string>
@@ -399,14 +399,14 @@
     <string name="gemini_fab_label">Ask Gemini</string>
     <string name="gemini_banner_eyebrow">SYNCED WITH YOUR WORK</string>
     <string name="gemini_banner_title">Ask Gemini about your coursework</string>
-    <string name="gemini_banner_body_counts">%1$d due today • %2$d overdue • %3$d classes • %4$d courses</string>
+    <string name="gemini_banner_body_counts">%1$d due today, %2$d overdue, %3$d classes, %4$d courses</string>
     <string name="gemini_banner_body_empty">Get study plans, assignment breakdowns, and class prep synced to your schedule.</string>
     <string name="gemini_promo_sub_ios">Plan today around your classes, grades &amp; Canvas deadlines.</string>
     <string name="gemini_promo_open">Open</string>
     <string name="gemini_banner_cta">Open Helper</string>
     <string name="gemini_screen_title">Gemini Study Helper</string>
-    <string name="gemini_synced_status">Synced with %1$d tasks • %2$d courses • %3$d notes</string>
-    <string name="gemini_synced_empty">Ready • Link Canvas or add classes to sync work</string>
+    <string name="gemini_synced_status">Synced with %1$d tasks, %2$d courses, %3$d notes</string>
+    <string name="gemini_synced_empty">Ready — link Canvas or add classes to sync work</string>
     <string name="gemini_welcome_title">I know what work you have</string>
     <string name="gemini_welcome_body">Your Canvas assignments, live grades, weekly classes, and personal notes are automatically synced here. Ask for a study plan, help with math or essays, or attach / drag &amp; drop photos, PDFs, and notes.</string>
     <string name="gemini_input_placeholder">Ask about work or drop files &amp; photos…</string>
@@ -458,7 +458,7 @@
     <string name="workspace_sync_syncing">Syncing Calendar &amp; Tasks…</string>
     <string name="workspace_sync_disconnect">Disconnect</string>
     <string name="workspace_sync_status_off">Off — connect to share coursework with your calendar and tasks</string>
-    <string name="workspace_sync_status_synced">%1$d events • %2$d tasks • %3$s</string>
+    <string name="workspace_sync_status_synced">%1$d events, %2$d tasks, %3$s</string>
     <string name="workspace_sync_status_needs_reconnect">Permission expired — tap Reconnect</string>
     <string name="workspace_sync_gemini_tip">Synced automatically to your Google Calendar &amp; Google Tasks so you can view classes and upcoming coursework across your calendar and task apps.</string>
     <string name="workspace_sync_chip_synced">Calendar &amp; Tasks synced</string>
@@ -475,7 +475,7 @@
     <!-- App Updates (GitHub Pages Release Feed) -->
     <string name="app_update_dialog_title">Update available</string>
     <string name="app_update_dialog_body">A newer DueToday build (%1$s) is ready. Tap Update to download and install the latest APK in your browser.</string>
-    <string name="app_update_dialog_body_with_size">A newer DueToday build (%1$s • %2$s) is ready. Tap Update to download and install the latest APK in your browser.</string>
+    <string name="app_update_dialog_body_with_size">A newer DueToday build (%1$s, %2$s) is ready. Tap Update to download and install the latest APK in your browser.</string>
     <string name="app_update_cta">Update</string>
     <string name="app_update_later">Later</string>
     <string name="app_update_banner_eyebrow">NEW BUILD AVAILABLE</string>
@@ -541,7 +541,7 @@
     <string name="announcements_empty">No Canvas announcements synced yet.</string>
 
     <!-- Gemini AI AlipayHK Subscription & Admin Approval -->
-    <string name="ai_paywall_eyebrow">STUDENT ALIPAYHK SHOP · SAVE UP TO 87%</string>
+    <string name="ai_paywall_eyebrow">Student AlipayHK packs, save up to 87%</string>
     <string name="ai_paywall_title">Gemini Study Shop</string>
     <string name="ai_paywall_title_free_used">100 Free Requests Used</string>
     <string name="ai_paywall_title_expired">Your Gemini Pack Expired</string>
@@ -613,7 +613,7 @@
     <string name="ai_shop_tab_shop">Choose &amp; Pay</string>
     <string name="ai_shop_tab_compare">Free vs Paid</string>
     <string name="ai_shop_tab_story">Why Paid?</string>
-    <string name="ai_shop_teaser_self_funded">This project is self-funded · Paid API key (cannot be free)</string>
+    <string name="ai_shop_teaser_self_funded">This project is self-funded — paid API key</string>
     <string name="ai_shop_teaser_read_why">Read why</string>
     <string name="ai_shop_teaser_compare">Normal HK$158/mo → from HK$8 (-87%)</string>
     <string name="ai_shop_selected_perks_title">Included in %1$s</string>
@@ -634,9 +634,9 @@
     <string name="ai_status_pending_body">Requested %1$s (HK$%2$d). This screen unlocks automatically as soon as your payment is confirmed.</string>
     <string name="ai_status_rejected_title">Previous Request Not Approved</string>
     <string name="ai_status_rejected_body">Double-check your AlipayHK transfer and submit again, or contact the organizer.</string>
-    <string name="ai_badge_admin">Admin · Unlimited</string>
-    <string name="ai_badge_active_quota">%1$s · %2$d/%3$d left</string>
-    <string name="ai_badge_active_exp">%1$s · %2$d/%3$d left · Exp %4$s</string>
+    <string name="ai_badge_admin">Admin, Unlimited</string>
+    <string name="ai_badge_active_quota">%1$s, %2$d/%3$d left</string>
+    <string name="ai_badge_active_exp">%1$s, %2$d/%3$d left, Exp %4$s</string>
     <string name="ai_add_model_pill_cta">+ Add Model</string>
     <string name="ai_admin_button">Admin</string>
     <string name="ai_admin_button_count">Admin (%1$d)</string>
@@ -698,17 +698,17 @@
     <string name="gemini_empty_subtitle">I can help with your classes, assignments, study plans, and notes.</string>
 
     <!-- Samsung One UI & Customizable Home Screen Widgets -->
-    <string name="widget_today_overview_name">DueToday · Today Pulse</string>
+    <string name="widget_today_overview_name">DueToday — Today Pulse</string>
     <string name="widget_today_overview_desc">Daily progress ring, classes count, due count, and urgent tasks with check-off.</string>
-    <string name="widget_class_schedule_name">DueToday · Class Timetable</string>
+    <string name="widget_class_schedule_name">DueToday — Class Timetable</string>
     <string name="widget_class_schedule_desc">Live countdown for your current or next class plus today\'s periods.</string>
-    <string name="widget_deadlines_name">DueToday · Deadlines Checklist</string>
+    <string name="widget_deadlines_name">DueToday — Deadlines Checklist</string>
     <string name="widget_deadlines_desc">Interactive Canvas deadlines checklist you can check off from your Home screen.</string>
-    <string name="widget_focus_timer_name">DueToday · Focus Timer</string>
+    <string name="widget_focus_timer_name">DueToday — Focus Timer</string>
     <string name="widget_focus_timer_desc">Live Pomodoro study countdown with Start, Pause, and Reset controls.</string>
-    <string name="widget_notes_name">DueToday · Notes &amp; To-Dos</string>
+    <string name="widget_notes_name">DueToday — Notes &amp; To-Dos</string>
     <string name="widget_notes_desc">Pinned personal notes and reminders with quick check-off and + Add shortcut.</string>
-    <string name="widget_grades_name">DueToday · Grades Pulse</string>
+    <string name="widget_grades_name">DueToday — Grades Pulse</string>
     <string name="widget_grades_desc">Live Canvas course grades and overall average score at a glance.</string>
 
     <string name="widget_cd_refresh">Refresh widget</string>
@@ -755,7 +755,7 @@
     <string name="course_grades_summary">%1$d of %2$d classes counted in grades</string>
     <string name="course_grades_include_all">Include All</string>
     <string name="course_grades_off_badge">Grades off</string>
-    <string name="course_grades_excluded_sub">Grades turned off • excluded from avg</string>
+    <string name="course_grades_excluded_sub">Grades turned off, excluded from avg</string>
     <string name="course_grades_none_sub">No grade posted</string>
     <string name="courses_manage_grades_cta">Manage</string>
 

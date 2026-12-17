@@ -150,8 +150,8 @@ float3 evalBg(float2 uv) {
     float r1 = min(uViewport.x, uViewport.y) * 0.56;
     float d1 = clamp(1.0 - length(px - c1) / max(r1, 1.0), 0.0, 1.0);
     float orb1 = d1 * d1;
-    float orbStrength = mix(0.055, 0.14, clamp(uTintDensity, 0.0, 1.0));
-    base = mix(base, uAmbientGlow, orb1 * mix(orbStrength, orbStrength + 0.03, uLightMode));
+    float orbStrength = mix(0.028, 0.075, clamp(uTintDensity, 0.0, 1.0));
+    base = mix(base, uAmbientGlow, orb1 * mix(orbStrength, orbStrength + 0.02, uLightMode));
 
     // Faint 48dp optical refraction grid
     float stepPx = max(uGridPx, 8.0);
@@ -161,7 +161,7 @@ float3 evalBg(float2 uv) {
     float gy = 1.0 - smoothstep(0.0, 1.15, abs(gp.y));
     float grid = max(gx, gy);
     float3 gridCol = mix(float3(1.0), float3(0.055, 0.055, 0.071), uLightMode);
-    base = mix(base, gridCol, grid * mix(0.032, 0.05, uLightMode));
+    base = mix(base, gridCol, grid * mix(0.016, 0.026, uLightMode));
 
     return base;
 }
@@ -205,11 +205,11 @@ half4 main(float2 fragCoord) {
     float bev = 1.0;
     float dsp = 1.0;
     float frs = 0.11;
-    float cst = 1.5;
+    float cst = 0.65;
     float td = clamp(uTintDensity, 0.0, 1.0);
     float spc = 0.0;
     float fres = 0.02;
-    float eb = 0.24;
+    float eb = 0.14;
 
     float minD = min(sz.x, sz.y);
     float bw = mix(5.0, min(26.0, minD * 0.44), bev) / sz.y;
@@ -289,12 +289,12 @@ half4 main(float2 fragCoord) {
     float rm = smoothstep(0.09, 0.0, abs(ed - 0.045));
     float3 rimTint = mix(mix(float3(1.0), float3(0.16), uLightMode), uTint, td * 0.55);
 
-    col += pow(max(dot(N, H), 0.0), 64.0) * 1.05 * es
-         + pow(1.0 - max(dot(N, V), 0.0), 3.0) * ef * 0.52;
-    col += rimTint * rm * max(eb, uMinRim) * 0.5;
+    col += pow(max(dot(N, H), 0.0), 64.0) * 0.68 * es
+         + pow(1.0 - max(dot(N, V), 0.0), 3.0) * ef * 0.32;
+    col += rimTint * rm * max(eb, uMinRim) * 0.34;
     col += mix(float3(1.0), uTint, td * 0.45)
          * pow(max(dot(N, normalize(float3(-L.xy, 0.45))), 0.0), 6.0)
-         * (1.0 - ed) * 0.28 * cst * mix(0.4, 1.0, isD);
+         * (1.0 - ed) * 0.14 * cst * mix(0.35, 0.85, isD);
 
     return half4(clamp(col, 0.0, 1.0) * al, al);
 }
@@ -337,14 +337,14 @@ fun LiquidGlassBackdrop(
                 // Subtle optical depth orb driven by custom tint/accent color
                 val r1 = minOf(w, h) * 0.56f
                 val orbAlpha = if (isLight) {
-                    0.12f + tintIntensity * 0.10f
+                    0.06f + tintIntensity * 0.06f
                 } else {
-                    0.045f + tintIntensity * 0.11f
+                    0.025f + tintIntensity * 0.06f
                 }
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            glowColor.copy(alpha = orbAlpha.coerceIn(0.03f, 0.24f)),
+                            glowColor.copy(alpha = orbAlpha.coerceIn(0.02f, 0.14f)),
                             Color.Transparent
                         ),
                         center = Offset(w * 0.38f, h * 0.42f),
@@ -357,9 +357,9 @@ fun LiquidGlassBackdrop(
                 // Faint 48dp optical grid lines
                 val gridStep = 48.dp.toPx()
                 val gridColor = if (isLight) {
-                    Color(0xFF0E0E12).copy(alpha = 0.05f)
+                    Color(0xFF0E0E12).copy(alpha = 0.026f)
                 } else {
-                    Color.White.copy(alpha = 0.032f)
+                    Color.White.copy(alpha = 0.016f)
                 }
                 var gx = (w % gridStep) * 0.5f
                 while (gx < w) {
@@ -386,10 +386,10 @@ fun Modifier.liquidGlassSurface(
     cornerRadiusDp: Dp = 24.dp,
     accentColor: Color? = null,
     elevation: Dp = when (style) {
-        GlassSurfaceStyle.FAB -> 16.dp
-        GlassSurfaceStyle.ACCENT_CARD, GlassSurfaceStyle.SHEET -> 10.dp
-        GlassSurfaceStyle.CARD -> 6.dp
-        GlassSurfaceStyle.ACCENT_BUTTON, GlassSurfaceStyle.BUTTON -> 4.dp
+        GlassSurfaceStyle.FAB -> 10.dp
+        GlassSurfaceStyle.ACCENT_CARD, GlassSurfaceStyle.SHEET -> 4.dp
+        GlassSurfaceStyle.CARD -> 2.dp
+        GlassSurfaceStyle.ACCENT_BUTTON, GlassSurfaceStyle.BUTTON -> 2.dp
         else -> 0.dp
     }
 ): Modifier = composed {
@@ -444,20 +444,16 @@ fun Modifier.liquidGlassSurface(
     }
 
     val minRim = when (style) {
-        GlassSurfaceStyle.BUTTON, GlassSurfaceStyle.ACCENT_BUTTON, GlassSurfaceStyle.FAB, GlassSurfaceStyle.PILL -> 0.36f
-        else -> 0.20f
+        GlassSurfaceStyle.BUTTON, GlassSurfaceStyle.ACCENT_BUTTON, GlassSurfaceStyle.FAB, GlassSurfaceStyle.PILL -> 0.22f
+        else -> 0.11f
     }
 
     val shadowMod = if (elevation > 0.dp) {
         this.shadow(
             elevation = elevation,
             shape = shape,
-            ambientColor = Color.Black.copy(alpha = if (isLight) 0.14f else 0.56f),
-            spotColor = if (accentMix > 0.5f && !isLight) {
-                resolvedAccent.copy(alpha = 0.28f)
-            } else {
-                Color.Black.copy(alpha = if (isLight) 0.12f else 0.48f)
-            }
+            ambientColor = Color.Black.copy(alpha = if (isLight) 0.08f else 0.28f),
+            spotColor = Color.Black.copy(alpha = if (isLight) 0.06f else 0.22f)
         )
     } else {
         this
@@ -523,13 +519,13 @@ fun Modifier.liquidGlassSurface(
                 )
             }
 
-            // Bottom caustic optical glow matching lightAzimuth=275°, lightElevation=10°
+            // Subtle bottom caustic optical sheen
             val causticColor = if (tintDensity > 0.02f) glassTint else Color.White
             drawOutline(
                 outline = outline,
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        causticColor.copy(alpha = if (isLight) 0.42f else 0.20f),
+                        causticColor.copy(alpha = if (isLight) 0.16f else 0.07f),
                         Color.Transparent
                     ),
                     center = Offset(size.width * 0.50f, size.height * 0.94f),
@@ -543,15 +539,15 @@ fun Modifier.liquidGlassSurface(
             val rimBrush = Brush.linearGradient(
                 colors = if (isLight) {
                     listOf(
-                        Color.White.copy(alpha = 0.90f),
-                        Color.Black.copy(alpha = 0.10f),
-                        rimColor.copy(alpha = 0.72f)
+                        Color.White.copy(alpha = 0.52f),
+                        Color.Black.copy(alpha = 0.08f),
+                        rimColor.copy(alpha = 0.34f)
                     )
                 } else {
                     listOf(
-                        rimColor.copy(alpha = 0.28f),
-                        rimColor.copy(alpha = 0.14f),
-                        rimColor.copy(alpha = 0.48f)
+                        rimColor.copy(alpha = 0.16f),
+                        rimColor.copy(alpha = 0.08f),
+                        rimColor.copy(alpha = 0.24f)
                     )
                 },
                 start = Offset(size.width * 0.5f, 0f),
@@ -638,7 +634,7 @@ fun LiquidGlassFab(
                 style = GlassSurfaceStyle.FAB,
                 cornerRadiusDp = 26.dp,
                 accentColor = colorScheme.primary,
-                elevation = 16.dp
+                elevation = 10.dp
             )
             .clickable(
                 interactionSource = interactionSource,
@@ -694,7 +690,7 @@ fun LiquidGlassButton(
                 style = if (primary) GlassSurfaceStyle.ACCENT_BUTTON else GlassSurfaceStyle.BUTTON,
                 cornerRadiusDp = minHeight * 0.5f,
                 accentColor = accentColor ?: colorScheme.primary,
-                elevation = if (primary && enabled) 10.dp else 4.dp
+                elevation = if (primary && enabled) 4.dp else 1.dp
             )
             .clickable(
                 enabled = enabled,
@@ -762,7 +758,7 @@ fun LiquidGlassIconButton(
                     style = GlassSurfaceStyle.BUTTON,
                     cornerRadiusDp = glassSize * 0.5f,
                     accentColor = accentColor ?: colorScheme.primary,
-                    elevation = if (enabled) 4.dp else 0.dp
+                    elevation = if (enabled) 1.dp else 0.dp
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -844,28 +840,17 @@ fun LiquidGlassToggle(
                     .background(onColor.copy(alpha = progress * 0.24f))
             )
 
-            // Exact `.lg-toggle-dot`: 9dp glowing crimson dot on left when ON, muted white on right when OFF
+            // Indicator dot on left when ON, muted on right when OFF
             Box(
                 modifier = Modifier
                     .align(if (checked) Alignment.CenterStart else Alignment.CenterEnd)
                     .padding(horizontal = 10.dp)
-                    .size(9.dp)
-                    .drawBehind {
-                        if (checked) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(onColor.copy(alpha = 0.72f), Color.Transparent),
-                                    radius = size.minDimension * 1.45f
-                                ),
-                                radius = size.minDimension * 1.45f
-                            )
-                        }
-                    }
+                    .size(8.dp)
                     .clip(CircleShape)
                     .background(dotColor)
             )
 
-            // Spring-sliding refractive glass pill knob with `rgba(255,255,255,0.58)` thumb rim
+            // Spring-sliding glass pill knob
             val density = LocalDensity.current
             val travelPx = with(density) { travel.toPx() }
             Box(
@@ -875,9 +860,9 @@ fun LiquidGlassToggle(
                     .offset { IntOffset((travelPx * progress).roundToInt(), 0) }
                     .size(width = knobW, height = knobH)
                     .shadow(
-                        elevation = 6.dp,
+                        elevation = 2.dp,
                         shape = CircleShape,
-                        ambientColor = Color.Black.copy(alpha = 0.42f)
+                        ambientColor = Color.Black.copy(alpha = 0.25f)
                     )
                     .liquidGlassSurface(
                         shape = CircleShape,
@@ -887,7 +872,7 @@ fun LiquidGlassToggle(
                     )
                     .drawBehind {
                         drawRoundRect(
-                            color = Color.White.copy(alpha = 0.58f),
+                            color = Color.White.copy(alpha = 0.34f),
                             cornerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f),
                             style = Stroke(width = 1.dp.toPx())
                         )
@@ -975,24 +960,18 @@ fun LiquidGlassSlider(
                 )
                 val fillW = thumbCenterX.coerceIn(size.height, size.width)
                 drawRoundRect(
-                    color = accent.copy(alpha = 0.45f),
-                    topLeft = Offset(0f, -2.dp.toPx()),
-                    size = Size(fillW, size.height + 4.dp.toPx()),
-                    cornerRadius = CornerRadius((size.height + 4.dp.toPx()) * 0.5f, (size.height + 4.dp.toPx()) * 0.5f)
-                )
-                drawRoundRect(
                     color = accent,
                     size = Size(fillW, size.height),
                     cornerRadius = trackRadius
                 )
             }
 
-            // Exact `.lg-slider-thumb` (36dp × 24dp refractive pill + 0.58 rim)
+            // Glass slider thumb
             Box(
                 modifier = Modifier
                     .offset { IntOffset(thumbLeftPx.roundToInt(), 0) }
                     .size(width = thumbW, height = thumbH)
-                    .shadow(5.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.42f))
+                    .shadow(2.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.25f))
                     .liquidGlassSurface(
                         shape = CircleShape,
                         style = GlassSurfaceStyle.BUTTON,
@@ -1001,7 +980,7 @@ fun LiquidGlassSlider(
                     )
                     .drawBehind {
                         drawRoundRect(
-                            color = Color.White.copy(alpha = 0.58f),
+                            color = Color.White.copy(alpha = 0.34f),
                             cornerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f),
                             style = Stroke(width = 1.dp.toPx())
                         )

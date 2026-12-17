@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -48,6 +47,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -131,7 +131,7 @@ fun ThemeColorStudioCard(
                 style = GlassSurfaceStyle.ACCENT_CARD,
                 cornerRadiusDp = 26.dp,
                 accentColor = MaterialTheme.colorScheme.primary,
-                elevation = 8.dp
+                elevation = 2.dp
             )
             .testTag("account_theme_studio_card")
     ) {
@@ -175,19 +175,13 @@ fun ThemeColorStudioCard(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = activePresetName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
+                        Text(
+                            text = activePresetName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Text(
                         text = stringResource(R.string.theme_studio_card_subtitle),
@@ -515,7 +509,7 @@ fun ThemeColorStudioSheet(
                                 .testTag("theme_preview_primary_btn")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
+                                imageVector = Icons.Outlined.Check,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -621,7 +615,9 @@ fun ThemeColorStudioSheet(
                             },
                             shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.testTag("theme_match_accent_tint_button")
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("theme_match_accent_tint_button")
                         ) {
                             Text(
                                 text = stringResource(R.string.theme_studio_match_accent),
