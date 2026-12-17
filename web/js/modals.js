@@ -1,4 +1,5 @@
 import { el, icon, isSafeExternalUrl } from './dom.js?v=86';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=1';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -1387,6 +1388,7 @@ export function renderEmailAuthModal({
   onGoogleFallback,
   onCancelGoogle,
   onOpenDemo,
+  onOpenPrivacy,
   initialMode = 'chooser',
   intent = 'signin',
   initialError = '',
@@ -1827,7 +1829,15 @@ export function renderEmailAuthModal({
     'div',
     { className: 'auth-modal-legal' },
     el('span', { className: 'muted' }, 'By continuing, you agree to the '),
-    el('a', { href: './privacy.html', className: 'auth-modal-privacy-link' }, 'Privacy Policy'),
+    el(
+      'a',
+      {
+        href: './privacy.html',
+        className: 'auth-modal-privacy-link',
+        onClick: (e) => handlePrivacyLinkClick(e, onOpenPrivacy)
+      },
+      'Privacy Policy'
+    ),
     el('span', { className: 'muted' }, ' and '),
     el('a', { href: './terms.html', className: 'auth-modal-privacy-link' }, 'Terms of Use'),
     el('span', { className: 'muted' }, '.')

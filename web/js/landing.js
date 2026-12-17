@@ -1,6 +1,7 @@
 import { el, icon } from './dom.js?v=86';
 import { formatFileSize } from './formatters.js?v=31';
 import { markScrollReveal } from './scroll-reveal.js?v=1';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=1';
 
 function resolveApkDownload(buildInfo) {
   const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';
@@ -33,6 +34,7 @@ export function renderLandingHub({
   onOpenWorkspace,
   onOpenIosGuide,
   onOpenFeedback,
+  onOpenPrivacy,
   animateEnter = false
 }) {
   const handleSignInChooser = onOpenSignIn || onSignInEmail;
@@ -261,7 +263,15 @@ export function renderLandingHub({
           el('a', { href: '#canvas-setup', className: 'landing-nav-link' }, 'Canvas Setup'),
           el('a', { href: '#get-app', className: 'landing-nav-link' }, 'Platforms'),
           el('a', { href: '#faq', className: 'landing-nav-link' }, 'FAQ'),
-          el('a', { href: './privacy.html', className: 'landing-nav-link' }, 'Privacy')
+          el(
+            'a',
+            {
+              href: './privacy.html',
+              className: 'landing-nav-link',
+              onClick: (e) => handlePrivacyLinkClick(e, onOpenPrivacy)
+            },
+            'Privacy'
+          )
         ),
         el('div', { className: 'landing-nav-actions' }, ...navActions)
       )
@@ -358,7 +368,7 @@ export function renderLandingHub({
       renderCommunityAndChangelogSection({ buildInfo, appVersion, onOpenFeedback }),
       renderFaqSection(),
       renderAboutSection(),
-      renderTrustBanner(),
+      renderTrustBanner({ onOpenPrivacy }),
       renderClosingCtaSection({
         user,
         firebaseReady,
@@ -366,7 +376,7 @@ export function renderLandingHub({
         onOpenDemo,
         onOpenWorkspace
       }),
-      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback })
+      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy })
     ),
     !user
       ? el(
@@ -1282,7 +1292,7 @@ function renderAboutSection() {
   );
 }
 
-function renderTrustBanner() {
+function renderTrustBanner({ onOpenPrivacy } = {}) {
   return markScrollReveal(
     el(
       'section',
@@ -1315,7 +1325,15 @@ function renderTrustBanner() {
         el(
           'div',
           { className: 'row-wrap', style: { gap: '8px' } },
-          el('a', { href: './privacy.html', className: 'btn btn-sm trust-privacy-btn' }, 'Read Privacy Policy'),
+          el(
+            'a',
+            {
+              href: './privacy.html',
+              className: 'btn btn-sm trust-privacy-btn',
+              onClick: (e) => handlePrivacyLinkClick(e, onOpenPrivacy)
+            },
+            'Read Privacy Policy'
+          ),
           el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Terms of Use')
         )
       )
@@ -1395,7 +1413,7 @@ function renderClosingCtaSection({
   );
 }
 
-function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onOpenFeedback }) {
+function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onOpenFeedback, onOpenPrivacy }) {
   const versionParts = [];
   if (appVersion) versionParts.push(`Web ${appVersion}`);
   if (buildInfo?.versionName) {
@@ -1442,7 +1460,15 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
         'div',
         { className: 'site-footer-col' },
         el('span', { className: 'site-footer-heading' }, 'Legal & Support'),
-        el('a', { href: './privacy.html', className: 'site-footer-link' }, 'Privacy Policy'),
+        el(
+          'a',
+          {
+            href: './privacy.html',
+            className: 'site-footer-link',
+            onClick: (e) => handlePrivacyLinkClick(e, onOpenPrivacy)
+          },
+          'Privacy Policy'
+        ),
         el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use'),
         el(
           'button',

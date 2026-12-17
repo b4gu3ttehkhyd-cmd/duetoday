@@ -90,7 +90,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=92';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=96';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=97';
 import {
   formatRelativePostedTime,
   renderAdminAiModal,
@@ -107,7 +107,8 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=103';
+} from './modals.js?v=104';
+import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=1';
 import { renderInteractiveDemoShell } from './sample-demo.js?v=2';
 import { renderOnboardingWizardModal } from './onboarding.js?v=1';
 import {
@@ -1270,6 +1271,9 @@ function closeNoteDetailScreen() {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (isPrivacyModalOpen()) {
+      return;
+    }
     if (state.modal) {
       closeModal();
     } else if (state.geminiOpen) {
@@ -3486,7 +3490,8 @@ function render() {
           render();
         },
         onOpenIosGuide: () => openModal({ type: 'ios' }),
-        onOpenFeedback: ({ category = 'bug' } = {}) => openModal({ type: 'feedback', initialCategory: category })
+        onOpenFeedback: ({ category = 'bug' } = {}) => openModal({ type: 'feedback', initialCategory: category }),
+        onOpenPrivacy: openPrivacyModal
       })
     );
     observeScrollReveals(appRoot, {
@@ -6089,7 +6094,15 @@ function renderDataAndPrivacyAccountCard() {
       el(
         'div',
         { className: 'row-wrap', style: { gap: '14px' } },
-        el('a', { href: './privacy.html', className: 'site-footer-link' }, 'Privacy & Security Policy'),
+        el(
+          'a',
+          {
+            href: './privacy.html',
+            className: 'site-footer-link',
+            onClick: (e) => handlePrivacyLinkClick(e, openPrivacyModal)
+          },
+          'Privacy & Security Policy'
+        ),
         el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use')
       ),
       el(
@@ -6423,7 +6436,8 @@ function renderModal() {
           closeModal();
           state.demoMode = true;
           render();
-        }
+        },
+        onOpenPrivacy: openPrivacyModal
       })
     );
   } else if (state.modal.type === 'completeEmailLink') {
@@ -6883,6 +6897,7 @@ function initMainTabSwipeGesture() {
         state.detailNoteDocId ||
         state.detailItemKey ||
         state.modal ||
+        isPrivacyModalOpen() ||
         (modalRoot && modalRoot.children.length > 0)
       ) {
         swipe = null;
