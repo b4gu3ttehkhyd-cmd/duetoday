@@ -1,5 +1,6 @@
 import { el, icon } from './dom.js?v=86';
-import { COURSE_PALETTE, courseColor, formatFullDueDateTime } from './formatters.js?v=32';
+import { COURSE_PALETTE, courseColor, formatFullDueDateTime } from './formatters.js?v=33';
+import { flashButtonCopied } from './motion-effects.js?v=2';
 import {
   computeNextTriggerMillis,
   formatNoteScheduleSummary,
@@ -133,7 +134,10 @@ export function renderNoteDetailScreen({
       className: 'btn btn-outline btn-sm',
       onClick: async () => {
         const textToCopy = bodyText ? `${note.title || ''}\n\n${bodyText}`.trim() : String(note.title || '').trim();
-        await onCopy?.(textToCopy);
+        const copied = await onCopy?.(textToCopy);
+        if (copied !== false) {
+          flashButtonCopied(copyBtn, { copiedLabel: 'Copied', iconSize: 15 });
+        }
       }
     },
     icon('copy', 15),

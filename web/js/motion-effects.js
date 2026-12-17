@@ -889,3 +889,440 @@ export function createWordmarkLettersNode(text = 'DueToday', { compact = false }
   });
   return wrap;
 }
+
+/* ---------- BUTTON FEEDBACK PRIMITIVES ---------- */
+
+const asyncSuccessUntil = new Map();
+const asyncSuccessTimers = new Map();
+const copiedButtonState = new WeakMap();
+const holdConfirmControllers = new WeakMap();
+
+/**
+ * Creates a crisp inline SVG spinner icon for async buttons.
+ */
+export function createButtonSpinnerNode(size = 15) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'dt-btn-spinner');
+
+  const track = document.createElementNS(ns, 'circle');
+  track.setAttribute('cx', '12');
+  track.setAttribute('cy', '12');
+  track.setAttribute('r', '9');
+  track.setAttribute('fill', 'none');
+  track.setAttribute('stroke', 'currentColor');
+  track.setAttribute('stroke-width', '2.5');
+  track.setAttribute('opacity', '0.25');
+  svg.appendChild(track);
+
+  const arc = document.createElementNS(ns, 'path');
+  arc.setAttribute('d', 'M12 3a9 9 0 0 1 9 9');
+  arc.setAttribute('fill', 'none');
+  arc.setAttribute('stroke', 'currentColor');
+  arc.setAttribute('stroke-width', '2.5');
+  arc.setAttribute('stroke-linecap', 'round');
+  svg.appendChild(arc);
+
+  return svg;
+}
+
+/**
+ * Creates a crisp inline SVG checkmark icon for button success & copied feedback.
+ */
+export function createButtonCheckNode(size = 15) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'dt-btn-check-icon');
+
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M5.5 12.6L10.1 17L18.5 7.6');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '2.6');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(path);
+
+  return svg;
+}
+
+/**
+ * Tracks a brief spinner-to-check success window across full DOM re-renders (e.g. app.js render()).
+ */
+export function markAsyncActionSuccess(key, { durationMs = 1150, onExpire = null } = {}) {
+  if (!key) return;
+  const k = String(key);
+  const existingTimer = asyncSuccessTimers.get(k);
+  if (existingTimer) clearTimeout(existingTimer);
+  asyncSuccessUntil.set(k, Date.now() + durationMs);
+  const timer = setTimeout(() => {
+    asyncSuccessUntil.delete(k);
+    asyncSuccessTimers.delete(k);
+    if (typeof onExpire === 'function') onExpire();
+  }, durationMs);
+  asyncSuccessTimers.set(k, timer);
+}
+
+export function clearAsyncActionSuccess(key) {
+  if (!key) return;
+  const k = String(key);
+  const existingTimer = asyncSuccessTimers.get(k);
+  if (existingTimer) clearTimeout(existingTimer);
+  asyncSuccessTimers.delete(k);
+  asyncSuccessUntil.delete(k);
+}
+
+export function isAsyncActionSuccess(key) {
+  if (!key) return false;
+  const until = asyncSuccessUntil.get(String(key));
+  if (!until) return false;
+  if (Date.now() <= until) return true;
+  asyncSuccessUntil.delete(String(key));
+  return false;
+}
+
+/**
+ * Imperative spinner-to-check helper for modal buttons that stay mounted.
+ * phase: 'busy' | 'success' | 'idle'
+ */
+export function setButtonAsyncFeedback(
+  btn,
+  phase,
+  {
+    busyLabel = 'Working…',
+    successLabel = 'Done',
+    idleNodes = null,
+    spinnerSize = 15,
+    successDurationMs = 950,
+    onReturnIdle = null
+  } = {}
+) {
+  if (!(btn instanceof HTMLElement)) return;
+  if (btn._dtAsyncTimer) {
+    clearTimeout(btn._dtAsyncTimer);
+    btn._dtAsyncTimer = null;
+  }
+
+  btn.classList.remove('dt-btn-busy', 'dt-btn-success');
+
+  if (phase === 'busy') {
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    btn.classList.add('dt-btn-busy');
+    btn.replaceChildren(createButtonSpinnerNode(spinnerSize), document.createTextNode(busyLabel));
+    return;
+  }
+
+  if (phase === 'success') {
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'false');
+    btn.classList.add('dt-btn-success');
+    btn.replaceChildren(createButtonCheckNode(spinnerSize), document.createTextNode(successLabel));
+    if (successDurationMs > 0) {
+      btn._dtAsyncTimer = setTimeout(() => {
+        btn._dtAsyncTimer = null;
+        if (!btn.isConnected) return;
+        setButtonAsyncFeedback(btn, 'idle', { idleNodes });
+        if (typeof onReturnIdle === 'function') onReturnIdle();
+      }, successDurationMs);
+    }
+    return;
+  }
+
+  btn.disabled = false;
+  btn.removeAttribute('aria-busy');
+  if (Array.isArray(idleNodes)) {
+    btn.replaceChildren(...idleNodes);
+  }
+}
+
+/**
+ * Triggers a small, damped themed horizontal error shake (~300ms ease-out).
+ * Under prefers-reduced-motion, skips motion and applies a brief themed error highlight.
+ */
+export function triggerErrorShake(targetEl) {
+  if (!(targetEl instanceof HTMLElement)) return;
+  if (isReducedMotion()) {
+    targetEl.classList.remove('dt-error-highlight');
+    void targetEl.offsetWidth;
+    targetEl.classList.add('dt-error-highlight');
+    setTimeout(() => targetEl.classList.remove('dt-error-highlight'), 450);
+    return;
+  }
+  targetEl.classList.remove('dt-error-shake');
+  void targetEl.offsetWidth;
+  targetEl.classList.add('dt-error-shake');
+  const cleanup = () => targetEl.classList.remove('dt-error-shake');
+  targetEl.addEventListener('animationend', cleanup, { once: true });
+  setTimeout(cleanup, 380);
+}
+
+/**
+ * Briefly switches a copy button to "Copied" with a themed success color + check icon,
+ * then restores its original label and icon cleanly.
+ */
+export function flashButtonCopied(
+  btn,
+  { copiedLabel = 'Copied', durationMs = 1500, iconSize = 15 } = {}
+) {
+  if (!(btn instanceof HTMLElement)) return;
+  let state = copiedButtonState.get(btn);
+  if (!state) {
+    state = {
+      originalNodes: Array.from(btn.childNodes).map((n) => n.cloneNode(true)),
+      originalAriaLabel: btn.getAttribute('aria-label'),
+      timer: null
+    };
+    copiedButtonState.set(btn, state);
+  }
+  if (state.timer) {
+    clearTimeout(state.timer);
+    state.timer = null;
+  }
+
+  btn.classList.add('dt-btn-copied');
+  btn.replaceChildren(createButtonCheckNode(iconSize), document.createTextNode(copiedLabel));
+  if (state.originalAriaLabel) {
+    btn.setAttribute('aria-label', `${copiedLabel} (${state.originalAriaLabel})`);
+  }
+
+  state.timer = setTimeout(() => {
+    state.timer = null;
+    if (!btn.isConnected) {
+      copiedButtonState.delete(btn);
+      return;
+    }
+    btn.classList.remove('dt-btn-copied');
+    btn.replaceChildren(...state.originalNodes.map((n) => n.cloneNode(true)));
+    if (state.originalAriaLabel) {
+      btn.setAttribute('aria-label', state.originalAriaLabel);
+    } else {
+      btn.removeAttribute('aria-label');
+    }
+    copiedButtonState.delete(btn);
+  }, durationMs);
+}
+
+/**
+ * Upgrades a destructive button to press-and-hold confirmation with a visible danger progress fill,
+ * keyboard Space/Enter hold support, screen-reader status announcements, and safe cancel on early release.
+ */
+export function attachHoldToConfirm(
+  btn,
+  {
+    holdMs = 1200,
+    idleLabel = 'Hold to Confirm',
+    holdingLabel = 'Keep holding…',
+    busyLabel = 'Working…',
+    successLabel = 'Done',
+    iconEl = null,
+    isDisabled = () => false,
+    onConfirm,
+    onCancel = null,
+    onAnnounce = null
+  } = {}
+) {
+  if (!(btn instanceof HTMLElement)) return null;
+
+  btn.classList.add('dt-hold-btn');
+  btn.style.setProperty('--hold-progress', '0');
+
+  const fillEl = document.createElement('span');
+  fillEl.className = 'dt-hold-fill';
+  fillEl.setAttribute('aria-hidden', 'true');
+
+  const labelSpan = document.createElement('span');
+  labelSpan.className = 'dt-hold-label';
+  labelSpan.textContent = idleLabel;
+
+  const contentEl = document.createElement('span');
+  contentEl.className = 'dt-hold-content';
+  if (iconEl) contentEl.appendChild(iconEl);
+  contentEl.appendChild(labelSpan);
+
+  btn.replaceChildren(fillEl, contentEl);
+
+  let rafId = null;
+  let startTime = 0;
+  let holding = false;
+  let busy = false;
+  let completedThisHold = false;
+  let activePointerId = null;
+
+  const setProgress = (p) => {
+    const clamped = Math.max(0, Math.min(1, p));
+    btn.style.setProperty('--hold-progress', clamped.toFixed(4));
+    if (holding) {
+      const pct = Math.round(clamped * 100);
+      labelSpan.textContent = `${holdingLabel} (${pct}%)`;
+    }
+  };
+
+  const resetVisuals = () => {
+    holding = false;
+    activePointerId = null;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    btn.classList.remove('is-holding');
+    btn.style.setProperty('--hold-progress', '0');
+    if (!busy) {
+      labelSpan.textContent = idleLabel;
+    }
+  };
+
+  const cancelHold = (announce = true) => {
+    if (!holding) return;
+    const wasPartial = !completedThisHold;
+    resetVisuals();
+    if (wasPartial && announce) {
+      if (typeof onCancel === 'function') onCancel();
+      if (typeof onAnnounce === 'function') {
+        onAnnounce('Hold cancelled — nothing was changed.');
+      }
+    }
+  };
+
+  const triggerConfirm = async () => {
+    if (busy || btn.disabled || isDisabled()) return;
+    completedThisHold = true;
+    holding = false;
+    activePointerId = null;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    busy = true;
+    btn.classList.remove('is-holding');
+    btn.classList.add('dt-btn-busy');
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    contentEl.replaceChildren(createButtonSpinnerNode(15), document.createTextNode(busyLabel));
+    try {
+      await onConfirm?.();
+      if (btn.isConnected) {
+        btn.classList.remove('dt-btn-busy');
+        btn.classList.add('dt-btn-success');
+        btn.setAttribute('aria-busy', 'false');
+        contentEl.replaceChildren(createButtonCheckNode(15), document.createTextNode(successLabel));
+      }
+    } catch (err) {
+      busy = false;
+      btn.classList.remove('dt-btn-busy', 'dt-btn-success');
+      btn.removeAttribute('aria-busy');
+      btn.style.setProperty('--hold-progress', '0');
+      contentEl.replaceChildren(...(iconEl ? [iconEl, labelSpan] : [labelSpan]));
+      labelSpan.textContent = idleLabel;
+      btn.disabled = Boolean(isDisabled());
+      triggerErrorShake(btn);
+      throw err;
+    }
+  };
+
+  const stepFrame = (now) => {
+    if (!holding) return;
+    const elapsed = now - startTime;
+    const progress = elapsed / holdMs;
+    if (progress >= 1) {
+      setProgress(1);
+      triggerConfirm().catch(() => {});
+      return;
+    }
+    setProgress(progress);
+    rafId = requestAnimationFrame(stepFrame);
+  };
+
+  const startHold = (pointerId = null) => {
+    if (busy || holding || btn.disabled || isDisabled()) return;
+    completedThisHold = false;
+    holding = true;
+    activePointerId = pointerId;
+    startTime = performance.now();
+    btn.classList.add('is-holding');
+    if (typeof onAnnounce === 'function') {
+      onAnnounce(`Holding to confirm. Release early to cancel.`);
+    }
+    setProgress(0);
+    rafId = requestAnimationFrame(stepFrame);
+  };
+
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (busy || btn.disabled || isDisabled()) return;
+    try {
+      btn.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore capture errors on synthetic events
+    }
+    startHold(e.pointerId);
+  });
+
+  const endPointer = (e) => {
+    if (activePointerId !== null && e.pointerId !== undefined && e.pointerId !== activePointerId) return;
+    if (holding) cancelHold(true);
+  };
+  btn.addEventListener('pointerup', endPointer);
+  btn.addEventListener('pointercancel', endPointer);
+  btn.addEventListener('lostpointercapture', endPointer);
+
+  btn.addEventListener('keydown', (e) => {
+    if (busy || btn.disabled || isDisabled()) return;
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      if (!e.repeat && !holding) {
+        startHold(null);
+      }
+    } else if (e.key === 'Escape' && holding) {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelHold(true);
+    }
+  });
+
+  btn.addEventListener('keyup', (e) => {
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      if (holding) cancelHold(true);
+    }
+  });
+
+  btn.addEventListener('blur', () => {
+    if (holding) cancelHold(true);
+  });
+
+  // Prevent accidental single click firing without hold (while guiding keyboard/pointer users)
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+  });
+
+  const controller = {
+    cancel: () => cancelHold(false),
+    isBusy: () => busy,
+    setBusy: (nextBusy) => {
+      busy = Boolean(nextBusy);
+      if (!busy) {
+        btn.classList.remove('dt-btn-busy', 'dt-btn-success', 'is-holding');
+        btn.removeAttribute('aria-busy');
+        btn.style.setProperty('--hold-progress', '0');
+        contentEl.replaceChildren(...(iconEl ? [iconEl, labelSpan] : [labelSpan]));
+        labelSpan.textContent = idleLabel;
+      }
+    },
+    setIdleLabel: (nextLabel) => {
+      idleLabel = nextLabel;
+      if (!holding && !busy) labelSpan.textContent = idleLabel;
+    }
+  };
+  holdConfirmControllers.set(btn, controller);
+  return controller;
+}
+

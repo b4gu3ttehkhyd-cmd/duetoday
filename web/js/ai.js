@@ -13,8 +13,9 @@ import {
   isItemLate,
   isItemMissingOnly,
   isItemOverdue,
+  resolveGreetingName,
   shortDayLabel
-} from './formatters.js?v=32';
+} from './formatters.js?v=33';
 import { formatNoteScheduleSummary } from './note-reminder.js?v=2';
 
 export function buildStudyDigest(state, nowMs = Date.now()) {
@@ -165,7 +166,12 @@ export function buildWorkspaceSnapshot(state, nowMs = Date.now()) {
   const todayIso = currentIsoDayOfWeek(nowMs);
   const nowMin = currentMinuteOfDay(nowMs);
   const digest = buildStudyDigest(state, nowMs);
-  const studentName = state.profile?.displayName || state.user?.displayName || 'Student';
+  const studentName = resolveGreetingName({
+    preferredName: state.profile?.preferredName,
+    displayName: state.profile?.displayName || state.user?.displayName,
+    studentName: state.canvasConn?.studentName || state.cloudCanvasMeta?.studentName,
+    fallback: 'Student'
+  });
   const courseById = new Map();
   for (const c of state.courses) {
     const id = c.courseId ?? c.docId;

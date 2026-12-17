@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
@@ -66,6 +67,13 @@ fun AdminPresenceDialog(
 ) {
     val onlineUsers = remember(presenceUsers) { presenceUsers.filter { it.online } }
     val offlineUsers = remember(presenceUsers) { presenceUsers.filter { !it.online } }
+    val refreshPhase = rememberAsyncButtonPhase(
+        isBusy = isPresenceLoading,
+        hasError = !presenceErrorMessage.isNullOrBlank()
+    )
+    val verifyPhase = rememberAsyncButtonPhase(
+        isBusy = isSendingVerificationEmail
+    )
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -104,17 +112,21 @@ fun AdminPresenceDialog(
                         )
                     }
                     IconButton(
-                        onClick = onRefresh,
+                        onClick = { if (!isPresenceLoading) onRefresh() },
                         enabled = !isPresenceLoading,
                         modifier = Modifier.testTag("admin_presence_refresh_button")
                     ) {
-                        if (isPresenceLoading) {
-                            CircularProgressIndicator(
+                        when (refreshPhase) {
+                            AsyncButtonPhase.BUSY -> CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp
                             )
-                        } else {
-                            Icon(
+                            AsyncButtonPhase.SUCCESS -> Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = "Refreshed",
+                                tint = MaterialTheme.colorScheme.tertiary
+                            )
+                            AsyncButtonPhase.IDLE -> Icon(
                                 imageVector = Icons.Outlined.Refresh,
                                 contentDescription = stringResource(R.string.ai_admin_refresh)
                             )
@@ -197,20 +209,18 @@ fun AdminPresenceDialog(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Button(
-                                        onClick = onSendVerificationEmail,
+                                        onClick = { if (!isSendingVerificationEmail) onSendVerificationEmail() },
                                         enabled = !isSendingVerificationEmail,
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                         modifier = Modifier.testTag("admin_send_verify_email_button")
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.MarkEmailRead,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (isSendingVerificationEmail) "Sending…" else stringResource(R.string.ai_admin_verify_email_cta),
-                                            style = MaterialTheme.typography.labelMedium
+                                        AsyncButtonContent(
+                                            phase = verifyPhase,
+                                            idleLabel = stringResource(R.string.ai_admin_verify_email_cta),
+                                            busyLabel = "Sending…",
+                                            successLabel = "Sent",
+                                            idleIcon = Icons.Outlined.MarkEmailRead,
+                                            iconSize = 16.dp
                                         )
                                     }
                                     OutlinedButton(

@@ -1,5 +1,5 @@
 import { el, icon } from './dom.js?v=86';
-import { courseColor, isItemDone } from './formatters.js?v=32';
+import { courseColor, isItemDone } from './formatters.js?v=33';
 import { markScrollReveal } from './scroll-reveal.js?v=1';
 
 export const FOCUS_MODES = {
@@ -494,7 +494,9 @@ export function renderFocusTab(
                 type: 'button',
                 className: 'btn btn-tonal btn-sm focus-step-btn mono',
                 disabled: focusState.isRunning,
+                title: focusState.isRunning ? 'Pause timer to adjust duration' : 'Decrease duration by 5 minutes',
                 'aria-label': 'Decrease duration by 5 minutes',
+                'aria-describedby': focusState.isRunning ? 'focus-duration-disabled-reason' : null,
                 onClick: () => onAdjustMinutes(-5)
               },
               '-5m'
@@ -509,6 +511,8 @@ export function renderFocusTab(
                     type: 'button',
                     className: `chip${configuredMins === mins ? ' selected' : ''}`,
                     disabled: focusState.isRunning,
+                    title: focusState.isRunning ? 'Pause timer to switch duration preset' : `Set ${mins} minutes`,
+                    'aria-describedby': focusState.isRunning ? 'focus-duration-disabled-reason' : null,
                     onClick: () => onSelectPreset(mins)
                   },
                   `${mins}m`
@@ -521,12 +525,26 @@ export function renderFocusTab(
                 type: 'button',
                 className: 'btn btn-tonal btn-sm focus-step-btn mono',
                 disabled: focusState.isRunning,
+                title: focusState.isRunning ? 'Pause timer to adjust duration' : 'Increase duration by 5 minutes',
                 'aria-label': 'Increase duration by 5 minutes',
+                'aria-describedby': focusState.isRunning ? 'focus-duration-disabled-reason' : null,
                 onClick: () => onAdjustMinutes(5)
               },
               '+5m'
             )
-          )
+          ),
+          focusState.isRunning
+            ? el(
+                'span',
+                {
+                  id: 'focus-duration-disabled-reason',
+                  className: 'dt-disabled-reason',
+                  role: 'status',
+                  'aria-live': 'polite'
+                },
+                'Pause timer to change duration.'
+              )
+            : null
         )
       ),
       'focus:dial'

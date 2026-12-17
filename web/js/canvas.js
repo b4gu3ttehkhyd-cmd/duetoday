@@ -3,7 +3,7 @@
  * Produces course & academic item payloads matching Android's CloudModels.kt & firestore.rules.
  */
 
-import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=32';
+import { dedupeAcademicItems, extractParenthesizedPreferredName, startOfDayMillis } from './formatters.js?v=33';
 import { safeJsonParse } from './security-utils.js?v=2';
 
 const LEGACY_STORAGE_KEY = 'duetoday_canvas_conn_v1';
@@ -999,9 +999,17 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
     .sort((a, b) => (Number(b.postedAtMillis) || 0) - (Number(a.postedAtMillis) || 0))
     .slice(0, 60);
 
+  const rawCanvasName = String(userDto?.name || '').trim();
+  const rawCanvasShortName = String(userDto?.short_name || '').trim();
+  const resolvedCanvasStudentName =
+    (extractParenthesizedPreferredName(rawCanvasName) ? rawCanvasName : '') ||
+    (extractParenthesizedPreferredName(rawCanvasShortName) ? rawCanvasShortName : '') ||
+    rawCanvasName ||
+    rawCanvasShortName;
+
   return {
     schoolHost: host,
-    studentName: String(userDto?.name || userDto?.short_name || '').trim(),
+    studentName: resolvedCanvasStudentName,
     courses,
     items: dedupedItems,
     announcements,

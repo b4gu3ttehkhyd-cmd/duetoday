@@ -65,7 +65,9 @@ import com.example.ui.DueAttentionFilter
 import com.example.ui.MainUiState
 import com.example.ui.ScheduleStatusFilter
 import com.example.ui.components.AssignmentCard
+import com.example.ui.components.AsyncButtonContent
 import com.example.ui.components.LiquidGlassSegmentedSlider
+import com.example.ui.components.rememberAsyncButtonPhase
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassButton
@@ -122,36 +124,25 @@ fun ScheduleScreen(
                 Spacer(modifier = Modifier.width(10.dp))
 
                 if (uiState.account.isConnected) {
+                    val syncPhase = rememberAsyncButtonPhase(
+                        isBusy = uiState.isSyncing,
+                        hasError = !uiState.errorMessage.isNullOrBlank()
+                    )
                     FilledTonalButton(
-                        onClick = onSyncNow,
+                        onClick = { if (!uiState.isSyncing) onSyncNow() },
                         enabled = !uiState.isSyncing,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.testTag("schedule_sync_button")
                     ) {
-                        if (uiState.isSyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.today_syncing),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = stringResource(R.string.cd_sync_button),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.due_sync_short),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                        AsyncButtonContent(
+                            phase = syncPhase,
+                            idleLabel = stringResource(R.string.due_sync_short),
+                            busyLabel = stringResource(R.string.today_syncing),
+                            successLabel = "Synced",
+                            idleIcon = Icons.Outlined.Refresh,
+                            idleIconDescription = stringResource(R.string.cd_sync_button),
+                            iconSize = 16.dp
+                        )
                     }
                 } else {
                     Button(

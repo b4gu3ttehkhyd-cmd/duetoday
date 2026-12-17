@@ -69,7 +69,9 @@ import com.example.ui.AppUpdateUiState
 import com.example.ui.MainUiState
 import com.example.ui.components.AnnouncementRowCard
 import com.example.ui.components.AssignmentCard
+import com.example.ui.components.AsyncButtonContent
 import com.example.ui.components.GradeBadge
+import com.example.ui.components.rememberAsyncButtonPhase
 import com.example.ui.theme.OdometerText
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -151,7 +153,12 @@ fun TodayScreen(
                 ?.let { GradeFormatter.formatCourseGrade(it) }
         }
     }
-    val effectiveName = uiState.account.studentName.ifBlank { uiState.signedInDisplayName }.trim()
+    val greetingFirstName = remember(uiState.signedInDisplayName, uiState.account.studentName) {
+        com.example.ui.util.DisplayNameParser.resolveGreetingName(
+            displayName = uiState.signedInDisplayName,
+            studentName = uiState.account.studentName
+        )
+    }
 
     LazyColumn(
         state = listState,
@@ -176,14 +183,8 @@ fun TodayScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (effectiveName.isNotBlank()) {
-                            val firstName = if (effectiveName.contains(",")) {
-                                effectiveName.substringAfter(",").trim().substringBefore(" ")
-                                    .ifBlank { effectiveName.substringBefore(",").trim() }
-                            } else {
-                                effectiveName.substringBefore(" ").trimEnd(',')
-                            }
-                            stringResource(R.string.today_greeting_named, firstName)
+                        text = if (greetingFirstName.isNotBlank()) {
+                            stringResource(R.string.today_greeting_named, greetingFirstName)
                         } else {
                             stringResource(R.string.today_greeting_default)
                         },
@@ -257,44 +258,25 @@ fun TodayScreen(
                 Spacer(modifier = Modifier.width(8.dp))
 
                 if (uiState.account.isConnected) {
+                    val syncPhase = rememberAsyncButtonPhase(
+                        isBusy = uiState.isSyncing,
+                        hasError = !uiState.errorMessage.isNullOrBlank()
+                    )
                     FilledTonalButton(
-                        onClick = onSyncNow,
+                        onClick = { if (!uiState.isSyncing) onSyncNow() },
                         enabled = !uiState.isSyncing,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.testTag("today_sync_button")
                     ) {
-                        AnimatedContent(
-                            targetState = uiState.isSyncing,
-                            transitionSpec = { tickerContentTransform() },
-                            label = "today_sync_label"
-                        ) { syncing ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (syncing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = stringResource(R.string.today_syncing),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Refresh,
-                                        contentDescription = stringResource(R.string.cd_sync_button),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = stringResource(R.string.today_sync_now),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
+                        AsyncButtonContent(
+                            phase = syncPhase,
+                            idleLabel = stringResource(R.string.today_sync_now),
+                            busyLabel = stringResource(R.string.today_syncing),
+                            successLabel = "Synced",
+                            idleIcon = Icons.Outlined.Refresh,
+                            idleIconDescription = stringResource(R.string.cd_sync_button),
+                            iconSize = 16.dp
+                        )
                     }
                 } else {
                     Button(

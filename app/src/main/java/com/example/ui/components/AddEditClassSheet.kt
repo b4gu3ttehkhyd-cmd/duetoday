@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -119,6 +120,7 @@ fun AddEditClassSheet(
     var pickingStartTime by remember { mutableStateOf(false) }
     var pickingEndTime by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var errorShakeTick by remember { mutableIntStateOf(0) }
 
     val leadOptions = listOf(5, 10, 15, 30, 60)
 
@@ -427,7 +429,8 @@ fun AddEditClassSheet(
                 Text(
                     text = validationError.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.errorShake(errorShakeTick)
                 )
             }
 
@@ -436,24 +439,16 @@ fun AddEditClassSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (editingSession != null) {
-                    OutlinedButton(
-                        onClick = { onDelete(editingSession) },
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error
-                        ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .height(50.dp)
-                            .testTag("class_delete_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Delete,
-                            contentDescription = stringResource(R.string.cd_delete_class),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.class_sheet_delete))
-                    }
+                    HoldToConfirmDestructiveButton(
+                        label = "Hold to Delete",
+                        holdingLabel = "Keep holding…",
+                        holdDurationMs = 1000L,
+                        icon = Icons.Outlined.Delete,
+                        minHeight = 50.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        onConfirm = { onDelete(editingSession) },
+                        modifier = Modifier.testTag("class_delete_button")
+                    )
                 }
 
                 Button(
@@ -461,9 +456,11 @@ fun AddEditClassSheet(
                         when {
                             className.trim().isEmpty() -> {
                                 validationError = "Enter a class name (e.g., Biology 101)."
+                                errorShakeTick += 1
                             }
                             endMinute <= startMinute -> {
                                 validationError = "End time must be after start time."
+                                errorShakeTick += 1
                             }
                             else -> {
                                 onSave(
@@ -485,10 +482,19 @@ fun AddEditClassSheet(
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
+                        .errorShake(errorShakeTick)
                         .testTag("class_save_button")
                 ) {
                     Text(stringResource(R.string.class_sheet_save))
                 }
+            }
+
+            if (editingSession != null) {
+                Text(
+                    text = "Press and hold Delete (or hold Space/Enter) to remove this class. Release early to cancel.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

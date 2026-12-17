@@ -60,7 +60,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -80,6 +82,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.security.UrlSecurityValidator
+import com.example.ui.components.AsyncButtonContent
+import com.example.ui.components.errorShake
+import com.example.ui.components.rememberAsyncButtonPhase
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
@@ -118,6 +123,17 @@ fun ConnectScreen(
     var accessToken by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
     var showHelpSteps by remember { mutableStateOf(true) }
+    var errorShakeTick by remember { mutableIntStateOf(0) }
+    val connectPhase = rememberAsyncButtonPhase(
+        isBusy = isSyncing,
+        hasError = !errorMessage.isNullOrBlank()
+    )
+
+    LaunchedEffect(errorMessage) {
+        if (!errorMessage.isNullOrBlank()) {
+            errorShakeTick++
+        }
+    }
 
     LiquidGlassBackdrop {
         Box(
@@ -313,7 +329,9 @@ fun ConnectScreen(
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .errorShake(errorShakeTick)
                         ) {
                             Text(
                                 text = errorMessage.orEmpty(),
@@ -327,6 +345,7 @@ fun ConnectScreen(
                     val connectCtaInteraction = remember { MutableInteractionSource() }
                     Button(
                         onClick = {
+                            if (isSyncing) return@Button
                             onConnectToken(
                                 schoolDomain.trim().ifBlank { DEFAULT_CANVAS_HOST },
                                 accessToken
@@ -337,20 +356,19 @@ fun ConnectScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
+                            .errorShake(errorShakeTick)
                             .pressScale(connectCtaInteraction)
                             .testTag("connect_submit_button")
                     ) {
-                        if (isSyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.5.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(stringResource(R.string.connect_syncing))
-                        } else {
-                            Text(stringResource(R.string.connect_button))
-                        }
+                        AsyncButtonContent(
+                            phase = connectPhase,
+                            idleLabel = stringResource(R.string.connect_button),
+                            busyLabel = stringResource(R.string.connect_syncing),
+                            successLabel = "Connected",
+                            spinnerColor = MaterialTheme.colorScheme.onPrimary,
+                            successColor = MaterialTheme.colorScheme.onPrimary,
+                            iconSize = 19.dp
+                        )
                     }
 
                     if (!canDismiss) {

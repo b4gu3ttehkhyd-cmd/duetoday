@@ -12052,6 +12052,139 @@ body:not(.no-webgl) #app-root .switch.on {
   box-shadow: 0 18px 36px rgba(0, 0, 0, 0.24), 0 4px 12px rgba(0, 0, 0, 0.14);
 }
 
+/* --- Button Micro-Feedback (Spinner-to-Check, Shake, Copied, Disabled Reasons, Hold-to-Confirm) --- */
+
+@keyframes dtBtnSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes dtBtnCheckPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes dtErrorShake {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  18% {
+    transform: translate3d(-5px, 0, 0);
+  }
+  38% {
+    transform: translate3d(4.5px, 0, 0);
+  }
+  58% {
+    transform: translate3d(-3px, 0, 0);
+  }
+  78% {
+    transform: translate3d(2px, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.dt-btn-spinner {
+  flex-shrink: 0;
+  animation: dtBtnSpin 0.78s cubic-bezier(0.4, 0.15, 0.6, 0.85) infinite;
+}
+
+.dt-btn-check-icon {
+  flex-shrink: 0;
+  animation: dtBtnCheckPop 0.22s var(--ease-expo) both;
+}
+
+.btn.dt-btn-busy {
+  cursor: progress;
+  pointer-events: none;
+}
+
+.btn.dt-btn-success,
+.btn.dt-btn-copied {
+  background: var(--tertiary-container) !important;
+  color: var(--on-tertiary-container) !important;
+  border-color: color-mix(in srgb, var(--tertiary) 55%, transparent) !important;
+  opacity: 1 !important;
+  transition:
+    background-color 0.2s var(--ease-expo),
+    color 0.2s var(--ease-expo),
+    border-color 0.2s var(--ease-expo),
+    transform 0.2s var(--ease-expo);
+}
+
+.dt-error-shake {
+  animation: dtErrorShake 0.3s var(--ease-expo) both;
+}
+
+.dt-error-highlight {
+  outline: 2px solid var(--error);
+  outline-offset: 2px;
+}
+
+.dt-disabled-reason {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.dt-hold-btn {
+  position: relative;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  isolation: isolate;
+}
+
+.dt-hold-fill {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: var(--error);
+  transform-origin: left center;
+  transform: scaleX(var(--hold-progress, 0));
+  opacity: 0.9;
+  pointer-events: none;
+  transition: transform 0.14s var(--ease-standard);
+}
+
+.dt-hold-btn.is-holding .dt-hold-fill {
+  transition: none;
+}
+
+.dt-hold-content {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  pointer-events: none;
+}
+
+.dt-hold-btn.is-holding {
+  color: var(--on-error);
+  border-color: var(--error);
+}
+
+.dt-hold-hint {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .odometer-track.is-rolling,
   .check-draw-ring,
@@ -12059,11 +12192,23 @@ body:not(.no-webgl) #app-root .switch.on {
   .is-collapsing,
   .swipe-card-surface,
   .toast,
-  .theme-wipe-veil {
+  .theme-wipe-veil,
+  .dt-btn-check-icon,
+  .dt-error-shake {
     animation: none !important;
     transition: none !important;
   }
+
+  .dt-btn-spinner {
+    animation: none !important;
+    opacity: 0.85;
+  }
+
+  .dt-hold-fill {
+    transition: none !important;
+  }
 }
+
 
 
 

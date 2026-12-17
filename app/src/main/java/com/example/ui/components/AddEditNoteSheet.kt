@@ -144,6 +144,7 @@ fun AddEditNoteSheet(
     var showTimePicker by remember { mutableStateOf(false) }
     var permissionWarning by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var errorShakeTick by remember { mutableIntStateOf(0) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -680,7 +681,8 @@ fun AddEditNoteSheet(
                 Text(
                     text = validationError.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.errorShake(errorShakeTick)
                 )
             }
 
@@ -689,24 +691,16 @@ fun AddEditNoteSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (editingNote != null) {
-                    OutlinedButton(
-                        onClick = { onDelete(editingNote) },
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error
-                        ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .height(50.dp)
-                            .testTag("note_delete_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Delete,
-                            contentDescription = stringResource(R.string.cd_delete_note),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.note_sheet_delete))
-                    }
+                    HoldToConfirmDestructiveButton(
+                        label = "Hold to Delete",
+                        holdingLabel = "Keep holding…",
+                        holdDurationMs = 1000L,
+                        icon = Icons.Outlined.Delete,
+                        minHeight = 50.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        onConfirm = { onDelete(editingNote) },
+                        modifier = Modifier.testTag("note_delete_button")
+                    )
                 }
 
                 Button(
@@ -714,6 +708,7 @@ fun AddEditNoteSheet(
                         val trimmed = title.trim()
                         if (trimmed.isEmpty()) {
                             validationError = "Enter a title for your note or task."
+                            errorShakeTick += 1
                         } else {
                             val effectiveEnabled = reminderEnabled
                             val effectiveDaily = repeatDaily
@@ -747,10 +742,19 @@ fun AddEditNoteSheet(
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
+                        .errorShake(errorShakeTick)
                         .testTag("note_save_button")
                 ) {
                     Text(stringResource(R.string.note_sheet_save))
                 }
+            }
+
+            if (editingNote != null) {
+                Text(
+                    text = "Press and hold Delete (or hold Space/Enter) to remove this note. Release early to cancel.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

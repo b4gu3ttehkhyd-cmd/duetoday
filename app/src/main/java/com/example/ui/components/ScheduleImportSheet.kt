@@ -552,6 +552,14 @@ private fun ReviewContent(
                 )
             }
         }
+
+        DisabledReasonHelper(
+            visible = selectedDrafts.isEmpty(),
+            reason = "Select at least one class above to import.",
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 12.dp)
+        )
     }
 }
 
@@ -753,6 +761,8 @@ private fun EditExtractedDraftDialog(
     var endMinute by remember(draft) { mutableIntStateOf(draft.endMinuteOfDay) }
     var pickingStart by remember { mutableStateOf(false) }
     var pickingEnd by remember { mutableStateOf(false) }
+    var draftError by remember { mutableStateOf<String?>(null) }
+    var draftShakeTick by remember { mutableIntStateOf(0) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -766,7 +776,10 @@ private fun EditExtractedDraftDialog(
             ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = {
+                        name = it
+                        draftError = null
+                    },
                     label = { Text(stringResource(R.string.class_sheet_name_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -828,23 +841,46 @@ private fun EditExtractedDraftDialog(
                         Text(DueDateFormatter.formatMinuteOfDay(endMinute), style = MonoBadgeStyle)
                     }
                 }
+                if (!draftError.isNullOrBlank()) {
+                    Text(
+                        text = draftError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.errorShake(draftShakeTick)
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
+                modifier = Modifier.errorShake(draftShakeTick),
                 onClick = {
                     val trimmed = name.trim()
-                    if (trimmed.isNotEmpty() && endMinute > startMinute && selectedDays.isNotEmpty()) {
-                        onSave(
-                            draft.copy(
-                                className = trimmed,
-                                location = location.trim(),
-                                instructor = instructor.trim(),
-                                daysOfWeek = selectedDays.sorted().toSet(),
-                                startMinuteOfDay = startMinute,
-                                endMinuteOfDay = endMinute
+                    when {
+                        trimmed.isEmpty() -> {
+                            draftError = "Enter a class name."
+                            draftShakeTick += 1
+                        }
+                        endMinute <= startMinute -> {
+                            draftError = "End time must be after start time."
+                            draftShakeTick += 1
+                        }
+                        selectedDays.isEmpty() -> {
+                            draftError = "Select at least one day."
+                            draftShakeTick += 1
+                        }
+                        else -> {
+                            onSave(
+                                draft.copy(
+                                    className = trimmed,
+                                    location = location.trim(),
+                                    instructor = instructor.trim(),
+                                    daysOfWeek = selectedDays.sorted().toSet(),
+                                    startMinuteOfDay = startMinute,
+                                    endMinuteOfDay = endMinute
+                                )
                             )
-                        )
+                        }
                     }
                 }
             ) {

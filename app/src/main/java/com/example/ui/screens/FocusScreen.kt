@@ -78,6 +78,7 @@ import com.example.R
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.PersonalNoteEntity
 import com.example.ui.MainUiState
+import com.example.ui.components.DisabledReasonHelper
 import com.example.ui.components.LiquidGlassSegmentedSlider
 import com.example.ui.focus.FocusMode
 import com.example.ui.focus.FocusSessionEntry
@@ -533,6 +534,11 @@ private fun FocusDialCard(
                         Text(text = "+5m", style = MonoBadgeStyle)
                     }
                 }
+
+                DisabledReasonHelper(
+                    visible = focusState.isRunning,
+                    reason = "Pause timer to adjust duration."
+                )
             }
         }
     }
@@ -750,6 +756,11 @@ private fun FocusTaskLinkerCard(
                     Text(stringResource(R.string.focus_custom_topic_set))
                 }
             }
+
+            DisabledReasonHelper(
+                visible = customDraft.isBlank(),
+                reason = "Enter a focus goal above to enable Set."
+            )
         }
     }
 }

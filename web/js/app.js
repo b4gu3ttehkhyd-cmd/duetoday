@@ -2,19 +2,24 @@ import { el, icon } from './dom.js?v=86';
 import {
   applyTriggerOriginToElement,
   attachNoteDragLift,
+  clearAsyncActionSuccess,
   collapseRowAndRun,
   consumeJustCompleted,
+  createButtonCheckNode,
+  createButtonSpinnerNode,
   createCheckmarkSvg,
   createDueTodayLogoSvg,
   createOdometerNode,
   createToastStackController,
   createWordmarkLettersNode,
   installTriggerOriginTracker,
+  isAsyncActionSuccess,
+  markAsyncActionSuccess,
   markCheckCompletedNow,
   runThemeCircularWipe,
   sortBySavedNoteOrder,
   wrapCardWithSwipeActions
-} from './motion-effects.js?v=1';
+} from './motion-effects.js?v=2';
 
 installTriggerOriginTracker();
 import {
@@ -44,9 +49,10 @@ import {
   isItemOverdue,
   isWithinNextDays,
   isWithinThisWeek,
+  resolveGreetingName,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=32';
+} from './formatters.js?v=33';
 import {
   clearPendingEmailLinkUrl,
   clearPresenceSessionCache,
@@ -112,7 +118,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=106';
+} from './modals.js?v=107';
 import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=2';
 import {
   handleAccessibilityLinkClick,
@@ -136,7 +142,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=55';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=60';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=61';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -147,7 +153,7 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=58';
+} from './focus-tab.js?v=59';
 import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
@@ -168,15 +174,15 @@ import {
   renderThemeStudioCard,
   saveCustomThemePalette
 } from './theme-studio.js?v=112';
-import { renderNoteDetailScreen } from './note-detail.js?v=5';
-import { renderAssignmentDetailScreen } from './assignment-detail.js?v=4';
+import { renderNoteDetailScreen } from './note-detail.js?v=6';
+import { renderAssignmentDetailScreen } from './assignment-detail.js?v=5';
 import {
   formatNoteScheduleSummary,
   isDailyRecurringNote,
   isNoteReminderPast
 } from './note-reminder.js?v=2';
 
-const FALLBACK_WEB_APP_VERSION = 'v125';
+const FALLBACK_WEB_APP_VERSION = 'v126';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -617,11 +623,29 @@ function showToast(message, options = {}) {
 
 async function copyText(text, successMsg) {
   try {
-    await navigator.clipboard.writeText(text);
-    showToast(successMsg);
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      if (successMsg) showToast(successMsg);
+      return true;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = String(text ?? '');
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand?.('copy');
+    ta.remove();
+    if (ok) {
+      if (successMsg) showToast(successMsg);
+      return true;
+    }
   } catch {
-    showToast('Could not copy automatically — please copy from the address bar.');
+    // Fall through to error toast
   }
+  showToast('Could not copy automatically — please copy manually.');
+  return false;
 }
 
 function triggerSwReloadOnce() {
@@ -1410,6 +1434,8 @@ function handleExportMyData() {
     announcements: state.announcements || [],
     notes: state.notes || []
   };
+  let exportSucceeded = false;
+  clearAsyncActionSuccess('export_data');
   try {
     const json = JSON.stringify(payload, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
@@ -1422,14 +1448,18 @@ function handleExportMyData() {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 3000);
+    exportSucceeded = true;
     showToast('Exported your DueToday data (JSON) — Canvas tokens excluded');
   } catch (err) {
     showToast(err?.message || 'Could not export data right now');
   } finally {
     setTimeout(() => {
       state.exportBusy = false;
+      if (exportSucceeded) {
+        markAsyncActionSuccess('export_data', { durationMs: 1200, onExpire: () => render() });
+      }
       render();
-    }, 1000);
+    }, 360);
   }
 }
 
@@ -2127,8 +2157,10 @@ function attachWorkspaceSubscription(user) {
 
 async function handleRetryCloudSync() {
   if (!state.user || state.cloudSyncing) return;
+  clearAsyncActionSuccess('cloud_sync');
   state.cloudSyncing = true;
   render();
+  let syncSucceeded = false;
   try {
     const connResult = await reconnectCloudSync(state.user.uid);
     if (!connResult?.ok) {
@@ -2144,6 +2176,7 @@ async function handleRetryCloudSync() {
       cloudMirrorInFlight = false;
       state.cloudSyncing = false;
       await flushPendingCanvasCloudMirror({ showFeedback: true });
+      syncSucceeded = !state.syncError;
       return;
     }
     if (state.courses.length || state.items.length || state.announcements.length) {
@@ -2162,10 +2195,12 @@ async function handleRetryCloudSync() {
         showToast('Cloud still unreachable — saved on this device');
       } else {
         state.syncError = null;
+        syncSucceeded = true;
         showToast('Synced to your Google account');
       }
     } else {
       state.syncError = null;
+      syncSucceeded = true;
       showToast(connResult.mode === 'rest' ? 'Synced via cloud backup mode' : 'Reconnected to cloud sync');
     }
   } catch (err) {
@@ -2173,6 +2208,9 @@ async function handleRetryCloudSync() {
     showToast(state.syncError);
   } finally {
     state.cloudSyncing = false;
+    if (syncSucceeded) {
+      markAsyncActionSuccess('cloud_sync', { durationMs: 1150, onExpire: () => render() });
+    }
     render();
   }
 }
@@ -2195,12 +2233,14 @@ async function runCanvasSync({ silent = false } = {}) {
     return;
   }
 
+  clearAsyncActionSuccess('canvas_sync');
   state.canvasSyncing = true;
   state.canvasSyncError = null;
   render();
 
   let syncedSnapshot = null;
   let updatedConn = null;
+  let syncSucceeded = false;
 
   try {
     syncedSnapshot = await withFirestoreTimeout(
@@ -2238,6 +2278,7 @@ async function runCanvasSync({ silent = false } = {}) {
     state.canvasConn = updatedConn;
     state.canvasSyncError = null;
     saveCanvasConnection(updatedConn, uid);
+    syncSucceeded = true;
 
     if (!silent) {
       const annCount = Array.isArray(syncedSnapshot.announcements) ? syncedSnapshot.announcements.length : 0;
@@ -2255,6 +2296,9 @@ async function runCanvasSync({ silent = false } = {}) {
     }
   } finally {
     state.canvasSyncing = false;
+    if (syncSucceeded && !silent) {
+      markAsyncActionSuccess('canvas_sync', { durationMs: 1150, onExpire: () => render() });
+    }
     render();
   }
 
@@ -2515,7 +2559,10 @@ function requestDeleteNote(note) {
     type: 'confirmDone',
     title: 'Delete note?',
     message: `Permanently delete "${note.title || 'Untitled Note'}"? This cannot be undone.`,
-    confirmLabel: 'Delete',
+    confirmLabel: 'Hold to Delete',
+    destructive: true,
+    holdToConfirm: true,
+    holdMs: 1000,
     onConfirm: async () => {
       if (inFlightNoteMutations.has(note.docId) || state.user?.uid !== uid) return;
       inFlightNoteMutations.add(note.docId);
@@ -2531,6 +2578,7 @@ function requestDeleteNote(note) {
         render();
       } catch (err) {
         showToast(err?.message || 'Could not delete note');
+        throw err;
       } finally {
         inFlightNoteMutations.delete(note.docId);
       }
@@ -2817,13 +2865,16 @@ async function handleSendAdminVerificationEmail() {
 
 async function refreshAdminPresence({ silent = false } = {}) {
   if (!isAdminUser(state.user)) return;
+  clearAsyncActionSuccess('admin_refresh');
   state.adminPresenceLoading = true;
   state.adminPresenceError = '';
   if (state.modal?.type === 'adminPresence') renderModal();
+  let refreshedOk = false;
   try {
     state.adminPresenceUsers = await fetchAllUserPresenceAdmin();
     state.adminNeedsEmailVerification = false;
     state.adminVerificationEmailSent = false;
+    refreshedOk = true;
   } catch (err) {
     if (err?.code === 'ADMIN_EMAIL_UNVERIFIED') {
       state.adminNeedsEmailVerification = true;
@@ -2832,6 +2883,15 @@ async function refreshAdminPresence({ silent = false } = {}) {
     if (!silent) showToast(state.adminPresenceError);
   } finally {
     state.adminPresenceLoading = false;
+    if (refreshedOk && !silent) {
+      markAsyncActionSuccess('admin_refresh', {
+        durationMs: 1150,
+        onExpire: () => {
+          render();
+          if (state.modal?.type === 'adminPresence') renderModal();
+        }
+      });
+    }
     render();
     if (state.modal?.type === 'adminPresence') renderModal();
   }
@@ -3585,11 +3645,17 @@ function renderWorkspaceShell(navAnim) {
           'button',
           {
             type: 'button',
-            className: 'btn btn-tonal btn-sm',
+            className: `btn btn-tonal btn-sm${state.cloudSyncing ? ' dt-btn-busy' : isAsyncActionSuccess('cloud_sync') ? ' dt-btn-success' : ''}`,
             disabled: state.cloudSyncing,
+            'aria-busy': String(state.cloudSyncing),
             onClick: handleRetryCloudSync
           },
-          state.cloudSyncing ? 'Syncing...' : 'Sync Cloud'
+          state.cloudSyncing
+            ? createButtonSpinnerNode(15)
+            : isAsyncActionSuccess('cloud_sync')
+              ? createButtonCheckNode(15)
+              : icon('refresh', 15),
+          state.cloudSyncing ? 'Syncing…' : isAsyncActionSuccess('cloud_sync') ? 'Synced' : 'Sync Cloud'
         )
       )
     );
@@ -3653,18 +3719,7 @@ function renderWorkspaceShell(navAnim) {
         onTogglePin: (target) => handleToggleNotePin(target, { showFeedback: true }),
         onDelete: requestDeleteNote,
         onStartFocus: handleStartFocusForNote,
-        onCopy: async (text) => {
-          try {
-            if (navigator.clipboard?.writeText) {
-              await navigator.clipboard.writeText(text);
-              showToast('Note copied to clipboard');
-            } else {
-              showToast('Clipboard copy unavailable in this browser');
-            }
-          } catch (_) {
-            showToast('Could not copy note');
-          }
-        }
+        onCopy: (text) => copyText(text, 'Note copied to clipboard')
       });
       noteDetailOverlay = el(
         'div',
@@ -3703,18 +3758,7 @@ function renderWorkspaceShell(navAnim) {
         onBack: closeAssignmentDetailScreen,
         onToggleComplete: requestToggleItem,
         onStartFocus: handleStartFocusForItem,
-        onCopy: async (text) => {
-          try {
-            if (navigator.clipboard?.writeText) {
-              await navigator.clipboard.writeText(text);
-              showToast('Assignment details copied to clipboard');
-            } else {
-              showToast('Clipboard copy unavailable in this browser');
-            }
-          } catch (_) {
-            showToast('Could not copy assignment details');
-          }
-        }
+        onCopy: (text) => copyText(text, 'Assignment details copied to clipboard')
       });
       assignmentDetailOverlay = el(
         'div',
@@ -3799,7 +3843,13 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   }
   lastProgressPct = progressPct;
 
-  const firstName = extractGreetingName(state.profile?.displayName || state.user?.displayName || 'Student');
+  const firstName = resolveGreetingName({
+    preferredName: state.profile?.preferredName,
+    displayName: state.profile?.displayName || state.user?.displayName,
+    studentName: state.canvasConn?.studentName || state.cloudCanvasMeta?.studentName,
+    fallback: 'Student'
+  });
+  const canvasSyncedOk = !state.canvasSyncing && isAsyncActionSuccess('canvas_sync');
   const canvasState = getCanvasConnectionState();
   const syncSubtitle =
     canvasState.mode === 'connected'
@@ -3842,12 +3892,13 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
               'button',
               {
                 type: 'button',
-                className: `btn btn-tonal btn-sm${state.canvasSyncing ? ' is-syncing' : ''}`,
+                className: `btn btn-tonal btn-sm${state.canvasSyncing ? ' is-syncing dt-btn-busy' : canvasSyncedOk ? ' dt-btn-success' : ''}`,
                 disabled: state.canvasSyncing,
+                'aria-busy': String(state.canvasSyncing),
                 onClick: () => runCanvasSync({ silent: false })
               },
-              icon('refresh', 16),
-              state.canvasSyncing ? 'Syncing…' : 'Sync Canvas'
+              state.canvasSyncing ? createButtonSpinnerNode(16) : canvasSyncedOk ? createButtonCheckNode(16) : icon('refresh', 16),
+              state.canvasSyncing ? 'Syncing…' : canvasSyncedOk ? 'Synced' : 'Sync Canvas'
             )
           : canvasState.mode === 'synced_no_local_token'
             ? el(
@@ -4706,17 +4757,21 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
           'div',
           { className: 'row-gap', style: { gap: '8px' } },
           canvasState.mode === 'connected'
-            ? el(
-                'button',
-                {
-                  type: 'button',
-                  className: `btn btn-tonal btn-sm${state.canvasSyncing ? ' is-syncing' : ''}`,
-                  disabled: state.canvasSyncing,
-                  onClick: () => runCanvasSync({ silent: false })
-                },
-                icon('refresh', 15),
-                state.canvasSyncing ? 'Syncing…' : 'Sync'
-              )
+            ? (() => {
+                const syncedOk = !state.canvasSyncing && isAsyncActionSuccess('canvas_sync');
+                return el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: `btn btn-tonal btn-sm${state.canvasSyncing ? ' is-syncing dt-btn-busy' : syncedOk ? ' dt-btn-success' : ''}`,
+                    disabled: state.canvasSyncing,
+                    'aria-busy': String(state.canvasSyncing),
+                    onClick: () => runCanvasSync({ silent: false })
+                  },
+                  state.canvasSyncing ? createButtonSpinnerNode(15) : syncedOk ? createButtonCheckNode(15) : icon('refresh', 15),
+                  state.canvasSyncing ? 'Syncing…' : syncedOk ? 'Synced' : 'Sync'
+                );
+              })()
             : canvasState.mode === 'synced_no_local_token'
               ? el(
                   'button',
@@ -5393,9 +5448,17 @@ function renderNoteCard(note, { enableDrag = false } = {}) {
 function renderAccountTab(container, { shouldStagger = false } = {}) {
   const displayName = state.profile?.displayName || state.user?.displayName || 'DueToday Student';
   const email = state.profile?.email || state.user?.email || '';
-  const initial = (displayName.trim()[0] || 'D').toUpperCase();
+  const preferredGreeting = resolveGreetingName({
+    preferredName: state.profile?.preferredName,
+    displayName: state.profile?.displayName || state.user?.displayName,
+    studentName: state.canvasConn?.studentName || state.cloudCanvasMeta?.studentName,
+    fallback: ''
+  });
+  const initial = ((preferredGreeting || displayName).trim()[0] || 'D').toUpperCase();
   const showCompleted = state.profile?.showCompletedInToday !== false;
   const hasPasswordLogin = currentUserHasPasswordProvider();
+  const cloudSyncedOk = !state.cloudSyncing && isAsyncActionSuccess('cloud_sync');
+  const adminRefreshedOk = !state.adminPresenceLoading && isAsyncActionSuccess('admin_refresh');
 
   appendNodes(
     container,
@@ -5447,12 +5510,13 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
             'button',
             {
               type: 'button',
-              className: 'btn btn-tonal btn-sm',
+              className: `btn btn-tonal btn-sm${state.cloudSyncing ? ' dt-btn-busy' : cloudSyncedOk ? ' dt-btn-success' : ''}`,
               disabled: state.cloudSyncing,
+              'aria-busy': String(state.cloudSyncing),
               onClick: handleRetryCloudSync
             },
-            icon('refresh', 16),
-            state.cloudSyncing ? 'Syncing Cloud...' : 'Sync Cloud'
+            state.cloudSyncing ? createButtonSpinnerNode(16) : cloudSyncedOk ? createButtonCheckNode(16) : icon('refresh', 16),
+            state.cloudSyncing ? 'Syncing Cloud…' : cloudSyncedOk ? 'Synced' : 'Sync Cloud'
           ),
           !hasPasswordLogin && email
             ? el(
@@ -5482,11 +5546,13 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
             'button',
             {
               type: 'button',
-              className: 'btn btn-outline btn-sm',
+              className: `btn btn-outline btn-sm${state.signOutBusy ? ' dt-btn-busy' : ''}`,
               disabled: state.signOutBusy,
+              'aria-busy': String(state.signOutBusy),
+              title: state.signOutBusy ? 'Signing you out…' : '',
               onClick: handleSignOut
             },
-            icon('logout', 16),
+            state.signOutBusy ? createButtonSpinnerNode(16) : icon('logout', 16),
             state.signOutBusy ? 'Signing Out…' : 'Sign Out'
           )
         )
@@ -5540,12 +5606,17 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
                   'button',
                   {
                     type: 'button',
-                    className: 'btn btn-outline btn-sm',
+                    className: `btn btn-outline btn-sm${state.adminPresenceLoading ? ' dt-btn-busy' : adminRefreshedOk ? ' dt-btn-success' : ''}`,
                     disabled: state.adminPresenceLoading,
+                    'aria-busy': String(state.adminPresenceLoading),
                     onClick: () => refreshAdminPresence({ silent: false })
                   },
-                  icon('refresh', 16),
-                  state.adminPresenceLoading ? 'Refreshing…' : 'Refresh'
+                  state.adminPresenceLoading
+                    ? createButtonSpinnerNode(16)
+                    : adminRefreshedOk
+                      ? createButtonCheckNode(16)
+                      : icon('refresh', 16),
+                  state.adminPresenceLoading ? 'Refreshing…' : adminRefreshedOk ? 'Updated' : 'Refresh'
                 )
               )
             );
@@ -5991,29 +6062,48 @@ function renderDataAndPrivacyAccountCard() {
         icon('sparkle', 15),
         'Guided Setup'
       ),
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-outline btn-sm',
-          disabled: state.exportBusy || !state.workspaceLoaded,
-          onClick: handleExportMyData
-        },
-        icon('download', 15),
-        state.exportBusy ? 'Exporting…' : !state.workspaceLoaded ? 'Loading Data…' : 'Export My Data (JSON)'
-      ),
+      (() => {
+        const exportDoneOk = !state.exportBusy && isAsyncActionSuccess('export_data');
+        const exportLoadingWorkspace = !state.workspaceLoaded && !state.exportBusy;
+        return el(
+          'button',
+          {
+            type: 'button',
+            className: `btn btn-outline btn-sm${state.exportBusy ? ' dt-btn-busy' : exportDoneOk ? ' dt-btn-success' : ''}`,
+            disabled: state.exportBusy || !state.workspaceLoaded,
+            'aria-busy': String(state.exportBusy),
+            title: exportLoadingWorkspace
+              ? 'Waiting for your workspace data to finish loading before exporting'
+              : state.exportBusy
+                ? 'Preparing your JSON export…'
+                : '',
+            'aria-describedby': exportLoadingWorkspace ? 'export-disabled-reason' : undefined,
+            onClick: handleExportMyData
+          },
+          state.exportBusy ? createButtonSpinnerNode(15) : exportDoneOk ? createButtonCheckNode(15) : icon('download', 15),
+          state.exportBusy ? 'Exporting…' : exportDoneOk ? 'Exported' : !state.workspaceLoaded ? 'Loading Data…' : 'Export My Data (JSON)'
+        );
+      })(),
       el(
         'button',
         {
           type: 'button',
           className: 'btn btn-danger btn-sm',
           disabled: deleteAccountInFlight,
+          title: deleteAccountInFlight ? 'Account deletion is currently in progress' : '',
           onClick: () => openModal({ type: 'deleteAccount' })
         },
         icon('trash', 15),
         'Delete My Data & Account'
       )
     ),
+    !state.workspaceLoaded
+      ? el(
+          'span',
+          { id: 'export-disabled-reason', className: 'dt-disabled-reason', role: 'status', 'aria-live': 'polite' },
+          'Export unlocks as soon as your synced workspace finishes loading.'
+        )
+      : null,
     el(
       'div',
       { className: 'row-between', style: { flexWrap: 'wrap', gap: '12px', fontSize: '13px', paddingTop: '4px' } },
@@ -6136,17 +6226,21 @@ function renderCanvasAccountCard() {
       'div',
       { className: 'row-wrap' },
       connected
-        ? el(
-            'button',
-            {
-              type: 'button',
-              className: `btn btn-primary btn-sm${state.canvasSyncing ? ' is-syncing' : ''}`,
-              disabled: state.canvasSyncing,
-              onClick: () => runCanvasSync({ silent: false })
-            },
-            icon('refresh', 16),
-            state.canvasSyncing ? 'Syncing Canvas…' : 'Sync Now'
-          )
+        ? (() => {
+            const canvasSyncedOk = !state.canvasSyncing && isAsyncActionSuccess('canvas_sync');
+            return el(
+              'button',
+              {
+                type: 'button',
+                className: `btn btn-primary btn-sm${state.canvasSyncing ? ' is-syncing dt-btn-busy' : canvasSyncedOk ? ' dt-btn-success' : ''}`,
+                disabled: state.canvasSyncing,
+                'aria-busy': String(state.canvasSyncing),
+                onClick: () => runCanvasSync({ silent: false })
+              },
+              state.canvasSyncing ? createButtonSpinnerNode(16) : canvasSyncedOk ? createButtonCheckNode(16) : icon('refresh', 16),
+              state.canvasSyncing ? 'Syncing Canvas…' : canvasSyncedOk ? 'Synced' : 'Sync Now'
+            );
+          })()
         : null,
       el(
         'button',
@@ -6230,6 +6324,9 @@ function renderModal() {
         title: state.modal.title,
         message: state.modal.message,
         confirmLabel: state.modal.confirmLabel || 'Mark Done',
+        destructive: Boolean(state.modal.destructive),
+        holdToConfirm: Boolean(state.modal.holdToConfirm),
+        holdMs: state.modal.holdMs || 1100,
         onConfirm: state.modal.onConfirm,
         onClose: closeModal
       })
@@ -6412,6 +6509,7 @@ function renderModal() {
       renderAdminPresenceModal({
         presenceUsers: state.adminPresenceUsers,
         presenceLoading: state.adminPresenceLoading,
+        presenceSuccess: !state.adminPresenceLoading && isAsyncActionSuccess('admin_refresh'),
         presenceError: state.adminPresenceError,
         needsEmailVerification: state.adminNeedsEmailVerification,
         verificationEmailSent: state.adminVerificationEmailSent,

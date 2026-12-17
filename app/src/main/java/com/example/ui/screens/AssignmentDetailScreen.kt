@@ -77,6 +77,9 @@ import com.example.data.local.CourseEntity
 import com.example.data.local.SubmissionComment
 import com.example.data.local.SubmissionCommentCodec
 import com.example.data.security.UrlSecurityValidator
+import com.example.ui.components.AsyncButtonPhase
+import com.example.ui.components.CopyFeedbackContent
+import com.example.ui.components.rememberAsyncButtonPhase
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.ui.theme.LiquidGlassButton
@@ -106,6 +109,7 @@ fun AssignmentDetailScreen(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     var copiedJustNow by remember { mutableStateOf(false) }
+    val refreshPhase = rememberAsyncButtonPhase(isBusy = isRefreshingSubmission)
 
     LaunchedEffect(copiedJustNow) {
         if (copiedJustNow) {
@@ -253,18 +257,23 @@ fun AssignmentDetailScreen(
                         ) {
                             if (canRefreshSubmission) {
                                 LiquidGlassIconButton(
-                                    onClick = onRefreshSubmission,
+                                    onClick = { if (!isRefreshingSubmission) onRefreshSubmission() },
                                     enabled = !isRefreshingSubmission,
                                     modifier = Modifier.testTag("detail_refresh_submission_button")
                                 ) {
-                                    if (isRefreshingSubmission) {
-                                        CircularProgressIndicator(
+                                    when (refreshPhase) {
+                                        AsyncButtonPhase.BUSY -> CircularProgressIndicator(
                                             modifier = Modifier.size(18.dp),
                                             strokeWidth = 2.dp,
                                             color = MaterialTheme.colorScheme.primary
                                         )
-                                    } else {
-                                        Icon(
+                                        AsyncButtonPhase.SUCCESS -> Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = "Refreshed",
+                                            tint = MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        AsyncButtonPhase.IDLE -> Icon(
                                             imageVector = Icons.Outlined.Refresh,
                                             contentDescription = stringResource(R.string.detail_comments_refresh_cd),
                                             tint = MaterialTheme.colorScheme.primary,
@@ -582,17 +591,11 @@ fun AssignmentDetailScreen(
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                         modifier = Modifier.testTag("assignment_detail_copy_button")
                                     ) {
-                                        Icon(
-                                            imageVector = if (copiedJustNow) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = if (copiedJustNow) {
-                                                stringResource(R.string.gemini_copied)
-                                            } else {
-                                                stringResource(R.string.note_detail_copy)
-                                            }
+                                        CopyFeedbackContent(
+                                            copied = copiedJustNow,
+                                            idleLabel = stringResource(R.string.note_detail_copy),
+                                            copiedLabel = stringResource(R.string.gemini_copied),
+                                            iconSize = 15.dp
                                         )
                                     }
                                 }
@@ -664,18 +667,23 @@ fun AssignmentDetailScreen(
 
                                         if (canRefreshSubmission) {
                                             LiquidGlassIconButton(
-                                                onClick = onRefreshSubmission,
+                                                onClick = { if (!isRefreshingSubmission) onRefreshSubmission() },
                                                 enabled = !isRefreshingSubmission,
                                                 modifier = Modifier.testTag("detail_comments_refresh_button")
                                             ) {
-                                                if (isRefreshingSubmission) {
-                                                    CircularProgressIndicator(
+                                                when (refreshPhase) {
+                                                    AsyncButtonPhase.BUSY -> CircularProgressIndicator(
                                                         modifier = Modifier.size(18.dp),
                                                         strokeWidth = 2.dp,
                                                         color = MaterialTheme.colorScheme.primary
                                                     )
-                                                } else {
-                                                    Icon(
+                                                    AsyncButtonPhase.SUCCESS -> Icon(
+                                                        imageVector = Icons.Outlined.Check,
+                                                        contentDescription = "Refreshed",
+                                                        tint = MaterialTheme.colorScheme.tertiary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    AsyncButtonPhase.IDLE -> Icon(
                                                         imageVector = Icons.Outlined.Refresh,
                                                         contentDescription = stringResource(R.string.detail_comments_refresh_cd),
                                                         tint = MaterialTheme.colorScheme.primary,

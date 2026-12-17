@@ -2,7 +2,7 @@ import {
   formatFullDueDateTime,
   formatMinuteOfDay,
   startOfDayMillis
-} from './formatters.js?v=32';
+} from './formatters.js?v=33';
 
 export const RECURRENCE_NONE = 'NONE';
 export const RECURRENCE_DAILY = 'DAILY';

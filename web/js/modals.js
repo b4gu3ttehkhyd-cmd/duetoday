@@ -8,7 +8,15 @@ import {
   inputTimeToMinute,
   minuteToInputTime,
   shortDayLabel
-} from './formatters.js?v=32';
+} from './formatters.js?v=33';
+import {
+  attachHoldToConfirm,
+  createButtonCheckNode,
+  createButtonSpinnerNode,
+  flashButtonCopied,
+  setButtonAsyncFeedback,
+  triggerErrorShake
+} from './motion-effects.js?v=2';
 import { resizeImageFileToAttachment } from './ai.js?v=94';
 import {
   buildReminderPayloadFromDraft,
@@ -61,6 +69,15 @@ function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
 export function renderIosInstallModal({ platform, onClose, onCopyLink }) {
   const body = [];
 
+  const handleCopyClick = async (btn) => {
+    const res = await onCopyLink?.();
+    if (res !== false) {
+      flashButtonCopied(btn, { copiedLabel: 'Copied', iconSize: 15 });
+    } else {
+      triggerErrorShake(btn);
+    }
+  };
+
   if (platform.isStandalone) {
     body.push(
       el(
@@ -71,22 +88,24 @@ export function renderIosInstallModal({ platform, onClose, onCopyLink }) {
       )
     );
   } else if (platform.isIOS && !platform.isIOSSafari) {
+    const safariCopyBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-primary btn-sm',
+        style: { alignSelf: 'flex-start', marginTop: '4px' },
+        onClick: () => handleCopyClick(safariCopyBtn)
+      },
+      icon('copy', 15),
+      'Copy Link for Safari'
+    );
     body.push(
       el(
         'div',
         { className: 'info-callout warn' },
         el('strong', {}, 'Open this page in Safari to install'),
         el('span', {}, 'Apple requires Safari to add Home Screen apps on iPhone and iPad. Copy the link below and open it in Safari.'),
-        el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-primary btn-sm',
-            style: { alignSelf: 'flex-start', marginTop: '4px' },
-            onClick: onCopyLink
-          },
-          'Copy Link for Safari'
-        )
+        safariCopyBtn
       )
     );
   }
@@ -112,12 +131,23 @@ export function renderIosInstallModal({ platform, onClose, onCopyLink }) {
     )
   );
 
+  const footerCopyBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-outline btn-sm',
+      onClick: () => handleCopyClick(footerCopyBtn)
+    },
+    icon('copy', 15),
+    'Copy Page Link'
+  );
+
   return createModalShell(
     'Install on iPhone & iPad',
     onClose,
     body,
     [
-      el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onCopyLink }, 'Copy Page Link'),
+      footerCopyBtn,
       el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onClose }, 'Got It')
     ]
   );
@@ -322,10 +352,35 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
   );
 
   let deleteBtn = null;
+  let deleteHoldCtrl = null;
+  const deleteHint = el(
+    'span',
+    {
+      id: 'class-delete-hold-hint',
+      className: 'dt-hold-hint',
+      role: 'status',
+      'aria-live': 'polite',
+      style: { display: isEdit ? 'block' : 'none' }
+    },
+    'Press and hold Delete (or hold Space/Enter) for 1s to remove this class.'
+  );
+
+  const getIdleSaveLabel = () =>
+    conflictState === 'deleted'
+      ? 'Save as New Class'
+      : conflictState === 'updated'
+        ? 'Save Anyway'
+        : isEdit
+          ? 'Save Changes'
+          : 'Add Class';
+
   function setButtonsBusy(isBusy, label) {
-    saveBtn.disabled = isBusy;
+    if (isBusy) {
+      setButtonAsyncFeedback(saveBtn, 'busy', { busyLabel: label || 'Saving…' });
+    } else {
+      setButtonAsyncFeedback(saveBtn, 'idle', { idleNodes: [document.createTextNode(label || getIdleSaveLabel())] });
+    }
     if (deleteBtn) deleteBtn.disabled = isBusy;
-    if (label) saveBtn.textContent = label;
   }
 
   function showConflict(kind, latest) {
@@ -374,19 +429,21 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
         const startMin = inputTimeToMinute(draft.startTime, -1);
         const endMin = inputTimeToMinute(draft.endTime, -1);
         if (!draft.className.trim()) {
-          showError('Please enter a class name.');
+          showError('Please enter a class name.', nameInput);
+          nameInput.focus();
           return;
         }
         if (!draft.days.size) {
-          showError('Please select at least one meeting day.');
+          showError('Please select at least one meeting day.', dayRow);
           return;
         }
         if (startMin < 0 || endMin < 0) {
-          showError('Please enter valid start and end times.');
+          showError('Please enter valid start and end times.', startInput);
           return;
         }
         if (endMin <= startMin) {
-          showError('End time must be after start time.');
+          showError('End time must be after start time.', endInput);
+          endInput.focus();
           return;
         }
         if (isEdit && typeof getLatestSession === 'function' && !allowOverwriteAfterConflict) {
@@ -418,23 +475,23 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
             reminderEnabled: draft.reminderEnabled,
             reminderMinutesBefore: draft.reminderMinutesBefore
           });
-          onClose();
+          setButtonAsyncFeedback(saveBtn, 'success', { successLabel: 'Saved', successDurationMs: 0 });
+          setTimeout(() => onClose(), 320);
         } catch (err) {
-          showError(err?.message || 'Could not save class.');
           busy = false;
-          setButtonsBusy(
-            false,
-            conflictState === 'deleted' ? 'Save as New Class' : conflictState === 'updated' ? 'Save Anyway' : isEdit ? 'Save Changes' : 'Add Class'
-          );
+          setButtonsBusy(false, getIdleSaveLabel());
+          showError(err?.message || 'Could not save class.', saveBtn);
         }
       }
     },
     isEdit ? 'Save Changes' : 'Add Class'
   );
 
-  function showError(msg) {
+  function showError(msg, shakeTarget = null) {
     errorBox.textContent = msg;
     errorBox.style.display = 'flex';
+    triggerErrorShake(errorBox);
+    if (shakeTarget) triggerErrorShake(shakeTarget);
   }
 
   const body = [
@@ -462,7 +519,8 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
       el('span', { style: { fontWeight: '600', fontSize: '14px' } }, 'Class reminder'),
       reminderSwitch
     ),
-    leadWrap
+    leadWrap,
+    isEdit ? deleteHint : null
   ];
 
   const footer = [];
@@ -473,28 +531,42 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
         type: 'button',
         className: 'btn btn-danger-outline btn-sm',
         style: { marginRight: 'auto' },
-        onClick: async () => {
-          if (busy) return;
-          busy = true;
-          setButtonsBusy(true);
-          deleteBtn.textContent = 'Deleting…';
-          try {
-            await onDelete(session.docId);
-            onClose();
-          } catch (err) {
-            showError(err?.message || 'Could not delete class.');
-            busy = false;
-            setButtonsBusy(false);
-            deleteBtn.textContent = 'Delete';
-          }
-        }
+        'aria-describedby': 'class-delete-hold-hint'
       },
-      'Delete'
+      'Hold to Delete'
     );
+    deleteHoldCtrl = attachHoldToConfirm(deleteBtn, {
+      holdMs: 1000,
+      idleLabel: 'Hold to Delete',
+      holdingLabel: 'Keep holding…',
+      busyLabel: 'Deleting…',
+      successLabel: 'Deleted',
+      isDisabled: () => busy,
+      onAnnounce: (msg) => {
+        deleteHint.textContent = msg;
+      },
+      onCancel: () => {
+        deleteHint.textContent = 'Hold cancelled — class was kept. Hold for 1s to delete.';
+      },
+      onConfirm: async () => {
+        busy = true;
+        saveBtn.disabled = true;
+        try {
+          await onDelete(session.docId);
+          setTimeout(() => onClose(), 280);
+        } catch (err) {
+          busy = false;
+          saveBtn.disabled = false;
+          deleteHint.textContent = 'Could not delete class. Hold for 1s to try again.';
+          showError(err?.message || 'Could not delete class.');
+          throw err;
+        }
+      }
+    });
     footer.push(deleteBtn);
   }
   footer.push(
-    el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
+    el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => { deleteHoldCtrl?.cancel(); onClose(); } }, 'Cancel'),
     saveBtn
   );
 
@@ -840,11 +912,35 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
 
   const conflictBox = el('div', { className: 'info-callout warn', role: 'alert', style: { display: 'none' } });
   let deleteBtn = null;
+  let deleteHoldCtrl = null;
+  const deleteHint = el(
+    'span',
+    {
+      id: 'note-delete-hold-hint',
+      className: 'dt-hold-hint',
+      role: 'status',
+      'aria-live': 'polite',
+      style: { display: isEdit ? 'block' : 'none' }
+    },
+    'Press and hold Delete (or hold Space/Enter) for 1s to permanently delete this note.'
+  );
+
+  const getIdleSaveLabel = () =>
+    conflictState === 'deleted'
+      ? 'Save as New Note'
+      : conflictState === 'updated'
+        ? 'Save Anyway'
+        : isEdit
+          ? 'Save Changes'
+          : 'Add Note';
 
   function setButtonsBusy(isBusy, label) {
-    saveBtn.disabled = isBusy;
+    if (isBusy) {
+      setButtonAsyncFeedback(saveBtn, 'busy', { busyLabel: label || 'Saving…' });
+    } else {
+      setButtonAsyncFeedback(saveBtn, 'idle', { idleNodes: [document.createTextNode(label || getIdleSaveLabel())] });
+    }
     if (deleteBtn) deleteBtn.disabled = isBusy;
-    if (label) saveBtn.textContent = label;
   }
 
   function showConflict(kind, latest) {
@@ -882,9 +978,11 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
     saveBtn.textContent = kind === 'deleted' ? 'Save as New Note' : 'Save Anyway';
   }
 
-  function showError(msg) {
+  function showError(msg, shakeTarget = null) {
     errorBox.textContent = msg;
     errorBox.style.display = 'flex';
+    triggerErrorShake(errorBox);
+    if (shakeTarget) triggerErrorShake(shakeTarget);
   }
 
   const saveBtn = el(
@@ -896,7 +994,8 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
         if (busy) return;
         errorBox.style.display = 'none';
         if (!draft.title.trim()) {
-          showError('Please enter a title for your note.');
+          showError('Please enter a title for your note.', titleInput);
+          titleInput.focus();
           return;
         }
         const reminderErr = validateNoteReminderDraft({
@@ -907,7 +1006,7 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
           timeStr: draft.timeStr
         });
         if (reminderErr) {
-          showError(reminderErr);
+          showError(reminderErr, scheduleDetailsBox);
           return;
         }
         if (isEdit && typeof getLatestNote === 'function' && !allowOverwriteAfterConflict) {
@@ -945,14 +1044,12 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
             completed: draft.completed,
             colorIndex: draft.colorIndex
           });
-          onClose();
+          setButtonAsyncFeedback(saveBtn, 'success', { successLabel: 'Saved', successDurationMs: 0 });
+          setTimeout(() => onClose(), 320);
         } catch (err) {
-          showError(err?.message || 'Could not save note.');
           busy = false;
-          setButtonsBusy(
-            false,
-            conflictState === 'deleted' ? 'Save as New Note' : conflictState === 'updated' ? 'Save Anyway' : isEdit ? 'Save Changes' : 'Add Note'
-          );
+          setButtonsBusy(false, getIdleSaveLabel());
+          showError(err?.message || 'Could not save note.', saveBtn);
         }
       }
     },
@@ -989,7 +1086,8 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
       el('span', { style: { fontWeight: '600', fontSize: '14px' } }, 'Pin to top'),
       pinSwitch
     ),
-    el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Color Tag'), swatchRow)
+    el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Color Tag'), swatchRow),
+    isEdit ? deleteHint : null
   ];
 
   const footer = [];
@@ -1000,28 +1098,42 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
         type: 'button',
         className: 'btn btn-danger-outline btn-sm',
         style: { marginRight: 'auto' },
-        onClick: async () => {
-          if (busy) return;
-          busy = true;
-          setButtonsBusy(true);
-          deleteBtn.textContent = 'Deleting…';
-          try {
-            await onDelete(note.docId);
-            onClose();
-          } catch (err) {
-            showError(err?.message || 'Could not delete note.');
-            busy = false;
-            setButtonsBusy(false);
-            deleteBtn.textContent = 'Delete';
-          }
-        }
+        'aria-describedby': 'note-delete-hold-hint'
       },
-      'Delete'
+      'Hold to Delete'
     );
+    deleteHoldCtrl = attachHoldToConfirm(deleteBtn, {
+      holdMs: 1000,
+      idleLabel: 'Hold to Delete',
+      holdingLabel: 'Keep holding…',
+      busyLabel: 'Deleting…',
+      successLabel: 'Deleted',
+      isDisabled: () => busy,
+      onAnnounce: (msg) => {
+        deleteHint.textContent = msg;
+      },
+      onCancel: () => {
+        deleteHint.textContent = 'Hold cancelled — note was kept. Hold for 1s to delete.';
+      },
+      onConfirm: async () => {
+        busy = true;
+        saveBtn.disabled = true;
+        try {
+          await onDelete(note.docId);
+          setTimeout(() => onClose(), 280);
+        } catch (err) {
+          busy = false;
+          saveBtn.disabled = false;
+          deleteHint.textContent = 'Could not delete note. Hold for 1s to try again.';
+          showError(err?.message || 'Could not delete note.');
+          throw err;
+        }
+      }
+    });
     footer.push(deleteBtn);
   }
   footer.push(
-    el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
+    el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => { deleteHoldCtrl?.cancel(); onClose(); } }, 'Cancel'),
     saveBtn
   );
 
@@ -1063,13 +1175,26 @@ export function renderScheduleScanModal({
     'Upload 1–5 screenshots of your school timetable for free on-device scanning, or switch to Paste Text for 100% exact import.'
   );
 
-  const showError = (msg) => {
+  const showError = (msg, shakeTarget = null) => {
     errorBox.replaceChildren(el('span', {}, msg));
     errorBox.style.display = 'flex';
+    triggerErrorShake(errorBox);
+    if (shakeTarget) triggerErrorShake(shakeTarget);
   };
   const clearError = () => {
     errorBox.style.display = 'none';
   };
+
+  const scanDisabledHint = el(
+    'span',
+    { id: 'scan-disabled-reason', className: 'dt-disabled-reason', role: 'status', 'aria-live': 'polite' },
+    'Choose 1–5 screenshots first to enable scanning.'
+  );
+  const importDisabledHint = el(
+    'span',
+    { id: 'import-disabled-reason', className: 'dt-disabled-reason', role: 'status', 'aria-live': 'polite' },
+    'Scan or paste your schedule and select at least 1 class to import.'
+  );
 
   const fileInput = el('input', {
     type: 'file',
@@ -1121,7 +1246,8 @@ export function renderScheduleScanModal({
         clearError();
         const raw = pasteArea.value.trim();
         if (!raw) {
-          showError('Paste your schedule text from Alma, a webpage, or spreadsheet first.');
+          showError('Paste your schedule text from Alma, a webpage, or spreadsheet first.', pasteArea);
+          pasteArea.focus();
           return;
         }
         const result = onParseText ? onParseText(raw) : { classes: [] };
@@ -1132,7 +1258,8 @@ export function renderScheduleScanModal({
         if (!drafts.length) {
           showError(
             metaNote ||
-              'No class time ranges were detected. Include times like "8:15 - 9am" or "13:30 - 14:15" alongside each class.'
+              'No class time ranges were detected. Include times like "8:15 - 9am" or "13:30 - 14:15" alongside each class.',
+            pasteArea
           );
           statusEl.textContent = 'Could not detect classes in pasted text.';
         } else {
@@ -1152,6 +1279,8 @@ export function renderScheduleScanModal({
       type: 'button',
       className: 'btn btn-secondary btn-sm',
       disabled: true,
+      title: 'Choose 1–5 screenshots first to scan',
+      'aria-describedby': 'scan-disabled-reason',
       onClick: async () => {
         if (!attachments.length || scanning || saving) return;
         clearError();
@@ -1161,6 +1290,7 @@ export function renderScheduleScanModal({
         renderResults();
         syncButtons();
         statusEl.textContent = 'Scanning schedule screenshots locally on your device…';
+        let scanSucceeded = false;
         try {
           const result = await onExtract(attachments, {
             onProgress: (msg) => {
@@ -1173,19 +1303,33 @@ export function renderScheduleScanModal({
           if (!drafts.length) {
             showError(
               metaNote ||
-                'No classes were detected in this screenshot. Try a sharper crop or use the "Paste Text (100% Exact)" tab.'
+                'No classes were detected in this screenshot. Try a sharper crop or use the "Paste Text (100% Exact)" tab.',
+              scanBtn
             );
             statusEl.textContent = 'Try a closer screenshot or switch to Paste Text.';
           } else {
+            scanSucceeded = true;
             statusEl.textContent = `Found ${drafts.length} class ${drafts.length === 1 ? 'slot' : 'slots'} (${sourceHint}). Tap Edit on any class to fine-tune before importing.`;
           }
         } catch (err) {
-          showError(err?.message || 'Schedule scan failed. Try the "Paste Text (100% Exact)" tab.');
+          showError(err?.message || 'Schedule scan failed. Try the "Paste Text (100% Exact)" tab.', scanBtn);
           statusEl.textContent = 'Scan failed.';
         } finally {
           scanning = false;
           renderResults();
-          syncButtons();
+          if (scanSucceeded) {
+            setButtonAsyncFeedback(scanBtn, 'success', {
+              successLabel: `Found ${drafts.length}`,
+              successDurationMs: 950,
+              onReturnIdle: () => syncButtons()
+            });
+            const selectedCount = drafts.filter((d) => d.selected).length;
+            importBtn.disabled = saving || selectedCount === 0;
+            importBtn.replaceChildren(icon('check', 16), selectedCount > 0 ? `Import (${selectedCount})` : 'Import Classes');
+            updateDisabledReasons(selectedCount);
+          } else {
+            syncButtons();
+          }
         }
       }
     },
@@ -1199,6 +1343,8 @@ export function renderScheduleScanModal({
       type: 'button',
       className: 'btn btn-primary btn-sm',
       disabled: true,
+      title: 'Select at least 1 detected class to import',
+      'aria-describedby': 'import-disabled-reason',
       onClick: async () => {
         const selected = drafts.filter((d) => d.selected);
         if (!selected.length || saving || scanning) return;
@@ -1207,11 +1353,12 @@ export function renderScheduleScanModal({
         syncButtons();
         try {
           await onSaveDrafts(selected);
-          onClose();
+          setButtonAsyncFeedback(importBtn, 'success', { successLabel: 'Imported', successDurationMs: 0 });
+          setTimeout(() => onClose(), 320);
         } catch (err) {
-          showError(err?.message || 'Could not save imported classes.');
           saving = false;
           syncButtons();
+          showError(err?.message || 'Could not save imported classes.', importBtn);
         }
       }
     },
@@ -1238,6 +1385,7 @@ export function renderScheduleScanModal({
       ),
       scanBtn
     ),
+    scanDisabledHint,
     previewHost
   );
 
@@ -1289,13 +1437,44 @@ export function renderScheduleScanModal({
     }
   }
 
+  function updateDisabledReasons(selectedCount) {
+    const scanNeedsFiles = !scanning && !saving && !attachments.length;
+    scanDisabledHint.style.display = scanNeedsFiles ? 'flex' : 'none';
+    scanBtn.title = scanNeedsFiles
+      ? 'Choose 1–5 screenshots first to enable scanning'
+      : scanning
+        ? 'Scanning screenshots…'
+        : '';
+
+    const importNeedsSelection = !saving && !scanning && selectedCount === 0;
+    importDisabledHint.style.display = importNeedsSelection ? 'flex' : 'none';
+    importDisabledHint.textContent = drafts.length > 0
+      ? 'Select at least 1 class above to enable import.'
+      : 'Scan or paste your schedule first to import classes.';
+    importBtn.title = importNeedsSelection ? importDisabledHint.textContent : '';
+  }
+
   function syncButtons() {
     scanBtn.disabled = scanning || saving || !attachments.length;
-    scanBtn.textContent = scanning ? 'Scanning…' : 'Scan Screenshots (Free)';
+    if (scanning) {
+      setButtonAsyncFeedback(scanBtn, 'busy', { busyLabel: 'Scanning…' });
+    } else {
+      scanBtn.classList.remove('dt-btn-busy', 'dt-btn-success');
+      scanBtn.removeAttribute('aria-busy');
+      scanBtn.replaceChildren(icon('scan', 16), 'Scan Screenshots (Free)');
+    }
     const selectedCount = drafts.filter((d) => d.selected).length;
     importBtn.disabled = saving || scanning || selectedCount === 0;
-    importBtn.textContent = saving ? 'Importing…' : selectedCount > 0 ? `Import (${selectedCount})` : 'Import Classes';
+    if (saving) {
+      setButtonAsyncFeedback(importBtn, 'busy', { busyLabel: 'Importing…' });
+    } else {
+      importBtn.classList.remove('dt-btn-busy', 'dt-btn-success');
+      importBtn.removeAttribute('aria-busy');
+      importBtn.replaceChildren(icon('check', 16), selectedCount > 0 ? `Import (${selectedCount})` : 'Import Classes');
+    }
+    updateDisabledReasons(selectedCount);
   }
+  syncButtons();
 
   function renderPreviews() {
     previewHost.replaceChildren();
@@ -1491,7 +1670,8 @@ export function renderScheduleScanModal({
     statusEl,
     screenshotPanel,
     exactPanel,
-    resultsHost
+    resultsHost,
+    importDisabledHint
   ];
 
   return createModalShell('Scan & Import Schedule', onClose, body, [
@@ -1505,26 +1685,77 @@ export function renderConfirmDialogModal({
   message,
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
+  destructive = false,
+  holdToConfirm = false,
+  holdMs = 1100,
   onConfirm,
   onClose
 }) {
   let busy = false;
+  const holdHint = holdToConfirm
+    ? el(
+        'span',
+        {
+          id: 'confirm-hold-hint',
+          className: 'dt-hold-hint',
+          role: 'status',
+          'aria-live': 'polite'
+        },
+        `Press and hold (or hold Space/Enter) for ${(holdMs / 1000).toFixed(1).replace(/\.0$/, '')}s to confirm. Release early to cancel.`
+      )
+    : null;
+
+  let holdCtrl = null;
   const confirmBtn = el(
     'button',
     {
       type: 'button',
-      className: 'btn btn-primary btn-sm',
-      onClick: async () => {
-        if (busy) return;
-        busy = true;
-        confirmBtn.disabled = true;
-        onClose();
-        await onConfirm();
-      }
+      className: destructive ? 'btn btn-danger-outline btn-sm' : 'btn btn-primary btn-sm',
+      ...(holdToConfirm ? { 'aria-describedby': 'confirm-hold-hint' } : {}),
+      onClick: holdToConfirm
+        ? undefined
+        : async () => {
+            if (busy) return;
+            busy = true;
+            setButtonAsyncFeedback(confirmBtn, 'busy', { busyLabel: 'Working…' });
+            try {
+              await onConfirm();
+              setButtonAsyncFeedback(confirmBtn, 'success', { successLabel: 'Done', successDurationMs: 0 });
+              setTimeout(() => onClose(), 220);
+            } catch (err) {
+              busy = false;
+              setButtonAsyncFeedback(confirmBtn, 'idle', { idleNodes: [icon('check', 16), document.createTextNode(confirmLabel)] });
+              triggerErrorShake(confirmBtn);
+            }
+          }
     },
-    icon('check', 16),
-    confirmLabel
+    ...(holdToConfirm ? [confirmLabel] : [icon('check', 16), confirmLabel])
   );
+
+  if (holdToConfirm) {
+    holdCtrl = attachHoldToConfirm(confirmBtn, {
+      holdMs,
+      idleLabel: confirmLabel,
+      holdingLabel: 'Keep holding…',
+      busyLabel: 'Working…',
+      successLabel: 'Done',
+      onAnnounce: (msg) => {
+        if (holdHint) holdHint.textContent = msg;
+      },
+      onCancel: () => {
+        if (holdHint) holdHint.textContent = 'Hold cancelled — nothing was deleted.';
+      },
+      onConfirm: async () => {
+        await onConfirm();
+        setTimeout(() => onClose(), 260);
+      }
+    });
+  }
+
+  const safeClose = () => {
+    holdCtrl?.cancel();
+    onClose();
+  };
 
   const backdrop = el(
     'div',
@@ -1534,7 +1765,7 @@ export function renderConfirmDialogModal({
       'aria-modal': 'true',
       'aria-label': title,
       onClick: (e) => {
-        if (e.target === backdrop) onClose();
+        if (e.target === backdrop) safeClose();
       }
     },
     el(
@@ -1542,10 +1773,11 @@ export function renderConfirmDialogModal({
       { className: 'modal-sheet modal-confirm' },
       el('h2', { className: 'heading-md' }, title),
       el('p', { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.5' } }, message),
+      holdHint,
       el(
         'div',
         { className: 'row-wrap', style: { justifyContent: 'flex-end', marginTop: '4px' } },
-        el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, cancelLabel),
+        el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: safeClose }, cancelLabel),
         confirmBtn
       )
     )
@@ -1619,8 +1851,12 @@ export function renderEmailAuthModal({
     }
     errorBox.replaceChildren(...children);
     errorBox.style.display = 'flex';
+    triggerErrorShake(errorBox);
     if (invalidEl && invalidEl instanceof HTMLElement) {
       invalidEl.setAttribute('aria-invalid', 'true');
+      triggerErrorShake(invalidEl);
+    } else if (mode !== 'chooser') {
+      triggerErrorShake(submitBtn);
     }
   };
   const showSuccess = (msg) => {
@@ -1905,14 +2141,17 @@ export function renderEmailAuthModal({
         clearBanners();
         const email = emailInput.value.trim();
         if (!email || !email.includes('@')) {
-          showError('Enter your Gmail or email address above first.');
+          showError('Enter your Gmail or email address above first.', { invalidEl: emailInput });
           emailInput.focus();
           return;
         }
         busy = true;
         syncDisabled();
+        setButtonAsyncFeedback(resetBtn, 'busy', { busyLabel: 'Sending reset…', spinnerSize: 14 });
+        let sentOk = false;
         try {
           await onSendPasswordReset(email);
+          sentOk = true;
           showSuccess(
             `If a password is already set on ${email}, a reset link was sent (check inbox & spam). If you previously used Google sign-in without a password, switch to "One-Time Link".`
           );
@@ -1921,6 +2160,18 @@ export function renderEmailAuthModal({
         } finally {
           busy = false;
           syncDisabled();
+          if (sentOk) {
+            setButtonAsyncFeedback(resetBtn, 'success', {
+              successLabel: 'Reset email sent',
+              spinnerSize: 14,
+              successDurationMs: 1400,
+              idleNodes: [document.createTextNode('Forgot Password? Send Reset Email')]
+            });
+          } else {
+            setButtonAsyncFeedback(resetBtn, 'idle', {
+              idleNodes: [document.createTextNode('Forgot Password? Send Reset Email')]
+            });
+          }
         }
       }
     },
@@ -1962,27 +2213,51 @@ export function renderEmailAuthModal({
         }
         busy = true;
         syncDisabled();
+        let succeeded = false;
+        let closeAfter = false;
         try {
           if (mode === 'emaillink') {
             if (!onSendSignInLink) {
               throw new Error('Email link sign-in is unavailable in this preview.');
             }
             await onSendSignInLink(email);
+            succeeded = true;
             showSuccess(
               `Sign-in link sent to ${email}! Open your inbox (and spam folder) and click the link on this device to sign straight in.`
             );
           } else if (mode === 'signup') {
             await onEmailSignUp({ email, password, displayName });
-            onClose();
+            succeeded = true;
+            closeAfter = true;
           } else {
             await onEmailSignIn({ email, password });
-            onClose();
+            succeeded = true;
+            closeAfter = true;
           }
         } catch (err) {
           showError(err?.message || 'Sign-in failed. Please try again.');
         } finally {
-          busy = false;
-          syncDisabled();
+          if (succeeded) {
+            setButtonAsyncFeedback(submitBtn, 'success', {
+              successLabel: mode === 'emaillink' ? 'Link Sent' : mode === 'signup' ? 'Account Created' : 'Signed In',
+              successDurationMs: closeAfter ? 0 : 1200,
+              onReturnIdle: () => {
+                busy = false;
+                syncDisabled();
+              }
+            });
+            if (closeAfter) {
+              setTimeout(() => onClose(), 300);
+            } else {
+              busy = false;
+              resetBtn.disabled = false;
+              chooserGoogleBtn.disabled = false;
+              chooserEmailBtn.disabled = false;
+            }
+          } else {
+            busy = false;
+            syncDisabled();
+          }
         }
       }
     },
@@ -2099,7 +2374,12 @@ export function renderEmailAuthModal({
     resetBtn.disabled = disabled;
     chooserGoogleBtn.disabled = disabled;
     chooserEmailBtn.disabled = busy;
-    chooserGoogleBtn.replaceChildren(icon('globe', 18), googleLoading ? 'Waiting for Google…' : 'Continue with Google');
+    chooserGoogleBtn.classList.toggle('dt-btn-busy', googleLoading);
+    chooserGoogleBtn.setAttribute('aria-busy', String(googleLoading));
+    chooserGoogleBtn.replaceChildren(
+      googleLoading ? createButtonSpinnerNode(16) : icon('globe', 18),
+      googleLoading ? 'Waiting for Google…' : 'Continue with Google'
+    );
 
     const label = busy
       ? mode === 'emaillink'
@@ -2112,7 +2392,10 @@ export function renderEmailAuthModal({
         : mode === 'signup'
           ? 'Create Account'
           : 'Sign In';
-    submitBtn.replaceChildren(icon('mail', 16), label);
+    submitBtn.classList.toggle('dt-btn-busy', busy);
+    submitBtn.classList.remove('dt-btn-success');
+    submitBtn.setAttribute('aria-busy', String(busy));
+    submitBtn.replaceChildren(busy ? createButtonSpinnerNode(15) : icon('mail', 16), label);
   }
 
   const shell = createModalShell(
@@ -2152,9 +2435,11 @@ export function renderEmailAuthModal({
 export function renderCompleteEmailLinkModal({ onClose, onComplete }) {
   let busy = false;
   const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
-  const showError = (msg) => {
+  const showError = (msg, shakeTarget = null) => {
     errorBox.replaceChildren(el('span', {}, msg));
     errorBox.style.display = 'flex';
+    triggerErrorShake(errorBox);
+    if (shakeTarget) triggerErrorShake(shakeTarget);
   };
 
   const emailInput = el('input', {
@@ -2184,22 +2469,20 @@ export function renderCompleteEmailLinkModal({ onClose, onComplete }) {
         errorBox.style.display = 'none';
         const email = emailInput.value.trim();
         if (!email || !email.includes('@')) {
-          showError('Please enter the Gmail or email address that received this sign-in link.');
+          showError('Please enter the Gmail or email address that received this sign-in link.', emailInput);
           emailInput.focus();
           return;
         }
         busy = true;
-        confirmBtn.disabled = true;
-        confirmBtn.replaceChildren(icon('mail', 16), 'Signing in…');
+        setButtonAsyncFeedback(confirmBtn, 'busy', { busyLabel: 'Signing in…' });
         try {
           await onComplete(email);
-          onClose();
+          setButtonAsyncFeedback(confirmBtn, 'success', { successLabel: 'Signed In', successDurationMs: 0 });
+          setTimeout(() => onClose(), 300);
         } catch (err) {
-          showError(err?.message || 'Could not complete sign-in with that link.');
-        } finally {
           busy = false;
-          confirmBtn.disabled = false;
-          confirmBtn.replaceChildren(icon('mail', 16), 'Finish Sign-In');
+          setButtonAsyncFeedback(confirmBtn, 'idle', { idleNodes: [icon('mail', 16), document.createTextNode('Finish Sign-In')] });
+          showError(err?.message || 'Could not complete sign-in with that link.', confirmBtn);
         }
       }
     },
@@ -2237,9 +2520,11 @@ export function renderLinkPasswordModal({ email, onClose, onLinkPassword }) {
 
   const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
 
-  const showError = (msg) => {
+  const showError = (msg, shakeTarget = null) => {
     errorBox.replaceChildren(el('span', {}, msg));
     errorBox.style.display = 'flex';
+    triggerErrorShake(errorBox);
+    if (shakeTarget) triggerErrorShake(shakeTarget);
   };
 
   const pass1 = el('input', {
@@ -2271,27 +2556,25 @@ export function renderLinkPasswordModal({ email, onClose, onLinkPassword }) {
         if (busy) return;
         errorBox.style.display = 'none';
         if (pass1.value.length < 6) {
-          showError('Password must be at least 6 characters.');
+          showError('Password must be at least 6 characters.', pass1);
           pass1.focus();
           return;
         }
         if (pass1.value !== pass2.value) {
-          showError('Passwords do not match.');
+          showError('Passwords do not match.', pass2);
           pass2.focus();
           return;
         }
         busy = true;
-        saveBtn.disabled = true;
-        saveBtn.replaceChildren(icon('lock', 16), 'Saving…');
+        setButtonAsyncFeedback(saveBtn, 'busy', { busyLabel: 'Saving…' });
         try {
           await onLinkPassword(pass1.value);
-          onClose();
+          setButtonAsyncFeedback(saveBtn, 'success', { successLabel: 'Saved', successDurationMs: 0 });
+          setTimeout(() => onClose(), 320);
         } catch (err) {
-          showError(err?.message || 'Could not save password.');
-        } finally {
           busy = false;
-          saveBtn.disabled = false;
-          saveBtn.replaceChildren(icon('lock', 16), 'Save Password');
+          setButtonAsyncFeedback(saveBtn, 'idle', { idleNodes: [icon('lock', 16), document.createTextNode('Save Password')] });
+          showError(err?.message || 'Could not save password.', saveBtn);
         }
       }
     },
@@ -2736,6 +3019,7 @@ export function renderAllAnnouncementsModal({
 export function renderAdminPresenceModal({
   presenceUsers = [],
   presenceLoading = false,
+  presenceSuccess = false,
   presenceError = '',
   needsEmailVerification = false,
   verificationEmailSent = false,
@@ -2784,12 +3068,13 @@ export function renderAdminPresenceModal({
       'button',
       {
         type: 'button',
-        className: 'btn btn-outline btn-sm',
+        className: `btn btn-outline btn-sm${presenceLoading ? ' dt-btn-busy' : presenceSuccess ? ' dt-btn-success' : ''}`,
         disabled: presenceLoading,
+        'aria-busy': String(presenceLoading),
         onClick: () => onRefresh?.()
       },
-      icon('refresh', 15),
-      presenceLoading ? 'Refreshing…' : 'Refresh'
+      presenceLoading ? createButtonSpinnerNode(15) : presenceSuccess ? createButtonCheckNode(15) : icon('refresh', 15),
+      presenceLoading ? 'Refreshing…' : presenceSuccess ? 'Updated' : 'Refresh'
     )
   );
 
@@ -2993,6 +3278,10 @@ export function renderCourseVisibilityModal({
     const hasHiddenDue = shownCount < options.length;
     const hasExcludedGrades = countedGradesCount < options.length;
 
+    const bulkBtnDisabled = isGrades ? !hasExcludedGrades : !hasHiddenDue;
+    const bulkDisabledReason = isGrades
+      ? 'All classes are already counted in grades'
+      : 'All classes are already shown in All Courses';
     summaryHost.replaceChildren(
       el(
         'span',
@@ -3006,7 +3295,8 @@ export function renderCourseVisibilityModal({
         {
           type: 'button',
           className: 'btn btn-ghost btn-sm',
-          disabled: isGrades ? !hasExcludedGrades : !hasHiddenDue,
+          disabled: bulkBtnDisabled,
+          title: bulkBtnDisabled ? bulkDisabledReason : '',
           onClick: () => {
             if (isGrades) {
               localExcludedGrades.clear();
@@ -3175,40 +3465,92 @@ export function renderDeleteAccountModal({ email = '', onClose, onConfirmDelete 
     spellcheck: 'false'
   });
 
+  const statusHint = el(
+    'span',
+    {
+      id: 'delete-account-status-hint',
+      className: 'dt-disabled-reason',
+      role: 'status',
+      'aria-live': 'polite'
+    },
+    'Type DELETE above to unlock permanent deletion.'
+  );
+
+  const isConfirmedText = () => confirmInput.value.trim().toUpperCase() === 'DELETE';
+
   const deleteBtn = el(
     'button',
     {
       type: 'button',
       className: 'btn btn-danger-outline btn-sm',
       disabled: true,
-      onClick: async () => {
-        if (busy || confirmInput.value.trim().toUpperCase() !== 'DELETE') return;
-        busy = true;
-        deleteBtn.disabled = true;
-        deleteBtn.textContent = 'Deleting data…';
-        errorBox.style.display = 'none';
-        try {
-          await onConfirmDelete();
-          onClose();
-        } catch (err) {
-          busy = false;
-          deleteBtn.disabled = false;
-          deleteBtn.textContent = 'Permanently Delete My Data';
-          errorBox.replaceChildren(el('span', {}, err?.message || 'Could not complete deletion. Please try again.'));
-          errorBox.style.display = 'flex';
-        }
-      }
+      title: 'Type DELETE above to unlock permanent deletion',
+      'aria-describedby': 'delete-account-status-hint'
     },
-    'Permanently Delete My Data'
+    'Hold to Permanently Delete'
   );
 
-  confirmInput.addEventListener('input', () => {
-    deleteBtn.disabled = busy || confirmInput.value.trim().toUpperCase() !== 'DELETE';
+  const holdCtrl = attachHoldToConfirm(deleteBtn, {
+    holdMs: 1400,
+    idleLabel: 'Hold to Permanently Delete',
+    holdingLabel: 'Keep holding…',
+    busyLabel: 'Deleting data…',
+    successLabel: 'Deleted',
+    isDisabled: () => busy || !isConfirmedText(),
+    onAnnounce: (msg) => {
+      statusHint.className = 'dt-hold-hint';
+      statusHint.textContent = msg;
+    },
+    onCancel: () => {
+      statusHint.className = 'dt-hold-hint';
+      statusHint.textContent = 'Hold cancelled — your data was not deleted.';
+    },
+    onConfirm: async () => {
+      if (busy || !isConfirmedText()) return;
+      busy = true;
+      confirmInput.disabled = true;
+      errorBox.style.display = 'none';
+      try {
+        await onConfirmDelete();
+        setTimeout(() => onClose(), 320);
+      } catch (err) {
+        busy = false;
+        confirmInput.disabled = false;
+        errorBox.replaceChildren(el('span', {}, err?.message || 'Could not complete deletion. Please try again.'));
+        errorBox.style.display = 'flex';
+        triggerErrorShake(errorBox);
+        statusHint.className = 'dt-hold-hint';
+        statusHint.textContent = 'Deletion failed — your account was not removed.';
+        throw err;
+      }
+    }
   });
+
+  const syncUnlockState = () => {
+    const unlocked = !busy && isConfirmedText();
+    deleteBtn.disabled = !unlocked;
+    if (!unlocked) {
+      holdCtrl?.cancel();
+      deleteBtn.title = 'Type DELETE above to unlock permanent deletion';
+      statusHint.className = 'dt-disabled-reason';
+      statusHint.textContent = 'Type DELETE above to unlock permanent deletion.';
+    } else {
+      deleteBtn.title = 'Press and hold for 1.4 seconds to permanently delete';
+      statusHint.className = 'dt-hold-hint';
+      statusHint.textContent = 'Press and hold (or hold Space/Enter) for 1.4s to permanently delete. Release early to cancel.';
+    }
+  };
+
+  confirmInput.addEventListener('input', syncUnlockState);
+
+  const safeClose = () => {
+    holdCtrl?.cancel();
+    onClose();
+  };
 
   return createModalShell(
     'Delete My Data & Account',
-    onClose,
+    safeClose,
     [
       el(
         'div',
@@ -3234,10 +3576,11 @@ export function renderDeleteAccountModal({ email = '', onClose, onConfirmDelete 
         { className: 'field' },
         el('span', { className: 'field-label' }, 'Type DELETE to confirm'),
         confirmInput
-      )
+      ),
+      statusHint
     ],
     [
-      el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
+      el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: safeClose }, 'Cancel'),
       deleteBtn
     ]
   );
@@ -3391,11 +3734,15 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
     if (!message) {
       messageInput.setAttribute('aria-invalid', 'true');
       showStatus('Please write a short message first so your email draft is ready to send.', 'warn');
+      triggerErrorShake(statusBox);
+      triggerErrorShake(messageInput);
       messageInput.focus();
       return null;
     }
     if (activeCategory === 'quote' && !quotePermission) {
       showStatus('Tick the permission box above if you want your quote considered for the Student Feedback section, or switch to Feature Request / Bug Report.', 'warn');
+      triggerErrorShake(statusBox);
+      triggerErrorShake(permissionRow);
       return null;
     }
     return buildDraftParts();
@@ -3457,20 +3804,53 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
     {
       type: 'button',
       className: 'btn btn-outline btn-sm',
-      onClick: () => {
+      onClick: async () => {
         const draft = validateDraft();
         if (!draft) return;
         const fullText = `To: ${draft.to}\nSubject: ${draft.subject}\n\n${draft.body}`;
+        let copied = true;
         if (typeof onCopy === 'function') {
-          onCopy(fullText, 'Email & message copied — paste it into Gmail or your mail app.');
+          const res = await onCopy(fullText, 'Email & message copied — paste it into Gmail or your mail app.');
+          if (res === false) copied = false;
         } else if (navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText(fullText).catch(() => {});
+          copied = await navigator.clipboard.writeText(fullText).then(() => true).catch(() => false);
         }
-        showStatus(`Copied your draft and recipient (${draft.to}). Paste it into Gmail or any mail app whenever you're ready to send.`);
+        if (copied) {
+          flashButtonCopied(copyFallbackBtn, { copiedLabel: 'Copied', iconSize: 15 });
+          showStatus(`Copied your draft and recipient (${draft.to}). Paste it into Gmail or any mail app whenever you're ready to send.`);
+        } else {
+          triggerErrorShake(copyFallbackBtn);
+          showStatus('Clipboard permission blocked. Select and copy the message manually.', 'error');
+        }
       }
     },
     icon('copy', 15),
     'Copy Email & Message'
+  );
+
+  const feedbackEmailChip = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-ghost btn-xs mono feedback-email-chip',
+      onClick: async () => {
+        let copied = true;
+        if (typeof onCopy === 'function') {
+          const res = await onCopy(FEEDBACK_RECIPIENT, `Copied ${FEEDBACK_RECIPIENT}`);
+          if (res === false) copied = false;
+        } else if (navigator.clipboard?.writeText) {
+          copied = await navigator.clipboard.writeText(FEEDBACK_RECIPIENT).then(() => true).catch(() => false);
+        }
+        if (copied) {
+          flashButtonCopied(feedbackEmailChip, { copiedLabel: 'Copied', iconSize: 13 });
+          showStatus(`Copied ${FEEDBACK_RECIPIENT} to your clipboard.`);
+        } else {
+          triggerErrorShake(feedbackEmailChip);
+        }
+      }
+    },
+    icon('copy', 13),
+    FEEDBACK_RECIPIENT
   );
 
   const shell = createModalShell(
@@ -3510,23 +3890,7 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
           'div',
           { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
           el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'No default mail app on this Chromebook or browser? Copy and email directly:'),
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-ghost btn-xs mono feedback-email-chip',
-              onClick: () => {
-                if (typeof onCopy === 'function') {
-                  onCopy(FEEDBACK_RECIPIENT, `Copied ${FEEDBACK_RECIPIENT}`);
-                } else if (navigator.clipboard?.writeText) {
-                  navigator.clipboard.writeText(FEEDBACK_RECIPIENT).catch(() => {});
-                }
-                showStatus(`Copied ${FEEDBACK_RECIPIENT} to your clipboard.`);
-              }
-            },
-            icon('copy', 13),
-            FEEDBACK_RECIPIENT
-          )
+          feedbackEmailChip
         )
       )
     ],

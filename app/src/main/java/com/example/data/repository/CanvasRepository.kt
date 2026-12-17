@@ -31,6 +31,7 @@ import com.example.data.security.ConnectionMode
 import com.example.data.security.SecureCredentialsStore
 import com.example.data.security.UrlSecurityValidator
 import com.example.reminders.ClassReminderScheduler
+import com.example.ui.util.DisplayNameParser
 import com.example.widgets.DueTodayWidgetUpdater
 import com.example.widgets.WidgetActionAuth
 import com.example.widgets.WidgetConfigStore
@@ -1477,9 +1478,15 @@ class CanvasRepository(
             if (authHttpErr != null) throw authHttpErr
 
             val userDto = wave1.user?.getOrNull()
-            val studentName = (userDto?.shortName?.takeIf { it.isNotBlank() }
-                ?: userDto?.name?.takeIf { it.isNotBlank() }
-                ?: existingStudentName).trim()
+            val rawCanvasName = userDto?.name?.trim().orEmpty()
+            val rawCanvasShortName = userDto?.shortName?.trim().orEmpty()
+            val studentName = when {
+                DisplayNameParser.extractParenthesizedPreferredName(rawCanvasName) != null -> rawCanvasName
+                DisplayNameParser.extractParenthesizedPreferredName(rawCanvasShortName) != null -> rawCanvasShortName
+                rawCanvasShortName.isNotBlank() -> rawCanvasShortName
+                rawCanvasName.isNotBlank() -> rawCanvasName
+                else -> existingStudentName
+            }.trim()
 
             val rawCourses = wave1.courses.getOrDefault(emptyList())
             val rawPlanner = wave1.planner.getOrDefault(emptyList())

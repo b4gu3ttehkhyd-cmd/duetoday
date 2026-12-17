@@ -74,6 +74,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -107,7 +108,11 @@ import com.example.ui.AppUpdateUiState
 import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
 import com.example.ui.WorkspaceSyncStatus
+import com.example.ui.components.AsyncButtonContent
 import com.example.ui.components.GradeBadge
+import com.example.ui.components.HoldToConfirmDestructiveButton
+import com.example.ui.components.errorShake
+import com.example.ui.components.rememberAsyncButtonPhase
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
@@ -202,9 +207,12 @@ fun AccountCoursesScreen(
         // Google / Gmail Cross-Device Sync Card
         item(key = "google_cloud_sync_card", contentType = "settings_card") {
             val cloudStatus = uiState.cloudSyncStatus
-            val displayInitial = (uiState.signedInDisplayName.firstOrNull()
-                ?: uiState.signedInEmail.firstOrNull()
-                ?: 'G').uppercaseChar().toString()
+            val displayInitial = com.example.ui.util.DisplayNameParser.extractDisplayInitial(
+                displayName = uiState.signedInDisplayName,
+                studentName = uiState.account.studentName,
+                email = uiState.signedInEmail,
+                fallback = 'G'
+            )
 
             Box(
                 modifier = Modifier
@@ -328,27 +336,29 @@ fun AccountCoursesScreen(
                         }
                     }
 
+                    val cloudSyncBusy = cloudStatus is CloudSyncStatus.Syncing
+                    val cloudSyncPhase = rememberAsyncButtonPhase(
+                        isBusy = cloudSyncBusy,
+                        hasError = cloudStatus is CloudSyncStatus.Error
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         FilledTonalButton(
-                            onClick = onSyncCloudNow,
+                            onClick = { if (!cloudSyncBusy) onSyncCloudNow() },
+                            enabled = !cloudSyncBusy,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("account_sync_cloud_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CloudSync,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.account_google_sync_now),
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
+                            AsyncButtonContent(
+                                phase = cloudSyncPhase,
+                                idleLabel = stringResource(R.string.account_google_sync_now),
+                                busyLabel = "Syncing…",
+                                successLabel = "Synced",
+                                idleIcon = Icons.Outlined.CloudSync,
+                                iconSize = 18.dp
                             )
                         }
 
@@ -720,6 +730,10 @@ fun AccountCoursesScreen(
                         }
                     }
 
+                    val updateCheckPhase = rememberAsyncButtonPhase(
+                        isBusy = appUpdateState.isChecking,
+                        hasError = !appUpdateState.errorMessage.isNullOrBlank()
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -742,37 +756,39 @@ fun AccountCoursesScreen(
                             }
 
                             OutlinedButton(
-                                onClick = onCheckForUpdates,
+                                onClick = { if (!appUpdateState.isChecking) onCheckForUpdates() },
                                 enabled = !appUpdateState.isChecking,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("account_check_update_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                AsyncButtonContent(
+                                    phase = updateCheckPhase,
+                                    idleLabel = stringResource(R.string.account_update_check_cta),
+                                    busyLabel = "Checking…",
+                                    successLabel = "Checked",
+                                    idleIcon = Icons.Outlined.Refresh,
+                                    iconSize = 18.dp
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.account_update_check_cta))
                             }
                         } else {
                             FilledTonalButton(
-                                onClick = onCheckForUpdates,
+                                onClick = { if (!appUpdateState.isChecking) onCheckForUpdates() },
                                 enabled = !appUpdateState.isChecking,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
                                     .testTag("account_check_update_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                AsyncButtonContent(
+                                    phase = updateCheckPhase,
+                                    idleLabel = stringResource(R.string.account_update_check_cta),
+                                    busyLabel = "Checking…",
+                                    successLabel = "Checked",
+                                    idleIcon = Icons.Outlined.Refresh,
+                                    iconSize = 18.dp
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(stringResource(R.string.account_update_check_cta))
                             }
                         }
                     }
@@ -908,6 +924,10 @@ fun AccountCoursesScreen(
                         }
                     }
 
+                    val wsSyncPhase = rememberAsyncButtonPhase(
+                        isBusy = isWsSyncing,
+                        hasError = wsStatus is WorkspaceSyncStatus.Error || wsStatus is WorkspaceSyncStatus.NeedsReconnect
+                    )
                     // Gemini app connector guidance tip when connected
                     if (isWsConnected) {
                         HorizontalDivider(
@@ -924,24 +944,23 @@ fun AccountCoursesScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             FilledTonalButton(
-                                onClick = onConnectOrSyncWorkspace,
+                                onClick = { if (!isWsSyncing) onConnectOrSyncWorkspace() },
                                 enabled = !isWsSyncing,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("workspace_sync_now_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (wsStatus is WorkspaceSyncStatus.NeedsReconnect) {
+                                AsyncButtonContent(
+                                    phase = wsSyncPhase,
+                                    idleLabel = if (wsStatus is WorkspaceSyncStatus.NeedsReconnect) {
                                         stringResource(R.string.workspace_sync_reconnect_cta)
                                     } else {
                                         stringResource(R.string.workspace_sync_now_cta)
-                                    }
+                                    },
+                                    busyLabel = "Syncing…",
+                                    successLabel = "Synced",
+                                    idleIcon = Icons.Outlined.Refresh,
+                                    iconSize = 18.dp
                                 )
                             }
 
@@ -963,20 +982,21 @@ fun AccountCoursesScreen(
                         }
                     } else {
                         Button(
-                            onClick = onConnectOrSyncWorkspace,
+                            onClick = { if (!isWsSyncing) onConnectOrSyncWorkspace() },
                             enabled = !isWsSyncing,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .testTag("workspace_connect_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.EventAvailable,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                            AsyncButtonContent(
+                                phase = wsSyncPhase,
+                                idleLabel = stringResource(R.string.workspace_sync_connect_cta),
+                                busyLabel = "Connecting…",
+                                successLabel = "Connected",
+                                idleIcon = Icons.Outlined.EventAvailable,
+                                iconSize = 18.dp
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.workspace_sync_connect_cta))
                         }
                     }
                 }
@@ -1089,42 +1109,29 @@ fun AccountCoursesScreen(
                     }
 
                     if (uiState.account.isConnected) {
+                        val canvasSyncPhase = rememberAsyncButtonPhase(
+                            isBusy = uiState.isSyncing,
+                            hasError = !uiState.errorMessage.isNullOrBlank()
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             FilledTonalButton(
-                                onClick = onSyncNow,
+                                onClick = { if (!uiState.isSyncing) onSyncNow() },
                                 enabled = !uiState.isSyncing,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("account_sync_now_button")
                             ) {
-                                if (uiState.isSyncing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = stringResource(R.string.today_syncing),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Refresh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = stringResource(R.string.today_sync_now),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                AsyncButtonContent(
+                                    phase = canvasSyncPhase,
+                                    idleLabel = stringResource(R.string.today_sync_now),
+                                    busyLabel = stringResource(R.string.today_syncing),
+                                    successLabel = "Synced",
+                                    idleIcon = Icons.Outlined.Refresh,
+                                    iconSize = 18.dp
+                                )
                             }
 
                             OutlinedButton(
@@ -1684,20 +1691,29 @@ fun AccountCoursesScreen(
         AlertDialog(
             onDismissRequest = { showDisconnectDialog = false },
             title = { Text(stringResource(R.string.courses_disconnect_title)) },
-            text = { Text(stringResource(R.string.courses_disconnect_message)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.courses_disconnect_message))
+                    Text(
+                        text = "Press and hold the button below (or hold Space/Enter) to confirm. Release early or tap Cancel to keep your link.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
             confirmButton = {
-                TextButton(
-                    onClick = {
+                HoldToConfirmDestructiveButton(
+                    label = "Hold to Disconnect",
+                    holdingLabel = "Keep holding…",
+                    holdDurationMs = 1100L,
+                    minHeight = 44.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    onConfirm = {
                         showDisconnectDialog = false
                         onDisconnect()
                     },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    ),
                     modifier = Modifier.testTag("confirm_disconnect_button")
-                ) {
-                    Text(stringResource(R.string.courses_disconnect_confirm))
-                }
+                )
             },
             dismissButton = {
                 TextButton(onClick = { showDisconnectDialog = false }) {
@@ -1740,6 +1756,11 @@ fun AccountCoursesScreen(
         var showPass by remember { mutableStateOf(false) }
         var isLinking by remember { mutableStateOf(false) }
         var dialogError by remember { mutableStateOf<String?>(null) }
+        var dialogErrorShakeTick by remember { mutableIntStateOf(0) }
+        val linkPhase = rememberAsyncButtonPhase(
+            isBusy = isLinking,
+            hasError = !dialogError.isNullOrBlank()
+        )
 
         AlertDialog(
             onDismissRequest = { if (!isLinking) showLinkPasswordDialog = false },
@@ -1755,7 +1776,9 @@ fun AccountCoursesScreen(
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .errorShake(dialogErrorShakeTick)
                         ) {
                             Text(
                                 text = dialogError.orEmpty(),
@@ -1799,14 +1822,18 @@ fun AccountCoursesScreen(
             confirmButton = {
                 TextButton(
                     enabled = !isLinking,
+                    modifier = Modifier.errorShake(dialogErrorShakeTick),
                     onClick = {
+                        if (isLinking) return@TextButton
                         dialogError = null
                         if (newPass.length < 6) {
                             dialogError = "Password must be at least 6 characters."
+                            dialogErrorShakeTick += 1
                             return@TextButton
                         }
                         if (newPass != confirmPass) {
                             dialogError = "Passwords do not match."
+                            dialogErrorShakeTick += 1
                             return@TextButton
                         }
                         isLinking = true
@@ -1823,14 +1850,17 @@ fun AccountCoursesScreen(
                             onError = { msg ->
                                 isLinking = false
                                 dialogError = msg
+                                dialogErrorShakeTick += 1
                             }
                         )
                     }
                 ) {
-                    Text(
-                        stringResource(
-                            if (isLinking) R.string.account_link_password_saving else R.string.account_link_password_save
-                        )
+                    AsyncButtonContent(
+                        phase = linkPhase,
+                        idleLabel = stringResource(R.string.account_link_password_save),
+                        busyLabel = stringResource(R.string.account_link_password_saving),
+                        successLabel = "Saved",
+                        iconSize = 16.dp
                     )
                 }
             },

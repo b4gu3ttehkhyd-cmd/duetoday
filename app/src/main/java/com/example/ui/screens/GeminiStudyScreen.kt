@@ -53,11 +53,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -71,6 +73,8 @@ import androidx.compose.ui.unit.dp
 import com.example.ai.StudyContextBuilder
 import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
+import com.example.ui.components.CopyFeedbackContent
+import com.example.ui.components.DisabledReasonHelper
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.ui.theme.liquidGlassSurface
@@ -479,6 +483,13 @@ fun GeminiStudyScreen(
                         }
 
                         val hasPrompt = geminiState.draftPrompt.isNotBlank() || includeCourseworkContext
+                        var copiedJustNow by remember { mutableStateOf(false) }
+                        LaunchedEffect(copiedJustNow) {
+                            if (copiedJustNow) {
+                                delay(1600L)
+                                copiedJustNow = false
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -488,6 +499,7 @@ fun GeminiStudyScreen(
                                     val text = buildFinalPrompt()
                                     if (text.isNotBlank()) {
                                         clipboard.setText(AnnotatedString(text))
+                                        copiedJustNow = true
                                         Toast.makeText(
                                             context,
                                             "Prompt copied! Paste it into Gemini.",
@@ -499,13 +511,12 @@ fun GeminiStudyScreen(
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ContentCopy,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                CopyFeedbackContent(
+                                    copied = copiedJustNow,
+                                    idleLabel = "Copy",
+                                    copiedLabel = "Copied",
+                                    iconSize = 16.dp
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Copy")
                             }
 
                             Button(
@@ -513,6 +524,7 @@ fun GeminiStudyScreen(
                                     val text = buildFinalPrompt()
                                     if (text.isNotBlank()) {
                                         clipboard.setText(AnnotatedString(text))
+                                        copiedJustNow = true
                                         Toast.makeText(
                                             context,
                                             "Prompt copied! Paste it in Gemini.",
@@ -533,6 +545,11 @@ fun GeminiStudyScreen(
                                 Text(if (hasPrompt) "Copy & Open Gemini" else "Open Gemini")
                             }
                         }
+
+                        DisabledReasonHelper(
+                            visible = !hasPrompt,
+                            reason = "Type a prompt, pick a suggestion, or attach coursework to enable Copy."
+                        )
                     }
                 }
 

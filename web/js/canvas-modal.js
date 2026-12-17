@@ -3,6 +3,11 @@ import {
   normalizeCanvasHost,
   normalizeProxyUrl
 } from './canvas.js?v=55';
+import {
+  attachHoldToConfirm,
+  setButtonAsyncFeedback,
+  triggerErrorShake
+} from './motion-effects.js?v=2';
 
 const DEFAULT_CANVAS_HOST = 'hkaa.instructure.com';
 
@@ -42,9 +47,13 @@ export function renderCanvasConnectModal({
       )
     );
     errorBox.style.display = 'flex';
+    triggerErrorShake(errorBox);
     if (invalidEl && invalidEl instanceof HTMLElement) {
       invalidEl.setAttribute('aria-invalid', 'true');
+      triggerErrorShake(invalidEl);
       invalidEl.focus();
+    } else {
+      triggerErrorShake(saveBtn);
     }
   };
   const clearError = () => {
@@ -135,8 +144,7 @@ export function renderCanvasConnectModal({
           return;
         }
         busy = true;
-        saveBtn.disabled = true;
-        saveBtn.textContent = 'Syncing Canvas…';
+        setButtonAsyncFeedback(saveBtn, 'busy', { busyLabel: 'Syncing Canvas…', spinnerSize: 15 });
         try {
           await onConnectAndSync({
             schoolHost: host,
@@ -144,12 +152,19 @@ export function renderCanvasConnectModal({
             proxyUrl: officialProxyUrl,
             sessionOnly
           });
+          setButtonAsyncFeedback(saveBtn, 'success', {
+            successLabel: 'Connected',
+            spinnerSize: 15,
+            successDurationMs: 0
+          });
+          await new Promise((r) => setTimeout(r, 420));
           onClose();
         } catch (err) {
-          showError(err?.message || 'Canvas sync failed.');
           busy = false;
-          saveBtn.disabled = false;
-          saveBtn.textContent = 'Connect & Auto-Sync';
+          setButtonAsyncFeedback(saveBtn, 'idle', {
+            idleNodes: [icon('refresh', 16), document.createTextNode('Connect & Auto-Sync')]
+          });
+          showError(err?.message || 'Canvas sync failed.');
         }
       }
     },
@@ -213,6 +228,48 @@ export function renderCanvasConnectModal({
     )
   );
 
+  let disconnectBtn = null;
+  let disconnectHint = null;
+  if (hasSavedToken || hasCloudIntegration) {
+    disconnectHint = el(
+      'span',
+      {
+        id: 'canvas-disconnect-hint',
+        className: 'dt-hold-hint',
+        role: 'status',
+        'aria-live': 'polite'
+      },
+      'Press and hold Disconnect (or hold Space/Enter) for 1s to remove Canvas auto-sync. Release early to cancel.'
+    );
+    disconnectBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-danger-outline btn-sm',
+        style: { marginRight: 'auto' },
+        title: 'Press and hold for 1 second to disconnect Canvas',
+        'aria-describedby': 'canvas-disconnect-hint'
+      },
+      'Hold to Disconnect'
+    );
+    attachHoldToConfirm(disconnectBtn, {
+      holdMs: 1100,
+      idleLabel: 'Hold to Disconnect',
+      holdingLabel: 'Disconnecting…',
+      busyLabel: 'Disconnecting…',
+      successLabel: 'Disconnected',
+      isDisabled: () => busy,
+      onCancel: () => {
+        disconnectHint.textContent = 'Disconnect cancelled — Canvas stays connected.';
+      },
+      onConfirm: async () => {
+        await onDisconnect();
+        await new Promise((r) => setTimeout(r, 320));
+        onClose();
+      }
+    });
+  }
+
   const backdrop = el(
     'div',
     {
@@ -248,24 +305,11 @@ export function renderCanvasConnectModal({
         ),
         formBody
       ),
+      disconnectHint,
       el(
         'div',
         { className: 'row-wrap', style: { justifyContent: 'flex-end', marginTop: '4px' } },
-        hasSavedToken || hasCloudIntegration
-          ? el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-danger-outline btn-sm',
-                style: { marginRight: 'auto' },
-                onClick: () => {
-                  onDisconnect();
-                  onClose();
-                }
-              },
-              'Disconnect'
-            )
-          : null,
+        disconnectBtn,
         el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
         saveBtn
       )

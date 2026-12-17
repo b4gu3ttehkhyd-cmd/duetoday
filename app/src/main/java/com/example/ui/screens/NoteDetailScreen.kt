@@ -74,6 +74,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.PersonalNoteEntity
+import com.example.ui.components.CopyFeedbackContent
+import com.example.ui.components.HoldToConfirmDestructiveButton
 import com.example.ui.theme.CourseAccentPalette
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
@@ -463,17 +465,11 @@ fun NoteDetailScreen(
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                         modifier = Modifier.testTag("note_detail_copy_button")
                                     ) {
-                                        Icon(
-                                            imageVector = if (copiedJustNow) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = if (copiedJustNow) {
-                                                stringResource(R.string.gemini_copied)
-                                            } else {
-                                                stringResource(R.string.note_detail_copy)
-                                            }
+                                        CopyFeedbackContent(
+                                            copied = copiedJustNow,
+                                            idleLabel = stringResource(R.string.note_detail_copy),
+                                            copiedLabel = stringResource(R.string.gemini_copied),
+                                            iconSize = 15.dp
                                         )
                                     }
                                 }
@@ -717,27 +713,33 @@ fun NoteDetailScreen(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text(stringResource(R.string.note_detail_delete_confirm_title)) },
             text = {
-                Text(
-                    stringResource(
-                        R.string.note_detail_delete_confirm_body,
-                        note.title.ifBlank { "this note" }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(
+                            R.string.note_detail_delete_confirm_body,
+                            note.title.ifBlank { "this note" }
+                        )
                     )
-                )
+                    Text(
+                        text = "Press and hold the button below (or hold Space/Enter) to delete. Release early or tap Cancel to keep it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             },
             confirmButton = {
-                Button(
-                    onClick = {
+                HoldToConfirmDestructiveButton(
+                    label = "Hold to Delete",
+                    holdingLabel = "Keep holding…",
+                    holdDurationMs = 1000L,
+                    minHeight = 44.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    onConfirm = {
                         showDeleteConfirm = false
                         onDelete()
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    ),
                     modifier = Modifier.testTag("note_detail_confirm_delete_button")
-                ) {
-                    Text(stringResource(R.string.note_sheet_delete))
-                }
+                )
             },
             dismissButton = {
                 TextButton(

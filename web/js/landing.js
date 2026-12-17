@@ -1,9 +1,9 @@
 import { el, icon } from './dom.js?v=86';
-import { formatFileSize } from './formatters.js?v=32';
+import { formatFileSize } from './formatters.js?v=33';
 import { markScrollReveal } from './scroll-reveal.js?v=1';
 import { handlePrivacyLinkClick } from './privacy-modal.js?v=2';
 import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=2';
-import { createDueTodayLogoSvg } from './motion-effects.js?v=1';
+import { createDueTodayLogoSvg } from './motion-effects.js?v=2';
 
 function resolveApkDownload(buildInfo) {
   const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';

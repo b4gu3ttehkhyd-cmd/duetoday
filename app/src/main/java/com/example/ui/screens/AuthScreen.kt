@@ -61,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -93,6 +94,9 @@ import com.example.auth.createAccountWithEmail
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.sendPasswordSetupEmail
 import com.example.auth.signInWithEmailCredential
+import com.example.ui.components.AsyncButtonContent
+import com.example.ui.components.errorShake
+import com.example.ui.components.rememberAsyncButtonPhase
 import com.example.ui.theme.DueTodayLogoMark
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
@@ -132,6 +136,23 @@ fun AuthScreen(
     var passwordText by remember { mutableStateOf("") }
     var displayNameText by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var isResetBusy by remember { mutableStateOf(false) }
+    var errorShakeTick by remember { mutableIntStateOf(0) }
+
+    val emailSubmitPhase = rememberAsyncButtonPhase(
+        isBusy = isEmailBusy && !isResetBusy,
+        hasError = !errorMessage.isNullOrBlank()
+    )
+    val resetPhase = rememberAsyncButtonPhase(
+        isBusy = isResetBusy,
+        hasError = !errorMessage.isNullOrBlank()
+    )
+
+    LaunchedEffect(errorMessage) {
+        if (!errorMessage.isNullOrBlank()) {
+            errorShakeTick++
+        }
+    }
 
     // Cancel any in-flight sign-in / auto-sign-in jobs if AuthScreen leaves composition.
     DisposableEffect(Unit) {
@@ -345,6 +366,7 @@ fun AuthScreen(
                         color = MaterialTheme.colorScheme.errorContainer,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .errorShake(errorShakeTick)
                             .testTag("auth_error_banner")
                     ) {
                         Text(
@@ -666,6 +688,7 @@ fun AuthScreen(
 
                             FilledTonalButton(
                                 onClick = {
+                                    if (isEmailBusy || isSigningIn) return@FilledTonalButton
                                     autoSignInJob?.cancel()
                                     autoSignInJob = null
                                     activeSignInJob?.cancel()
@@ -673,6 +696,7 @@ fun AuthScreen(
                                     isCheckingAutoSignIn = false
                                     errorMessage = null
                                     infoMessage = null
+                                    isResetBusy = false
                                     isEmailBusy = true
                                     if (isCreateMode) {
                                         activeSignInJob = createAccountWithEmail(
@@ -716,48 +740,48 @@ fun AuthScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
+                                    .errorShake(errorShakeTick)
                                     .testTag("auth_email_submit_button")
                             ) {
-                                if (isEmailBusy) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(stringResource(R.string.auth_email_working))
-                                } else {
-                                    Text(
-                                        text = stringResource(
-                                            if (isCreateMode) {
-                                                R.string.auth_email_submit_sign_up
-                                            } else {
-                                                R.string.auth_email_submit_sign_in
-                                            }
-                                        ),
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                }
+                                AsyncButtonContent(
+                                    phase = emailSubmitPhase,
+                                    idleLabel = stringResource(
+                                        if (isCreateMode) {
+                                            R.string.auth_email_submit_sign_up
+                                        } else {
+                                            R.string.auth_email_submit_sign_in
+                                        }
+                                    ),
+                                    busyLabel = stringResource(R.string.auth_email_working),
+                                    successLabel = if (isCreateMode) "Created" else "Signed In",
+                                    iconSize = 18.dp
+                                )
                             }
 
                             TextButton(
                                 onClick = {
+                                    if (isEmailBusy || isSigningIn) return@TextButton
                                     errorMessage = null
                                     infoMessage = null
                                     val targetEmail = emailText.trim()
                                     if (targetEmail.isBlank() || !targetEmail.contains("@")) {
                                         errorMessage = "Enter your Gmail or email address above first."
+                                        errorShakeTick++
                                         return@TextButton
                                     }
+                                    isResetBusy = true
                                     isEmailBusy = true
                                     sendPasswordSetupEmail(
                                         context = context,
                                         email = targetEmail,
                                         scope = scope,
                                         onSuccess = {
+                                            isResetBusy = false
                                             isEmailBusy = false
                                             infoMessage = context.getString(R.string.auth_email_reset_sent, targetEmail)
                                         },
                                         onError = { msg ->
+                                            isResetBusy = false
                                             isEmailBusy = false
                                             errorMessage = msg
                                         }
@@ -768,7 +792,13 @@ fun AuthScreen(
                                     .align(Alignment.Start)
                                     .testTag("auth_email_reset_button")
                             ) {
-                                Text(stringResource(R.string.auth_email_reset_cta))
+                                AsyncButtonContent(
+                                    phase = resetPhase,
+                                    idleLabel = stringResource(R.string.auth_email_reset_cta),
+                                    busyLabel = "Sending reset…",
+                                    successLabel = "Reset sent",
+                                    iconSize = 15.dp
+                                )
                             }
                         }
                     }

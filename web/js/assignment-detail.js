@@ -12,7 +12,8 @@ import {
   isItemMissingOnly,
   isItemOverdue,
   parseTeacherComments
-} from './formatters.js?v=32';
+} from './formatters.js?v=33';
+import { flashButtonCopied } from './motion-effects.js?v=2';
 
 function formatItemTypeLabel(raw) {
   const map = {
@@ -261,7 +262,10 @@ export function renderAssignmentDetailScreen({
       onClick: async () => {
         const parts = [String(item.title || '').trim(), `${courseTitle}${hasDue ? ` • Due ${dueFormatted}` : ''}`];
         if (descText) parts.push('', descText);
-        await onCopy?.(parts.filter((line, idx) => idx < 2 || line !== undefined).join('\n').trim());
+        const copied = await onCopy?.(parts.filter((line, idx) => idx < 2 || line !== undefined).join('\n').trim());
+        if (copied !== false) {
+          flashButtonCopied(copyBtn, { copiedLabel: 'Copied', iconSize: 15 });
+        }
       }
     },
     icon('copy', 15),
