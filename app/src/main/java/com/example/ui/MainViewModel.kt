@@ -1012,7 +1012,7 @@ class MainViewModel(
     fun syncCanvas(silentOnSuccess: Boolean = false) {
         if (controls.value.isSyncing || !repository.accountMetadata.value.isConnected) return
         viewModelScope.launch {
-            controls.update { it.copy(isSyncing = true, syncError = null) }
+            controls.update { it.copy(isSyncing = true, connectError = null, syncError = null) }
             try {
                 val result = withTimeout(45_000L) {
                     repository.syncNow()
@@ -1020,15 +1020,23 @@ class MainViewModel(
                 result.fold(
                     onSuccess = { summary ->
                         controls.update {
-                            it.copy(
-                                isSyncing = false,
-                                syncError = null,
-                                snackbarMessage = if (silentOnSuccess) {
-                                    it.snackbarMessage
-                                } else {
-                                    "Canvas up to date (${summary.itemCount} items)"
-                                }
-                            )
+                            if (silentOnSuccess) {
+                                it.copy(
+                                    isSyncing = false,
+                                    connectError = null,
+                                    syncError = null
+                                )
+                            } else {
+                                it.copy(
+                                    isSyncing = false,
+                                    connectError = null,
+                                    syncError = null,
+                                    snackbarMessage = "Canvas up to date (${summary.itemCount} items)",
+                                    snackbarActionLabel = null,
+                                    snackbarEventId = it.snackbarEventId + 1L,
+                                    pendingUndoAction = null
+                                )
+                            }
                         }
                         scheduleWorkspaceAutoSync()
                         DueTodayWidgetUpdater.refreshAllAsync(appContext)
@@ -1039,7 +1047,10 @@ class MainViewModel(
                             it.copy(
                                 isSyncing = false,
                                 syncError = message,
-                                snackbarMessage = message
+                                snackbarMessage = message,
+                                snackbarActionLabel = null,
+                                snackbarEventId = it.snackbarEventId + 1L,
+                                pendingUndoAction = null
                             )
                         }
                     }
@@ -1050,7 +1061,10 @@ class MainViewModel(
                     it.copy(
                         isSyncing = false,
                         syncError = timeoutMessage,
-                        snackbarMessage = timeoutMessage
+                        snackbarMessage = timeoutMessage,
+                        snackbarActionLabel = null,
+                        snackbarEventId = it.snackbarEventId + 1L,
+                        pendingUndoAction = null
                     )
                 }
             } catch (e: CancellationException) {
@@ -1269,9 +1283,14 @@ class MainViewModel(
             repository.disconnectCanvas()
             controls.update {
                 it.copy(
+                    connectError = null,
+                    syncError = null,
                     selectedCourseId = null,
                     selectedItemIdForDetail = null,
-                    snackbarMessage = "Disconnected Canvas account"
+                    snackbarMessage = "Disconnected Canvas account",
+                    snackbarActionLabel = null,
+                    snackbarEventId = it.snackbarEventId + 1L,
+                    pendingUndoAction = null
                 )
             }
             scheduleWorkspaceAutoSync()
