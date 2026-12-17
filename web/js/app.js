@@ -1530,8 +1530,17 @@ async function handleDeleteMyDataAndAccount() {
   if (!targetUser?.uid) return;
   deleteAccountInFlight = true;
   const uid = targetUser.uid;
+  const deleteGen = authSessionGeneration;
   try {
     const result = await deleteAllUserWorkspaceDataCloud(uid);
+    // Re-verify session did not switch before wiping active workspace state or signing out
+    if (authSessionGeneration !== deleteGen || state.user?.uid !== uid) {
+      clearCanvasConnection(uid, { purgeAll: false });
+      purgePerUserLocalStorage(uid);
+      showToast('Account session changed during deletion — new session was left untouched.');
+      return;
+    }
+    authSessionGeneration += 1;
     // Always wipe local device tokens, cached coursework, focus/chat caches, and onboarding flag.
     clearCanvasConnection(uid, { purgeAll: true });
     clearPresenceSessionCache();
@@ -1556,6 +1565,12 @@ async function handleDeleteMyDataAndAccount() {
     } else {
       showToast('Your DueToday data and account have been permanently deleted.', { durationMs: 5000 });
     }
+  } catch (err) {
+    if (err?.code === 'SESSION_CHANGED') {
+      showToast(err.message || 'Signed-in account changed during deletion. Stopped safely.');
+      return;
+    }
+    throw err;
   } finally {
     deleteAccountInFlight = false;
   }
@@ -1638,9 +1653,15 @@ function resetWorkspaceStateForAccountSwitch() {
 async function handleSignOut() {
   if (state.signOutBusy) return;
   state.signOutBusy = true;
+  authSessionGeneration += 1;
+  const leavingUser = state.user;
+  activeAuthUid = '';
+  pendingCloudCanvasMirror = null;
+  state.canvasConn = null;
+  state.cloudCanvasMeta = null;
+  clearCanvasConnection(leavingUser?.uid, { purgeAll: true });
   render();
   try {
-    const leavingUser = state.user;
     if (leavingUser) {
       await setUserPresenceCloud(leavingUser, false).catch(() => {});
     }
@@ -1648,7 +1669,6 @@ async function handleSignOut() {
     clearCanvasConnection(leavingUser?.uid, { purgeAll: true });
     clearPresenceSessionCache();
     broadcastCrossTabAccountEvent('signout', leavingUser?.uid || '');
-    activeAuthUid = '';
     resetWorkspaceStateForAccountSwitch();
     await signOutAccount();
     await purgeStaleFirestoreIndexedDb().catch(() => {});
@@ -1967,13 +1987,21 @@ function applyCanvasSnapshotLocally(uid, snapshot, { resetLocalDone = false } = 
 }
 
 let activeAuthUid = '';
+let authSessionGeneration = 0;
 let pendingCloudCanvasMirror = null;
 let cloudMirrorInFlight = false;
 
 async function flushPendingCanvasCloudMirror({ showFeedback = false } = {}) {
   if (cloudMirrorInFlight || !pendingCloudCanvasMirror) return;
   const payload = pendingCloudCanvasMirror;
-  if (!state.user || state.user.uid !== payload.uid) {
+  const sessionGen = authSessionGeneration;
+  if (
+    state.signOutBusy ||
+    deleteAccountInFlight ||
+    !state.user ||
+    state.user.uid !== payload.uid ||
+    (payload.sessionGen != null && payload.sessionGen !== sessionGen)
+  ) {
     pendingCloudCanvasMirror = null;
     return;
   }
@@ -1981,6 +2009,10 @@ async function flushPendingCanvasCloudMirror({ showFeedback = false } = {}) {
   state.cloudSyncing = true;
   try {
     const summary = await syncCanvasWorkspaceToCloud(payload.uid, payload.snapshot);
+    if (authSessionGeneration !== sessionGen || state.signOutBusy || deleteAccountInFlight || state.user?.uid !== payload.uid) {
+      pendingCloudCanvasMirror = null;
+      return;
+    }
     if (payload.conn) {
       await saveCanvasIntegrationCloud(payload.uid, payload.conn);
     }
@@ -2153,7 +2185,7 @@ function attachWorkspaceSubscription(user) {
       render();
     },
     onCanvasIntegration: (cloudDoc) => {
-      if (state.user?.uid !== user.uid) return;
+      if (state.signOutBusy || deleteAccountInFlight || state.user?.uid !== user.uid) return;
       state.dismissedAnnouncementIds = loadDismissedAnnouncementIds(user.uid);
       const wasLoaded = state.cloudCanvasLoaded;
       const localConn = state.canvasConn;
@@ -2281,12 +2313,13 @@ async function handleRetryCloudSync() {
 }
 
 async function runCanvasSync({ silent = false } = {}) {
-  if (!state.user || !isCanvasConnected() || state.canvasSyncing) return;
+  if (!state.user || state.signOutBusy || deleteAccountInFlight || !isCanvasConnected() || state.canvasSyncing) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     if (!silent) showToast('You are offline — Canvas will sync when reconnected.');
     return;
   }
   const uid = state.user.uid;
+  const sessionGen = authSessionGeneration;
   const conn = state.canvasConn;
   const effectiveProxy = getCanvasProxyUrl();
   if (!effectiveProxy) {
@@ -2323,7 +2356,16 @@ async function runCanvasSync({ silent = false } = {}) {
       'Canvas sync'
     );
 
-    if (!state.user || state.user.uid !== uid) return;
+    if (
+      authSessionGeneration !== sessionGen ||
+      state.signOutBusy ||
+      deleteAccountInFlight ||
+      !state.user ||
+      state.user.uid !== uid
+    ) {
+      syncedSnapshot = null;
+      return;
+    }
 
     applyCanvasSnapshotLocally(uid, syncedSnapshot);
     updatedConn = {
@@ -2347,24 +2389,36 @@ async function runCanvasSync({ silent = false } = {}) {
       );
     }
   } catch (err) {
-    const msg = err?.message || 'Canvas sync failed. Check your connection and try again.';
-    state.canvasSyncError = msg;
-    if (!silent) showToast(msg);
+    if (authSessionGeneration === sessionGen && !state.signOutBusy && state.user?.uid === uid) {
+      const msg = err?.message || 'Canvas sync failed. Check your connection and try again.';
+      state.canvasSyncError = msg;
+      if (!silent) showToast(msg);
+    }
   } finally {
     state.canvasSyncing = false;
     render();
   }
 
   // Mirror to Firestore asynchronously in the background so Canvas sync finishes immediately
-  if (syncedSnapshot && updatedConn && state.user?.uid === uid) {
-    pendingCloudCanvasMirror = { uid, snapshot: syncedSnapshot, conn: updatedConn };
+  if (
+    syncedSnapshot &&
+    updatedConn &&
+    authSessionGeneration === sessionGen &&
+    !state.signOutBusy &&
+    !deleteAccountInFlight &&
+    state.user?.uid === uid
+  ) {
+    pendingCloudCanvasMirror = { uid, sessionGen, snapshot: syncedSnapshot, conn: updatedConn };
     flushPendingCanvasCloudMirror({ showFeedback: false });
   }
 }
 
 async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFeedUrl, sessionOnly = false }) {
-  if (!state.user) throw new Error('Sign in with Google first to sync Canvas.');
+  if (!state.user || state.signOutBusy || deleteAccountInFlight) {
+    throw new Error('Sign in with Google first to sync Canvas.');
+  }
   const uid = state.user.uid;
+  const sessionGen = authSessionGeneration;
   const effectiveProxy = getCanvasProxyUrl();
   if (!effectiveProxy) {
     throw new Error('Canvas proxy URL is required for automatic browser sync.');
@@ -2387,6 +2441,17 @@ async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFe
     22000,
     'Canvas connection'
   );
+
+  // Abort cleanly if user signed out, switched accounts, or started account deletion while fetch was in flight.
+  if (
+    authSessionGeneration !== sessionGen ||
+    state.signOutBusy ||
+    deleteAccountInFlight ||
+    !state.user ||
+    state.user.uid !== uid
+  ) {
+    return;
+  }
 
   applyCanvasSnapshotLocally(uid, snapshot, { resetLocalDone: true });
 
@@ -2422,7 +2487,7 @@ async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFe
       forcePruneItems: true
     }
   };
-  pendingCloudCanvasMirror = { uid, snapshot: replaceSnapshot, conn: nextConn };
+  pendingCloudCanvasMirror = { uid, sessionGen, snapshot: replaceSnapshot, conn: nextConn };
   flushPendingCanvasCloudMirror({ showFeedback: false });
 }
 
@@ -3042,7 +3107,9 @@ async function handleAutoUnlockWithReceipt({
     aiSummary: verification.summary,
     aiExtractedAmountHkd: verification.extractedAmountHkd
   });
-  state.aiSubscription = updatedSub;
+  if (updatedSub) {
+    state.aiSubscription = updatedSub;
+  }
   state.geminiTopUpOpen = false;
   state.geminiPaywallPreselect = null;
   const labelMap = {
@@ -3052,7 +3119,7 @@ async function handleAutoUnlockWithReceipt({
     FLASH_38: 'Flash 3.8',
     TOPUP_100: '+100 Requests Top-Up'
   };
-  showToast(`Receipt verified! ${labelMap[requestedPlan] || 'Gemini Study Helper'} unlocked immediately.`);
+  showToast(`Receipt verified & submitted for ${labelMap[requestedPlan] || 'Gemini Study Helper'} admin activation!`);
   render();
 }
 
@@ -7072,6 +7139,7 @@ async function bootstrap() {
     try {
       const nextUid = user?.uid || '';
       if (!user || nextUid !== activeAuthUid) {
+        authSessionGeneration += 1;
         clearPresenceSessionCache();
         resetWorkspaceStateForAccountSwitch();
       } else {

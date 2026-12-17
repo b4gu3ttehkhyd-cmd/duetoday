@@ -224,8 +224,18 @@ object ScreenAssistStateHolder {
                 isAnalyzing = false,
                 hasCustomRegion = false,
                 statusText = "",
+                latestAnswer = "",
+                lastUsedModel = null,
                 errorMessage = null
             )
         }
+    }
+
+    fun clearForSignOut() {
+        latestWorkspaceContext = ""
+        latestAiAccessStatus = AiAccessStatus()
+        latestAiSubscription = null
+        latestSelectedModel = AiModelChoice.AUTO
+        _state.value = ScreenAssistUiState()
     }
 }

@@ -185,26 +185,29 @@ class GoogleWorkspaceSyncManager(
                     token = token
                 )
             }
-            if (check.isSuccess) {
+            val cachedEntry = check.getOrNull()
+            if (cachedEntry != null && isOwnedDueTodayCalendarEntry(cachedEntry, allowAnyTitle = true)) {
                 return cachedId
             }
             val err = check.exceptionOrNull()
             if (err is WorkspaceAuthExpiredException) throw err
+            // Cached ID is missing, deleted, or not owned by the current student — clear and rediscover/create.
+            credentialsStore.setWorkspaceCalendarId(null)
         }
 
-        // Search existing calendars for an owned "DueToday" secondary calendar
+        // Search existing calendars strictly for an OWNED "DueToday" secondary calendar (never a shared writer calendar)
         var pageToken: String? = null
         do {
             val pageQuery = pageToken?.let { "&pageToken=${encodeQuery(it)}" }.orEmpty()
             val listJson = apiJson(
                 method = "GET",
-                url = "$CALENDAR_BASE_URL/users/me/calendarList?minAccessRole=writer$pageQuery",
+                url = "$CALENDAR_BASE_URL/users/me/calendarList?minAccessRole=owner$pageQuery",
                 token = token
             )
             val entries = listJson.optJSONArray("items") ?: JSONArray()
             for (i in 0 until entries.length()) {
                 val entry = entries.optJSONObject(i) ?: continue
-                if (entry.optString("summary") == CALENDAR_TITLE && !entry.optBoolean("primary", false)) {
+                if (isOwnedDueTodayCalendarEntry(entry, allowAnyTitle = false)) {
                     val foundId = entry.optString("id")
                     if (foundId.isNotBlank()) {
                         credentialsStore.setWorkspaceCalendarId(foundId)
@@ -861,5 +864,17 @@ class GoogleWorkspaceSyncManager(
     private fun sha256(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }.take(24)
+    }
+
+    companion object {
+        internal fun isOwnedDueTodayCalendarEntry(
+            entry: JSONObject,
+            allowAnyTitle: Boolean = false
+        ): Boolean {
+            if (entry.optBoolean("primary", false)) return false
+            if (!entry.optString("accessRole").equals("owner", ignoreCase = true)) return false
+            if (!allowAnyTitle && entry.optString("summary") != CALENDAR_TITLE) return false
+            return true
+        }
     }
 }

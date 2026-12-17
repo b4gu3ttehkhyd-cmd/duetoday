@@ -10,6 +10,7 @@ import {
   isAllowedCanvasHost as workerIsAllowedCanvasHost,
   isAllowedFirebaseAppId as workerIsAllowedFirebaseAppId,
   verifyFirebaseIdToken as workerVerifyFirebaseIdToken,
+  verifyClientAttestationForAppCheck as workerVerifyAttestation,
   corsHeadersFor as workerCorsHeadersFor,
   jsonResponse as workerJsonResponse
 } from './worker.js';
@@ -22,7 +23,9 @@ import {
   hasDisallowedQueryToken as serverHasDisallowedQueryToken,
   isAllowedCanvasHost as serverIsAllowedCanvasHost,
   isAllowedFirebaseAppId as serverIsAllowedFirebaseAppId,
-  verifyFirebaseIdToken as serverVerifyFirebaseIdToken
+  verifyFirebaseIdToken as serverVerifyFirebaseIdToken,
+  verifyServerAppCheckAttestation,
+  evaluateServerAiEntitlement
 } from '../server.mjs';
 
 import {
@@ -38,7 +41,11 @@ import {
 } from '../web/js/security-utils.js';
 
 import { parseCanvasIcsText } from '../web/js/canvas.js';
-import { parseScheduleFromPlainText } from '../web/js/schedule-scanner.js';
+import {
+  parseScheduleFromPlainText,
+  cleanCardTitle,
+  computeSafeOcrDimensions
+} from '../web/js/schedule-scanner.js';
 
 const PROJECT_ID = 'gen-lang-client-0478206806';
 const NOW_SEC = 1_750_000_000;
@@ -421,5 +428,295 @@ test('OAuth & redirect allowlist blocks external, protocol-relative, encoded, ba
     const cors = workerCorsHeadersFor(spoof, {});
     assert.notEqual(cors['Access-Control-Allow-Origin'], spoof);
   }
+});
+
+test('M4: App Check minting rejects unattested requests, bad origins, and unconfigured verifiers, and succeeds only with valid attestation', async () => {
+  const webAppId = '1:657237958495:web:2c4b47d176ef89166fb468';
+  const androidAppId = '1:657237958495:android:c99c8e18e6ef89166fb468';
+
+  for (const verifyFn of [workerVerifyAttestation, verifyServerAppCheckAttestation]) {
+    // Web request without Origin rejected
+    const noOrigin = await verifyFn({
+      appId: webAppId,
+      body: { turnstileToken: 'tok_123' },
+      origin: '',
+      clientIp: '203.0.113.10',
+      env: { TURNSTILE_SECRET_KEY: 'secret_ts' }
+    });
+    assert.equal(noOrigin.ok, false);
+    assert.equal(noOrigin.status, 403);
+
+    // Web request with disallowed Origin rejected
+    const badOrigin = await verifyFn({
+      appId: webAppId,
+      body: { turnstileToken: 'tok_123' },
+      origin: 'https://evil.example.com',
+      clientIp: '203.0.113.10',
+      env: { TURNSTILE_SECRET_KEY: 'secret_ts' }
+    });
+    assert.equal(badOrigin.ok, false);
+    assert.equal(badOrigin.status, 403);
+
+    // Web request with identity/appId only (no attestation token) rejected
+    const identityOnly = await verifyFn({
+      appId: webAppId,
+      body: {},
+      origin: 'https://duetodays.com',
+      clientIp: '203.0.113.10',
+      env: { TURNSTILE_SECRET_KEY: 'secret_ts' }
+    });
+    assert.equal(identityOnly.ok, false);
+    assert.equal(identityOnly.status, 403);
+
+    // Web Turnstile fails closed with 503 if secret not configured
+    const unconfigured = await verifyFn({
+      appId: webAppId,
+      body: { turnstileToken: 'tok_123' },
+      origin: 'https://duetodays.com',
+      clientIp: '203.0.113.10',
+      env: {}
+    });
+    assert.equal(unconfigured.ok, false);
+    assert.equal(unconfigured.status, 503);
+
+    // Web Turnstile rejects hostname mismatch
+    const hostMismatch = await verifyFn({
+      appId: webAppId,
+      body: { turnstileToken: 'tok_123' },
+      origin: 'https://duetodays.com',
+      clientIp: '203.0.113.10',
+      env: { TURNSTILE_SECRET_KEY: 'secret_ts' },
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ success: true, hostname: 'attacker.example.com' }), { status: 200 })
+    });
+    assert.equal(hostMismatch.ok, false);
+    assert.equal(hostMismatch.status, 403);
+
+    // Web Turnstile succeeds when verified and hostname matches
+    const webOk = await verifyFn({
+      appId: webAppId,
+      body: { turnstileToken: 'tok_valid' },
+      origin: 'https://duetodays.com',
+      clientIp: '203.0.113.10',
+      env: { TURNSTILE_SECRET_KEY: 'secret_ts' },
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ success: true, hostname: 'duetodays.com' }), { status: 200 })
+    });
+    assert.equal(webOk.ok, true);
+    assert.equal(webOk.method, 'turnstile');
+
+    // Android without Play Integrity token rejected
+    const androidNoToken = await verifyFn({
+      appId: androidAppId,
+      body: {},
+      origin: '',
+      clientIp: '203.0.113.10',
+      accessToken: 'goog_tok',
+      env: { PLAY_INTEGRITY_PACKAGE_NAME: 'com.aistudio.duetoday.qvxrmk' }
+    });
+    assert.equal(androidNoToken.ok, false);
+    assert.equal(androidNoToken.status, 403);
+
+    // Android fails closed if verifier/credentials unconfigured
+    const androidUnconfigured = await verifyFn({
+      appId: androidAppId,
+      body: { playIntegrityToken: 'integrity_tok' },
+      origin: '',
+      clientIp: '203.0.113.10',
+      accessToken: '',
+      env: {}
+    });
+    assert.equal(androidUnconfigured.ok, false);
+    assert.equal(androidUnconfigured.status, 503);
+
+    // Android rejects weak integrity verdict
+    const androidWeak = await verifyFn({
+      appId: androidAppId,
+      body: { playIntegrityToken: 'integrity_tok' },
+      origin: '',
+      clientIp: '203.0.113.10',
+      accessToken: 'goog_tok',
+      env: { PLAY_INTEGRITY_PACKAGE_NAME: 'com.aistudio.duetoday.qvxrmk' },
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            tokenPayloadExternal: {
+              requestDetails: { requestPackageName: 'com.aistudio.duetoday.qvxrmk' },
+              appIntegrity: { appRecognitionVerdict: 'UNRECOGNIZED_VERSION' },
+              deviceIntegrity: { deviceRecognitionVerdict: [] }
+            }
+          }),
+          { status: 200 }
+        )
+    });
+    assert.equal(androidWeak.ok, false);
+    assert.equal(androidWeak.status, 403);
+
+    // Android succeeds with genuine Play Integrity verdict
+    const androidOk = await verifyFn({
+      appId: androidAppId,
+      body: { playIntegrityToken: 'integrity_tok' },
+      origin: '',
+      clientIp: '203.0.113.10',
+      accessToken: 'goog_tok',
+      env: { PLAY_INTEGRITY_PACKAGE_NAME: 'com.aistudio.duetoday.qvxrmk' },
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            tokenPayloadExternal: {
+              requestDetails: { requestPackageName: 'com.aistudio.duetoday.qvxrmk' },
+              appIntegrity: { appRecognitionVerdict: 'PLAY_RECOGNIZED' },
+              deviceIntegrity: { deviceRecognitionVerdict: ['MEETS_DEVICE_INTEGRITY'] }
+            }
+          }),
+          { status: 200 }
+        )
+    });
+    assert.equal(androidOk.ok, true);
+    assert.equal(androidOk.method, 'play_integrity');
+  }
+});
+
+test('L13 & L3: Server AI entitlement blocks unpaid paid-tier requests, exhausted free tier, expired buckets, and unverified admin claims', () => {
+  const nowMs = Date.UTC(2026, 11, 17, 12, 0, 0);
+
+  // Unpaid user requesting NEON denied
+  const unpaidNeon = evaluateServerAiEntitlement({
+    email: 'student@gmail.com',
+    emailVerified: true,
+    requestedModel: 'NEON',
+    subscription: null,
+    nowMs
+  });
+  assert.equal(unpaidNeon.allowed, false);
+  assert.equal(unpaidNeon.statusCode, 403);
+
+  // Exhausted free-lite user denied
+  const exhaustedFree = evaluateServerAiEntitlement({
+    email: 'student@gmail.com',
+    emailVerified: true,
+    requestedModel: 'FREE_LITE',
+    subscription: { freeLiteUsed: 100 },
+    nowMs
+  });
+  assert.equal(exhaustedFree.allowed, false);
+  assert.equal(exhaustedFree.statusCode, 403);
+
+  // Active free-lite allowed + returns +1 consume patch
+  const freeOk = evaluateServerAiEntitlement({
+    email: 'student@gmail.com',
+    emailVerified: true,
+    requestedModel: 'FREE_LITE',
+    subscription: { freeLiteUsed: 12 },
+    nowMs
+  });
+  assert.equal(freeOk.allowed, true);
+  assert.equal(freeOk.consumePatch.mode, 'freeLite');
+  assert.equal(freeOk.consumePatch.nextFreeLiteUsed, 13);
+
+  // Expired paid bucket denied even if other tier or legacy limit looks non-zero
+  const expiredNeon = evaluateServerAiEntitlement({
+    email: 'student@gmail.com',
+    emailVerified: true,
+    requestedModel: 'NEON',
+    subscription: {
+      plan: 'BUNDLE_ALL',
+      monthlyLimit: 180,
+      expiresAtMillis: nowMs + 86_400_000,
+      neonLimit: 80,
+      neonUsed: 0,
+      neonExpiresAtMillis: nowMs - 1000,
+      flashLimit: 100,
+      flashUsed: 0,
+      flashExpiresAtMillis: nowMs + 86_400_000
+    },
+    nowMs
+  });
+  assert.equal(expiredNeon.allowed, false);
+  assert.equal(expiredNeon.statusCode, 403);
+
+  // Unexpired Flash bucket allowed
+  const flashOk = evaluateServerAiEntitlement({
+    email: 'student@gmail.com',
+    emailVerified: true,
+    requestedModel: 'FLASH_38',
+    subscription: {
+      plan: 'BUNDLE_ALL',
+      monthlyLimit: 180,
+      requestsUsed: 5,
+      flashLimit: 100,
+      flashUsed: 5,
+      flashExpiresAtMillis: nowMs + 86_400_000
+    },
+    nowMs
+  });
+  assert.equal(flashOk.allowed, true);
+  assert.equal(flashOk.consumePatch.mode, 'bucket');
+  assert.equal(flashOk.consumePatch.nextUsed, 6);
+
+  // L3: Admin email with emailVerified=false gets NO admin bypass
+  const unverifiedAdmin = evaluateServerAiEntitlement({
+    email: 'jeffreythepie@gmail.com',
+    emailVerified: false,
+    requestedModel: 'NEON',
+    subscription: null,
+    nowMs
+  });
+  assert.equal(unverifiedAdmin.allowed, false);
+  assert.equal(Boolean(unverifiedAdmin.isAdmin), false);
+
+  // Verified admin gets bypass
+  const verifiedAdmin = evaluateServerAiEntitlement({
+    email: 'jeffreythepie@gmail.com',
+    emailVerified: true,
+    requestedModel: 'NEON',
+    subscription: null,
+    nowMs
+  });
+  assert.equal(verifiedAdmin.allowed, true);
+  assert.equal(verifiedAdmin.isAdmin, true);
+});
+
+test('L14, L15, L16: parseCanvasIcsText pathological brackets, cleanCardTitle punctuation, and computeSafeOcrDimensions bounds are linear and capped', () => {
+  // L14: Pathological bracket SUMMARY through full parseCanvasIcsText pipeline
+  const pathologicalIcs = [
+    'BEGIN:VCALENDAR',
+    'BEGIN:VEVENT',
+    'UID:evt_bracket_1',
+    `SUMMARY:${'['.repeat(20_000)}Problem Set [MATH-201]`,
+    'DTSTART:20261220T120000Z',
+    'END:VEVENT',
+    'END:VCALENDAR'
+  ].join('\n');
+  const tIcsStart = performance.now();
+  const parsedIcs = parseCanvasIcsText(pathologicalIcs, 'hkaa.instructure.com');
+  const icsElapsed = performance.now() - tIcsStart;
+  assert.ok(icsElapsed < 50, `Expected parseCanvasIcsText < 50ms, got ${icsElapsed.toFixed(1)}ms`);
+  assert.equal(parsedIcs.items.length, 1);
+  assert.ok(parsedIcs.items[0].title.length <= 400);
+
+  // L15: Pathological trailing/leading punctuation in cleanCardTitle
+  assert.equal(cleanCardTitle('•• -- Biology B | -- '), 'Biology B');
+  const evilTitle = `   ${'•-| '.repeat(12_500)}AP Chemistry`;
+  const tCleanStart = performance.now();
+  const cleaned = cleanCardTitle(evilTitle);
+  const cleanElapsed = performance.now() - tCleanStart;
+  assert.ok(cleanElapsed < 50, `Expected cleanCardTitle < 50ms, got ${cleanElapsed.toFixed(1)}ms`);
+  assert.equal(typeof cleaned, 'string');
+
+  // L16: computeSafeOcrDimensions enforces <=2x upscale, <=2400px edge, <=4.5M px, and rejects huge/invalid sizes
+  const smallUpscale = computeSafeOcrDimensions(800, 600);
+  assert.deepEqual(smallUpscale, { width: 1600, height: 1200 });
+
+  const tallBounded = computeSafeOcrDimensions(100, 8000);
+  assert.ok(Math.max(tallBounded.width, tallBounded.height) <= 2400);
+  assert.ok(tallBounded.width * tallBounded.height <= 4_500_000);
+
+  const square4k = computeSafeOcrDimensions(4000, 4000);
+  assert.ok(Math.max(square4k.width, square4k.height) <= 2400);
+  assert.ok(square4k.width * square4k.height <= 4_500_000);
+
+  assert.throws(() => computeSafeOcrDimensions(0, 500));
+  assert.throws(() => computeSafeOcrDimensions(20_000, 20_000));
 });
 

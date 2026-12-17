@@ -430,7 +430,7 @@ fun AccountCoursesScreen(
             }
         }
 
-        if (isAdminAiEmail(uiState.signedInEmail)) {
+        if (isAdminAiEmail(uiState.signedInEmail, isEmailVerified = uiState.isSignedInEmailVerified)) {
             item(key = "admin_presence_console_card", contentType = "settings_card") {
                 val onlineCount = remember(geminiState.adminPresenceUsers) {
                     geminiState.adminPresenceUsers.count { it.online }

@@ -119,6 +119,31 @@ object WidgetConfigStore {
         editor.apply()
     }
 
+    /**
+     * Clears account-scoped course filters, excluded grade IDs, and class day offsets from all
+     * stored widget configs & templates on sign-out or account switch while preserving theme style.
+     */
+    fun clearAccountScopedFilters(context: Context) {
+        val sp = prefs(context)
+        val editor = sp.edit()
+        sp.all.forEach { (key, value) ->
+            when {
+                key.startsWith(PREFIX_CLASS_DAY_OFFSET) || key.startsWith(PREFIX_CLASS_DAY_STAMP) -> {
+                    editor.remove(key)
+                }
+                (key.startsWith(PREFIX_INSTANCE) || key.startsWith(PREFIX_TEMPLATE)) && value is String -> {
+                    runCatching {
+                        val obj = JSONObject(value)
+                        obj.remove("selectedCourseId")
+                        obj.put("excludedGradeCourseIds", JSONArray())
+                        editor.putString(key, obj.toString())
+                    }
+                }
+            }
+        }
+        editor.apply()
+    }
+
     fun loadTemplate(context: Context, kind: DueTodayWidgetKind): WidgetStyleConfig {
         val raw = prefs(context).getString(PREFIX_TEMPLATE + kind.id, null)
         if (!raw.isNullOrBlank()) {

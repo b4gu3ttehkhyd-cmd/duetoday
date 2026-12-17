@@ -40,7 +40,10 @@ import com.example.data.security.SecureCredentialsStore
 import com.example.data.security.UrlSecurityValidator
 import com.example.reminders.ClassReminderScheduler
 import com.example.widgets.DueTodayWidgetUpdater
+import com.example.widgets.WidgetActionAuth
 import com.example.widgets.WidgetConfigStore
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.JsonEncodingException
@@ -63,6 +66,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import java.util.Locale
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -164,7 +168,10 @@ class CanvasRepository(
                 _aiPaymentRequest.value = null
                 credentialsStore.resetForAccountSwitch(newOwnerUid = uid)
                 FocusTimerStore(appContext).clearForAccountSwitch()
+                WidgetActionAuth.rotateSecret(appContext)
+                WidgetConfigStore.clearAccountScopedFilters(appContext)
                 rescheduleRemindersInternal()
+                runCatching { DueTodayWidgetUpdater.refreshAllNow(appContext) }
                 accountIsolationCompleted = true
                 return@withContext true
             }
@@ -197,7 +204,10 @@ class CanvasRepository(
             _aiPaymentRequest.value = null
             credentialsStore.resetForAccountSwitch(newOwnerUid = null)
             FocusTimerStore(appContext).clearForAccountSwitch()
+            WidgetActionAuth.rotateSecret(appContext)
+            WidgetConfigStore.clearAccountScopedFilters(appContext)
             rescheduleRemindersInternal()
+            runCatching { DueTodayWidgetUpdater.refreshAllNow(appContext) }
             accountIsolationCompleted = false
         }
     }
@@ -622,6 +632,13 @@ class CanvasRepository(
     suspend fun pushAllLocalToCloud(): Result<Unit> = withContext(Dispatchers.IO) {
         val syncRepo = cloudSync ?: return@withContext Result.success(Unit)
         val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return@withContext Result.success(Unit)
+        // Always complete local account isolation and verify active session ownership before reading or uploading Room data
+        ensureLocalAccountIsolation()
+        val liveUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        val localOwnerUid = credentialsStore.getDataOwnerUid()
+        if (liveUid != uid || localOwnerUid != uid) {
+            return@withContext Result.failure(IOException("Account session changed before cloud sync could run."))
+        }
         _cloudSyncStatus.value = CloudSyncStatus.Syncing
         val result: Result<Unit> = try {
             withTimeout(22_000L) {
@@ -1150,6 +1167,8 @@ class CanvasRepository(
     suspend fun disconnectCanvas() = withContext(Dispatchers.IO) {
         credentialsStore.clearConnection()
         canvasDao.clearAll()
+        WidgetConfigStore.clearAccountScopedFilters(appContext)
+        runCatching { DueTodayWidgetUpdater.refreshAllNow(appContext) }
         val syncRepo = cloudSync
         val uid = signedInUserId?.takeIf { it.isNotBlank() }
         if (syncRepo != null && uid != null) {
@@ -2126,21 +2145,29 @@ class CanvasRepository(
     ): Result<SyncSummary> = withContext(Dispatchers.IO) {
         try {
             ensureLocalAccountIsolation()
+            val validatedIcsUrl = UrlSecurityValidator.normalizeAndValidateIcsUrl(icsUrl).getOrElse {
+                throw IOException(it.message ?: "Only public HTTPS Canvas calendar feed links are allowed.")
+            }
             val client = sharedOkHttpClient.newBuilder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
-                .followRedirects(true)
+                .dns(UrlSecurityValidator.safePublicDns)
+                .followRedirects(false)
                 .followSslRedirects(false)
                 .build()
 
             val request = Request.Builder()
-                .url(icsUrl)
+                .url(validatedIcsUrl)
                 .cacheControl(CacheControl.FORCE_NETWORK)
                 .header("Cache-Control", "no-cache, no-store")
                 .header("Accept", "text/calendar, text/plain;q=0.9")
                 .build()
 
-            val bodyText = client.newCall(request).execute().use { response ->
+            val bodyText = UrlSecurityValidator.executeWithSafeRedirects(
+                client = client,
+                initialRequest = request,
+                allowCrossOriginRedirects = true
+            ).use { response ->
                 if (!response.isSuccessful) {
                     val msg = when (response.code) {
                         401, 403 -> "Calendar feed access denied (${response.code}). Copy a fresh Calendar Feed link from Canvas."
@@ -2255,20 +2282,53 @@ class CanvasRepository(
         }
 
     private fun createCanvasApiService(baseUrl: String, accessToken: String): CanvasApiService {
+        val safeBaseUrl = UrlSecurityValidator.normalizeAndValidateCanvasBaseUrl(baseUrl).getOrElse {
+            throw IOException(it.message ?: "Only public HTTPS school Canvas URLs are supported.")
+        }
         val okHttp = sharedOkHttpClient.newBuilder()
+            .dns(UrlSecurityValidator.safePublicDns)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .addInterceptor { chain ->
-                val request = chain.request().newBuilder()
+                val incoming = chain.request()
+                UrlSecurityValidator.validateSafeHttpsUrl(incoming.url).getOrElse {
+                    throw IOException("Blocked Canvas API request to unsafe host: ${it.message}")
+                }
+                var currentRequest = incoming.newBuilder()
                     .cacheControl(CacheControl.FORCE_NETWORK)
                     .header("Cache-Control", "no-cache, no-store")
                     .header("Authorization", "Bearer $accessToken")
                     .header("Accept", "application/json")
                     .build()
-                chain.proceed(request)
+                val initialHost = currentRequest.url.host.lowercase(Locale.US)
+                val initialPort = currentRequest.url.port
+                for (hop in 0..3) {
+                    val response = chain.proceed(currentRequest)
+                    if (response.code !in setOf(301, 302, 303, 307, 308)) {
+                        return@addInterceptor response
+                    }
+                    val location = response.header("Location")?.trim().orEmpty()
+                    response.close()
+                    if (location.isEmpty() || hop == 3) {
+                        throw IOException("Canvas API redirected unexpectedly.")
+                    }
+                    val nextUrl = currentRequest.url.resolve(location)
+                        ?: throw IOException("Invalid Canvas API redirect target.")
+                    UrlSecurityValidator.validateSafeHttpsUrl(nextUrl).getOrElse {
+                        throw IOException("Blocked Canvas API redirect to unsafe host: ${it.message}")
+                    }
+                    val sameOrigin = nextUrl.host.equals(initialHost, ignoreCase = true) && nextUrl.port == initialPort
+                    if (!sameOrigin) {
+                        throw IOException("Blocked cross-origin Canvas API redirect to ${nextUrl.host}.")
+                    }
+                    currentRequest = currentRequest.newBuilder().url(nextUrl).build()
+                }
+                throw IOException("Too many redirects from Canvas API.")
             }
             .build()
 
         return Retrofit.Builder()
-            .baseUrl(baseUrl)
+            .baseUrl(safeBaseUrl)
             .client(okHttp)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
@@ -2380,7 +2440,7 @@ class CanvasRepository(
         receiptHash: String,
         aiSummary: String,
         aiExtractedAmountHkd: Double
-    ): Result<CloudAiSubscription> {
+    ): Result<CloudAiSubscription?> {
         val uid = signedInUserId?.takeIf { it.isNotBlank() }
             ?: return Result.failure(IOException("Please sign in first."))
         val syncRepo = cloudSync
@@ -2397,7 +2457,9 @@ class CanvasRepository(
             aiSummary = aiSummary,
             aiExtractedAmountHkd = aiExtractedAmountHkd
         ).onSuccess { updatedSub ->
-            _aiSubscription.value = updatedSub
+            if (updatedSub != null) {
+                _aiSubscription.value = updatedSub
+            }
         }
     }
 

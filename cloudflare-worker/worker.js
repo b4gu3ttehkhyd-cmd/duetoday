@@ -451,6 +451,186 @@ function parseExpireTimeMillis(token, ttlRaw) {
   return Date.now() + 55 * 60 * 1000;
 }
 
+function parseAppIdPlatform(appId) {
+  const match = /^1:\d+:(web|android):[a-fA-F0-9]+$/.exec(String(appId || '').trim());
+  return match ? match[1] : '';
+}
+
+async function verifyClientAttestationForAppCheck({
+  appId,
+  body,
+  origin,
+  clientIp,
+  env = {},
+  accessToken = '',
+  fetchImpl = fetch
+}) {
+  const platform = parseAppIdPlatform(appId);
+  if (!platform) {
+    return { ok: false, status: 400, error: 'Invalid Firebase appId platform.' };
+  }
+
+  if (platform === 'web') {
+    const allowedOrigins = getAllowedOrigins(env);
+    if (!origin || !allowedOrigins.includes(origin)) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Web App Check minting requires an allowed browser Origin header.'
+      };
+    }
+    let expectedHost = '';
+    try {
+      expectedHost = new URL(origin).hostname.toLowerCase();
+    } catch {
+      return { ok: false, status: 403, error: 'Malformed Origin header.' };
+    }
+
+    const turnstileToken = String(body?.turnstileToken || '').trim();
+    const recaptchaToken = String(body?.recaptchaToken || '').trim();
+
+    if (turnstileToken) {
+      if (turnstileToken.length > 4096) {
+        return { ok: false, status: 400, error: 'Turnstile attestation token is oversized.' };
+      }
+      const secret = String(env.TURNSTILE_SECRET_KEY || '').trim();
+      if (!secret) {
+        return {
+          ok: false,
+          status: 503,
+          error: 'Web attestation verifier (TURNSTILE_SECRET_KEY) is not configured.'
+        };
+      }
+      const form = new URLSearchParams({ secret, response: turnstileToken });
+      if (clientIp && clientIp !== 'unknown') form.set('remoteip', clientIp);
+      const verifyRes = await fetchImpl('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString()
+      });
+      const verifyJson = await verifyRes.json().catch(() => ({}));
+      const verifiedHost = String(verifyJson?.hostname || '').trim().toLowerCase();
+      if (!verifyRes.ok || verifyJson?.success !== true || (verifiedHost && verifiedHost !== expectedHost)) {
+        return { ok: false, status: 403, error: 'Turnstile client attestation failed.' };
+      }
+      return { ok: true, method: 'turnstile' };
+    }
+
+    if (recaptchaToken) {
+      if (recaptchaToken.length > 8192) {
+        return { ok: false, status: 400, error: 'reCAPTCHA attestation token is oversized.' };
+      }
+      const entApiKey = String(env.RECAPTCHA_ENTERPRISE_API_KEY || '').trim();
+      const entSiteKey = String(env.RECAPTCHA_ENTERPRISE_SITE_KEY || '').trim();
+      const entProjectId = String(env.FIREBASE_PROJECT_ID || DUETODAY_DEFAULT_PROJECT_ID).trim();
+      if (entApiKey && entSiteKey) {
+        const assessUrl = `https://recaptchaenterprise.googleapis.com/v1/projects/${encodeURIComponent(entProjectId)}/assessments?key=${encodeURIComponent(entApiKey)}`;
+        const assessRes = await fetchImpl(assessUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            event: {
+              token: recaptchaToken,
+              siteKey: entSiteKey,
+              expectedAction: String(body?.attestationAction || 'APP_CHECK').slice(0, 64)
+            }
+          })
+        });
+        const assessJson = await assessRes.json().catch(() => ({}));
+        const props = assessJson?.tokenProperties || {};
+        const score = Number(assessJson?.riskAnalysis?.score);
+        const tokenHost = String(props?.hostname || '').trim().toLowerCase();
+        if (
+          !assessRes.ok ||
+          props.valid !== true ||
+          !Number.isFinite(score) ||
+          score < 0.5 ||
+          (tokenHost && tokenHost !== expectedHost)
+        ) {
+          return { ok: false, status: 403, error: 'reCAPTCHA Enterprise attestation failed.' };
+        }
+        return { ok: true, method: 'recaptcha_enterprise' };
+      }
+
+      const secret = String(env.RECAPTCHA_SECRET_KEY || '').trim();
+      if (!secret) {
+        return {
+          ok: false,
+          status: 503,
+          error: 'Web attestation verifier (RECAPTCHA_SECRET_KEY) is not configured.'
+        };
+      }
+      const form = new URLSearchParams({ secret, response: recaptchaToken });
+      if (clientIp && clientIp !== 'unknown') form.set('remoteip', clientIp);
+      const verifyRes = await fetchImpl('https://www.google.com/recaptcha/api/siteverify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString()
+      });
+      const verifyJson = await verifyRes.json().catch(() => ({}));
+      const verifiedHost = String(verifyJson?.hostname || '').trim().toLowerCase();
+      const score = verifyJson?.score === undefined ? 1 : Number(verifyJson.score);
+      if (
+        !verifyRes.ok ||
+        verifyJson?.success !== true ||
+        !Number.isFinite(score) ||
+        score < 0.5 ||
+        (verifiedHost && verifiedHost !== expectedHost)
+      ) {
+        return { ok: false, status: 403, error: 'reCAPTCHA client attestation failed.' };
+      }
+      return { ok: true, method: 'recaptcha_v3' };
+    }
+
+    return {
+      ok: false,
+      status: 403,
+      error: 'Client attestation token (reCAPTCHA or Turnstile) is required. Identity alone cannot mint App Check tokens.'
+    };
+  }
+
+  // Android platform: require cryptographic Play Integrity attestation token
+  const integrityToken = String(body?.playIntegrityToken || '').trim();
+  if (!integrityToken || integrityToken.length > 16384) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Android App Check minting requires a valid Play Integrity attestation token.'
+    };
+  }
+  const packageName = String(env.PLAY_INTEGRITY_PACKAGE_NAME || '').trim();
+  if (!packageName || !accessToken) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Android Play Integrity verification is not configured on this worker.'
+    };
+  }
+  const decodeUrl = `https://playintegrity.googleapis.com/v1/${encodeURIComponent(packageName)}:decodeIntegrityToken`;
+  const decodeRes = await fetchImpl(decodeUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ integrity_token: integrityToken })
+  });
+  const decodeJson = await decodeRes.json().catch(() => ({}));
+  const payload = decodeJson?.tokenPayloadExternal || {};
+  const reqPkg = String(payload?.requestDetails?.requestPackageName || '').trim();
+  const appVerdict = String(payload?.appIntegrity?.appRecognitionVerdict || '').trim();
+  const deviceVerdicts = Array.isArray(payload?.deviceIntegrity?.deviceRecognitionVerdict)
+    ? payload.deviceIntegrity.deviceRecognitionVerdict
+    : [];
+  const hasDeviceIntegrity =
+    deviceVerdicts.includes('MEETS_DEVICE_INTEGRITY') ||
+    deviceVerdicts.includes('MEETS_STRONG_INTEGRITY');
+  if (!decodeRes.ok || reqPkg !== packageName || appVerdict !== 'PLAY_RECOGNIZED' || !hasDeviceIntegrity) {
+    return { ok: false, status: 403, error: 'Android Play Integrity attestation verification failed.' };
+  }
+  return { ok: true, method: 'play_integrity' };
+}
+
 async function handleAppCheckTokenRequest(request, env, cors, origin) {
   if (origin && !getAllowedOrigins(env).includes(origin)) {
     return jsonResponse({ error: 'Origin is not allowed.' }, 403, cors);
@@ -525,6 +705,20 @@ async function handleAppCheckTokenRequest(request, env, cors, origin) {
 
   try {
     const cryptoKey = await importServiceAccountPrivateKey(sa);
+    const accessToken = await getGoogleOAuthAccessToken(sa, cryptoKey);
+
+    const attestation = await verifyClientAttestationForAppCheck({
+      appId,
+      body,
+      origin,
+      clientIp,
+      env,
+      accessToken
+    });
+    if (!attestation.ok) {
+      return jsonResponse({ error: attestation.error }, attestation.status || 403, cors);
+    }
+
     const nowSec = Math.floor(Date.now() / 1000);
     const customToken = await signRs256Jwt(
       {
@@ -538,7 +732,6 @@ async function handleAppCheckTokenRequest(request, env, cors, origin) {
       cryptoKey
     );
 
-    const accessToken = await getGoogleOAuthAccessToken(sa, cryptoKey);
     const safeProjectId = encodeURIComponent(sa.projectId);
     const safeAppId = encodeURIComponent(appId).replace(/%3A/gi, ':');
     const exchangeUrl = `https://firebaseappcheck.googleapis.com/v1/projects/${safeProjectId}/apps/${safeAppId}:exchangeCustomToken`;
@@ -771,6 +964,7 @@ export {
   isAllowedCanvasHost,
   isAllowedFirebaseAppId,
   verifyFirebaseIdToken,
+  verifyClientAttestationForAppCheck,
   corsHeadersFor,
   jsonResponse
 };

@@ -21,6 +21,7 @@ import com.example.ai.MAX_GEMINI_ATTACHMENTS
 import com.example.ai.ReceiptVerificationResult
 import com.example.ai.SavedGeminiChat
 import com.example.ai.ScheduleScreenshotExtractor
+import com.example.ai.ScreenAssistService
 import com.example.ai.ScreenAssistStateHolder
 import com.example.ai.StudyContextBuilder
 import com.example.auth.GoogleWorkspaceAuthHelper
@@ -37,6 +38,7 @@ import com.example.data.cloud.CloudUserPresence
 import com.example.data.cloud.TOPUP_REQUESTS_AMOUNT
 import com.example.data.cloud.evaluateAiAccess
 import com.example.data.cloud.isAdminAiEmail
+import com.example.data.cloud.isConfiguredAdminEmailCandidate
 import com.example.data.cloud.loadSelectedAiModel
 import com.example.data.cloud.loadSelectedAiSourceMode
 import com.example.data.cloud.saveSelectedAiModel
@@ -64,6 +66,8 @@ import com.example.ui.util.DueBucket
 import com.example.ui.util.DueDateFormatter
 import com.example.ui.util.GradeFormatter
 import com.example.widgets.DueTodayWidgetUpdater
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -275,6 +279,7 @@ private data class UiControlState(
 data class MainUiState(
     val signedInEmail: String = "",
     val signedInDisplayName: String = "",
+    val isSignedInEmailVerified: Boolean = false,
     val cloudSyncStatus: CloudSyncStatus = CloudSyncStatus.Syncing,
     val workspaceSyncStatus: WorkspaceSyncStatus = WorkspaceSyncStatus.Disabled,
     val account: AccountMetadata = AccountMetadata(),
@@ -333,6 +338,7 @@ class MainViewModel(
     private val appContext: Context,
     private val signedInEmail: String,
     private val signedInDisplayName: String,
+    private val signedInEmailVerified: Boolean = false,
     private val repository: CanvasRepository,
     private val credentialsStore: SecureCredentialsStore,
     private val workspaceSyncManager: GoogleWorkspaceSyncManager,
@@ -341,6 +347,13 @@ class MainViewModel(
     private val appUpdateChecker: AppUpdateChecker = AppUpdateChecker(appContext)
 ) : ViewModel() {
 
+    private fun currentEmailVerified(): Boolean =
+        runCatching { Firebase.auth.currentUser?.isEmailVerified }.getOrNull() ?: signedInEmailVerified
+
+    private fun isVerifiedAdminSession(): Boolean =
+        isAdminAiEmail(signedInEmail, isEmailVerified = currentEmailVerified())
+
+    private val accountIsolated = MutableStateFlow(false)
     private val controls = MutableStateFlow(UiControlState())
 
     private val _screenshotImportState = MutableStateFlow<ScreenshotImportUiState>(ScreenshotImportUiState.Idle)
@@ -348,7 +361,11 @@ class MainViewModel(
 
     private val _geminiState = MutableStateFlow(
         GeminiStudyUiState(
-            aiAccessStatus = evaluateAiAccess(email = signedInEmail, subscription = null),
+            aiAccessStatus = evaluateAiAccess(
+                email = signedInEmail,
+                subscription = null,
+                isEmailVerified = signedInEmailVerified
+            ),
             selectedAiModel = loadSelectedAiModel(appContext).also {
                 ScreenAssistStateHolder.setSelectedModel(it)
             },
@@ -367,7 +384,7 @@ class MainViewModel(
     private var presenceWriteJob: Job? = null
 
     private val focusTimerStore = FocusTimerStore(appContext)
-    private val _focusState = MutableStateFlow(focusTimerStore.loadState())
+    private val _focusState = MutableStateFlow(FocusTimerUiState())
     val focusState: StateFlow<FocusTimerUiState> = _focusState.asStateFlow()
 
     private val alipayReceiptVerifier = AlipayReceiptVerifier(appContext)
@@ -385,13 +402,23 @@ class MainViewModel(
     private var isSavingPersonalNote: Boolean = false
 
     val uiState: StateFlow<MainUiState> = combine(
-        combine(repository.accountMetadata, repository.cloudSyncStatus) { acc, syncStatus -> acc to syncStatus },
+        combine(repository.accountMetadata, repository.cloudSyncStatus, accountIsolated) { acc, syncStatus, isolated ->
+            Triple(acc, syncStatus, isolated)
+        },
         combine(repository.courses, repository.announcements) { crs, anns -> crs to anns },
         repository.academicItems,
         combine(repository.classSessions, repository.personalNotes) { sessions, notes -> sessions to notes },
         controls
     ) { accountAndCloud, coursesAndAnnouncements, items, sessionsAndNotes, ctrl ->
-        val (account, cloudStatus) = accountAndCloud
+        val (account, cloudStatus, isIsolated) = accountAndCloud
+        if (!isIsolated) {
+            return@combine MainUiState(
+                signedInEmail = signedInEmail,
+                signedInDisplayName = signedInDisplayName,
+                isSignedInEmailVerified = currentEmailVerified(),
+                cloudSyncStatus = CloudSyncStatus.Syncing
+            )
+        }
         val (courses, announcements) = coursesAndAnnouncements
         val (classSessions, personalNotes) = sessionsAndNotes
         val now = System.currentTimeMillis()
@@ -567,6 +594,7 @@ class MainViewModel(
         MainUiState(
             signedInEmail = signedInEmail,
             signedInDisplayName = signedInDisplayName,
+            isSignedInEmailVerified = currentEmailVerified(),
             cloudSyncStatus = cloudStatus,
             workspaceSyncStatus = effectiveWorkspaceStatus,
             account = account,
@@ -625,22 +653,22 @@ class MainViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = MainUiState(
             signedInEmail = signedInEmail,
-            signedInDisplayName = signedInDisplayName
+            signedInDisplayName = signedInDisplayName,
+            isSignedInEmailVerified = signedInEmailVerified
         )
     )
 
     init {
-        reconcileFocusTimer()
         checkForAppUpdates(manual = false)
         viewModelScope.launch {
             val buildFingerprint = "${BuildConfig.VERSION_CODE}:${BuildConfig.APP_COMMIT_SHA}"
             if (credentialsStore.consumeAppUpdateDetected(buildFingerprint)) {
                 repository.refreshSessionAfterAppUpdate()
             }
-            val switched = repository.ensureLocalAccountIsolation()
-            if (switched) {
-                _focusState.value = focusTimerStore.loadState()
-            }
+            repository.ensureLocalAccountIsolation()
+            accountIsolated.value = true
+            _focusState.value = focusTimerStore.loadState()
+            reconcileFocusTimer()
             repository.startCloudSync(viewModelScope)
             repository.rescheduleRemindersInternal()
             // Auto-sync Canvas only after account isolation confirms credentials belong to this Google user
@@ -650,7 +678,7 @@ class MainViewModel(
             } else if (credentialsStore.metadata.value.workspaceSyncEnabled) {
                 scheduleWorkspaceAutoSync(delayMillis = 1_200L)
             }
-            if (isAdminAiEmail(signedInEmail)) {
+            if (isVerifiedAdminSession()) {
                 refreshAdminPresence(silent = true)
             }
         }
@@ -676,7 +704,11 @@ class MainViewModel(
         }
         viewModelScope.launch {
             repository.aiSubscription.collect { sub ->
-                val access = evaluateAiAccess(email = signedInEmail, subscription = sub)
+                val access = evaluateAiAccess(
+                    email = signedInEmail,
+                    subscription = sub,
+                    isEmailVerified = currentEmailVerified()
+                )
                 ScreenAssistStateHolder.latestAiSubscription = sub
                 ScreenAssistStateHolder.latestAiAccessStatus = access
                 _geminiState.update { current ->
@@ -716,6 +748,7 @@ class MainViewModel(
 
     fun onAppResumed() {
         setPresenceOnline(true)
+        if (!accountIsolated.value) return
         reconcileFocusTimer()
         DueTodayWidgetUpdater.refreshAllAsync(appContext)
         val now = System.currentTimeMillis()
@@ -994,11 +1027,15 @@ class MainViewModel(
     }
 
     suspend fun prepareForSignOut() {
+        accountIsolated.value = false
         lastPublishedPresenceOnline = false
         presenceWriteJob?.cancel()
         workspaceAutoSyncJob?.cancel()
         focusTickerJob?.cancel()
         geminiStreamJob?.cancel()
+        ScreenAssistService.stop(appContext)
+        ScreenAssistStateHolder.clearForSignOut()
+        _focusState.value = FocusTimerUiState()
         repository.prepareForSignOutCleanup()
     }
 
@@ -2112,7 +2149,7 @@ class MainViewModel(
                                 receiptScanSummary = verification.summary
                             )
                         }
-                        showSnackbar("Receipt verified! ${option.displayName} unlocked immediately.")
+                        showSnackbar("Receipt verified and submitted for admin activation.")
                     },
                     onFailure = { err ->
                         _geminiState.update {
@@ -2217,18 +2254,18 @@ class MainViewModel(
     }
 
     fun openAdminAiDialog() {
-        if (!isAdminAiEmail(signedInEmail)) return
+        if (!isVerifiedAdminSession()) return
         _geminiState.update { it.copy(showAdminAiDialog = true) }
         refreshAdminPanel()
     }
 
     fun refreshAdminPanel() {
-        if (!isAdminAiEmail(signedInEmail)) return
+        if (!isVerifiedAdminSession()) return
         refreshAdminPresence(silent = false)
     }
 
     fun refreshAdminPresence(silent: Boolean = false) {
-        if (!isAdminAiEmail(signedInEmail)) return
+        if (!isVerifiedAdminSession()) return
         viewModelScope.launch {
             if (!silent) {
                 _geminiState.update { it.copy(adminPresenceLoading = true, adminPresenceError = null) }
@@ -2271,7 +2308,7 @@ class MainViewModel(
     }
 
     fun sendAdminVerificationEmail() {
-        if (!isAdminAiEmail(signedInEmail) || _geminiState.value.adminSendingVerificationEmail) return
+        if (!isConfiguredAdminEmailCandidate(signedInEmail) || _geminiState.value.adminSendingVerificationEmail) return
         viewModelScope.launch {
             _geminiState.update { it.copy(adminSendingVerificationEmail = true) }
             val res = repository.sendAdminVerificationEmail()
@@ -2298,7 +2335,7 @@ class MainViewModel(
     }
 
     fun refreshAdminAiRequests(silent: Boolean = false) {
-        if (!isAdminAiEmail(signedInEmail)) return
+        if (!isVerifiedAdminSession()) return
         viewModelScope.launch {
             if (!silent) {
                 _geminiState.update { it.copy(adminAiLoading = true, adminAiError = null) }
@@ -2357,7 +2394,7 @@ class MainViewModel(
     }
 
     fun markStudentPaymentReviewed(item: AdminAiRequestItem) {
-        if (!isAdminAiEmail(signedInEmail)) return
+        if (!isVerifiedAdminSession()) return
         val studentUid = item.request.userId.ifBlank { item.request.id }
         if (studentUid.isBlank()) return
         viewModelScope.launch {
@@ -2382,7 +2419,7 @@ class MainViewModel(
     }
 
     fun approveStudentAiAccess(item: AdminAiRequestItem, plan: AiPlanTier) {
-        if (!isAdminAiEmail(signedInEmail)) return
+        if (!isVerifiedAdminSession()) return
         val studentUid = item.request.userId.ifBlank { item.request.id }
         if (studentUid.isBlank()) return
         viewModelScope.launch {
@@ -2421,7 +2458,7 @@ class MainViewModel(
     }
 
     fun approveStudentAiTopUp(item: AdminAiRequestItem) {
-        if (!isAdminAiEmail(signedInEmail)) return
+        if (!isVerifiedAdminSession()) return
         val studentUid = item.request.userId.ifBlank { item.request.id }
         if (studentUid.isBlank()) return
         viewModelScope.launch {
@@ -2452,7 +2489,7 @@ class MainViewModel(
     }
 
     fun resetStudentAiUsage(item: AdminAiRequestItem) {
-        if (!isAdminAiEmail(signedInEmail)) return
+        if (!isVerifiedAdminSession()) return
         val studentUid = item.request.userId.ifBlank { item.request.id }
         if (studentUid.isBlank()) return
         viewModelScope.launch {
@@ -2477,7 +2514,7 @@ class MainViewModel(
     }
 
     fun revokeStudentAiAccess(item: AdminAiRequestItem) {
-        if (!isAdminAiEmail(signedInEmail)) return
+        if (!isVerifiedAdminSession()) return
         val studentUid = item.request.userId.ifBlank { item.request.id }
         if (studentUid.isBlank()) return
         viewModelScope.launch {
@@ -2506,7 +2543,7 @@ class MainViewModel(
     }
 
     fun deleteStudentAiRequest(item: AdminAiRequestItem) {
-        if (!isAdminAiEmail(signedInEmail)) return
+        if (!isVerifiedAdminSession()) return
         val studentUid = item.request.userId.ifBlank { item.request.id }
         if (studentUid.isBlank()) return
         viewModelScope.launch {
@@ -2538,7 +2575,7 @@ class MainViewModel(
     }
 
     fun deleteAllRejectedAiRequests() {
-        if (!isAdminAiEmail(signedInEmail)) return
+        if (!isVerifiedAdminSession()) return
         val rejected = _geminiState.value.adminAiRequests.filter {
             it.request.status.equals("REJECTED", ignoreCase = true)
         }
@@ -3147,7 +3184,11 @@ class MainViewModel(
     fun sendGeminiMessage(rawPrompt: String) {
         val prompt = rawPrompt.trim()
         val currentState = _geminiState.value
-        val liveAccess = evaluateAiAccess(email = signedInEmail, subscription = currentState.aiSubscription)
+        val liveAccess = evaluateAiAccess(
+            email = signedInEmail,
+            subscription = currentState.aiSubscription,
+            isEmailVerified = currentEmailVerified()
+        )
         val rawAttachedFiles = currentState.pendingAttachments
         val attachedFiles = if (liveAccess.hasPaidOrAdminAccess) {
             rawAttachedFiles
@@ -3208,7 +3249,11 @@ class MainViewModel(
     fun retryLastGeminiMessage() {
         val currentState = _geminiState.value
         if (currentState.isStreaming) return
-        val liveAccess = evaluateAiAccess(email = signedInEmail, subscription = currentState.aiSubscription)
+        val liveAccess = evaluateAiAccess(
+            email = signedInEmail,
+            subscription = currentState.aiSubscription,
+            isEmailVerified = currentEmailVerified()
+        )
         if (!liveAccess.canChat) {
             _geminiState.update { it.copy(openToTopUp = true, aiAccessStatus = liveAccess) }
             showSnackbar("You used all ${liveAccess.freeLiteLimit} free Gemini 3.5 Lite requests. Unlock an AlipayHK pack to continue.")
@@ -3260,7 +3305,11 @@ class MainViewModel(
     ) {
         geminiStreamJob?.cancel()
         val snapshotContext = StudyContextBuilder.buildWorkspaceSnapshot(uiState.value)
-        val accessAtSend = evaluateAiAccess(email = signedInEmail, subscription = _geminiState.value.aiSubscription)
+        val accessAtSend = evaluateAiAccess(
+            email = signedInEmail,
+            subscription = _geminiState.value.aiSubscription,
+            isEmailVerified = currentEmailVerified()
+        )
         if (!accessAtSend.canChat) {
             updateAssistantError(
                 assistantMessageId,

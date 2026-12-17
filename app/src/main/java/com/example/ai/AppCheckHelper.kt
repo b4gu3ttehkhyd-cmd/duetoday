@@ -366,16 +366,6 @@ fun configureAppCheck(context: Context, intent: Intent?): Boolean {
             activeAppCheckProviderSummary = "Debug($appMeta)"
             Log.d(TAG, "DebugAppCheckProviderFactory installed ($appMeta).")
             warmUpAppCheckOnce()
-        } else if (projectTag == DUETODAY_PROD_PROJECT_ID) {
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                WorkerAppCheckProviderFactory(WORKER_APP_CHECK_ENDPOINT)
-            )
-            providerInstalled.set(true)
-            activeAppCheckProviderSummary = "WorkerCustom($appMeta)"
-            Log.d(TAG, "WorkerAppCheckProviderFactory installed ($appMeta).")
-            if (FirebaseAuth.getInstance(app).currentUser != null) {
-                warmUpAppCheckOnce()
-            }
         } else {
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 PlayIntegrityAppCheckProviderFactory.getInstance()

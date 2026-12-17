@@ -193,13 +193,32 @@ function extractDaysMentionedInLine(text) {
   return Array.from(found).sort((a, b) => a - b);
 }
 
-function cleanCardTitle(raw) {
-  return String(raw || '')
-    .replace(TIME_RANGE_RE, ' ')
-    .replace(/^[\s•·\-–—|:;,]+/, '')
-    .replace(/[\s•·\-–—|:;,]+$/, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+const MAX_OCR_LINE_CHARS = 500;
+const EDGE_PUNCTUATION_CHARS = new Set([' ', '\t', '\r', '\n', '\u00a0', '•', '·', '-', '–', '—', '|', ':', ';', ',']);
+
+export function cleanCardTitle(raw) {
+  const bounded = String(raw || '').slice(0, MAX_OCR_LINE_CHARS).replace(TIME_RANGE_RE, ' ');
+  let start = 0;
+  let end = bounded.length;
+  while (start < end && EDGE_PUNCTUATION_CHARS.has(bounded[start])) start += 1;
+  while (end > start && EDGE_PUNCTUATION_CHARS.has(bounded[end - 1])) end -= 1;
+  return bounded.slice(start, end).replace(/\s+/g, ' ').trim();
+}
+
+function extractTrailingRoomLinear(rawLine) {
+  const line = String(rawLine || '').slice(0, MAX_OCR_LINE_CHARS).trimEnd();
+  if (line.length < 5) return null;
+  // Scan only the final 32 chars for a trailing room token so matching is strictly O(1) bounded.
+  const tailStart = Math.max(0, line.length - 32);
+  const tail = line.slice(tailStart);
+  const match = /(?:[-–|•,]\s*|\s+)(?:(?:rm\.?|room)\s+)?([A-Z]{1,3}[\s-]?\d{2,4}[A-Z]?|Gym|Library|Lab(?:\s?\d{1,3})?|Chapel|Auditorium)$/i.exec(tail);
+  if (!match) return null;
+  const matchIndexInLine = tailStart + match.index;
+  if (matchIndexInLine < 3) return null;
+  return {
+    room: match[1].trim(),
+    prefix: line.slice(0, matchIndexInLine).trim()
+  };
 }
 
 function extractCardMetadata(lines, timeMatchText = '') {
@@ -210,12 +229,12 @@ function extractCardMetadata(lines, timeMatchText = '') {
 
   const candidates = [];
   for (const rawLine of lines) {
-    let line = String(rawLine || '').trim();
+    let line = String(rawLine || '').slice(0, MAX_OCR_LINE_CHARS).trim();
     if (!line) continue;
     if (timeMatchText) {
       line = line.replace(timeMatchText, ' ').trim();
     }
-    line = line.replace(TIME_RANGE_RE, ' ').replace(/\s{2,}/g, ' ').trim();
+    line = line.replace(TIME_RANGE_RE, ' ').replace(/\s+/g, ' ').trim();
     if (!line || NOISE_LINE_RE.test(line)) continue;
 
     if (PERIOD_ONLY_RE.test(line)) {
@@ -242,11 +261,11 @@ function extractCardMetadata(lines, timeMatchText = '') {
       continue;
     }
 
-    // Check inline "Room: C209" or " - C209" at end of line
-    const trailingRoom = line.match(/(?:\s*[-–|•,]\s*|\s+)(?:(?:rm\.?|room)\s+)?([A-Z]{1,3}[\s-]?\d{2,4}[A-Z]?|Gym|Library|Lab\s*\d*|Chapel|Auditorium)$/i);
-    if (trailingRoom && line.length > trailingRoom[0].length + 2) {
-      if (!location) location = trailingRoom[1].trim();
-      line = line.slice(0, line.length - trailingRoom[0].length).trim();
+    // Check inline "Room: C209" or " - C209" at end of line using bounded linear helper
+    const trailingRoom = extractTrailingRoomLinear(line);
+    if (trailingRoom && trailingRoom.prefix.length >= 2) {
+      if (!location) location = trailingRoom.room;
+      line = trailingRoom.prefix;
     }
 
     const cleaned = cleanCardTitle(line);
@@ -940,9 +959,37 @@ async function getOcrWorker(onProgress) {
   return sharedOcrWorkerPromise;
 }
 
+const MAX_OCR_SOURCE_EDGE_PX = 16000;
+const MAX_OCR_EDGE_PX = 2400;
+const MAX_OCR_PIXELS = 4_500_000;
+const MAX_OCR_UPSCALE = 2.0;
+
+export function computeSafeOcrDimensions(srcW, srcH) {
+  if (
+    !Number.isFinite(srcW) ||
+    !Number.isFinite(srcH) ||
+    srcW <= 0 ||
+    srcH <= 0 ||
+    srcW > MAX_OCR_SOURCE_EDGE_PX ||
+    srcH > MAX_OCR_SOURCE_EDGE_PX
+  ) {
+    throw new Error('This screenshot is too large or invalid for browser OCR. Crop it or use a smaller PNG/JPG.');
+  }
+  const desiredScale = Math.min(MAX_OCR_UPSCALE, Math.max(1.0, 1800 / srcW));
+  const edgeCapScale = Math.min(MAX_OCR_EDGE_PX / srcW, MAX_OCR_EDGE_PX / srcH);
+  const pixelCapScale = Math.sqrt(MAX_OCR_PIXELS / (srcW * srcH));
+  const scale = Math.min(desiredScale, edgeCapScale, pixelCapScale);
+  const width = Math.max(1, Math.min(MAX_OCR_EDGE_PX, Math.floor(srcW * scale)));
+  const height = Math.max(1, Math.min(MAX_OCR_EDGE_PX, Math.floor(srcH * scale)));
+  if (width * height > MAX_OCR_PIXELS) {
+    throw new Error('This screenshot exceeds the safe browser OCR memory limit.');
+  }
+  return { width, height };
+}
+
 /**
  * Enhances a timetable screenshot for maximum OCR accuracy:
- * - Upscales small screenshots so small 10px room/time fonts become crisp
+ * - Upscales small screenshots within strict edge/pixel memory caps so fonts stay crisp
  * - Automatically detects dark mode (avg luminance < 115) and inverts to black-on-white
  * - Boosts contrast slightly while preserving faint grey text on colored cards
  */
@@ -958,10 +1005,7 @@ function preprocessImageForOcr(previewUrl) {
             reject(new Error('This screenshot could not be decoded. Try a PNG or JPG image.'));
             return;
           }
-          const targetW = Math.min(2600, Math.max(srcW, 1800));
-          const scale = targetW / Math.max(1, srcW);
-          const w = Math.max(1, Math.round(srcW * scale));
-          const h = Math.max(1, Math.round(srcH * scale));
+          const { width: w, height: h } = computeSafeOcrDimensions(srcW, srcH);
 
           const canvas = document.createElement('canvas');
           canvas.width = w;
@@ -1133,6 +1177,11 @@ export async function extractScheduleLocallyFromScreenshots(attachments, { onPro
         // Ignore terminate errors
       }
       throw err;
+    } finally {
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
     }
     const ocrLines = extractLinesFromTesseractResult(data);
     const reconstructed = reconstructScheduleFromOcrLines(ocrLines, width, height);

@@ -769,7 +769,7 @@ export const AI_PLAN_CATALOG = {
 
 export function isAdminUser(user) {
   const email = String(user?.email || '').trim().toLowerCase();
-  return ADMIN_EMAILS.includes(email);
+  return Boolean(user?.emailVerified) && ADMIN_EMAILS.includes(email);
 }
 
 function currentActorEmail() {
@@ -1349,7 +1349,7 @@ export async function submitAiPaymentRequestCloud(
   const nowMs = Date.now();
 
   const receiptExtras = {
-    aiVerified: Boolean(aiVerified),
+    aiVerified: false,
     aiExtractedAmountHkd: Math.max(0, Math.min(10000, Number(aiExtractedAmountHkd) || 0)),
     needsAdminReview: true
   };
@@ -1366,106 +1366,135 @@ export async function submitAiPaymentRequestCloud(
     async () => {
       const { fsMod } = firebaseModules;
       const ref = fsMod.doc(dbInstance, 'ai_payment_requests', user.uid);
-      const snap = await withFirestoreTimeout(fsMod.getDoc(ref), 9000, 'Check request');
-      if (snap.exists()) {
-        await commitWriteWithTimeout(
-          fsMod.updateDoc(ref, {
-            email: cleanEmail,
-            displayName: cleanName,
-            requestedPlan: plan,
-            amountHkd,
-            alipayNote: cleanNote,
-            alipayPhone: cleanPhone,
-            status: 'PENDING',
-            adminNote: '',
-            ...receiptExtras,
-            updatedAtMillis: nowMs,
-            updatedAt: fsMod.serverTimestamp()
-          }),
-          9000,
-          'Update payment request'
-        );
-      } else {
-        await commitWriteWithTimeout(
-          fsMod.setDoc(ref, {
-            userId: user.uid,
-            email: cleanEmail,
-            displayName: cleanName,
-            requestedPlan: plan,
-            amountHkd,
-            alipayNote: cleanNote,
-            alipayPhone: cleanPhone,
-            status: 'PENDING',
-            adminNote: '',
-            ...receiptExtras,
-            createdAtMillis: nowMs,
-            updatedAtMillis: nowMs,
-            createdAt: fsMod.serverTimestamp(),
-            updatedAt: fsMod.serverTimestamp()
-          }),
-          9000,
-          'Create payment request'
-        );
+      if (cleanHash) {
+        const claimRef = fsMod.doc(dbInstance, 'ai_receipt_claims', cleanHash);
+        const claimSnap = await withFirestoreTimeout(fsMod.getDoc(claimRef), 9000, 'Check receipt');
+        if (claimSnap.exists()) {
+          throw new Error('This AlipayHK receipt was already submitted before. Please upload a new payment receipt.');
+        }
       }
+      const snap = await withFirestoreTimeout(fsMod.getDoc(ref), 9000, 'Check request');
+      const batch = fsMod.writeBatch(dbInstance);
+      if (cleanHash) {
+        batch.set(fsMod.doc(dbInstance, 'ai_receipt_claims', cleanHash), {
+          userId: user.uid,
+          receiptHash: cleanHash,
+          requestedPlan: plan,
+          amountHkd,
+          createdAtMillis: nowMs,
+          createdAt: fsMod.serverTimestamp()
+        });
+      }
+      if (snap.exists()) {
+        batch.update(ref, {
+          email: cleanEmail,
+          displayName: cleanName,
+          requestedPlan: plan,
+          amountHkd,
+          alipayNote: cleanNote,
+          alipayPhone: cleanPhone,
+          status: 'PENDING',
+          adminNote: '',
+          ...receiptExtras,
+          updatedAtMillis: nowMs,
+          updatedAt: fsMod.serverTimestamp()
+        });
+      } else {
+        batch.set(ref, {
+          userId: user.uid,
+          email: cleanEmail,
+          displayName: cleanName,
+          requestedPlan: plan,
+          amountHkd,
+          alipayNote: cleanNote,
+          alipayPhone: cleanPhone,
+          status: 'PENDING',
+          adminNote: '',
+          ...receiptExtras,
+          createdAtMillis: nowMs,
+          updatedAtMillis: nowMs,
+          createdAt: fsMod.serverTimestamp(),
+          updatedAt: fsMod.serverTimestamp()
+        });
+      }
+      await commitWriteWithTimeout(batch.commit(), 9000, 'Submit payment request');
     },
     async () => {
       const headers = await getAuthHeaders();
+      if (cleanHash) {
+        const existingClaim = await restGetDoc(`ai_receipt_claims/${cleanHash}`, headers).catch(() => null);
+        if (existingClaim) {
+          throw new Error('This AlipayHK receipt was already submitted before. Please upload a new payment receipt.');
+        }
+      }
       const existing = await restGetDoc(`ai_payment_requests/${user.uid}`, headers);
-      if (existing) {
-        await restCommitWrites(
-          [
-            buildRestWrite({
-              relPath: `ai_payment_requests/${user.uid}`,
-              fields: {
-                email: cleanEmail,
-                displayName: cleanName,
-                requestedPlan: plan,
-                amountHkd,
-                alipayNote: cleanNote,
-                alipayPhone: cleanPhone,
-                status: 'PENDING',
-                adminNote: '',
-                ...receiptExtras,
-                updatedAtMillis: nowMs,
-                updatedAt: SERVER_TIMESTAMP_SENTINEL
-              },
-              exists: true,
-              updateOnlyFields: [
-                'email', 'displayName', 'requestedPlan', 'amountHkd',
-                'alipayNote', 'alipayPhone', 'status', 'adminNote', 'updatedAtMillis',
-                ...extraFieldKeys
-              ]
-            })
-          ],
-          headers
-        );
-      } else {
-        await restCommitWrites(
-          [
-            buildRestWrite({
-              relPath: `ai_payment_requests/${user.uid}`,
-              fields: {
-                userId: user.uid,
-                email: cleanEmail,
-                displayName: cleanName,
-                requestedPlan: plan,
-                amountHkd,
-                alipayNote: cleanNote,
-                alipayPhone: cleanPhone,
-                status: 'PENDING',
-                adminNote: '',
-                ...receiptExtras,
-                createdAtMillis: nowMs,
-                updatedAtMillis: nowMs,
-                createdAt: SERVER_TIMESTAMP_SENTINEL,
-                updatedAt: SERVER_TIMESTAMP_SENTINEL
-              },
-              exists: false
-            })
-          ],
-          headers
+      const writes = [];
+      if (cleanHash) {
+        writes.push(
+          buildRestWrite({
+            relPath: `ai_receipt_claims/${cleanHash}`,
+            fields: {
+              userId: user.uid,
+              receiptHash: cleanHash,
+              requestedPlan: plan,
+              amountHkd,
+              createdAtMillis: nowMs,
+              createdAt: SERVER_TIMESTAMP_SENTINEL
+            },
+            exists: false
+          })
         );
       }
+      if (existing) {
+        writes.push(
+          buildRestWrite({
+            relPath: `ai_payment_requests/${user.uid}`,
+            fields: {
+              email: cleanEmail,
+              displayName: cleanName,
+              requestedPlan: plan,
+              amountHkd,
+              alipayNote: cleanNote,
+              alipayPhone: cleanPhone,
+              status: 'PENDING',
+              adminNote: '',
+              ...receiptExtras,
+              updatedAtMillis: nowMs,
+              updatedAt: SERVER_TIMESTAMP_SENTINEL
+            },
+            exists: true,
+            updateOnlyFields: [
+              'email', 'displayName', 'requestedPlan', 'amountHkd',
+              'alipayNote', 'alipayPhone', 'status', 'adminNote', 'updatedAtMillis',
+              ...extraFieldKeys
+            ]
+          })
+        );
+      } else {
+        writes.push(
+          buildRestWrite({
+            relPath: `ai_payment_requests/${user.uid}`,
+            fields: {
+              userId: user.uid,
+              email: cleanEmail,
+              displayName: cleanName,
+              requestedPlan: plan,
+              amountHkd,
+              alipayNote: cleanNote,
+              alipayPhone: cleanPhone,
+              status: 'PENDING',
+              adminNote: '',
+              ...receiptExtras,
+              createdAtMillis: nowMs,
+              updatedAtMillis: nowMs,
+              createdAt: SERVER_TIMESTAMP_SENTINEL,
+              updatedAt: SERVER_TIMESTAMP_SENTINEL
+            },
+            exists: false
+          })
+        );
+      }
+      await restCommitWrites(writes, headers);
       if (activeWorkspaceHandlers && activeWorkspaceUid === user.uid) {
         fetchWorkspaceViaRest(user.uid, activeWorkspaceHandlers).catch(() => {});
       }
@@ -1485,7 +1514,7 @@ export async function submitAutoVerifiedAiPaymentCloud(
     aiExtractedAmountHkd = 0
   }
 ) {
-  if (!user?.uid) throw new Error('Sign in required before unlocking Gemini access.');
+  if (!user?.uid) throw new Error('Sign in required before submitting a receipt.');
   const rawPlan = String(requestedPlan || '').trim().toUpperCase();
   const planPriceMap = {
     BUNDLE_ALL: BUNDLE_ALL_PRICE_HKD,
@@ -1521,65 +1550,29 @@ export async function submitAutoVerifiedAiPaymentCloud(
   const cleanName = String(user.displayName || '').trim().slice(0, 120);
   const headers = await getAuthHeaders();
 
-  const [existingReq, existingSub] = await Promise.all([
+  const [existingClaim, existingReq, existingSub] = await Promise.all([
+    restGetDoc(`ai_receipt_claims/${cleanHash}`, headers).catch(() => null),
     restGetDoc(`ai_payment_requests/${user.uid}`, headers).catch(() => null),
     restGetDoc(`users/${user.uid}/ai_access/subscription`, headers).catch(() => null)
   ]);
 
-  if (existingReq?.receiptHash === cleanHash || existingSub?.lastAutoReceiptHash === cleanHash) {
-    throw new Error('This AlipayHK receipt was already used to unlock access. Please upload a new receipt for another purchase.');
+  if (existingClaim || existingReq?.receiptHash === cleanHash || existingSub?.lastAutoReceiptHash === cleanHash) {
+    throw new Error('This AlipayHK receipt was already submitted before. Please upload a new receipt for another purchase.');
   }
 
   const nowMs = Date.now();
   const cycleKey = currentCycleKey(nowMs);
-  const thirtyDaysFromNow = nowMs + 30 * 86400000;
   const b = seedBucketsFromExisting(existingSub, nowMs, cycleKey);
-
-  if (plan === 'FLASH_38') {
-    b.flashLimit = Math.min(500, b.flashLimit + FLASH_PACK_REQUESTS);
-    b.flashExp = Math.max(b.flashExp, thirtyDaysFromNow);
-  } else if (plan === 'HYDROGEN') {
-    b.hydrogenLimit = Math.min(500, b.hydrogenLimit + HYDROGEN_PACK_REQUESTS);
-    b.hydrogenExp = Math.max(b.hydrogenExp, thirtyDaysFromNow);
-  } else if (plan === 'NEON') {
-    b.neonLimit = Math.min(500, b.neonLimit + NEON_PACK_REQUESTS);
-    b.neonExp = Math.max(b.neonExp, thirtyDaysFromNow);
-  } else if (plan === 'BUNDLE_ALL') {
-    b.neonLimit = Math.min(500, b.neonLimit + BUNDLE_ALL_NEON_REQUESTS);
-    b.neonExp = Math.max(b.neonExp, thirtyDaysFromNow);
-    b.hydrogenLimit = Math.min(500, b.hydrogenLimit + HYDROGEN_PACK_REQUESTS);
-    b.hydrogenExp = Math.max(b.hydrogenExp, thirtyDaysFromNow);
-    b.flashLimit = Math.min(500, b.flashLimit + FLASH_PACK_REQUESTS);
-    b.flashExp = Math.max(b.flashExp, thirtyDaysFromNow);
-  } else if (plan === 'TOPUP_100') {
+  if (plan === 'TOPUP_100') {
     const hasActiveHydrogen = b.hydrogenLimit > 0 && b.hydrogenExp > nowMs;
     const hasActiveFlash = b.flashLimit > 0 && b.flashExp > nowMs;
     if (!existingSub || (!hasActiveHydrogen && !hasActiveFlash)) {
       throw new Error('You need an active Flash 3.8 or Hydrogen 4 pack for the HK$5 +100 top-up.');
     }
-    if (hasActiveHydrogen) {
-      b.hydrogenLimit = Math.min(500, b.hydrogenLimit + TOPUP_REQUESTS_AMOUNT);
-      b.hydrogenExp = Math.max(b.hydrogenExp, thirtyDaysFromNow);
-    } else {
-      b.flashLimit = Math.min(500, b.flashLimit + TOPUP_REQUESTS_AMOUNT);
-      b.flashExp = Math.max(b.flashExp, thirtyDaysFromNow);
-    }
   }
 
-  const totalLimit = Math.max(1, b.neonLimit + b.hydrogenLimit + b.flashLimit);
-  const totalUsed = Math.max(0, Math.min(totalLimit, b.neonUsed + b.hydrogenUsed + b.flashUsed));
-  const newExpiry = Math.max(b.neonExp, b.hydrogenExp, b.flashExp, thirtyDaysFromNow);
-  const activeCount = [b.neonLimit, b.hydrogenLimit, b.flashLimit].filter((n) => n > 0).length;
-  const derivedPlan =
-    activeCount === 3
-      ? 'BUNDLE_ALL'
-      : b.neonLimit > 0
-        ? 'NEON'
-        : b.hydrogenLimit > 0
-          ? 'HYDROGEN'
-          : 'FLASH_38';
-
-  // Step 1: Commit AUTO_APPROVED receipt request FIRST so Firestore rules get() verifies it
+  // Atomically record immutable receipt claim + PENDING payment request for verified admin approval.
+  // Paid AI subscriptions are strictly granted by verified admin approval (enforced in Firestore rules).
   const reqFields = {
     email: cleanEmail,
     displayName: cleanName,
@@ -1587,11 +1580,11 @@ export async function submitAutoVerifiedAiPaymentCloud(
     amountHkd,
     alipayNote: cleanNote,
     alipayPhone: cleanPhone,
-    status: 'AUTO_APPROVED',
+    status: 'PENDING',
     adminNote: '',
     receiptImageBase64: cleanPreview,
     receiptHash: cleanHash,
-    aiVerified: true,
+    aiVerified: false,
     aiSummary: cleanSummary,
     aiExtractedAmountHkd: extractedAmt,
     needsAdminReview: true,
@@ -1601,6 +1594,18 @@ export async function submitAutoVerifiedAiPaymentCloud(
 
   await restCommitWrites(
     [
+      buildRestWrite({
+        relPath: `ai_receipt_claims/${cleanHash}`,
+        fields: {
+          userId: user.uid,
+          receiptHash: cleanHash,
+          requestedPlan: plan,
+          amountHkd,
+          createdAtMillis: nowMs,
+          createdAt: SERVER_TIMESTAMP_SENTINEL
+        },
+        exists: false
+      }),
       existingReq
         ? buildRestWrite({
             relPath: `ai_payment_requests/${user.uid}`,
@@ -1627,83 +1632,11 @@ export async function submitAutoVerifiedAiPaymentCloud(
     headers
   );
 
-  // Step 2: Grant bounded subscription pack immediately
-  const subFields = {
-    email: cleanEmail,
-    displayName: cleanName,
-    plan: derivedPlan,
-    monthlyLimit: totalLimit,
-    requestsUsed: totalUsed,
-    cycleKey,
-    expiresAtMillis: newExpiry,
-    neonLimit: b.neonLimit,
-    neonUsed: b.neonUsed,
-    neonExpiresAtMillis: b.neonExp,
-    hydrogenLimit: b.hydrogenLimit,
-    hydrogenUsed: b.hydrogenUsed,
-    hydrogenExpiresAtMillis: b.hydrogenExp,
-    flashLimit: b.flashLimit,
-    flashUsed: b.flashUsed,
-    flashExpiresAtMillis: b.flashExp,
-    approvedBy: 'auto-gemini',
-    lastAutoReceiptHash: cleanHash,
-    updatedAt: SERVER_TIMESTAMP_SENTINEL
-  };
-
-  await restCommitWrites(
-    [
-      existingSub
-        ? buildRestWrite({
-            relPath: `users/${user.uid}/ai_access/subscription`,
-            fields: subFields,
-            exists: true,
-            updateOnlyFields: [
-              'email', 'displayName', 'plan', 'monthlyLimit', 'requestsUsed', 'cycleKey', 'expiresAtMillis',
-              'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
-              'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
-              'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
-              'approvedBy', 'lastAutoReceiptHash'
-            ]
-          })
-        : buildRestWrite({
-            relPath: `users/${user.uid}/ai_access/subscription`,
-            fields: {
-              userId: user.uid,
-              ...subFields,
-              createdAt: SERVER_TIMESTAMP_SENTINEL
-            },
-            exists: false
-          })
-    ],
-    headers
-  );
-
   if (activeWorkspaceHandlers && activeWorkspaceUid === user.uid) {
     fetchWorkspaceViaRest(user.uid, activeWorkspaceHandlers).catch(() => {});
   }
 
-  return {
-    userId: user.uid,
-    email: cleanEmail,
-    displayName: cleanName,
-    plan: derivedPlan,
-    monthlyLimit: totalLimit,
-    requestsUsed: totalUsed,
-    cycleKey,
-    expiresAtMillis: newExpiry,
-    neonLimit: b.neonLimit,
-    neonUsed: b.neonUsed,
-    neonExpiresAtMillis: b.neonExp,
-    hydrogenLimit: b.hydrogenLimit,
-    hydrogenUsed: b.hydrogenUsed,
-    hydrogenExpiresAtMillis: b.hydrogenExp,
-    flashLimit: b.flashLimit,
-    flashUsed: b.flashUsed,
-    flashExpiresAtMillis: b.flashExp,
-    approvedBy: 'auto-gemini',
-    lastAutoReceiptHash: cleanHash,
-    freeLiteUsed: Math.max(0, Math.min(FREE_LITE_REQUESTS_LIMIT, Math.round(Number(existingSub?.freeLiteUsed || 0))))
-  };
+  return existingSub || null;
 }
 
 export async function markAiPaymentReviewedAdmin(studentUid) {
@@ -2736,7 +2669,13 @@ async function exchangeWebAppCheckToken({ projectId, appId, apiKey, mode, siteKe
   }
 }
 
-async function fetchWorkerCustomAppCheckToken({ workerBaseUrl, appId, timeoutMs = 10000 }) {
+async function fetchWorkerCustomAppCheckToken({
+  workerBaseUrl,
+  appId,
+  recaptchaToken = '',
+  turnstileToken = '',
+  timeoutMs = 10000
+}) {
   if (authInstance && typeof authInstance.authStateReady === 'function') {
     await Promise.race([
       authInstance.authStateReady().catch(() => {}),
@@ -2747,6 +2686,11 @@ async function fetchWorkerCustomAppCheckToken({ workerBaseUrl, appId, timeoutMs 
   if (!user || typeof user.getIdToken !== 'function') {
     throw new Error('Sign in with Google first so DueToday can verify your session for Gemini AI.');
   }
+  const cleanRecaptcha = String(recaptchaToken || '').trim();
+  const cleanTurnstile = String(turnstileToken || '').trim();
+  if (!cleanRecaptcha && !cleanTurnstile) {
+    throw new Error('Client attestation token is required before requesting a custom App Check token.');
+  }
 
   const endpoint = `${workerBaseUrl.replace(/\/+$/, '')}/appcheck-token`;
   const requestOnce = async (forceRefreshIdToken) => {
@@ -2754,13 +2698,16 @@ async function fetchWorkerCustomAppCheckToken({ workerBaseUrl, appId, timeoutMs 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
+      const payload = { appId };
+      if (cleanRecaptcha) payload.recaptchaToken = cleanRecaptcha;
+      if (cleanTurnstile) payload.turnstileToken = cleanTurnstile;
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${idToken}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ appId }),
+        body: JSON.stringify(payload),
         signal: controller.signal
       });
       const json = await res.json().catch(() => ({}));
@@ -2906,33 +2853,12 @@ function initWebAppCheckForApp(targetApp, appCheckMod, config) {
               }
             }
 
-            if (useWorkerProvider) {
-              try {
-                const tok = await fetchWorkerCustomAppCheckToken({
-                  workerBaseUrl,
-                  appId: resolvedWebAppId
-                });
-                verifiedAppCheckMode = 'worker';
-                firstWebAppCheckError = '';
-                lastWebAppCheckError = '';
-                loadedAppCheckSummary = `WorkerCustom(ok), host=${host}, app=…${appIdShort}`;
-                return tok;
-              } catch (workerErr) {
-                const detail = String(workerErr?.message || workerErr || 'Worker App Check failed').slice(0, 260);
-                recordWebAppCheckError(detail);
-                if (!recaptchaEnterpriseSiteKey && !recaptchaSiteKey) {
-                  throw workerErr;
-                }
-                console.warn('Worker App Check unavailable, falling back to reCAPTCHA:', detail);
-              }
-            }
-
             const attempts = [];
             if (verifiedAppCheckMode === 'v3' && (recaptchaSiteKey || recaptchaEnterpriseSiteKey)) {
               attempts.push({ mode: 'v3', siteKey: recaptchaSiteKey || recaptchaEnterpriseSiteKey });
             } else if (verifiedAppCheckMode === 'enterprise' && (recaptchaEnterpriseSiteKey || recaptchaSiteKey)) {
               attempts.push({ mode: 'enterprise', siteKey: recaptchaEnterpriseSiteKey || recaptchaSiteKey });
-            } else if (primaryMode === 'v3') {
+            } else if (!explicitEnterpriseKey && explicitV3Key) {
               if (recaptchaSiteKey) attempts.push({ mode: 'v3', siteKey: recaptchaSiteKey });
               const entKey = recaptchaEnterpriseSiteKey || recaptchaSiteKey;
               if (entKey) attempts.push({ mode: 'enterprise', siteKey: entKey });
@@ -2958,24 +2884,35 @@ function initWebAppCheckForApp(targetApp, appCheckMod, config) {
                 loadedAppCheckSummary = `${attempt.mode === 'v3' ? 'reCAPTCHA-v3' : 'reCAPTCHA-Ent'}(${attempt.siteKey.slice(0, 10)}…, ok), host=${host}, app=…${appIdShort}, key=${apiKeyPrefix}…`;
                 return tok;
               } catch (err) {
-                const tag = attempt.mode === 'v3' ? 'v3' : 'ent';
-                const detail = String(err?.message || err || 'unknown error').slice(0, 220);
-                errors.push(`${tag}=[${detail}]`);
-                const lower = detail.toLowerCase();
-                if (
-                  lower.includes('api key') ||
-                  lower.includes('referer') ||
-                  lower.includes('referrer') ||
-                  lower.includes('firebaseappcheck.googleapis.com') ||
-                  lower.includes('has not been used')
-                ) {
-                  break;
-                }
+                const detail = String(err?.message || err || 'reCAPTCHA App Check exchange failed').slice(0, 260);
+                errors.push(`${attempt.mode}: ${detail}`);
               }
             }
-            const combined = errors.join(' | ') || 'App Check token exchange failed';
-            recordWebAppCheckError(combined);
-            throw new Error(combined);
+
+            if (useWorkerProvider && attempts.length > 0) {
+              const primaryAttempt = attempts[0];
+              try {
+                const recaptchaToken = await executeRecaptchaForAppCheck(primaryAttempt.mode, primaryAttempt.siteKey);
+                const tok = await fetchWorkerCustomAppCheckToken({
+                  workerBaseUrl,
+                  appId: resolvedWebAppId,
+                  recaptchaToken
+                });
+                verifiedAppCheckMode = 'worker';
+                firstWebAppCheckError = '';
+                lastWebAppCheckError = '';
+                loadedAppCheckSummary = `WorkerAttested(ok), host=${host}, app=…${appIdShort}`;
+                return tok;
+              } catch (workerErr) {
+                const detail = String(workerErr?.message || workerErr || 'Worker App Check failed').slice(0, 260);
+                recordWebAppCheckError(detail);
+                errors.push(`worker: ${detail}`);
+              }
+            }
+
+            const combinedMsg = errors.join(' | ') || 'App Check attestation unavailable.';
+            recordWebAppCheckError(combinedMsg);
+            throw new Error(combinedMsg);
           })().finally(() => {
             inFlightTokenPromise = null;
           });
@@ -5523,9 +5460,21 @@ export async function syncCanvasWorkspaceToCloud(uid, payload) {
  * (deleted after users/{uid} so the post-profile-delete security rule passes),
  * and attempts to remove the Firebase Auth user so the same email can register fresh.
  */
+function assertActiveDeleteSession(expectedUid) {
+  const currentUser = authInstance?.currentUser || null;
+  if (!currentUser || currentUser.uid !== expectedUid) {
+    const err = new Error('Signed-in account changed during deletion. Stopped to protect the new session.');
+    err.code = 'SESSION_CHANGED';
+    throw err;
+  }
+  return currentUser;
+}
+
 export async function deleteAllUserWorkspaceDataCloud(uid) {
   if (!uid) throw new Error('No signed-in user to delete.');
+  assertActiveDeleteSession(uid);
   const headers = await getAuthHeaders();
+  assertActiveDeleteSession(uid);
   const subcollections = [
     'courses',
     'class_sessions',
@@ -5540,6 +5489,7 @@ export async function deleteAllUserWorkspaceDataCloud(uid) {
   // Paginate each subcollection until empty (handles >500 docs safely)
   for (const col of subcollections) {
     for (let page = 0; page < 15; page += 1) {
+      assertActiveDeleteSession(uid);
       let docs = [];
       try {
         docs = await restListCollection(`users/${uid}/${col}`, headers);
@@ -5551,39 +5501,32 @@ export async function deleteAllUserWorkspaceDataCloud(uid) {
         .filter((d) => d?.docId)
         .map((d) => ({ delete: restDocumentName(`users/${uid}/${col}/${d.docId}`) }));
       if (!batchWrites.length) break;
+      assertActiveDeleteSession(uid);
       await restCommitWrites(batchWrites, headers);
       deletedDocs += batchWrites.length;
       if (docs.length < 500) break;
     }
   }
 
-  // Phase 1: delete Canvas integration metadata, root profile doc, presence doc, and legacy AI payment request
+  // Phase 1: delete Canvas integration metadata, root profile doc, and presence doc.
+  // ai_access/subscription and ai_payment_requests are retained (admin-only delete) to preserve
+  // lifetime free-allowance accounting and receipt audit history.
+  assertActiveDeleteSession(uid);
   const rootDeletes = [
     { delete: restDocumentName(`users/${uid}/integrations/canvas`) },
     { delete: restDocumentName(`users/${uid}`) },
-    { delete: restDocumentName(`user_presence/${uid}`) },
-    { delete: restDocumentName(`ai_payment_requests/${uid}`) }
+    { delete: restDocumentName(`user_presence/${uid}`) }
   ];
   await restCommitWrites(rootDeletes, headers);
   deletedDocs += rootDeletes.length;
 
-  // Phase 2: now that users/{uid} no longer exists, delete legacy users/{uid}/ai_access/subscription
-  try {
-    await restCommitWrites(
-      [{ delete: restDocumentName(`users/${uid}/ai_access/subscription`) }],
-      headers
-    );
-    deletedDocs += 1;
-  } catch (err) {
-    console.warn('Skipping legacy ai_access/subscription delete:', err?.message || err);
-  }
-
   let authDeleted = false;
   let requiresRecentLogin = false;
-  if (authInstance?.currentUser && firebaseModules?.authMod?.deleteUser) {
+  if (firebaseModules?.authMod?.deleteUser) {
+    const verifiedUser = assertActiveDeleteSession(uid);
     try {
       await withAuthTimeout(
-        firebaseModules.authMod.deleteUser(authInstance.currentUser),
+        firebaseModules.authMod.deleteUser(verifiedUser),
         12_000,
         'Account deletion'
       );

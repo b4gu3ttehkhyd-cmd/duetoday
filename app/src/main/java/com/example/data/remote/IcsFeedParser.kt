@@ -20,13 +20,20 @@ object IcsFeedParser {
 
     private const val MAX_ICS_CHARS = 2_000_000
     private const val MAX_ICS_LINES = 25_000
+    private const val MAX_RAW_LINES = 60_000
     private const val MAX_ICS_EVENTS = 1_000
     private const val MAX_FIELD_CHARS = 16_000
+    private const val MAX_PARSE_TIME_MS = 2_500L
     private val URL_IN_TEXT_REGEX = Regex("""https://[^\s<>"){}\[\]]{1,1000}""")
 
     fun parse(icsContent: String): List<ParsedIcsEvent> {
-        val bounded = if (icsContent.length > MAX_ICS_CHARS) icsContent.substring(0, MAX_ICS_CHARS) else icsContent
-        val unfoldedLines = unfoldLines(bounded)
+        if (icsContent.length > MAX_ICS_CHARS) {
+            throw IllegalArgumentException(
+                "Calendar feed is too large (${icsContent.length / 1024} KB; max ${MAX_ICS_CHARS / 1024} KB). Please use a smaller calendar feed."
+            )
+        }
+        val deadlineNanos = System.nanoTime() + MAX_PARSE_TIME_MS * 1_000_000L
+        val unfoldedLines = unfoldLines(icsContent, deadlineNanos)
         val events = mutableListOf<ParsedIcsEvent>()
 
         var inEvent = false
@@ -40,7 +47,10 @@ object IcsFeedParser {
         var url = ""
         var location = ""
 
-        for (line in unfoldedLines) {
+        for ((idx, line) in unfoldedLines.withIndex()) {
+            if ((idx and 0xFF) == 0 && System.nanoTime() > deadlineNanos) {
+                throw IllegalArgumentException("Calendar feed took too long to parse and was stopped safely.")
+            }
             when {
                 line.equals("BEGIN:VEVENT", ignoreCase = true) -> {
                     if (events.size >= MAX_ICS_EVENTS) break
@@ -103,22 +113,65 @@ object IcsFeedParser {
         return events
     }
 
-    private fun unfoldLines(raw: String): List<String> {
-        val normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
-        val rawLines = normalized.split('\n')
-        val result = ArrayList<String>(minOf(rawLines.size, MAX_ICS_LINES))
-        for (line in rawLines) {
-            if ((line.startsWith(" ") || line.startsWith("\t")) && result.isNotEmpty()) {
-                val combined = result.last() + line.substring(1)
-                result[result.lastIndex] = if (combined.length > MAX_FIELD_CHARS) {
-                    combined.substring(0, MAX_FIELD_CHARS)
-                } else {
-                    combined
-                }
-            } else if (line.isNotEmpty()) {
-                if (result.size >= MAX_ICS_LINES) break
-                result.add(line)
+    /**
+     * Single-pass O(N) RFC 5545 line unfolding using a bounded StringBuilder per logical line.
+     * Avoids quadratic string concatenation and bounds raw line count, field length, and wall time.
+     */
+    private fun unfoldLines(raw: String, deadlineNanos: Long): List<String> {
+        val len = raw.length
+        val result = ArrayList<String>(minOf(256, MAX_ICS_LINES))
+        val current = StringBuilder(256)
+        var hasCurrent = false
+        var rawLineCount = 0
+        var pos = 0
+
+        while (pos < len) {
+            if ((rawLineCount and 0xFF) == 0 && System.nanoTime() > deadlineNanos) {
+                throw IllegalArgumentException("Calendar feed took too long to unfold and was stopped safely.")
             }
+            if (rawLineCount >= MAX_RAW_LINES) {
+                throw IllegalArgumentException("Calendar feed has too many lines (max $MAX_RAW_LINES).")
+            }
+            rawLineCount++
+
+            var end = pos
+            while (end < len) {
+                val c = raw[end]
+                if (c == '\n' || c == '\r') break
+                end++
+            }
+            val lineLen = end - pos
+            var nextPos = end
+            if (nextPos < len && raw[nextPos] == '\r') nextPos++
+            if (nextPos < len && raw[nextPos] == '\n') nextPos++
+
+            if (lineLen > 0) {
+                val first = raw[pos]
+                if ((first == ' ' || first == '\t') && hasCurrent) {
+                    val remaining = MAX_FIELD_CHARS - current.length
+                    if (remaining > 0 && lineLen > 1) {
+                        val toAppend = minOf(lineLen - 1, remaining)
+                        current.append(raw, pos + 1, pos + 1 + toAppend)
+                    }
+                } else {
+                    if (hasCurrent) {
+                        result.add(current.toString())
+                        current.setLength(0)
+                        if (result.size >= MAX_ICS_LINES) {
+                            hasCurrent = false
+                            break
+                        }
+                    }
+                    val toAppend = minOf(lineLen, MAX_FIELD_CHARS)
+                    current.append(raw, pos, pos + toAppend)
+                    hasCurrent = true
+                }
+            }
+            pos = nextPos
+        }
+
+        if (hasCurrent && result.size < MAX_ICS_LINES) {
+            result.add(current.toString())
         }
         return result
     }

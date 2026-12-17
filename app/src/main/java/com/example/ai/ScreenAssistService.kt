@@ -66,6 +66,7 @@ import com.example.data.cloud.saveSelectedAiModel
 import com.example.ui.theme.AppThemeConfig
 import com.example.ui.theme.AppThemeStore
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -152,6 +153,9 @@ class ScreenAssistService : Service() {
     private var selectorHintView: TextView? = null
     private var selectorCancelBtnView: TextView? = null
 
+    private var sessionOwnerUid: String? = null
+    private var authStateListener: FirebaseAuth.AuthStateListener? = null
+
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
             mainHandler.post {
@@ -169,6 +173,23 @@ class ScreenAssistService : Service() {
         cloudSyncRepository = CloudSyncRepository(applicationContext)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         ensureNotificationChannel()
+
+        sessionOwnerUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            val currentUid = auth.currentUser?.uid
+            val owner = sessionOwnerUid
+            if (currentUid.isNullOrBlank() || (owner != null && currentUid != owner)) {
+                mainHandler.post {
+                    activeAnalyzeJob?.cancel()
+                    activeAnalyzeJob = null
+                    clearStagedSelection(refreshUi = false)
+                    ScreenAssistStateHolder.clearForSignOut()
+                    stopSessionAndSelf()
+                }
+            }
+        }
+        authStateListener = listener
+        runCatching { Firebase.auth.addAuthStateListener(listener) }
 
         serviceScope.launch {
             AppThemeStore.state.collectLatest { cfg ->
@@ -225,6 +246,13 @@ class ScreenAssistService : Service() {
     }
 
     private fun startProjectionSession(resultCode: Int, resultData: Intent) {
+        val signedInUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        if (signedInUid.isNullOrBlank()) {
+            ScreenAssistStateHolder.clearForSignOut()
+            stopSelf()
+            return
+        }
+        sessionOwnerUid = signedInUid
         val initialNotif = buildNotification("Ready — tap Circle or Solve")
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -535,19 +563,20 @@ class ScreenAssistService : Service() {
                     return@launch
                 }
 
-                val currentUser = Firebase.auth.currentUser
-                val liveSub = if (currentUser != null) {
-                    withContext(Dispatchers.IO) {
-                        cloudSyncRepository.getAiSubscriptionOnce(currentUser.uid)
-                    } ?: ScreenAssistStateHolder.latestAiSubscription
-                } else {
-                    ScreenAssistStateHolder.latestAiSubscription
+                val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+                if (currentUser == null || (sessionOwnerUid != null && currentUser.uid != sessionOwnerUid)) {
+                    ScreenAssistStateHolder.clearForSignOut()
+                    mainHandler.post { stopSessionAndSelf() }
+                    return@launch
                 }
-                val access = if (currentUser != null) {
-                    evaluateAiAccess(currentUser.email, liveSub)
-                } else {
-                    ScreenAssistStateHolder.latestAiAccessStatus
-                }
+                val liveSub = withContext(Dispatchers.IO) {
+                    cloudSyncRepository.getAiSubscriptionOnce(currentUser.uid)
+                } ?: ScreenAssistStateHolder.latestAiSubscription
+                val access = evaluateAiAccess(
+                    email = currentUser.email,
+                    subscription = liveSub,
+                    isEmailVerified = currentUser.isEmailVerified
+                )
                 ScreenAssistStateHolder.latestAiAccessStatus = access
                 ScreenAssistStateHolder.latestAiSubscription = liveSub
 
@@ -609,8 +638,11 @@ class ScreenAssistService : Service() {
                     }
                     if (updatedSub != null) {
                         ScreenAssistStateHolder.latestAiSubscription = updatedSub
-                        ScreenAssistStateHolder.latestAiAccessStatus =
-                            evaluateAiAccess(currentUser.email, updatedSub)
+                        ScreenAssistStateHolder.latestAiAccessStatus = evaluateAiAccess(
+                            email = currentUser.email,
+                            subscription = updatedSub,
+                            isEmailVerified = currentUser.isEmailVerified
+                        )
                     }
                 }
 
@@ -1925,6 +1957,9 @@ class ScreenAssistService : Service() {
     }
 
     private fun stopSessionAndSelf() {
+        activeAnalyzeJob?.cancel()
+        activeAnalyzeJob = null
+        clearStagedSelection(refreshUi = false)
         teardownProjectionOnly()
         removeOverlay()
         ScreenAssistStateHolder.resetStopped()
@@ -1933,6 +1968,13 @@ class ScreenAssistService : Service() {
     }
 
     override fun onDestroy() {
+        authStateListener?.let { listener ->
+            runCatching { Firebase.auth.removeAuthStateListener(listener) }
+        }
+        authStateListener = null
+        activeAnalyzeJob?.cancel()
+        activeAnalyzeJob = null
+        clearStagedSelection(refreshUi = false)
         teardownProjectionOnly()
         removeOverlay()
         ScreenAssistStateHolder.resetStopped()

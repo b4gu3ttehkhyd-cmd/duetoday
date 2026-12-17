@@ -57,6 +57,7 @@ private class DueTodayListFactory(
     private var nowMinute: Int = DueDateFormatter.currentMinuteOfDay(nowMillis)
     private var isTodayClassesLive: Boolean = true
 
+    private var ownerUid: String? = null
     private var taskItems: List<AcademicItemEntity> = emptyList()
     private var classItems: List<ClassSessionEntity> = emptyList()
     private var noteItems: List<PersonalNoteEntity> = emptyList()
@@ -78,7 +79,9 @@ private class DueTodayListFactory(
             config = loadedConfig
             palette = loadedPalette
 
-            if (snapshot == null) {
+            val verifiedUid = snapshot?.ownerUid?.takeIf { it.isNotBlank() }
+            ownerUid = verifiedUid
+            if (snapshot == null || verifiedUid == null) {
                 taskItems = emptyList()
                 classItems = emptyList()
                 noteItems = emptyList()
@@ -209,11 +212,26 @@ private class DueTodayListFactory(
         rv.setTextColor(R.id.widget_item_badge, if (isLate) palette.urgentColor else palette.accentColor)
         rv.setTextViewTextSize(R.id.widget_item_badge, TypedValue.COMPLEX_UNIT_SP, scaledSp(10.2f))
 
-        // Entire row checks off this task directly on the home screen (no app launch!)
+        // Entire row checks off this exact task directly on the home screen with per-record auth token
+        val uid = ownerUid.orEmpty()
         val fillInIntent = Intent().apply {
             putExtra(WidgetActionReceiver.EXTRA_LIST_ACTION, WidgetActionReceiver.ACTION_TOGGLE_ITEM)
             putExtra(WidgetActionReceiver.EXTRA_ITEM_ID, item.id)
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            putExtra(WidgetActionReceiver.EXTRA_WIDGET_KIND, kind.id)
+            if (uid.isNotBlank()) {
+                putExtra(
+                    WidgetActionReceiver.EXTRA_ACTION_TOKEN,
+                    WidgetActionAuth.signAction(
+                        context = context,
+                        ownerUid = uid,
+                        appWidgetId = appWidgetId,
+                        kindId = kind.id,
+                        action = WidgetActionReceiver.ACTION_TOGGLE_ITEM,
+                        targetId = item.id
+                    )
+                )
+            }
         }
         rv.setOnClickFillInIntent(R.id.widget_item_root, fillInIntent)
         return rv
@@ -268,10 +286,25 @@ private class DueTodayListFactory(
         }
         rv.setTextViewTextSize(R.id.widget_item_badge, TypedValue.COMPLEX_UNIT_SP, scaledSp(10.2f))
 
+        val uid = ownerUid.orEmpty()
         val fillInIntent = Intent().apply {
             putExtra(WidgetActionReceiver.EXTRA_LIST_ACTION, WidgetActionReceiver.ACTION_OPEN_TAB)
             putExtra(WidgetActionReceiver.EXTRA_TARGET_TAB, AppTab.CLASSES.name)
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            putExtra(WidgetActionReceiver.EXTRA_WIDGET_KIND, kind.id)
+            if (uid.isNotBlank()) {
+                putExtra(
+                    WidgetActionReceiver.EXTRA_ACTION_TOKEN,
+                    WidgetActionAuth.signAction(
+                        context = context,
+                        ownerUid = uid,
+                        appWidgetId = appWidgetId,
+                        kindId = kind.id,
+                        action = WidgetActionReceiver.ACTION_OPEN_TAB,
+                        targetId = AppTab.CLASSES.name
+                    )
+                )
+            }
         }
         rv.setOnClickFillInIntent(R.id.widget_item_root, fillInIntent)
         return rv
@@ -310,11 +343,26 @@ private class DueTodayListFactory(
         rv.setTextColor(R.id.widget_item_sub, palette.secondaryTextColor)
         rv.setTextViewTextSize(R.id.widget_item_sub, TypedValue.COMPLEX_UNIT_SP, scaledSp(10f))
 
-        // Entire note row toggles Done right on the home screen!
+        // Entire note row toggles Done right on the home screen with per-record auth token
+        val uid = ownerUid.orEmpty()
         val fillInIntent = Intent().apply {
             putExtra(WidgetActionReceiver.EXTRA_LIST_ACTION, WidgetActionReceiver.ACTION_TOGGLE_NOTE)
             putExtra(WidgetActionReceiver.EXTRA_NOTE_ID, note.id)
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            putExtra(WidgetActionReceiver.EXTRA_WIDGET_KIND, kind.id)
+            if (uid.isNotBlank()) {
+                putExtra(
+                    WidgetActionReceiver.EXTRA_ACTION_TOKEN,
+                    WidgetActionAuth.signAction(
+                        context = context,
+                        ownerUid = uid,
+                        appWidgetId = appWidgetId,
+                        kindId = kind.id,
+                        action = WidgetActionReceiver.ACTION_TOGGLE_NOTE,
+                        targetId = note.id.toString()
+                    )
+                )
+            }
         }
         rv.setOnClickFillInIntent(R.id.widget_item_root, fillInIntent)
         return rv
@@ -348,10 +396,25 @@ private class DueTodayListFactory(
         rv.setTextColor(R.id.widget_item_badge, tierColor)
         rv.setTextViewTextSize(R.id.widget_item_badge, TypedValue.COMPLEX_UNIT_SP, scaledSp(11.8f))
 
+        val uid = ownerUid.orEmpty()
         val fillInIntent = Intent().apply {
             putExtra(WidgetActionReceiver.EXTRA_LIST_ACTION, WidgetActionReceiver.ACTION_OPEN_TAB)
             putExtra(WidgetActionReceiver.EXTRA_TARGET_TAB, AppTab.ACCOUNT.name)
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            putExtra(WidgetActionReceiver.EXTRA_WIDGET_KIND, kind.id)
+            if (uid.isNotBlank()) {
+                putExtra(
+                    WidgetActionReceiver.EXTRA_ACTION_TOKEN,
+                    WidgetActionAuth.signAction(
+                        context = context,
+                        ownerUid = uid,
+                        appWidgetId = appWidgetId,
+                        kindId = kind.id,
+                        action = WidgetActionReceiver.ACTION_OPEN_TAB,
+                        targetId = AppTab.ACCOUNT.name
+                    )
+                )
+            }
         }
         rv.setOnClickFillInIntent(R.id.widget_item_root, fillInIntent)
         return rv

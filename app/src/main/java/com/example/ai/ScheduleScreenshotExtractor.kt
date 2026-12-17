@@ -17,6 +17,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -24,9 +26,12 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 private const val TAG = "ScheduleExtractor"
 private const val MAX_IMAGE_DIMENSION_PX = 2048
+private const val MAX_OCR_EDGE_PX = 2400
+private const val MAX_OCR_PIXELS = 4_500_000L
 private const val MAX_SCREENSHOT_BYTES = 15L * 1024L * 1024L // 15 MB per screenshot
 private const val OCR_PER_IMAGE_TIMEOUT_MS = 30_000L
 
@@ -211,18 +216,9 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
         return try {
             val srcW = src.width
             val srcH = src.height
-            val scale = if (srcW in 1..1599) {
-                min(2048f / srcW.toFloat(), 2.0f)
-            } else {
-                1.0f
-            }
-            val working = if (scale > 1.05f) {
-                Bitmap.createScaledBitmap(
-                    src,
-                    (srcW * scale).roundToInt().coerceAtLeast(1),
-                    (srcH * scale).roundToInt().coerceAtLeast(1),
-                    true
-                )
+            val (targetW, targetH) = computeBoundedOcrDimensions(srcW, srcH)
+            val working = if (targetW != srcW || targetH != srcH) {
+                Bitmap.createScaledBitmap(src, targetW, targetH, true)
             } else {
                 src.copy(Bitmap.Config.ARGB_8888, true) ?: return src
             }
@@ -732,77 +728,157 @@ class ScheduleScreenshotExtractor(private val appContext: Context) {
     }
 
     /**
-     * Decodes PNG, JPEG, WebP, and HEIC/HEIF screenshots (including Retina iPad / iOS screenshots)
-     * with exact proportional scaling up to [MAX_IMAGE_DIMENSION_PX].
+     * Reads the screenshot URI stream ONCE into a bounded byte array (<= [MAX_SCREENSHOT_BYTES])
+     * and decodes bounds + sampled pixels from that exact same byte buffer, preventing TOCTOU
+     * stream-swap attacks that could bypass [BitmapFactory.Options.inSampleSize].
      */
-    private fun decodeHighClarityBitmap(uri: Uri): Bitmap? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val decoded = runCatching {
-                val source = ImageDecoder.createSource(appContext.contentResolver, uri)
-                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    decoder.isMutableRequired = false
-                    val srcW = info.size.width
-                    val srcH = info.size.height
-                    val longest = max(srcW, srcH)
-                    if (longest > MAX_IMAGE_DIMENSION_PX && longest > 0) {
-                        val scale = MAX_IMAGE_DIMENSION_PX.toFloat() / longest.toFloat()
-                        val targetW = (srcW * scale).roundToInt().coerceAtLeast(1)
-                        val targetH = (srcH * scale).roundToInt().coerceAtLeast(1)
-                        decoder.setTargetSize(targetW, targetH)
-                    }
-                }
-            }.onFailure { err ->
-                Log.w(TAG, "ImageDecoder failed for $uri, falling back to BitmapFactory: ${err.message}")
-            }.getOrNull()
-
-            if (decoded != null) return decoded
-        }
-
+    private fun readBoundedStreamBytes(uri: Uri, maxBytes: Long = MAX_SCREENSHOT_BYTES): ByteArray? {
         return try {
-            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             appContext.contentResolver.openInputStream(uri)?.use { input ->
-                BitmapFactory.decodeStream(input, null, boundsOptions)
-            }
-            val srcWidth = boundsOptions.outWidth
-            val srcHeight = boundsOptions.outHeight
-            if (srcWidth <= 0 || srcHeight <= 0) return null
-
-            var sampleSize = 1
-            while ((srcWidth / (sampleSize * 2)) >= MAX_IMAGE_DIMENSION_PX ||
-                (srcHeight / (sampleSize * 2)) >= MAX_IMAGE_DIMENSION_PX
-            ) {
-                sampleSize *= 2
-            }
-
-            val decodeOptions = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            val raw = appContext.contentResolver.openInputStream(uri)?.use { input ->
-                BitmapFactory.decodeStream(input, null, decodeOptions)
-            } ?: return null
-
-            val longest = max(raw.width, raw.height)
-            if (longest > MAX_IMAGE_DIMENSION_PX) {
-                val scale = MAX_IMAGE_DIMENSION_PX.toFloat() / longest.toFloat()
-                val targetW = (raw.width * scale).roundToInt().coerceAtLeast(1)
-                val targetH = (raw.height * scale).roundToInt().coerceAtLeast(1)
-                val scaled = Bitmap.createScaledBitmap(raw, targetW, targetH, true)
-                if (scaled !== raw) {
-                    raw.recycle()
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        Log.w(TAG, "Screenshot stream exceeded $maxBytes bytes; aborting decode.")
+                        return null
+                    }
+                    out.write(buf, 0, read)
                 }
-                scaled
-            } else {
-                raw
+                out.toByteArray().takeIf { it.isNotEmpty() }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to decode screenshot URI: $uri", e)
+            Log.e(TAG, "Failed reading bounded screenshot stream: $uri", e)
             null
         }
     }
 
+    /**
+     * Decodes PNG, JPEG, WebP, and HEIC/HEIF screenshots (including Retina iPad / iOS screenshots)
+     * from a single bounded in-memory byte buffer with exact proportional scaling up to
+     * [MAX_IMAGE_DIMENSION_PX] and total pixel budget [MAX_OCR_PIXELS].
+     */
+    private fun decodeHighClarityBitmap(uri: Uri): Bitmap? {
+        val bytes = readBoundedStreamBytes(uri, MAX_SCREENSHOT_BYTES) ?: return null
+        return decodeBoundedBitmapFromBytes(bytes)
+    }
+
     companion object {
+        internal fun computeBoundedOcrDimensions(srcW: Int, srcH: Int): Pair<Int, Int> {
+            if (srcW <= 0 || srcH <= 0) return 1 to 1
+            var scale = if (srcW in 1..1599) {
+                min(2048f / srcW.toFloat(), 2.0f)
+            } else {
+                1.0f
+            }
+            var targetW = (srcW * scale).roundToInt().coerceAtLeast(1)
+            var targetH = (srcH * scale).roundToInt().coerceAtLeast(1)
+
+            val longest = max(targetW, targetH)
+            if (longest > MAX_OCR_EDGE_PX) {
+                val edgeScale = MAX_OCR_EDGE_PX.toFloat() / longest.toFloat()
+                targetW = (targetW * edgeScale).roundToInt().coerceAtLeast(1)
+                targetH = (targetH * edgeScale).roundToInt().coerceAtLeast(1)
+            }
+
+            val totalPixels = targetW.toLong() * targetH.toLong()
+            if (totalPixels > MAX_OCR_PIXELS) {
+                val pixelScale = sqrt(MAX_OCR_PIXELS.toDouble() / totalPixels.toDouble())
+                targetW = (targetW * pixelScale).roundToInt().coerceAtLeast(1)
+                targetH = (targetH * pixelScale).roundToInt().coerceAtLeast(1)
+            }
+            return targetW to targetH
+        }
+
+        internal fun decodeBoundedBitmapFromBytes(bytes: ByteArray): Bitmap? {
+            if (bytes.isEmpty() || bytes.size.toLong() > MAX_SCREENSHOT_BYTES) return null
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val decoded = runCatching {
+                    val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+                    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.isMutableRequired = false
+                        val srcW = info.size.width
+                        val srcH = info.size.height
+                        var targetW = srcW
+                        var targetH = srcH
+                        val longest = max(targetW, targetH)
+                        if (longest > MAX_IMAGE_DIMENSION_PX && longest > 0) {
+                            val scale = MAX_IMAGE_DIMENSION_PX.toFloat() / longest.toFloat()
+                            targetW = (targetW * scale).roundToInt().coerceAtLeast(1)
+                            targetH = (targetH * scale).roundToInt().coerceAtLeast(1)
+                        }
+                        val totalPixels = targetW.toLong() * targetH.toLong()
+                        if (totalPixels > MAX_OCR_PIXELS) {
+                            val pixelScale = sqrt(MAX_OCR_PIXELS.toDouble() / totalPixels.toDouble())
+                            targetW = (targetW * pixelScale).roundToInt().coerceAtLeast(1)
+                            targetH = (targetH * pixelScale).roundToInt().coerceAtLeast(1)
+                        }
+                        if (targetW != srcW || targetH != srcH) {
+                            decoder.setTargetSize(targetW, targetH)
+                        }
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "ImageDecoder failed for memory buffer, falling back to BitmapFactory: ${err.message}")
+                }.getOrNull()
+
+                if (decoded != null) return decoded
+            }
+
+            return try {
+                val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOptions)
+                val srcWidth = boundsOptions.outWidth
+                val srcHeight = boundsOptions.outHeight
+                if (srcWidth <= 0 || srcHeight <= 0) return null
+
+                var sampleSize = 1
+                while ((srcWidth / (sampleSize * 2)) >= MAX_IMAGE_DIMENSION_PX ||
+                    (srcHeight / (sampleSize * 2)) >= MAX_IMAGE_DIMENSION_PX ||
+                    ((srcWidth.toLong() / (sampleSize * 2)) * (srcHeight.toLong() / (sampleSize * 2))) > MAX_OCR_PIXELS
+                ) {
+                    sampleSize *= 2
+                }
+
+                val decodeOptions = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions) ?: return null
+
+                var targetW = raw.width
+                var targetH = raw.height
+                val longest = max(targetW, targetH)
+                if (longest > MAX_IMAGE_DIMENSION_PX) {
+                    val scale = MAX_IMAGE_DIMENSION_PX.toFloat() / longest.toFloat()
+                    targetW = (targetW * scale).roundToInt().coerceAtLeast(1)
+                    targetH = (targetH * scale).roundToInt().coerceAtLeast(1)
+                }
+                val totalPixels = targetW.toLong() * targetH.toLong()
+                if (totalPixels > MAX_OCR_PIXELS) {
+                    val pixelScale = sqrt(MAX_OCR_PIXELS.toDouble() / totalPixels.toDouble())
+                    targetW = (targetW * pixelScale).roundToInt().coerceAtLeast(1)
+                    targetH = (targetH * pixelScale).roundToInt().coerceAtLeast(1)
+                }
+
+                if (targetW != raw.width || targetH != raw.height) {
+                    val scaled = Bitmap.createScaledBitmap(raw, targetW, targetH, true)
+                    if (scaled !== raw) {
+                        raw.recycle()
+                    }
+                    scaled
+                } else {
+                    raw
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to decode screenshot byte buffer", e)
+                null
+            }
+        }
         private val DAY_PATTERNS = listOf(
             1 to Regex("\\b(?:monday|mon\\.?)\\b", RegexOption.IGNORE_CASE),
             2 to Regex("\\b(?:tuesday|tues?\\.?)\\b", RegexOption.IGNORE_CASE),

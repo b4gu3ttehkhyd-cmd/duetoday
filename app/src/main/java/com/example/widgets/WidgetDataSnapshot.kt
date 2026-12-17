@@ -28,7 +28,8 @@ data class WidgetDataSnapshot(
     val allClasses: List<ClassSessionEntity>,
     val allNotes: List<PersonalNoteEntity>,
     val focusState: FocusTimerUiState,
-    val excludedGradeCourseIds: Set<String> = emptySet()
+    val excludedGradeCourseIds: Set<String> = emptySet(),
+    val ownerUid: String? = null
 ) {
     val todayIso: Int get() = DueDateFormatter.currentIsoDayOfWeek(nowMillis)
     val nowMinute: Int get() = DueDateFormatter.currentMinuteOfDay(nowMillis)
@@ -256,9 +257,23 @@ data class WidgetDataSnapshot(
     }
 
     companion object {
+        fun emptySignedOut(nowMillis: Long = System.currentTimeMillis()): WidgetDataSnapshot =
+            WidgetDataSnapshot(
+                nowMillis = nowMillis,
+                courses = emptyList(),
+                allItems = emptyList(),
+                allClasses = emptyList(),
+                allNotes = emptyList(),
+                focusState = FocusTimerUiState(),
+                excludedGradeCourseIds = emptySet(),
+                ownerUid = null
+            )
+
         suspend fun loadFromDevice(context: Context): WidgetDataSnapshot {
             val appContext = context.applicationContext
             val now = System.currentTimeMillis()
+            val verifiedUid = WidgetActionAuth.resolveVerifiedOwnerUid(appContext)
+                ?: return emptySignedOut(now)
             val db = DueTodayDatabase.getInstance(appContext)
             val focusStore = FocusTimerStore(appContext)
             val credentialsStore = SecureCredentialsStore(appContext)
@@ -269,7 +284,8 @@ data class WidgetDataSnapshot(
                 allClasses = db.classScheduleDao().getAllSessionsOnce(),
                 allNotes = db.personalNoteDao().getAllNotesOnce(),
                 focusState = focusStore.loadState(now),
-                excludedGradeCourseIds = credentialsStore.metadata.value.excludedGradeCourseIds
+                excludedGradeCourseIds = credentialsStore.metadata.value.excludedGradeCourseIds,
+                ownerUid = verifiedUid
             )
         }
     }

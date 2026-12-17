@@ -493,6 +493,7 @@ fun DueTodayAuthGate(
                         appContext = appContext,
                         signedInEmail = user.email.orEmpty(),
                         signedInDisplayName = user.displayName.orEmpty(),
+                        signedInEmailVerified = user.isEmailVerified,
                         repository = repo,
                         credentialsStore = credentialsStore,
                         workspaceSyncManager = workspaceSyncManager,

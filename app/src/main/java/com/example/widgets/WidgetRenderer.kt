@@ -128,6 +128,7 @@ object WidgetRenderer {
         val templateIntent = Intent(context, WidgetActionReceiver::class.java).apply {
             action = WidgetActionReceiver.ACTION_LIST_ITEM_CLICK
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            putExtra(WidgetActionReceiver.EXTRA_WIDGET_KIND, kind.id)
             data = Uri.parse("duetoday://list_template/$appWidgetId/${kind.id}")
         }
         val mutableFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -216,6 +217,8 @@ object WidgetRenderer {
                 requestCode = appWidgetId * 31 + 6,
                 action = WidgetActionReceiver.ACTION_REFRESH_ALL,
                 appWidgetId = appWidgetId,
+                kind = DueTodayWidgetKind.TODAY_OVERVIEW,
+                ownerUid = snapshot.ownerUid,
                 tag = "today_refresh"
             )
         )
@@ -310,15 +313,15 @@ object WidgetRenderer {
 
         rv.setOnClickPendingIntent(
             R.id.widget_btn_prev_day,
-            createDayShiftBroadcastIntent(context, appWidgetId, delta = -1)
+            createDayShiftBroadcastIntent(context, appWidgetId, snapshot.ownerUid, delta = -1)
         )
         rv.setOnClickPendingIntent(
             R.id.widget_day_pill,
-            createDayShiftBroadcastIntent(context, appWidgetId, delta = 0)
+            createDayShiftBroadcastIntent(context, appWidgetId, snapshot.ownerUid, delta = 0)
         )
         rv.setOnClickPendingIntent(
             R.id.widget_btn_next_day,
-            createDayShiftBroadcastIntent(context, appWidgetId, delta = +1)
+            createDayShiftBroadcastIntent(context, appWidgetId, snapshot.ownerUid, delta = +1)
         )
 
         val actionsVisible = if (config.showQuickActions) View.VISIBLE else View.GONE
@@ -407,6 +410,8 @@ object WidgetRenderer {
                 requestCode = appWidgetId * 31 + 21,
                 action = WidgetActionReceiver.ACTION_CYCLE_DEADLINES_FILTER,
                 appWidgetId = appWidgetId,
+                kind = DueTodayWidgetKind.DEADLINES_LIST,
+                ownerUid = snapshot.ownerUid,
                 tag = "cycle_dl_filter"
             )
         )
@@ -423,6 +428,8 @@ object WidgetRenderer {
                 requestCode = appWidgetId * 31 + 22,
                 action = WidgetActionReceiver.ACTION_REFRESH_ALL,
                 appWidgetId = appWidgetId,
+                kind = DueTodayWidgetKind.DEADLINES_LIST,
+                ownerUid = snapshot.ownerUid,
                 tag = "dl_refresh"
             )
         )
@@ -509,6 +516,8 @@ object WidgetRenderer {
                 requestCode = appWidgetId * 31 + 32,
                 action = WidgetActionReceiver.ACTION_FOCUS_CYCLE_MODE,
                 appWidgetId = appWidgetId,
+                kind = DueTodayWidgetKind.FOCUS_TIMER,
+                ownerUid = snapshot.ownerUid,
                 tag = "focus_cycle_mode"
             )
         )
@@ -524,6 +533,8 @@ object WidgetRenderer {
                 requestCode = appWidgetId * 31 + 33,
                 action = WidgetActionReceiver.ACTION_FOCUS_ADD_5M,
                 appWidgetId = appWidgetId,
+                kind = DueTodayWidgetKind.FOCUS_TIMER,
+                ownerUid = snapshot.ownerUid,
                 tag = "focus_add_5m"
             )
         )
@@ -549,6 +560,8 @@ object WidgetRenderer {
                     requestCode = appWidgetId * 31 + 34,
                     action = WidgetActionReceiver.ACTION_FOCUS_TOGGLE,
                     appWidgetId = appWidgetId,
+                    kind = DueTodayWidgetKind.FOCUS_TIMER,
+                    ownerUid = snapshot.ownerUid,
                     tag = "focus_chrono_toggle"
                 )
             )
@@ -565,6 +578,8 @@ object WidgetRenderer {
                     requestCode = appWidgetId * 31 + 35,
                     action = WidgetActionReceiver.ACTION_FOCUS_TOGGLE,
                     appWidgetId = appWidgetId,
+                    kind = DueTodayWidgetKind.FOCUS_TIMER,
+                    ownerUid = snapshot.ownerUid,
                     tag = "focus_static_toggle"
                 )
             )
@@ -599,6 +614,8 @@ object WidgetRenderer {
                 requestCode = appWidgetId * 31 + 36,
                 action = WidgetActionReceiver.ACTION_FOCUS_TOGGLE,
                 appWidgetId = appWidgetId,
+                kind = DueTodayWidgetKind.FOCUS_TIMER,
+                ownerUid = snapshot.ownerUid,
                 tag = "focus_toggle_btn"
             )
         )
@@ -615,6 +632,8 @@ object WidgetRenderer {
                 requestCode = appWidgetId * 31 + 37,
                 action = WidgetActionReceiver.ACTION_FOCUS_RESET,
                 appWidgetId = appWidgetId,
+                kind = DueTodayWidgetKind.FOCUS_TIMER,
+                ownerUid = snapshot.ownerUid,
                 tag = "focus_reset_btn"
             )
         )
@@ -659,6 +678,8 @@ object WidgetRenderer {
                 requestCode = appWidgetId * 31 + 40,
                 action = WidgetActionReceiver.ACTION_CYCLE_NOTES_FILTER,
                 appWidgetId = appWidgetId,
+                kind = DueTodayWidgetKind.PINNED_NOTES,
+                ownerUid = snapshot.ownerUid,
                 tag = "cycle_notes_filter"
             )
         )
@@ -763,6 +784,8 @@ object WidgetRenderer {
                     requestCode = appWidgetId * 31 + 51,
                     action = WidgetActionReceiver.ACTION_TOGGLE_GRADES_PCT,
                     appWidgetId = appWidgetId,
+                    kind = DueTodayWidgetKind.GRADES_PULSE,
+                    ownerUid = snapshot.ownerUid,
                     tag = "toggle_grades_pct"
                 )
             )
@@ -782,6 +805,8 @@ object WidgetRenderer {
                 requestCode = appWidgetId * 31 + 52,
                 action = WidgetActionReceiver.ACTION_REFRESH_ALL,
                 appWidgetId = appWidgetId,
+                kind = DueTodayWidgetKind.GRADES_PULSE,
+                ownerUid = snapshot.ownerUid,
                 tag = "grades_refresh"
             )
         )
@@ -862,12 +887,28 @@ object WidgetRenderer {
         requestCode: Int,
         action: String,
         appWidgetId: Int,
+        kind: DueTodayWidgetKind,
+        ownerUid: String?,
         tag: String
     ): PendingIntent {
         val intent = Intent(context, WidgetActionReceiver::class.java).apply {
             this.action = action
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-            data = Uri.parse("duetoday://action/$appWidgetId/$tag")
+            putExtra(WidgetActionReceiver.EXTRA_WIDGET_KIND, kind.id)
+            if (!ownerUid.isNullOrBlank()) {
+                putExtra(
+                    WidgetActionReceiver.EXTRA_ACTION_TOKEN,
+                    WidgetActionAuth.signAction(
+                        context = context,
+                        ownerUid = ownerUid,
+                        appWidgetId = appWidgetId,
+                        kindId = kind.id,
+                        action = action,
+                        targetId = ""
+                    )
+                )
+            }
+            data = Uri.parse("duetoday://action/$appWidgetId/${kind.id}/$tag")
         }
         return PendingIntent.getBroadcast(
             context,
@@ -880,12 +921,27 @@ object WidgetRenderer {
     private fun createDayShiftBroadcastIntent(
         context: Context,
         appWidgetId: Int,
+        ownerUid: String?,
         delta: Int
     ): PendingIntent {
         val intent = Intent(context, WidgetActionReceiver::class.java).apply {
             action = WidgetActionReceiver.ACTION_CLASS_DAY_SHIFT
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            putExtra(WidgetActionReceiver.EXTRA_WIDGET_KIND, DueTodayWidgetKind.CLASS_SCHEDULE.id)
             putExtra(WidgetActionReceiver.EXTRA_DAY_DELTA, delta)
+            if (!ownerUid.isNullOrBlank()) {
+                putExtra(
+                    WidgetActionReceiver.EXTRA_ACTION_TOKEN,
+                    WidgetActionAuth.signAction(
+                        context = context,
+                        ownerUid = ownerUid,
+                        appWidgetId = appWidgetId,
+                        kindId = DueTodayWidgetKind.CLASS_SCHEDULE.id,
+                        action = WidgetActionReceiver.ACTION_CLASS_DAY_SHIFT,
+                        targetId = delta.toString()
+                    )
+                )
+            }
             data = Uri.parse("duetoday://class_day/$appWidgetId/$delta")
         }
         return PendingIntent.getBroadcast(

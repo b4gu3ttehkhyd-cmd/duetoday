@@ -26,69 +26,113 @@ class WidgetActionReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         val appContext = context.applicationContext
 
-        // Handle list-row fill-in clicks that explicitly navigate to an app tab immediately on main thread
-        if (action == ACTION_LIST_ITEM_CLICK) {
-            val listAction = intent.getStringExtra(EXTRA_LIST_ACTION).orEmpty()
-            if (listAction == ACTION_OPEN_TAB) {
-                val tabName = intent.getStringExtra(EXTRA_TARGET_TAB) ?: AppTab.TODAY.name
-                val launchIntent = Intent(appContext, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    putExtra(WidgetRenderer.EXTRA_WIDGET_LAUNCH_TAB, tabName)
-                }
-                runCatching { appContext.startActivity(launchIntent) }
+        val effectiveAction = if (action == ACTION_LIST_ITEM_CLICK) {
+            intent.getStringExtra(EXTRA_LIST_ACTION).orEmpty()
+        } else {
+            action
+        }
+        if (effectiveAction.isBlank()) return
+
+        val widgetId = intent.getIntExtra(
+            AppWidgetManager.EXTRA_APPWIDGET_ID,
+            AppWidgetManager.INVALID_APPWIDGET_ID
+        )
+        val providedToken = intent.getStringExtra(EXTRA_ACTION_TOKEN)
+
+        // Verify widget is actually placed and get its authoritative DueTodayWidgetKind
+        val placedWidgets = runCatching { DueTodayWidgetUpdater.getPlacedWidgets(appContext) }.getOrNull()
+        val placedKind = placedWidgets?.get(widgetId) ?: return
+        val declaredKindId = intent.getStringExtra(EXTRA_WIDGET_KIND).orEmpty()
+        if (declaredKindId.isNotBlank() && declaredKindId != placedKind.id) return
+
+        // Enforce that this action is permitted for this exact widget kind (prevents cross-widget abuse)
+        if (!isActionAllowedForWidgetKind(effectiveAction, placedKind, isFromListTemplate = action == ACTION_LIST_ITEM_CLICK)) {
+            return
+        }
+
+        // Handle list-row fill-in clicks that open an app tab (still requires valid owner + exact HMAC token)
+        if (action == ACTION_LIST_ITEM_CLICK && effectiveAction == ACTION_OPEN_TAB) {
+            val ownerUid = WidgetActionAuth.resolveVerifiedOwnerUid(appContext) ?: return
+            val tabName = intent.getStringExtra(EXTRA_TARGET_TAB) ?: AppTab.TODAY.name
+            val allowedTab = runCatching { AppTab.valueOf(tabName) }.getOrNull() ?: return
+            if (!WidgetActionAuth.verifyAction(
+                    context = appContext,
+                    ownerUid = ownerUid,
+                    appWidgetId = widgetId,
+                    kindId = placedKind.id,
+                    action = ACTION_OPEN_TAB,
+                    targetId = allowedTab.name,
+                    providedToken = providedToken
+                )
+            ) {
                 return
             }
+            val launchIntent = Intent(appContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(WidgetRenderer.EXTRA_WIDGET_LAUNCH_TAB, allowedTab.name)
+            }
+            runCatching { appContext.startActivity(launchIntent) }
+            return
         }
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val effectiveAction = if (action == ACTION_LIST_ITEM_CLICK) {
-                    intent.getStringExtra(EXTRA_LIST_ACTION).orEmpty()
-                } else {
-                    action
+                val ownerUid = WidgetActionAuth.resolveVerifiedOwnerUid(appContext)
+                if (ownerUid == null) {
+                    // Fail closed when signed out: clear any stale widget surface back to signed-out empty state
+                    if (effectiveAction == ACTION_REFRESH_ALL) {
+                        DueTodayWidgetUpdater.refreshAllNow(appContext)
+                    }
+                    return@launch
                 }
-                val widgetId = intent.getIntExtra(
-                    AppWidgetManager.EXTRA_APPWIDGET_ID,
-                    AppWidgetManager.INVALID_APPWIDGET_ID
-                )
+
+                val targetId = extractTargetIdForAction(effectiveAction, intent) ?: return@launch
+                if (!WidgetActionAuth.verifyAction(
+                        context = appContext,
+                        ownerUid = ownerUid,
+                        appWidgetId = widgetId,
+                        kindId = placedKind.id,
+                        action = effectiveAction,
+                        targetId = targetId,
+                        providedToken = providedToken
+                    )
+                ) {
+                    return@launch
+                }
 
                 when (effectiveAction) {
                     ACTION_TOGGLE_ITEM -> {
-                        val itemId = intent.getStringExtra(EXTRA_ITEM_ID).orEmpty()
-                        if (itemId.isNotBlank()) {
-                            val dao = DueTodayDatabase.getInstance(appContext).canvasDao()
-                            val current = dao.getItemById(itemId)
-                            if (current != null) {
-                                val nextDone = !current.isDone
-                                if (nextDone) {
-                                    dao.setLocalCompleted(itemId, true)
-                                } else {
-                                    dao.setCompletionStatus(
-                                        itemId = itemId,
-                                        localCompleted = false,
-                                        canvasSubmitted = false,
-                                        canvasGraded = false
-                                    )
-                                }
+                        val itemId = targetId
+                        val dao = DueTodayDatabase.getInstance(appContext).canvasDao()
+                        val current = dao.getItemById(itemId)
+                        if (current != null) {
+                            val nextDone = !current.isDone
+                            if (nextDone) {
+                                dao.setLocalCompleted(itemId, true)
+                            } else {
+                                dao.setCompletionStatus(
+                                    itemId = itemId,
+                                    localCompleted = false,
+                                    canvasSubmitted = false,
+                                    canvasGraded = false
+                                )
                             }
                         }
                     }
 
                     ACTION_TOGGLE_NOTE -> {
-                        val noteId = intent.getLongExtra(EXTRA_NOTE_ID, -1L)
-                        if (noteId > 0L) {
-                            val dao = DueTodayDatabase.getInstance(appContext).personalNoteDao()
-                            val current = dao.getNoteById(noteId)
-                            if (current != null) {
-                                dao.setCompleted(
-                                    id = noteId,
-                                    completed = !current.isCompleted,
-                                    updatedAtMillis = System.currentTimeMillis()
-                                )
-                            }
+                        val noteId = targetId.toLongOrNull() ?: return@launch
+                        val dao = DueTodayDatabase.getInstance(appContext).personalNoteDao()
+                        val current = dao.getNoteById(noteId)
+                        if (current != null) {
+                            dao.setCompleted(
+                                id = noteId,
+                                completed = !current.isCompleted,
+                                updatedAtMillis = System.currentTimeMillis()
+                            )
                         }
                     }
 
@@ -213,82 +257,75 @@ class WidgetActionReceiver : BroadcastReceiver() {
                     }
 
                     ACTION_CLASS_DAY_SHIFT -> {
-                        if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                            val delta = intent.getIntExtra(EXTRA_DAY_DELTA, 0)
-                            WidgetConfigStore.shiftClassDayOffset(
-                                context = appContext,
-                                appWidgetId = widgetId,
-                                delta = delta,
-                                nowMillis = System.currentTimeMillis()
-                            )
-                            DueTodayWidgetUpdater.refreshSingleNow(
-                                appContext,
-                                widgetId,
-                                DueTodayWidgetKind.CLASS_SCHEDULE
-                            )
-                            return@launch
-                        }
+                        val delta = targetId.toIntOrNull() ?: return@launch
+                        WidgetConfigStore.shiftClassDayOffset(
+                            context = appContext,
+                            appWidgetId = widgetId,
+                            delta = delta,
+                            nowMillis = System.currentTimeMillis()
+                        )
+                        DueTodayWidgetUpdater.refreshSingleNow(
+                            appContext,
+                            widgetId,
+                            DueTodayWidgetKind.CLASS_SCHEDULE
+                        )
+                        return@launch
                     }
 
                     ACTION_CYCLE_DEADLINES_FILTER -> {
-                        if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                            val current = WidgetConfigStore.loadForWidget(
-                                appContext,
-                                widgetId,
-                                DueTodayWidgetKind.DEADLINES_LIST
-                            )
-                            val allFilters = DeadlinesWidgetFilter.entries
-                            val nextIdx = (allFilters.indexOf(current.deadlinesFilter) + 1) % allFilters.size
-                            val updated = current.copy(deadlinesFilter = allFilters[nextIdx])
-                            WidgetConfigStore.saveForWidget(appContext, widgetId, updated)
-                            DueTodayWidgetUpdater.refreshSingleNow(
-                                appContext,
-                                widgetId,
-                                DueTodayWidgetKind.DEADLINES_LIST
-                            )
-                            return@launch
-                        }
+                        val current = WidgetConfigStore.loadForWidget(
+                            appContext,
+                            widgetId,
+                            DueTodayWidgetKind.DEADLINES_LIST
+                        )
+                        val allFilters = DeadlinesWidgetFilter.entries
+                        val nextIdx = (allFilters.indexOf(current.deadlinesFilter) + 1) % allFilters.size
+                        val updated = current.copy(deadlinesFilter = allFilters[nextIdx])
+                        WidgetConfigStore.saveForWidget(appContext, widgetId, updated)
+                        DueTodayWidgetUpdater.refreshSingleNow(
+                            appContext,
+                            widgetId,
+                            DueTodayWidgetKind.DEADLINES_LIST
+                        )
+                        return@launch
                     }
 
                     ACTION_CYCLE_NOTES_FILTER -> {
-                        if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                            val current = WidgetConfigStore.loadForWidget(
-                                appContext,
-                                widgetId,
-                                DueTodayWidgetKind.PINNED_NOTES
-                            )
-                            val allFilters = NotesWidgetFilter.entries
-                            val nextIdx = (allFilters.indexOf(current.notesFilter) + 1) % allFilters.size
-                            val updated = current.copy(notesFilter = allFilters[nextIdx])
-                            WidgetConfigStore.saveForWidget(appContext, widgetId, updated)
-                            DueTodayWidgetUpdater.refreshSingleNow(
-                                appContext,
-                                widgetId,
-                                DueTodayWidgetKind.PINNED_NOTES
-                            )
-                            return@launch
-                        }
+                        val current = WidgetConfigStore.loadForWidget(
+                            appContext,
+                            widgetId,
+                            DueTodayWidgetKind.PINNED_NOTES
+                        )
+                        val allFilters = NotesWidgetFilter.entries
+                        val nextIdx = (allFilters.indexOf(current.notesFilter) + 1) % allFilters.size
+                        val updated = current.copy(notesFilter = allFilters[nextIdx])
+                        WidgetConfigStore.saveForWidget(appContext, widgetId, updated)
+                        DueTodayWidgetUpdater.refreshSingleNow(
+                            appContext,
+                            widgetId,
+                            DueTodayWidgetKind.PINNED_NOTES
+                        )
+                        return@launch
                     }
 
                     ACTION_TOGGLE_GRADES_PCT -> {
-                        if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                            val current = WidgetConfigStore.loadForWidget(
-                                appContext,
-                                widgetId,
-                                DueTodayWidgetKind.GRADES_PULSE
-                            )
-                            val updated = current.copy(showGradePercentages = !current.showGradePercentages)
-                            WidgetConfigStore.saveForWidget(appContext, widgetId, updated)
-                            DueTodayWidgetUpdater.refreshSingleNow(
-                                appContext,
-                                widgetId,
-                                DueTodayWidgetKind.GRADES_PULSE
-                            )
-                            return@launch
-                        }
+                        val current = WidgetConfigStore.loadForWidget(
+                            appContext,
+                            widgetId,
+                            DueTodayWidgetKind.GRADES_PULSE
+                        )
+                        val updated = current.copy(showGradePercentages = !current.showGradePercentages)
+                        WidgetConfigStore.saveForWidget(appContext, widgetId, updated)
+                        DueTodayWidgetUpdater.refreshSingleNow(
+                            appContext,
+                            widgetId,
+                            DueTodayWidgetKind.GRADES_PULSE
+                        )
+                        return@launch
                     }
 
                     ACTION_REFRESH_ALL -> Unit
+                    else -> return@launch
                 }
 
                 DueTodayWidgetUpdater.refreshAllNow(appContext)
@@ -318,5 +355,50 @@ class WidgetActionReceiver : BroadcastReceiver() {
         const val EXTRA_NOTE_ID = "extra_note_id"
         const val EXTRA_TARGET_TAB = "extra_target_tab"
         const val EXTRA_DAY_DELTA = "extra_day_delta"
+        const val EXTRA_WIDGET_KIND = "extra_widget_kind"
+        const val EXTRA_ACTION_TOKEN = "extra_action_token"
+
+        internal fun isActionAllowedForWidgetKind(
+            action: String,
+            kind: DueTodayWidgetKind,
+            isFromListTemplate: Boolean
+        ): Boolean {
+            if (isFromListTemplate) {
+                return when (action) {
+                    ACTION_TOGGLE_ITEM -> kind == DueTodayWidgetKind.TODAY_OVERVIEW || kind == DueTodayWidgetKind.DEADLINES_LIST
+                    ACTION_TOGGLE_NOTE -> kind == DueTodayWidgetKind.PINNED_NOTES
+                    ACTION_OPEN_TAB -> kind == DueTodayWidgetKind.CLASS_SCHEDULE || kind == DueTodayWidgetKind.GRADES_PULSE
+                    else -> false
+                }
+            }
+            return when (action) {
+                ACTION_REFRESH_ALL -> true
+                ACTION_FOCUS_TOGGLE, ACTION_FOCUS_RESET, ACTION_FOCUS_CYCLE_MODE, ACTION_FOCUS_ADD_5M ->
+                    kind == DueTodayWidgetKind.FOCUS_TIMER
+                ACTION_CLASS_DAY_SHIFT -> kind == DueTodayWidgetKind.CLASS_SCHEDULE
+                ACTION_CYCLE_DEADLINES_FILTER -> kind == DueTodayWidgetKind.DEADLINES_LIST
+                ACTION_CYCLE_NOTES_FILTER -> kind == DueTodayWidgetKind.PINNED_NOTES
+                ACTION_TOGGLE_GRADES_PCT -> kind == DueTodayWidgetKind.GRADES_PULSE
+                else -> false
+            }
+        }
+
+        private fun extractTargetIdForAction(action: String, intent: Intent): String? = when (action) {
+            ACTION_TOGGLE_ITEM -> intent.getStringExtra(EXTRA_ITEM_ID)?.trim()?.takeIf { it.isNotEmpty() }
+            ACTION_TOGGLE_NOTE -> intent.getLongExtra(EXTRA_NOTE_ID, -1L).takeIf { it > 0L }?.toString()
+            ACTION_CLASS_DAY_SHIFT -> {
+                if (!intent.hasExtra(EXTRA_DAY_DELTA)) return null
+                intent.getIntExtra(EXTRA_DAY_DELTA, 0).takeIf { it in -1..1 }?.toString()
+            }
+            ACTION_FOCUS_TOGGLE,
+            ACTION_FOCUS_RESET,
+            ACTION_FOCUS_CYCLE_MODE,
+            ACTION_FOCUS_ADD_5M,
+            ACTION_CYCLE_DEADLINES_FILTER,
+            ACTION_CYCLE_NOTES_FILTER,
+            ACTION_TOGGLE_GRADES_PCT,
+            ACTION_REFRESH_ALL -> ""
+            else -> null
+        }
     }
 }

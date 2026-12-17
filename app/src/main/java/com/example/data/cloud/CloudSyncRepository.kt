@@ -510,6 +510,8 @@ class CloudSyncRepository(
         db.collection("ai_payment_requests")
     private fun aiPaymentRequestDocRef(userId: String) =
         aiPaymentRequestsCollection().document(userId)
+    private fun aiReceiptClaimDocRef(receiptHash: String) =
+        db.collection("ai_receipt_claims").document(receiptHash)
     private fun userPresenceCollection() =
         db.collection("user_presence")
     private fun userPresenceDocRef(userId: String) =
@@ -1760,7 +1762,8 @@ class CloudSyncRepository(
         val path = "users/$userId/ai_access/subscription"
         return try {
             val uid = requireUserId(userId)
-            if (isAdminAiEmail(auth.currentUser?.email)) {
+            val currentUser = auth.currentUser
+            if (isAdminAiEmail(currentUser?.email, isEmailVerified = currentUser?.isEmailVerified == true)) {
                 return Result.success(cachedSubscription)
             }
             val ref = aiSubscriptionDocRef(uid)
@@ -1863,7 +1866,8 @@ class CloudSyncRepository(
         val path = "users/$userId/ai_access/subscription"
         return try {
             val uid = requireUserId(userId)
-            if (isAdminAiEmail(auth.currentUser?.email)) {
+            val currentUser = auth.currentUser
+            if (isAdminAiEmail(currentUser?.email, isEmailVerified = currentUser?.isEmailVerified == true)) {
                 return Result.success(cachedSubscription)
             }
             val ref = aiSubscriptionDocRef(uid)
@@ -2061,7 +2065,8 @@ class CloudSyncRepository(
         val path = "users/$userId/ai_access/subscription"
         return try {
             val uid = requireUserId(userId)
-            if (isAdminAiEmail(auth.currentUser?.email)) {
+            val currentUser = auth.currentUser
+            if (isAdminAiEmail(currentUser?.email, isEmailVerified = currentUser?.isEmailVerified == true)) {
                 return Result.success(cachedSubscription)
             }
             val ref = aiSubscriptionDocRef(uid)
@@ -2159,23 +2164,49 @@ class CloudSyncRepository(
                 aiSummary.trim().take(400)
             }
 
+            val cleanHash = if (isCash) "" else receiptHash.trim().take(128)
             val receiptFields = buildMap<String, Any> {
                 if (isCash) {
                     put("receiptImageBase64", "")
                     put("receiptHash", "")
                 } else {
                     if (receiptImageBase64.isNotBlank()) put("receiptImageBase64", receiptImageBase64.take(235_000))
-                    if (receiptHash.isNotBlank()) put("receiptHash", receiptHash.take(128))
+                    if (cleanHash.isNotBlank()) put("receiptHash", cleanHash)
                 }
                 if (effectiveSummary.isNotBlank()) put("aiSummary", effectiveSummary)
-                put("aiVerified", if (isCash) false else aiVerified)
+                // Clients may never assert server-trusted verification; admin verifies receipt before activation.
+                put("aiVerified", false)
                 put("aiExtractedAmountHkd", if (isCash) 0.0 else aiExtractedAmountHkd.coerceIn(0.0, 10000.0))
                 put("needsAdminReview", true)
             }
 
+            if (cleanHash.isNotBlank()) {
+                val claimSnap = withServerReadRetry { aiReceiptClaimDocRef(cleanHash).get(Source.SERVER).await() }
+                if (claimSnap.exists()) {
+                    return Result.failure(
+                        IOException("This AlipayHK receipt was already submitted before. Please upload a new payment receipt.")
+                    )
+                }
+            }
+
             withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                val batch = db.batch()
+                if (cleanHash.isNotBlank()) {
+                    batch.set(
+                        aiReceiptClaimDocRef(cleanHash),
+                        mapOf(
+                            "userId" to uid,
+                            "receiptHash" to cleanHash,
+                            "requestedPlan" to requestedOption.cloudValue,
+                            "amountHkd" to amountHkd,
+                            "createdAtMillis" to nowMs,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
                 if (exists) {
-                    ref.update(
+                    batch.update(
+                        ref,
                         mapOf(
                             "email" to cleanEmail,
                             "displayName" to cleanName,
@@ -2188,9 +2219,10 @@ class CloudSyncRepository(
                             "updatedAtMillis" to nowMs,
                             "updatedAt" to FieldValue.serverTimestamp()
                         ) + receiptFields
-                    ).await()
+                    )
                 } else {
-                    ref.set(
+                    batch.set(
+                        ref,
                         mapOf(
                             "userId" to uid,
                             "email" to cleanEmail,
@@ -2206,8 +2238,9 @@ class CloudSyncRepository(
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         ) + receiptFields
-                    ).await()
+                    )
                 }
+                batch.commit().await()
             }
             Result.success(Unit)
         } catch (e: TimeoutCancellationException) {
@@ -2232,8 +2265,8 @@ class CloudSyncRepository(
         receiptHash: String,
         aiSummary: String,
         aiExtractedAmountHkd: Double
-    ): Result<CloudAiSubscription> {
-        val path = "users/$userId/ai_access/subscription"
+    ): Result<CloudAiSubscription?> {
+        val path = "ai_payment_requests/$userId"
         return try {
             val uid = requireUserId(userId)
             val cleanEmail = email.trim().take(200)
@@ -2254,7 +2287,14 @@ class CloudSyncRepository(
             }
 
             val reqRef = aiPaymentRequestDocRef(uid)
+            val claimRef = aiReceiptClaimDocRef(cleanHash)
             val subRef = aiSubscriptionDocRef(uid)
+            val existingClaimSnap = withServerReadRetry { claimRef.get(Source.SERVER).await() }
+            if (existingClaimSnap.exists()) {
+                return Result.failure(
+                    IOException("This AlipayHK receipt was already submitted before. Please upload a new payment receipt if you made another purchase.")
+                )
+            }
             val existingReqSnap = withServerReadRetry { reqRef.get(Source.SERVER).await() }
             val existingSubSnap = withServerReadRetry { subRef.get(Source.SERVER).await() }
             val existingReq = if (existingReqSnap.exists()) {
@@ -2270,55 +2310,21 @@ class CloudSyncRepository(
 
             if (existingReq?.receiptHash == cleanHash || existingSub?.lastAutoReceiptHash == cleanHash) {
                 return Result.failure(
-                    IOException("This AlipayHK receipt was already used to unlock access. Please upload a new payment receipt if you made another purchase.")
+                    IOException("This AlipayHK receipt was already submitted before. Please upload a new payment receipt if you made another purchase.")
                 )
             }
 
             val nowMs = System.currentTimeMillis()
             val cycle = currentAiCycleKey(nowMs)
-            val windowExp = nowMs + 30L * 24L * 60L * 60L * 1000L
-            var (neon, hydrogen, flash) = extractCurrentBuckets(existingSub, nowMs, cycle)
-
-            when (requestedOption) {
-                AiPaymentOption.FLASH_38 -> {
-                    flash = addPackToBucket(flash, FLASH_PACK_REQUESTS, windowExp)
-                }
-                AiPaymentOption.HYDROGEN -> {
-                    hydrogen = addPackToBucket(hydrogen, HYDROGEN_PACK_REQUESTS, windowExp)
-                }
-                AiPaymentOption.NEON -> {
-                    neon = addPackToBucket(neon, NEON_PACK_REQUESTS, windowExp)
-                }
-                AiPaymentOption.BUNDLE_ALL -> {
-                    neon = addPackToBucket(neon, BUNDLE_ALL_NEON_REQUESTS, windowExp)
-                    hydrogen = addPackToBucket(hydrogen, HYDROGEN_PACK_REQUESTS, windowExp)
-                    flash = addPackToBucket(flash, FLASH_PACK_REQUESTS, windowExp)
-                }
-                AiPaymentOption.TOPUP_100 -> {
-                    if (existingSub == null || (hydrogen.limit <= 0L && flash.limit <= 0L)) {
-                        return Result.failure(
-                            IOException("You need an active Flash 3.8 or Hydrogen 4 pack for the HK$5 +100 top-up.")
-                        )
-                    }
-                    if (hydrogen.limit > 0L) {
-                        hydrogen = addPackToBucket(hydrogen, TOPUP_REQUESTS_AMOUNT, windowExp)
-                    } else {
-                        flash = addPackToBucket(flash, TOPUP_REQUESTS_AMOUNT, windowExp)
-                    }
-                }
+            val (_, hydrogen, flash) = extractCurrentBuckets(existingSub, nowMs, cycle)
+            if (requestedOption == AiPaymentOption.TOPUP_100 && (existingSub == null || (hydrogen.limit <= 0L && flash.limit <= 0L))) {
+                return Result.failure(
+                    IOException("You need an active Flash 3.8 or Hydrogen 4 pack for the HK$5 +100 top-up.")
+                )
             }
 
-            val totalLimit = (neon.limit + hydrogen.limit + flash.limit).coerceIn(1L, 5000L)
-            val totalUsed = (neon.used + hydrogen.used + flash.used).coerceIn(0L, totalLimit)
-            val maxExpiry = maxOf(neon.expiresAtMillis, hydrogen.expiresAtMillis, flash.expiresAtMillis)
-            val derivedPlan = when {
-                neon.limit > 0L && hydrogen.limit > 0L && flash.limit > 0L -> AiPlanTier.BUNDLE_ALL
-                neon.limit > 0L -> AiPlanTier.NEON
-                hydrogen.limit > 0L -> AiPlanTier.HYDROGEN
-                else -> AiPlanTier.FLASH_38
-            }
-
-            // Step 1 (awaited first so Firestore rule get(ai_payment_requests/{uid}) sees AUTO_APPROVED):
+            // Atomically claim the immutable receipt hash and submit a PENDING review request.
+            // Paid AI quotas are granted strictly by verified admin approval (enforced by Firestore rules).
             val reqBase = mapOf(
                 "email" to cleanEmail,
                 "displayName" to cleanName,
@@ -2326,11 +2332,11 @@ class CloudSyncRepository(
                 "amountHkd" to requestedOption.priceHkd.toLong(),
                 "alipayNote" to cleanNote,
                 "alipayPhone" to cleanPhone,
-                "status" to "AUTO_APPROVED",
+                "status" to "PENDING",
                 "adminNote" to "",
                 "receiptImageBase64" to cleanPreview,
                 "receiptHash" to cleanHash,
-                "aiVerified" to true,
+                "aiVerified" to false,
                 "aiSummary" to cleanSummary,
                 "aiExtractedAmountHkd" to aiExtractedAmountHkd.coerceIn(0.0, 10000.0),
                 "needsAdminReview" to true,
@@ -2338,81 +2344,34 @@ class CloudSyncRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                val batch = db.batch()
+                batch.set(
+                    claimRef,
+                    mapOf(
+                        "userId" to uid,
+                        "receiptHash" to cleanHash,
+                        "requestedPlan" to requestedOption.cloudValue,
+                        "amountHkd" to requestedOption.priceHkd.toLong(),
+                        "createdAtMillis" to nowMs,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
                 if (existingReqSnap.exists()) {
-                    reqRef.update(reqBase).await()
+                    batch.update(reqRef, reqBase)
                 } else {
-                    reqRef.set(
+                    batch.set(
+                        reqRef,
                         reqBase + mapOf(
                             "userId" to uid,
                             "createdAtMillis" to nowMs,
                             "createdAt" to FieldValue.serverTimestamp()
                         )
-                    ).await()
+                    )
                 }
+                batch.commit().await()
             }
 
-            // Step 2: Grant the bounded subscription pack immediately
-            val subCommon = mapOf(
-                "email" to cleanEmail,
-                "displayName" to cleanName,
-                "plan" to derivedPlan.cloudValue,
-                "monthlyLimit" to totalLimit,
-                "requestsUsed" to totalUsed,
-                "cycleKey" to cycle,
-                "expiresAtMillis" to maxExpiry,
-                "neonLimit" to neon.limit,
-                "neonUsed" to neon.used,
-                "neonExpiresAtMillis" to neon.expiresAtMillis,
-                "hydrogenLimit" to hydrogen.limit,
-                "hydrogenUsed" to hydrogen.used,
-                "hydrogenExpiresAtMillis" to hydrogen.expiresAtMillis,
-                "flashLimit" to flash.limit,
-                "flashUsed" to flash.used,
-                "flashExpiresAtMillis" to flash.expiresAtMillis,
-                "approvedBy" to "auto-gemini",
-                "lastAutoReceiptHash" to cleanHash,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
-                if (existingSubSnap.exists()) {
-                    subRef.update(subCommon).await()
-                } else {
-                    subRef.set(
-                        subCommon + mapOf(
-                            "userId" to uid,
-                            "createdAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                }
-            }
-
-            Result.success(
-                CloudAiSubscription(
-                    id = "subscription",
-                    userId = uid,
-                    email = cleanEmail,
-                    displayName = cleanName,
-                    plan = derivedPlan.cloudValue,
-                    monthlyLimit = totalLimit,
-                    requestsUsed = totalUsed,
-                    cycleKey = cycle,
-                    expiresAtMillis = maxExpiry,
-                    neonLimit = neon.limit,
-                    neonUsed = neon.used,
-                    neonExpiresAtMillis = neon.expiresAtMillis,
-                    hydrogenLimit = hydrogen.limit,
-                    hydrogenUsed = hydrogen.used,
-                    hydrogenExpiresAtMillis = hydrogen.expiresAtMillis,
-                    flashLimit = flash.limit,
-                    flashUsed = flash.used,
-                    flashExpiresAtMillis = flash.expiresAtMillis,
-                    freeLiteUsed = existingSub?.freeLiteUsed ?: 0L,
-                    circleTrialClaimed = existingSub?.circleTrialClaimed ?: false,
-                    circleTrialUsed = existingSub?.circleTrialUsed ?: 0L,
-                    approvedBy = "auto-gemini",
-                    lastAutoReceiptHash = cleanHash
-                )
-            )
+            Result.success(existingSub)
         } catch (e: TimeoutCancellationException) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(friendlyCloudError(e))
@@ -2450,7 +2409,7 @@ class CloudSyncRepository(
         val user = auth.currentUser
             ?: return Result.failure(IOException("Sign in required."))
         val adminEmail = user.email.orEmpty().trim()
-        if (!isAdminAiEmail(adminEmail)) {
+        if (!isConfiguredAdminEmailCandidate(adminEmail)) {
             return Result.failure(IOException("Admin account required."))
         }
         val needsFirstProcessRefresh = adminSessionRefreshedUid != user.uid

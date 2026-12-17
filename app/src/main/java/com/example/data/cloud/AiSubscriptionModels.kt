@@ -464,9 +464,14 @@ data class AdminAiRequestItem(
     val subscription: CloudAiSubscription?
 )
 
-fun isAdminAiEmail(email: String?): Boolean {
+fun isConfiguredAdminEmailCandidate(email: String?): Boolean {
     val normalized = email?.trim()?.lowercase(Locale.US).orEmpty()
     return normalized in ADMIN_AI_EMAILS
+}
+
+fun isAdminAiEmail(email: String?, isEmailVerified: Boolean = false): Boolean {
+    if (!isEmailVerified) return false
+    return isConfiguredAdminEmailCandidate(email)
 }
 
 fun currentAiCycleKey(nowMs: Long = System.currentTimeMillis()): String {
@@ -507,10 +512,11 @@ private fun buildBucket(
 fun evaluateAiAccess(
     email: String?,
     subscription: CloudAiSubscription?,
-    nowMs: Long = System.currentTimeMillis()
+    nowMs: Long = System.currentTimeMillis(),
+    isEmailVerified: Boolean = false
 ): AiAccessStatus {
     val cycle = currentAiCycleKey(nowMs)
-    if (isAdminAiEmail(email)) {
+    if (isAdminAiEmail(email, isEmailVerified = isEmailVerified)) {
         return AiAccessStatus(
             allowed = true,
             isAdmin = true,

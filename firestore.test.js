@@ -914,6 +914,8 @@ test("AiSubscription: only admin can grant/revoke/reset; student can only increm
   const created = new Date(Date.now() - 10000);
   const expires = Date.now() + 30 * 86400000;
 
+  const currentCycle = new Date().toISOString().slice(0, 7);
+
   const validSub = {
     userId: ALICE_UID,
     email: "alice@gmail.com",
@@ -921,7 +923,7 @@ test("AiSubscription: only admin can grant/revoke/reset; student can only increm
     plan: "HYDROGEN",
     monthlyLimit: 100,
     requestsUsed: 0,
-    cycleKey: "2026-12",
+    cycleKey: "2025-01",
     expiresAtMillis: expires,
     approvedBy: "jeffreythepie@gmail.com",
     createdAt: created,
@@ -959,11 +961,29 @@ test("AiSubscription: only admin can grant/revoke/reset; student can only increm
     bobDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").get()
   );
 
-  // Student can increment requestsUsed by +1 within monthlyLimit
+  // Student cannot jump directly into an arbitrary future cycleKey (M7)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 1,
+      cycleKey: "2099-01",
+      updatedAt: new Date(Date.now() - 550),
+    })
+  );
+
+  // Student CAN roll over from an older cycle ("2025-01") strictly to server current UTC cycle with requestsUsed == 1
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
       requestsUsed: 1,
-      cycleKey: "2026-12",
+      cycleKey: currentCycle,
+      updatedAt: new Date(Date.now() - 520),
+    })
+  );
+
+  // Student can increment requestsUsed by +1 within currentCycle & monthlyLimit
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 2,
+      cycleKey: currentCycle,
       updatedAt: new Date(Date.now() - 500),
     })
   );
@@ -971,15 +991,15 @@ test("AiSubscription: only admin can grant/revoke/reset; student can only increm
   // Student CANNOT jump +2, decrement to 0, extend expiry, or change plan/limit
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
-      requestsUsed: 3,
-      cycleKey: "2026-12",
+      requestsUsed: 4,
+      cycleKey: currentCycle,
       updatedAt: new Date(Date.now() - 400),
     })
   );
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
       requestsUsed: 0,
-      cycleKey: "2026-12",
+      cycleKey: currentCycle,
       updatedAt: new Date(Date.now() - 400),
     })
   );
@@ -996,20 +1016,11 @@ test("AiSubscription: only admin can grant/revoke/reset; student can only increm
     })
   );
 
-  // Student can roll over to a newer month cycleKey with requestsUsed == 1
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
-      requestsUsed: 1,
-      cycleKey: "2027-01",
-      updatedAt: new Date(Date.now() - 300),
-    })
-  );
-
   // Student CANNOT roll backwards to an older month
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
       requestsUsed: 1,
-      cycleKey: "2026-12",
+      cycleKey: "2025-01",
       updatedAt: new Date(Date.now() - 200),
     })
   );
@@ -1435,7 +1446,7 @@ test("UserPresence: owner toggles online/offline; only verified admins can list;
   await assertSucceeds(aliceDb.collection("user_presence").doc(ALICE_UID).delete());
 });
 
-test("Self-serve account deletion: owner deletes user_presence, ai_payment_requests, and legacy ai_access/subscription only after profile removal", async () => {
+test("Self-serve account deletion: owner deletes user_presence and profile, while ai_access/subscription and ai_payment_requests remain protected (M8)", async () => {
   const ts = new Date(Date.now() - 2000);
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
@@ -1452,8 +1463,10 @@ test("Self-serve account deletion: owner deletes user_presence, ai_payment_reque
         plan: "FREE",
         monthlyLimit: 0,
         requestsUsed: 0,
-        freeLiteUsed: 2,
-        cycleKey: "2026-12",
+        freeLiteUsed: 100,
+        circleTrialClaimed: true,
+        circleTrialUsed: 5,
+        cycleKey: new Date().toISOString().slice(0, 7),
         expiresAtMillis: 0,
         approvedBy: "system",
         createdAt: ts,
@@ -1489,10 +1502,14 @@ test("Self-serve account deletion: owner deletes user_presence, ai_payment_reque
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = adminDbCtx();
 
-  // Active account CANNOT delete ai_access/subscription while users/{uid} still exists (prevents quota reset)
+  // Active account CANNOT delete ai_access/subscription or ai_payment_requests
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).delete()
   );
 
   // Cross-user and unauthenticated callers can NEVER delete Alice's records
@@ -1505,20 +1522,186 @@ test("Self-serve account deletion: owner deletes user_presence, ai_payment_reque
     unauthDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
   );
 
-  // Phase 1: Alice deletes profile, presence, and legacy payment request
+  // Alice CAN delete her user_presence and profile document users/{uid}
   await assertSucceeds(aliceDb.collection("user_presence").doc(ALICE_UID).delete());
-  await assertSucceeds(aliceDb.collection("ai_payment_requests").doc(ALICE_UID).delete());
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
 
-  // Bob STILL cannot delete Alice's legacy ai_access/subscription even after Alice's profile is gone
+  // Even AFTER deleting users/{uid}, Alice CANNOT delete ai_access/subscription or ai_payment_requests to reset lifetime allowances or receipt history (M8)
   await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).delete()
   );
 
-  // Phase 2: Now that users/{uid} is deleted, Alice can cleanly delete her legacy ai_access/subscription
+  // Verified admin CAN clean up both documents
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+  await assertSucceeds(
+    adminDb.collection("ai_payment_requests").doc(ALICE_UID).delete()
   );
 });
 
+test("Hardened AI billing security (M1, M5, M6, M7): receipt claim replay blocked, self-approval blocked, expired buckets & expired legacy blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@gmail.com", email_verified: true }).firestore();
+  const adminDb = adminDbCtx();
+  const ts = new Date(Date.now() - 10000);
+  const nowMs = Date.now() - 10000;
+  const receiptHash = "abcdef0123456789abcdef0123456789";
 
+  // M5: Student cannot submit AUTO_APPROVED, aiVerified=true, or needsAdminReview=false payment requests
+  const basePay = {
+    userId: ALICE_UID,
+    email: "alice@gmail.com",
+    displayName: "Alice Student",
+    requestedPlan: "FLASH_38",
+    amountHkd: 8,
+    alipayNote: "Alice W.",
+    receiptHash,
+    status: "PENDING",
+    adminNote: "",
+    createdAtMillis: nowMs,
+    updatedAtMillis: nowMs,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...basePay,
+      status: "AUTO_APPROVED",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...basePay,
+      aiVerified: true,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...basePay,
+      needsAdminReview: false,
+    })
+  );
+
+  // M1: Payment request referencing an unclaimed receiptHash without creating ai_receipt_claims fails
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set(basePay)
+  );
+
+  // M1: Atomic batch creating ai_receipt_claims/{hash} + ai_payment_requests/{uid} succeeds once
+  const batch = aliceDb.batch();
+  batch.set(aliceDb.collection("ai_receipt_claims").doc(receiptHash), {
+    userId: ALICE_UID,
+    receiptHash,
+    requestedPlan: "FLASH_38",
+    amountHkd: 8,
+    createdAtMillis: nowMs,
+    createdAt: ts,
+  });
+  batch.set(aliceDb.collection("ai_payment_requests").doc(ALICE_UID), {
+    ...basePay,
+    aiVerified: false,
+    needsAdminReview: true,
+  });
+  await assertSucceeds(batch.commit());
+
+  // M1: Cross-user or same-user replay with same receiptHash fails
+  await assertFails(
+    bobDb.collection("ai_receipt_claims").doc(receiptHash).set({
+      userId: BOB_UID,
+      receiptHash,
+      requestedPlan: "FLASH_38",
+      amountHkd: 8,
+      createdAtMillis: nowMs,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "HYDROGEN",
+      amountHkd: 15,
+      alipayNote: "Replay",
+      receiptHash,
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 100,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // M1: ai_receipt_claims is strictly immutable (update/delete denied even for admin)
+  await assertFails(
+    adminDb.collection("ai_receipt_claims").doc(receiptHash).update({ amountHkd: 99 })
+  );
+  await assertFails(
+    adminDb.collection("ai_receipt_claims").doc(receiptHash).delete()
+  );
+
+  // M6: Expired Neon bucket CANNOT be consumed even with valid monthlyLimit and active Flash bucket
+  const pastExp = Date.now() - 60_000;
+  const futureExp = Date.now() + 86_400_000;
+  const cycle = new Date().toISOString().slice(0, 7);
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set({
+      userId: ALICE_UID,
+      email: "alice@gmail.com",
+      displayName: "Alice Student",
+      plan: "BUNDLE_ALL",
+      monthlyLimit: 150,
+      requestsUsed: 0,
+      cycleKey: cycle,
+      expiresAtMillis: futureExp,
+      neonLimit: 50,
+      neonUsed: 0,
+      neonExpiresAtMillis: pastExp,
+      flashLimit: 100,
+      flashUsed: 0,
+      flashExpiresAtMillis: futureExp,
+      approvedBy: "jeffreythepie@gmail.com",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      neonUsed: 1,
+      requestsUsed: 1,
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+  // Active unexpired Flash bucket still succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      flashUsed: 1,
+      requestsUsed: 1,
+      updatedAt: new Date(Date.now() - 40),
+    })
+  );
+
+  // M7: Expired legacy subscription CANNOT be consumed
+  await assertSucceeds(
+    adminDb.collection("users").doc(BOB_UID).collection("ai_access").doc("subscription").set({
+      userId: BOB_UID,
+      email: "bob@gmail.com",
+      displayName: "Bob Student",
+      plan: "HYDROGEN",
+      monthlyLimit: 100,
+      requestsUsed: 0,
+      cycleKey: cycle,
+      expiresAtMillis: pastExp,
+      approvedBy: "jeffreythepie@gmail.com",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 1,
+      cycleKey: cycle,
+      updatedAt: new Date(Date.now() - 20),
+    })
+  );
+});
