@@ -65,18 +65,20 @@ export function compressWheelDelta(px, { softKnee = 28, maxDelta = 64 } = {}) {
   return Math.sign(px) * Math.min(maxDelta, compressed);
 }
 
-export const NAV_WHEEL_SETTLE_DELAY_MS = 105;
-export const NAV_SNAP_LAMBDA = 18;
+export const NAV_WHEEL_SETTLE_DELAY_MS = 120;
+export const NAV_SNAP_LAMBDA = 14;
 
 /**
- * Higher-gain, zero-momentum wheel options used ONLY by the primary tab bar
- * (desktop sidebar rail + mobile bottom dock). Other bars keep v144 defaults.
+ * Calmer, zero-momentum wheel options used ONLY by the primary tab bar
+ * (desktop sidebar rail + mobile bottom dock) so wheel scrolling matches
+ * the ~235ms tab switching transition without racing ahead.
+ * Other bars keep v144 defaults.
  */
 export const TAB_BAR_WHEEL_OPTIONS = Object.freeze({
-  softKnee: 54,
-  maxDelta: 96,
-  stepPxRef: 46,
-  maxEventFrac: 0.96
+  softKnee: 36,
+  maxDelta: 68,
+  stepPxRef: 112,
+  maxEventFrac: 0.48
 });
 
 /**

@@ -8013,6 +8013,20 @@ html.cts-capturing-clean .ai-screen-dock {
   background: rgba(24, 24, 30, 0.78);
 }
 
+.mobile-bottom-nav-wrap.no-webgl .lg-dock-bubble {
+  border: 1px solid var(--lg-thumb-rim, rgba(14, 14, 18, 0.22));
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.72),
+    0 4px 14px rgba(14, 14, 18, 0.16);
+}
+
+.mobile-bottom-nav-wrap.no-webgl.is-dark .lg-dock-bubble {
+  border: 1px solid var(--lg-thumb-rim, rgba(255, 255, 255, 0.58));
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.62),
+    0 4px 14px rgba(0, 0, 0, 0.50);
+}
+
 .lg-dock-lens {
   position: absolute;
   inset: 0;
@@ -8105,6 +8119,11 @@ html.cts-capturing-clean .ai-screen-dock {
   --lg-orb-secondary: rgba(14, 14, 18, 0.04);
   --lg-orb-tertiary: rgba(14, 14, 18, 0.04);
   --lg-grid-line: rgba(14, 14, 18, 0.05);
+  --lg-fallback-blur: 10.6px;
+  --lg-track-bg: rgba(14, 14, 18, 0.16);
+  --lg-thumb-rim: rgba(14, 14, 18, 0.22);
+  --lg-thumb-w: 36px;
+  --lg-thumb-h: 24px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -8142,6 +8161,8 @@ html.cts-capturing-clean .ai-screen-dock {
     --lg-orb-secondary: rgba(255, 255, 255, 0.03);
     --lg-orb-tertiary: rgba(255, 255, 255, 0.03);
     --lg-grid-line: rgba(255, 255, 255, 0.032);
+    --lg-track-bg: rgba(255, 255, 255, 0.24);
+    --lg-thumb-rim: rgba(255, 255, 255, 0.58);
   }
 }
 
@@ -8179,6 +8200,8 @@ html.cts-capturing-clean .ai-screen-dock {
   --lg-orb-secondary: rgba(255, 255, 255, 0.03);
   --lg-orb-tertiary: rgba(255, 255, 255, 0.03);
   --lg-grid-line: rgba(255, 255, 255, 0.032);
+  --lg-track-bg: rgba(255, 255, 255, 0.24);
+  --lg-thumb-rim: rgba(255, 255, 255, 0.58);
 }
 
 /* --- Ambient Atmospheric Glass Backdrop (Liquid Optics Stage) --- */
@@ -9328,7 +9351,7 @@ input[type="range"]::-webkit-slider-thumb {
   border: 1.5px solid rgba(255, 255, 255, 0.58);
 }
 
-/* Exact .no-webgl CSS fallback from user's Liquid Optics code (10.6px blur) */
+/* Exact .no-webgl CSS fallback from user's Liquid Optics code (--lg-fallback-blur: 10.6px) */
 body.no-webgl #app-root :is(
   [data-lg-surface],
   .card,
@@ -9347,8 +9370,8 @@ body.no-webgl #app-root :is(
   .icon-btn
 ) {
   background: rgba(24, 24, 30, 0.56);
-  backdrop-filter: blur(10.6px) saturate(160%);
-  -webkit-backdrop-filter: blur(10.6px) saturate(160%);
+  backdrop-filter: blur(var(--lg-fallback-blur, 10.6px)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--lg-fallback-blur, 10.6px)) saturate(160%);
   border: 1px solid rgba(255, 255, 255, 0.18);
 }
 
@@ -9370,6 +9393,8 @@ body.no-webgl #app-root :is(
   .icon-btn
 ) {
   background: color-mix(in srgb, var(--surface) 74%, transparent);
+  backdrop-filter: blur(var(--lg-fallback-blur, 10.6px)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--lg-fallback-blur, 10.6px)) saturate(160%);
   border: 1px solid var(--glass-border);
 }
 
