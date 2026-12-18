@@ -1,5 +1,5 @@
 import { el, icon } from './dom.js?v=86';
-import { setButtonAsyncFeedback } from './motion-effects.js?v=5';
+import { isReducedMotion, MOTION_EASE_OUT, setButtonAsyncFeedback } from './motion-effects.js?v=6';
 
 /**
  * Guided Onboarding Wizard for first-time (or returning) students.
@@ -18,9 +18,56 @@ export function renderOnboardingWizardModal({
   onSaveReminders
 }) {
   let step = 0; // 0: Canvas choice, 1: Timetable, 2: Reminders, 3: Ready
+  let lastRenderedStep = 0;
   let savingReminders = false;
   let reminderSavedMsg = '';
   let reminderErrorMsg = '';
+  let pushedHistoryDepth = 0;
+  let closed = false;
+
+  const cleanupHistory = () => {
+    if (closed) return;
+    closed = true;
+    window.removeEventListener('popstate', onPopState);
+  };
+
+  const closeWizard = () => {
+    cleanupHistory();
+    onClose?.();
+  };
+
+  const goToStep = (nextStep, { fromPopState = false } = {}) => {
+    const clamped = Math.max(0, Math.min(3, Number(nextStep) || 0));
+    if (clamped === step) {
+      renderStep(0);
+      return;
+    }
+    const direction = clamped > step ? 1 : -1;
+    lastRenderedStep = step;
+    step = clamped;
+    if (!fromPopState && typeof history !== 'undefined' && typeof history.pushState === 'function') {
+      try {
+        history.pushState({ dueTodayOnboardingStep: step }, '');
+        pushedHistoryDepth += 1;
+      } catch {
+        // Ignore restricted history APIs
+      }
+    }
+    renderStep(direction);
+  };
+
+  const onPopState = (e) => {
+    if (closed) return;
+    const stateStep = e?.state?.dueTodayOnboardingStep;
+    if (typeof stateStep === 'number' && stateStep >= 0 && stateStep <= 3) {
+      goToStep(stateStep, { fromPopState: true });
+    } else if (step > 0) {
+      goToStep(step - 1, { fromPopState: true });
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('popstate', onPopState);
+  }
 
   const prefs = {
     morningSummaryEnabled: profile?.morningSummaryEnabled !== false,
@@ -34,13 +81,40 @@ export function renderOnboardingWizardModal({
   };
 
   const stepLabels = ['Connect Canvas', 'Timetable', 'Reminders', 'Ready'];
-  const contentHost = el('div', { className: 'stack-md' });
+  const contentHost = el('div', { className: 'stack-md onboarding-step-stage' });
   const footerHost = el('div', { className: 'row-between', style: { width: '100%', flexWrap: 'wrap', gap: '8px' } });
   const progressHost = el('div', { className: 'onboarding-progress', role: 'progressbar', 'aria-valuemin': '1', 'aria-valuemax': '4' });
 
-  function renderStep() {
+  function animateStepSlide(direction) {
+    if (!direction || isReducedMotion() || typeof contentHost.animate !== 'function') return;
+    try {
+      contentHost.getAnimations?.().forEach((a) => a.cancel());
+      const startX = direction > 0 ? 28 : -28;
+      contentHost.animate(
+        [
+          { opacity: 0.15, transform: `translate3d(${startX}px, 0, 0)` },
+          { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+        ],
+        {
+          duration: 240,
+          easing: MOTION_EASE_OUT,
+          fill: 'none'
+        }
+      );
+    } catch {
+      // Ignore unsupported WAAPI
+    }
+  }
+
+  function renderStep(direction = 0) {
     progressHost.setAttribute('aria-valuenow', String(step + 1));
+    const pct = Math.round(((step + 1) / stepLabels.length) * 100);
     progressHost.replaceChildren(
+      el(
+        'div',
+        { className: 'onboarding-progress-track', 'aria-hidden': 'true' },
+        el('div', { className: 'onboarding-progress-fill', style: { width: `${pct}%` } })
+      ),
       el(
         'div',
         { className: 'onboarding-step-pills' },
@@ -50,10 +124,8 @@ export function renderOnboardingWizardModal({
             {
               type: 'button',
               className: `onboarding-step-pill${idx === step ? ' active' : idx < step ? ' done' : ''}`,
-              onClick: () => {
-                step = idx;
-                renderStep();
-              }
+              'aria-current': idx === step ? 'step' : null,
+              onClick: () => goToStep(idx)
             },
             el('span', { className: 'mono' }, `${idx + 1}`),
             el('span', {}, lbl)
@@ -98,7 +170,7 @@ export function renderOnboardingWizardModal({
               className: 'btn btn-primary btn-sm',
               dataset: { magnetic: 'primary' },
               onClick: () => {
-                onClose();
+                closeWizard();
                 onOpenCanvasConnect?.();
               }
             },
@@ -140,7 +212,7 @@ export function renderOnboardingWizardModal({
                 className: 'btn btn-primary btn-sm',
                 dataset: { magnetic: 'primary' },
                 onClick: () => {
-                  onClose();
+                  closeWizard();
                   onOpenScheduleScan?.();
                 }
               },
@@ -153,7 +225,7 @@ export function renderOnboardingWizardModal({
                 type: 'button',
                 className: 'btn btn-outline btn-sm',
                 onClick: () => {
-                  onClose();
+                  closeWizard();
                   onOpenAddClass?.();
                 }
               },
@@ -262,10 +334,7 @@ export function renderOnboardingWizardModal({
             {
               type: 'button',
               className: 'btn btn-outline btn-sm',
-              onClick: () => {
-                step -= 1;
-                renderStep();
-              }
+              onClick: () => goToStep(step - 1)
             },
             'Back'
           )
@@ -277,7 +346,7 @@ export function renderOnboardingWizardModal({
           className: 'btn btn-ghost btn-sm',
           onClick: () => {
             onSkipAll?.();
-            onClose();
+            closeWizard();
           }
         },
         'Skip for now'
@@ -309,15 +378,14 @@ export function renderOnboardingWizardModal({
               });
               await new Promise((r) => setTimeout(r, 300));
               savingReminders = false;
-              step = 3;
-              renderStep();
+              goToStep(3);
             } catch (err) {
               savingReminders = false;
               reminderErrorMsg = err?.message || 'Could not save reminder preferences right now.';
               setButtonAsyncFeedback(saveRemindersBtn, 'error', {
                 idleNodes: [document.createTextNode('Save & Continue'), icon('arrowRight', 15)]
               });
-              renderStep();
+              renderStep(0);
             }
           }
         },
@@ -332,10 +400,7 @@ export function renderOnboardingWizardModal({
           type: 'button',
           className: 'btn btn-primary btn-sm',
           dataset: { magnetic: 'primary' },
-          onClick: () => {
-            step += 1;
-            renderStep();
-          }
+          onClick: () => goToStep(step + 1)
         },
         'Next',
         icon('arrowRight', 15)
@@ -349,7 +414,7 @@ export function renderOnboardingWizardModal({
           dataset: { magnetic: 'primary' },
           onClick: () => {
             onSkipAll?.();
-            onClose();
+            closeWizard();
           }
         },
         'Go to Today',
@@ -358,6 +423,7 @@ export function renderOnboardingWizardModal({
     }
 
     footerHost.replaceChildren(leftActions, rightAction);
+    animateStepSlide(direction);
   }
 
   renderStep();
@@ -372,7 +438,7 @@ export function renderOnboardingWizardModal({
       onClick: (e) => {
         if (e.target === backdrop) {
           onSkipAll?.();
-          onClose();
+          closeWizard();
         }
       }
     },
@@ -391,7 +457,7 @@ export function renderOnboardingWizardModal({
             'aria-label': 'Close setup guide',
             onClick: () => {
               onSkipAll?.();
-              onClose();
+              closeWizard();
             }
           },
           icon('close', 18)

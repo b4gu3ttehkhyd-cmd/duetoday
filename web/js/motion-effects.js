@@ -243,6 +243,21 @@ export function animateCardToDetail(
   { durationMs = CARD_ENTER_MS, onFrameWake = null } = {}
 ) {
   if (!(overlayEl instanceof HTMLElement)) return false;
+  // Capture live mid-flight visual state before cancelling so rapid open/close/open retargets smoothly
+  const hadRunningAnim =
+    typeof overlayEl.getAnimations === 'function' &&
+    overlayEl.getAnimations().some((a) => a.playState === 'running');
+  let liveComputedTransform = '';
+  let liveComputedOpacity = '';
+  if (hadRunningAnim && typeof window !== 'undefined') {
+    try {
+      const cs = window.getComputedStyle(overlayEl);
+      if (cs.transform && cs.transform !== 'none') liveComputedTransform = cs.transform;
+      if (cs.opacity) liveComputedOpacity = cs.opacity;
+    } catch {
+      // Fall back to fresh origin rect
+    }
+  }
   cancelElementAnimations(overlayEl);
   if (isReducedMotion() || typeof overlayEl.animate !== 'function') {
     delete overlayEl.dataset.flipManaged;
@@ -252,13 +267,16 @@ export function animateCardToDetail(
   const toRect = readElementRect(overlayEl);
   const fromRect = origin?.rect || getRecentTriggerRect();
   const flip = computeFlipTransform(fromRect, toRect, { minScale: 0.16, maxScale: 1 });
-  if (!flip) return false;
+  if (!flip && !liveComputedTransform) return false;
 
   overlayEl.dataset.flipManaged = 'true';
   overlayEl.classList.remove('is-entering');
   overlayEl.style.transformOrigin = '50% 50%';
   const startRadius = origin?.borderRadius || '22px';
-  const startTransform = `translate3d(${flip.dx.toFixed(1)}px, ${flip.dy.toFixed(1)}px, 0) scale(${flip.sx.toFixed(4)}, ${flip.sy.toFixed(4)})`;
+  const startTransform =
+    liveComputedTransform ||
+    `translate3d(${flip.dx.toFixed(1)}px, ${flip.dy.toFixed(1)}px, 0) scale(${flip.sx.toFixed(4)}, ${flip.sy.toFixed(4)})`;
+  const startOpacity = liveComputedOpacity ? Number(liveComputedOpacity) : 0.72;
 
   try {
     const anim = overlayEl.animate(
@@ -266,7 +284,7 @@ export function animateCardToDetail(
         {
           transform: startTransform,
           borderRadius: startRadius,
-          opacity: 0.72,
+          opacity: Number.isFinite(startOpacity) ? startOpacity : 0.72,
           boxShadow: '0 22px 48px rgba(15, 23, 42, 0.24)'
         },
         {
@@ -337,6 +355,18 @@ export function animateDetailBackToCard(
     return null;
   }
 
+  // Read live mid-flight visual transform so closing mid-open reverses smoothly from current frame
+  let startTransform = 'translate3d(0, 0, 0) scale(1, 1)';
+  let startOpacity = 1;
+  if (typeof overlayEl.getAnimations === 'function' && overlayEl.getAnimations().some((a) => a.playState === 'running')) {
+    try {
+      const cs = window.getComputedStyle(overlayEl);
+      if (cs.transform && cs.transform !== 'none') startTransform = cs.transform;
+      if (cs.opacity) startOpacity = Number(cs.opacity) || 1;
+    } catch {
+      // Keep default identity start
+    }
+  }
   cancelElementAnimations(overlayEl);
   const fromRect = readElementRect(overlayEl);
   const targetRect = findLiveCardRect(cardKey, rootContainer) || fallbackRect;
@@ -356,9 +386,9 @@ export function animateDetailBackToCard(
     const anim = overlayEl.animate(
       [
         {
-          transform: 'translate3d(0, 0, 0) scale(1, 1)',
+          transform: startTransform,
           borderRadius: '0px',
-          opacity: 1
+          opacity: startOpacity
         },
         {
           transform: endTransform,
@@ -535,6 +565,17 @@ export function animateSheetBackToTrigger(
     );
   }
 
+  let startTransform = 'translate3d(0, 0, 0) scale(1)';
+  let startOpacity = 1;
+  if (typeof sheetEl.getAnimations === 'function' && sheetEl.getAnimations().some((a) => a.playState === 'running')) {
+    try {
+      const cs = window.getComputedStyle(sheetEl);
+      if (cs.transform && cs.transform !== 'none') startTransform = cs.transform;
+      if (cs.opacity) startOpacity = Number(cs.opacity) || 1;
+    } catch {
+      // Keep default identity start
+    }
+  }
   cancelElementAnimations(sheetEl);
   sheetEl.dataset.flipManaged = 'true';
   sheetEl.style.transformOrigin = '50% 50%';
@@ -550,7 +591,7 @@ export function animateSheetBackToTrigger(
   try {
     const anim = sheetEl.animate(
       [
-        { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
+        { transform: startTransform, opacity: startOpacity },
         { transform: endTransform, opacity: 0.05 }
       ],
       {
@@ -839,16 +880,54 @@ export function createCheckmarkSvg(checked, animateDraw = false) {
 
 /**
  * Toast Stack controller: keeps up to 3 active notifications compressed into a clean pile
- * that expands smoothly on hover/focus/tap and dismisses in ~145ms.
+ * that expands smoothly on hover/focus/tap, shows an animated shrinking timer bar on
+ * Undo/action toasts (pausing cleanly while hovered or keyboard-focused), commits deferred
+ * destructive actions cleanly via `onExpire`, and dismisses in ~145ms.
  */
 export function createToastStackController(toastRoot, elFn) {
   const MAX_STACK = 3;
   const entries = [];
   let expanded = false;
+  let paused = false;
+
+  const pauseAllTimers = () => {
+    if (paused) return;
+    paused = true;
+    const now = performance.now();
+    entries.forEach((entry) => {
+      if (entry.dismissed || !entry.timer || !entry.totalMs) return;
+      clearTimeout(entry.timer);
+      entry.timer = null;
+      const elapsed = Math.max(0, now - entry.startedAt);
+      entry.remainingMs = Math.max(120, entry.remainingMs - elapsed);
+      if (entry.timerFillEl) {
+        const pct = Math.max(0, Math.min(1, entry.remainingMs / entry.totalMs));
+        entry.timerFillEl.style.transition = 'none';
+        entry.timerFillEl.style.transform = `scaleX(${pct.toFixed(4)})`;
+      }
+    });
+  };
+
+  const resumeAllTimers = () => {
+    if (!paused) return;
+    paused = false;
+    const now = performance.now();
+    entries.forEach((entry) => {
+      if (entry.dismissed || !entry.totalMs || entry.remainingMs <= 0) return;
+      entry.startedAt = now;
+      entry.timer = setTimeout(() => dismissEntry(entry, { reason: 'timeout' }), entry.remainingMs);
+      if (entry.timerFillEl && !isReducedMotion()) {
+        void entry.timerFillEl.offsetWidth;
+        entry.timerFillEl.style.transition = `transform ${Math.round(entry.remainingMs)}ms linear`;
+        entry.timerFillEl.style.transform = 'scaleX(0)';
+      }
+    });
+  };
 
   if (toastRoot) {
     toastRoot.classList.add('toast-stack');
     toastRoot.addEventListener('pointerenter', () => {
+      pauseAllTimers();
       if (entries.length > 1) {
         expanded = true;
         toastRoot.classList.add('is-expanded');
@@ -859,8 +938,12 @@ export function createToastStackController(toastRoot, elFn) {
       expanded = false;
       toastRoot.classList.remove('is-expanded');
       syncPositions();
+      if (!toastRoot.contains(document.activeElement)) {
+        resumeAllTimers();
+      }
     });
     toastRoot.addEventListener('focusin', () => {
+      pauseAllTimers();
       if (entries.length > 1) {
         expanded = true;
         toastRoot.classList.add('is-expanded');
@@ -872,6 +955,13 @@ export function createToastStackController(toastRoot, elFn) {
         expanded = false;
         toastRoot.classList.remove('is-expanded');
         syncPositions();
+        resumeAllTimers();
+      }
+    });
+    toastRoot.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && entries.length > 0) {
+        e.preventDefault();
+        dismissEntry(entries[entries.length - 1], { reason: 'dismiss' });
       }
     });
   }
@@ -891,7 +981,19 @@ export function createToastStackController(toastRoot, elFn) {
     });
   }
 
-  function dismissEntry(entry) {
+  function fireExpireOnce(entry) {
+    if (!entry || entry.actionHandled || entry.expireHandled) return;
+    entry.expireHandled = true;
+    if (typeof entry.onExpire === 'function') {
+      try {
+        Promise.resolve(entry.onExpire()).catch(() => {});
+      } catch {
+        // Ignore commit errors handled by caller
+      }
+    }
+  }
+
+  function dismissEntry(entry, { reason = 'timeout' } = {}) {
     if (!entry || entry.dismissed) return;
     entry.dismissed = true;
     if (entry.timer) {
@@ -901,6 +1003,10 @@ export function createToastStackController(toastRoot, elFn) {
     const idx = entries.indexOf(entry);
     if (idx !== -1) entries.splice(idx, 1);
     syncPositions();
+
+    if (reason !== 'action') {
+      fireExpireOnce(entry);
+    }
 
     if (isReducedMotion()) {
       entry.node.remove();
@@ -912,31 +1018,65 @@ export function createToastStackController(toastRoot, elFn) {
     }, 145);
   }
 
-  function push(message, { actionLabel = null, onAction = null, durationMs } = {}) {
+  function flushPending() {
+    const snapshot = [...entries];
+    snapshot.forEach((entry) => {
+      if (!entry.actionHandled) {
+        fireExpireOnce(entry);
+      }
+    });
+  }
+
+  function push(message, { actionLabel = null, onAction = null, onExpire = null, durationMs, actionAriaLabel = null } = {}) {
     if (!toastRoot || !message) return;
 
-    // Dedupe identical back-to-back message to keep stack calm
+    // Dedupe identical back-to-back plain messages to keep stack calm
     const last = entries[entries.length - 1];
-    if (last && last.message === message && !actionLabel && !last.actionLabel) {
+    if (last && last.message === message && !actionLabel && !last.actionLabel && !onExpire && !last.onExpire) {
       if (last.timer) clearTimeout(last.timer);
       const timeout = durationMs !== undefined ? durationMs : 3000;
-      if (timeout > 0) {
-        last.timer = setTimeout(() => dismissEntry(last), timeout);
+      last.totalMs = timeout;
+      last.remainingMs = timeout;
+      last.startedAt = performance.now();
+      if (timeout > 0 && !paused) {
+        last.timer = setTimeout(() => dismissEntry(last, { reason: 'timeout' }), timeout);
       }
       return;
     }
 
     while (entries.length >= MAX_STACK) {
-      dismissEntry(entries[0]);
+      dismissEntry(entries[0], { reason: 'evict' });
     }
 
-    let actionHandled = false;
-    const entry = { message, actionLabel, node: null, timer: null, dismissed: false };
+    const timeout = durationMs !== undefined ? durationMs : actionLabel ? 6000 : 3200;
+    const entry = {
+      message,
+      actionLabel,
+      onExpire,
+      node: null,
+      timer: null,
+      timerFillEl: null,
+      totalMs: timeout > 0 ? timeout : 0,
+      remainingMs: timeout > 0 ? timeout : 0,
+      startedAt: performance.now(),
+      actionHandled: false,
+      expireHandled: false,
+      dismissed: false
+    };
+
+    const timerFill =
+      actionLabel && timeout > 0
+        ? elFn('span', { className: 'toast-timer-fill', 'aria-hidden': 'true' })
+        : null;
+    const timerBar = timerFill
+      ? elFn('span', { className: 'toast-timer-bar', 'aria-hidden': 'true' }, timerFill)
+      : null;
 
     const node = elFn(
       'div',
       {
         className: `toast${actionLabel ? ' toast-with-action' : ''}`,
+        role: 'status',
         onClick: (e) => {
           if (e.target.closest('.toast-action-btn')) return;
           if (entries.length > 1 && !expanded) {
@@ -945,7 +1085,7 @@ export function createToastStackController(toastRoot, elFn) {
             syncPositions();
             return;
           }
-          dismissEntry(entry);
+          dismissEntry(entry, { reason: 'dismiss' });
         }
       },
       elFn('span', { className: 'toast-message' }, message),
@@ -955,31 +1095,48 @@ export function createToastStackController(toastRoot, elFn) {
             {
               type: 'button',
               className: 'toast-action-btn',
+              'aria-label': actionAriaLabel || `${actionLabel}: ${message}`,
               onClick: async (e) => {
                 e.stopPropagation();
-                if (actionHandled) return;
-                actionHandled = true;
-                dismissEntry(entry);
+                if (entry.actionHandled || entry.expireHandled) return;
+                entry.actionHandled = true;
+                dismissEntry(entry, { reason: 'action' });
                 await onAction();
               }
             },
             actionLabel
           )
-        : null
+        : null,
+      timerBar
     );
 
     entry.node = node;
+    entry.timerFillEl = timerFill;
     entries.push(entry);
     toastRoot.appendChild(node);
     syncPositions();
 
-    const timeout = durationMs !== undefined ? durationMs : actionLabel ? 5800 : 3200;
-    if (timeout > 0) {
-      entry.timer = setTimeout(() => dismissEntry(entry), timeout);
+    if (timerFill) {
+      timerFill.style.transform = 'scaleX(1)';
+      if (!isReducedMotion() && !paused) {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (!entry.dismissed && !paused && timerFill.isConnected) {
+              timerFill.style.transition = `transform ${Math.round(entry.remainingMs)}ms linear`;
+              timerFill.style.transform = 'scaleX(0)';
+            }
+          });
+        });
+      }
+    }
+
+    if (timeout > 0 && !paused) {
+      entry.startedAt = performance.now();
+      entry.timer = setTimeout(() => dismissEntry(entry, { reason: 'timeout' }), timeout);
     }
   }
 
-  return { push };
+  return { push, flushPending };
 }
 
 /**
@@ -1218,28 +1375,74 @@ export function attachNoteDragLift(listEl, { storageKey, onOrderSaved = null, on
   });
 
   listEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
     const handle = e.target.closest('.note-drag-handle');
     if (!handle) return;
     const item = handle.closest('[data-note-id]');
     if (!item || item.parentElement !== listEl) return;
 
-    e.preventDefault();
-    e.stopPropagation();
-
     const items = rows();
     if (items.length < 2) return;
 
+    e.preventDefault();
+    e.stopPropagation();
+
+    const pointerId = e.pointerId;
     const startIndex = items.indexOf(item);
     const rects = items.map((elNode) => elNode.getBoundingClientRect());
-    const itemHeight = rects[startIndex].height + 10;
+    const gap =
+      rects.length > 1
+        ? Math.max(6, Math.round(rects[1].top - (rects[0].top + rects[0].height)))
+        : 10;
+    const itemHeight = rects[startIndex].height + gap;
+    const startX = e.clientX;
     const startY = e.clientY;
     let currentIndex = startIndex;
+    let dragStarted = false;
+    let placeholderEl = null;
 
-    item.classList.add('is-drag-lifted');
-    listEl.classList.add('is-reordering');
+    try {
+      handle.setPointerCapture?.(pointerId);
+    } catch {
+      // Synthetic pointer events may not support capture
+    }
+
+    const startDrag = () => {
+      if (dragStarted) return;
+      dragStarted = true;
+      item.classList.add('is-drag-lifted');
+      listEl.classList.add('is-reordering');
+
+      // Insert a visible placeholder gap positioned at the active drop slot
+      placeholderEl = document.createElement('div');
+      placeholderEl.className = 'dt-drag-placeholder';
+      placeholderEl.setAttribute('aria-hidden', 'true');
+      placeholderEl.style.height = `${Math.round(rects[startIndex].height)}px`;
+      placeholderEl.style.top = `${item.offsetTop}px`;
+      placeholderEl.style.width = `${item.offsetWidth}px`;
+      listEl.appendChild(placeholderEl);
+    };
+
+    const updatePlaceholderSlot = (targetIdx) => {
+      if (!placeholderEl) return;
+      const listRect = listEl.getBoundingClientRect();
+      const targetTop =
+        targetIdx > startIndex
+          ? rects[targetIdx].bottom - listRect.top - rects[startIndex].height
+          : rects[targetIdx].top - listRect.top;
+      placeholderEl.style.transform = `translate3d(0, ${Math.round(targetTop - item.offsetTop)}px, 0)`;
+    };
 
     const onMove = (moveEvt) => {
+      if (moveEvt.pointerId !== undefined && moveEvt.pointerId !== pointerId) return;
+      const dx = moveEvt.clientX - startX;
       const dy = moveEvt.clientY - startY;
+
+      if (!dragStarted) {
+        if (Math.hypot(dx, dy) < 6) return;
+        startDrag();
+      }
+
       item.style.transform = `translate3d(0, ${dy}px, 0) scale(1.02)`;
 
       const draggedCenter = rects[startIndex].top + rects[startIndex].height / 2 + dy;
@@ -1250,6 +1453,7 @@ export function attachNoteDragLift(listEl, { storageKey, onOrderSaved = null, on
       }
       if (targetIdx !== currentIndex) {
         currentIndex = targetIdx;
+        updatePlaceholderSlot(currentIndex);
         items.forEach((sib, idx) => {
           if (sib === item) return;
           let shift = 0;
@@ -1263,29 +1467,72 @@ export function attachNoteDragLift(listEl, { storageKey, onOrderSaved = null, on
       }
     };
 
-    const cleanup = () => {
+    const finishDrag = (cancelled = false) => {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', cleanup);
-      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKeyDown);
+      try {
+        handle.releasePointerCapture?.(pointerId);
+      } catch {
+        // Ignore
+      }
+
+      if (placeholderEl && placeholderEl.parentNode) {
+        placeholderEl.remove();
+        placeholderEl = null;
+      }
+
+      if (!dragStarted) return;
 
       item.classList.remove('is-drag-lifted');
       listEl.classList.remove('is-reordering');
+
+      if (cancelled || currentIndex === startIndex) {
+        // Smoothly return card & siblings to original positions on cancel
+        items.forEach((n) => {
+          n.style.transform = '';
+        });
+        if (cancelled && typeof onAnnounce === 'function') {
+          onAnnounce('Reorder cancelled.');
+        }
+        return;
+      }
+
       items.forEach((n) => {
         n.style.transform = '';
       });
 
-      if (currentIndex !== startIndex) {
-        const reordered = [...items];
-        const [moved] = reordered.splice(startIndex, 1);
-        reordered.splice(currentIndex, 0, moved);
-        reordered.forEach((node) => listEl.appendChild(node));
-        persistOrder(reordered);
+      const reordered = [...items];
+      const [moved] = reordered.splice(startIndex, 1);
+      reordered.splice(currentIndex, 0, moved);
+      reordered.forEach((node) => listEl.appendChild(node));
+      persistOrder(reordered);
+
+      if (typeof onAnnounce === 'function') {
+        const titleText = item.querySelector('.item-title')?.textContent?.trim() || 'Note';
+        onAnnounce(`Moved ${titleText} to position ${currentIndex + 1} of ${reordered.length}.`);
+      }
+    };
+
+    const onUp = (upEvt) => {
+      if (upEvt.pointerId !== undefined && upEvt.pointerId !== pointerId) return;
+      finishDrag(false);
+    };
+
+    const onCancel = () => finishDrag(true);
+
+    const onKeyDown = (keyEvt) => {
+      if (keyEvt.key === 'Escape') {
+        keyEvt.preventDefault();
+        finishDrag(true);
       }
     };
 
     window.addEventListener('pointermove', onMove, { passive: true });
-    window.addEventListener('pointerup', cleanup);
-    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKeyDown);
   });
 }
 
@@ -2591,4 +2838,317 @@ export function installPrimaryMagneticButtons({ onFrameWake = null } = {}) {
   window.addEventListener('blur', releaseActive);
 }
 
+/* ============================================================================
+ * PART 4 MICROINTERACTIONS (Web)
+ * - Interruptible tab panel transition (WAAPI, zero stuck fill-mode classes)
+ * - Smooth tabular-nums number counters (grades, streaks, counts, percentages)
+ * - Interruptible FLIP row sorting (Due / Notes / Classes)
+ * - ~300ms morphing icons (menu-to-X, play-to-pause, sun-to-moon, chevron, pin)
+ * - Desktop hover-only card mouse spotlight (zero touch / reduced-motion impact)
+ * ============================================================================ */
 
+/**
+ * Interruptible tab panel entrance using WAAPI (`fill: 'none'`).
+ * Rapid tab switching cancels any in-flight entrance cleanly without queueing
+ * AND never leaves stale CSS animation classes that block rubber-band scrolling.
+ */
+export function animateTabPanelInterruptible(stackEl, navAnim = null) {
+  if (!(stackEl instanceof HTMLElement) || !navAnim || isReducedMotion()) return;
+  if (typeof stackEl.animate !== 'function') return;
+
+  cancelElementAnimations(stackEl);
+  let fromTransform = 'translate3d(0, 6px, 0)';
+  let duration = 220;
+  if (navAnim === 'tab-next') {
+    fromTransform = 'translate3d(18px, 0, 0)';
+    duration = 235;
+  } else if (navAnim === 'tab-prev') {
+    fromTransform = 'translate3d(-18px, 0, 0)';
+    duration = 235;
+  } else if (navAnim !== 'tab-fade') {
+    return;
+  }
+
+  try {
+    stackEl.animate(
+      [
+        { opacity: 0.25, transform: fromTransform },
+        { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+      ],
+      {
+        duration,
+        easing: MOTION_EASE_OUT,
+        fill: 'none'
+      }
+    );
+  } catch {
+    // Graceful no-op on unsupported browsers
+  }
+}
+
+/* ---------- SMOOTH TABULAR-NUMS NUMBER COUNTERS ---------- */
+
+const counterPrevNums = new Map();
+const COUNTER_CACHE_MAX = 256;
+
+/**
+ * Smoothly counts a numeric value up/down from its previous cached value with
+ * `tabular-nums` so layout width never jitters. Always settles on exact `format(targetNum)`.
+ * Under prefers-reduced-motion, renders the exact final value immediately.
+ */
+export function createSmoothCounterNode(
+  key,
+  targetNum,
+  {
+    format = (v) => String(Math.round(v)),
+    className = '',
+    durationMs = 360
+  } = {}
+) {
+  const numericTarget = Number(targetNum);
+  const safeTarget = Number.isFinite(numericTarget) ? numericTarget : 0;
+  const finalText = String(format(safeTarget));
+
+  const hasPrev = counterPrevNums.has(key);
+  const prevNum = hasPrev ? counterPrevNums.get(key) : safeTarget;
+  if (counterPrevNums.size > COUNTER_CACHE_MAX && !hasPrev) {
+    const oldestKey = counterPrevNums.keys().next().value;
+    if (oldestKey !== undefined) counterPrevNums.delete(oldestKey);
+  }
+  counterPrevNums.set(key, safeTarget);
+
+  const span = document.createElement('span');
+  span.className = `dt-num-counter${className ? ` ${className}` : ''}`;
+  span.setAttribute('aria-label', finalText);
+
+  if (isReducedMotion() || !hasPrev || Math.abs(safeTarget - prevNum) < 0.001) {
+    span.textContent = finalText;
+    return span;
+  }
+
+  span.textContent = String(format(prevNum));
+  const startTime = performance.now();
+  const delta = safeTarget - prevNum;
+
+  const tick = (now) => {
+    if (!span.isConnected) return;
+    const t = Math.min(1, (now - startTime) / durationMs);
+    // Smooth ease-out cubic
+    const eased = 1 - Math.pow(1 - t, 3);
+    if (t < 1) {
+      span.textContent = String(format(prevNum + delta * eased));
+      requestAnimationFrame(tick);
+    } else {
+      span.textContent = finalText;
+    }
+  };
+  requestAnimationFrame(tick);
+  return span;
+}
+
+/* ---------- INTERRUPTIBLE FLIP SORTING ---------- */
+
+/**
+ * Captures live viewport rects of all `[data-flip-id]` elements inside `root`
+ * BEFORE a sort/filter re-render. Works mid-flight because `getBoundingClientRect()`
+ * reflects active WAAPI transforms, making rapid re-sorting smoothly interruptible.
+ */
+export function captureFlipPositions(root = document, scopeKey = '') {
+  const map = new Map();
+  if (!root || typeof root.querySelectorAll !== 'function' || isReducedMotion()) return map;
+  const selector = scopeKey
+    ? `[data-flip-scope="${scopeKey}"][data-flip-id]`
+    : '[data-flip-id]';
+  const nodes = root.querySelectorAll(selector);
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    const id = node.getAttribute('data-flip-id');
+    if (!id) continue;
+    const r = node.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      map.set(id, { left: r.left, top: r.top });
+    }
+  }
+  return map;
+}
+
+/**
+ * Glides `[data-flip-id]` elements from their previously captured rects to their
+ * newly sorted positions via interruptible WAAPI (zero layout jump, off in reduced motion).
+ */
+export function playFlipTransitions(prevRects, root = document, { scopeKey = '', durationMs = 260 } = {}) {
+  if (!prevRects || prevRects.size === 0 || isReducedMotion()) return;
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+
+  const selector = scopeKey
+    ? `[data-flip-scope="${scopeKey}"][data-flip-id]`
+    : '[data-flip-id]';
+  const nodes = root.querySelectorAll(selector);
+
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    const id = node.getAttribute('data-flip-id');
+    if (!id || !prevRects.has(id) || typeof node.animate !== 'function') continue;
+
+    cancelElementAnimations(node);
+    const oldPos = prevRects.get(id);
+    const newRect = node.getBoundingClientRect();
+    const dx = oldPos.left - newRect.left;
+    const dy = oldPos.top - newRect.top;
+
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+    // Clamp extreme jumps (e.g. offscreen virtualization) so rows glide cleanly
+    const clampedDx = Math.max(-240, Math.min(240, dx));
+    const clampedDy = Math.max(-420, Math.min(420, dy));
+
+    try {
+      node.animate(
+        [
+          { transform: `translate3d(${clampedDx.toFixed(1)}px, ${clampedDy.toFixed(1)}px, 0)` },
+          { transform: 'translate3d(0, 0, 0)' }
+        ],
+        {
+          duration: durationMs,
+          easing: MOTION_EASE_OUT,
+          fill: 'none'
+        }
+      );
+    } catch {
+      // Ignore unsupported animate calls
+    }
+  }
+}
+
+/* ---------- ~300ms MORPHING ICONS ---------- */
+
+/**
+ * Creates an SVG icon that smoothly morphs/rotates (~300ms) between two states:
+ * - 'menu-close': 3 bars <-> X
+ * - 'play-pause': Play triangle <-> Pause bars
+ * - 'theme': Sun <-> Moon
+ * - 'chevron': Down chevron <-> Up chevron
+ * - 'pin': Unpinned <-> Pinned tilted
+ */
+export function createMorphIconSvg(kind, active = false, size = 18) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', `dt-morph-icon dt-morph-${kind}${active ? ' is-active' : ''}`);
+
+  const mk = (tag, attrs) => {
+    const n = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    return n;
+  };
+
+  if (kind === 'menu-close') {
+    svg.appendChild(mk('line', { class: 'morph-bar morph-bar-1', x1: '4', y1: '7', x2: '20', y2: '7', stroke: 'currentColor', 'stroke-width': '2.1', 'stroke-linecap': 'round' }));
+    svg.appendChild(mk('line', { class: 'morph-bar morph-bar-2', x1: '4', y1: '12', x2: '20', y2: '12', stroke: 'currentColor', 'stroke-width': '2.1', 'stroke-linecap': 'round' }));
+    svg.appendChild(mk('line', { class: 'morph-bar morph-bar-3', x1: '4', y1: '17', x2: '20', y2: '17', stroke: 'currentColor', 'stroke-width': '2.1', 'stroke-linecap': 'round' }));
+  } else if (kind === 'play-pause') {
+    const playGroup = mk('g', { class: 'morph-layer-off' });
+    playGroup.appendChild(mk('polygon', { points: '7,4.8 19.2,12 7,19.2', fill: 'currentColor' }));
+    const pauseGroup = mk('g', { class: 'morph-layer-on' });
+    pauseGroup.appendChild(mk('rect', { x: '6', y: '4.5', width: '4.2', height: '15', rx: '1.4', fill: 'currentColor' }));
+    pauseGroup.appendChild(mk('rect', { x: '13.8', y: '4.5', width: '4.2', height: '15', rx: '1.4', fill: 'currentColor' }));
+    svg.appendChild(playGroup);
+    svg.appendChild(pauseGroup);
+  } else if (kind === 'theme') {
+    const moonGroup = mk('g', { class: 'morph-layer-off' });
+    moonGroup.appendChild(mk('path', { d: 'M21 12.8A8.5 8.5 0 1 1 11.2 3a6.7 6.7 0 0 0 9.8 9.8Z', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+    const sunGroup = mk('g', { class: 'morph-layer-on' });
+    sunGroup.appendChild(mk('circle', { cx: '12', cy: '12', r: '4.2', fill: 'none', stroke: 'currentColor', 'stroke-width': '2' }));
+    sunGroup.appendChild(mk('path', { d: 'M12 2.5v2.3M12 19.2v2.3M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.3M19.2 12h2.3M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' }));
+    svg.appendChild(moonGroup);
+    svg.appendChild(sunGroup);
+  } else if (kind === 'chevron') {
+    svg.appendChild(mk('path', { class: 'morph-chevron-path', d: 'M6 9l6 6 6-6', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+  } else if (kind === 'pin') {
+    svg.appendChild(mk('path', { class: 'morph-pin-path', d: 'M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1h.5V3h-9v2H8a1 1 0 0 1 1 1z', fill: active ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': '1.9', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+  }
+  return svg;
+}
+
+/* ---------- DESKTOP-ONLY CARD MOUSE SPOTLIGHT ---------- */
+
+let spotlightInstalled = false;
+let activeSpotlightCard = null;
+let spotlightRaf = 0;
+let pendingSpotEvent = null;
+
+const SPOTLIGHT_SELECTOR =
+  '.card, .item-card, .grade-card, .feature-card, .platform-card, .focus-hero-card, .card-subtle';
+
+/**
+ * Subtle radial spotlight following the mouse cursor across cards on desktop hover.
+ * Strictly gated to fine mouse pointers, off for touch & prefers-reduced-motion,
+ * single passive delegated listener with rAF coalescing for zero frame drops.
+ */
+export function installCardMouseSpotlight() {
+  if (spotlightInstalled || typeof document === 'undefined') return;
+  spotlightInstalled = true;
+
+  const clearSpotlight = () => {
+    if (activeSpotlightCard instanceof HTMLElement) {
+      activeSpotlightCard.classList.remove('is-spotlight-active');
+      activeSpotlightCard = null;
+    }
+  };
+
+  const flushSpotlight = () => {
+    spotlightRaf = 0;
+    const evt = pendingSpotEvent;
+    pendingSpotEvent = null;
+    if (!evt || isReducedMotion() || !isFineMousePointer()) {
+      clearSpotlight();
+      return;
+    }
+    const card = evt.target instanceof Element ? evt.target.closest(SPOTLIGHT_SELECTOR) : null;
+    if (activeSpotlightCard && activeSpotlightCard !== card) {
+      activeSpotlightCard.classList.remove('is-spotlight-active');
+      activeSpotlightCard = null;
+    }
+    if (!(card instanceof HTMLElement)) return;
+    const rect = card.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const x = evt.clientX - rect.left;
+    const y = evt.clientY - rect.top;
+    card.style.setProperty('--spot-x', `${x.toFixed(1)}px`);
+    card.style.setProperty('--spot-y', `${y.toFixed(1)}px`);
+    card.classList.add('is-spotlight-active');
+    activeSpotlightCard = card;
+  };
+
+  document.addEventListener(
+    'pointermove',
+    (e) => {
+      if (e.pointerType && e.pointerType !== 'mouse') {
+        clearSpotlight();
+        return;
+      }
+      if (isReducedMotion() || !isFineMousePointer()) return;
+      pendingSpotEvent = e;
+      if (!spotlightRaf) {
+        spotlightRaf = requestAnimationFrame(flushSpotlight);
+      }
+    },
+    { passive: true }
+  );
+
+  document.addEventListener(
+    'pointerout',
+    (e) => {
+      if (!activeSpotlightCard) return;
+      const related = e.relatedTarget;
+      if (!(related instanceof Node) || !activeSpotlightCard.contains(related)) {
+        clearSpotlight();
+      }
+    },
+    { passive: true }
+  );
+
+  window.addEventListener('blur', clearSpotlight);
+}

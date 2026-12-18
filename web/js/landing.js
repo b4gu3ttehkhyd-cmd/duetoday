@@ -4,7 +4,7 @@ import { markScrollReveal } from './scroll-reveal.js?v=2';
 import { handlePrivacyLinkClick } from './privacy-modal.js?v=6';
 import { handleTermsLinkClick } from './terms-modal.js?v=3';
 import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=6';
-import { createButtonSpinnerNode, createDueTodayLogoSvg } from './motion-effects.js?v=5';
+import { createButtonSpinnerNode, createDueTodayLogoSvg, createMorphIconSvg } from './motion-effects.js?v=6';
 
 function resolveApkDownload(buildInfo) {
   const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';
@@ -160,7 +160,7 @@ export function renderLandingHub({
         title: theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
         onClick: (e) => onToggleTheme?.(e)
       },
-      icon(theme === 'dark' ? 'sun' : 'moon', 19)
+      createMorphIconSvg('theme', theme === 'dark', 19)
     )
   ];
   if (user) {

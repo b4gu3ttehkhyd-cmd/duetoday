@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,11 +27,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.SwapVert
 import com.example.reminders.NoteReminderSchedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -39,22 +43,40 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.data.local.PersonalNoteEntity
 import com.example.ui.MainUiState
 import com.example.ui.NotesFilter
+import com.example.ui.NotesSortOrder
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
@@ -70,6 +92,7 @@ import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.registerCardOrigin
+import com.example.ui.theme.rememberReducedMotionEnabled
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueDateFormatter
 
@@ -77,6 +100,8 @@ import com.example.ui.util.DueDateFormatter
 fun NotesScreen(
     uiState: MainUiState,
     onSelectFilter: (NotesFilter) -> Unit,
+    onSelectSortOrder: (NotesSortOrder) -> Unit = {},
+    onMoveNote: (fromId: Long, toId: Long) -> Unit = { _, _ -> },
     onAddNoteClick: () -> Unit,
     onNoteClick: (PersonalNoteEntity) -> Unit,
     onToggleComplete: (PersonalNoteEntity) -> Unit,
@@ -84,9 +109,18 @@ fun NotesScreen(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
 ) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    val haptic = LocalHapticFeedback.current
     val now = remember(uiState.notesFilter, uiState.filteredNotes.size) {
         System.currentTimeMillis()
     }
+    var draggingNoteId by remember { mutableStateOf<Long?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var dragOriginIndex by remember { mutableStateOf(-1) }
+    val itemHeights = remember { mutableStateMapOf<Long, Float>() }
+    val latestNotes by rememberUpdatedState(uiState.filteredNotes)
+    val latestOnMoveNote by rememberUpdatedState(onMoveNote)
+    val canDragReorder = uiState.notesSortOrder == NotesSortOrder.CUSTOM && uiState.filteredNotes.size > 1
 
     LazyColumn(
         state = listState,
@@ -153,6 +187,54 @@ fun NotesScreen(
                     label = { Text(stringResource(R.string.notes_filter_done)) },
                     modifier = Modifier.testTag("notes_filter_done")
                 )
+            }
+        }
+
+        if (uiState.filteredNotes.size > 1) {
+            item(key = "notes_sort_row", contentType = "sort_chips") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .dueTodayRubberBandOverscroll(androidx.compose.foundation.gestures.Orientation.Horizontal)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SwapVert,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.sort_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilterChip(
+                        selected = uiState.notesSortOrder == NotesSortOrder.CUSTOM,
+                        onClick = { onSelectSortOrder(NotesSortOrder.CUSTOM) },
+                        label = { Text(stringResource(R.string.sort_custom), maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("notes_sort_custom")
+                    )
+                    FilterChip(
+                        selected = uiState.notesSortOrder == NotesSortOrder.NAME,
+                        onClick = { onSelectSortOrder(NotesSortOrder.NAME) },
+                        label = { Text(stringResource(R.string.sort_name), maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("notes_sort_name")
+                    )
+                    FilterChip(
+                        selected = uiState.notesSortOrder == NotesSortOrder.STATUS,
+                        onClick = { onSelectSortOrder(NotesSortOrder.STATUS) },
+                        label = { Text(stringResource(R.string.sort_status), maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("notes_sort_status")
+                    )
+                }
             }
         }
 
@@ -225,13 +307,118 @@ fun NotesScreen(
                 key = { _, note -> "note_${note.id}" },
                 contentType = { _, _ -> "note_card" }
             ) { idx, note ->
-                Box(modifier = Modifier.tabStaggeredEntrance(2 + idx)) {
+                val isDragging = draggingNoteId == note.id
+                val placeholderStrokeColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                val placeholderFillColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                val dragHandleModifier = if (canDragReorder) {
+                    Modifier.pointerInput(note.id, canDragReorder) {
+                        detectDragGestures(
+                            onDragStart = {
+                                draggingNoteId = note.id
+                                dragOffsetY = 0f
+                                dragOriginIndex = latestNotes.indexOfFirst { it.id == note.id }
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            },
+                            onDragEnd = {
+                                draggingNoteId = null
+                                dragOffsetY = 0f
+                                dragOriginIndex = -1
+                            },
+                            onDragCancel = {
+                                val currentIdx = latestNotes.indexOfFirst { it.id == note.id }
+                                if (dragOriginIndex in latestNotes.indices && currentIdx != -1 && currentIdx != dragOriginIndex) {
+                                    latestOnMoveNote(note.id, latestNotes[dragOriginIndex].id)
+                                }
+                                draggingNoteId = null
+                                dragOffsetY = 0f
+                                dragOriginIndex = -1
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                dragOffsetY += dragAmount.y
+                                val list = latestNotes
+                                val currentIdx = list.indexOfFirst { it.id == note.id }
+                                if (currentIdx != -1) {
+                                    val ownHeight = (itemHeights[note.id] ?: 160f).coerceAtLeast(80f)
+                                    val threshold = ownHeight * 0.52f
+                                    if (dragOffsetY > threshold && currentIdx < list.lastIndex) {
+                                        val nextNote = list[currentIdx + 1]
+                                        if (nextNote.isPinned == note.isPinned) {
+                                            latestOnMoveNote(note.id, nextNote.id)
+                                            dragOffsetY -= (itemHeights[nextNote.id] ?: ownHeight)
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    } else if (dragOffsetY < -threshold && currentIdx > 0) {
+                                        val prevNote = list[currentIdx - 1]
+                                        if (prevNote.isPinned == note.isPinned) {
+                                            latestOnMoveNote(note.id, prevNote.id)
+                                            dragOffsetY += (itemHeights[prevNote.id] ?: ownHeight)
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(if (isDragging) 12f else 0f)
+                        .animateItem(
+                            placementSpec = if (reducedMotion || isDragging) null else spring(
+                                dampingRatio = 0.86f,
+                                stiffness = 360f,
+                                visibilityThreshold = IntOffset(1, 1)
+                            )
+                        )
+                        .onSizeChanged { size ->
+                            if (size.height > 0) itemHeights[note.id] = size.height.toFloat()
+                        }
+                        .tabStaggeredEntrance(2 + idx)
+                ) {
+                    if (isDragging) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .drawBehind {
+                                    val radius = CornerRadius(22.dp.toPx(), 22.dp.toPx())
+                                    drawRoundRect(
+                                        color = placeholderFillColor,
+                                        cornerRadius = radius
+                                    )
+                                    drawRoundRect(
+                                        color = placeholderStrokeColor,
+                                        cornerRadius = radius,
+                                        style = Stroke(
+                                            width = 1.5.dp.toPx(),
+                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))
+                                        )
+                                    )
+                                }
+                        )
+                    }
                     PersonalNoteCard(
                         note = note,
                         nowMillis = now,
                         onClick = { onNoteClick(note) },
                         onToggleComplete = { onToggleComplete(note) },
-                        onTogglePin = { onTogglePin(note) }
+                        onTogglePin = { onTogglePin(note) },
+                        showDragHandle = canDragReorder,
+                        dragHandleModifier = dragHandleModifier,
+                        modifier = Modifier.graphicsLayer {
+                            if (isDragging) {
+                                translationY = dragOffsetY
+                                if (!reducedMotion) {
+                                    scaleX = 1.02f
+                                    scaleY = 1.02f
+                                }
+                                shadowElevation = 14.dp.toPx()
+                            }
+                        }
                     )
                 }
             }
@@ -250,6 +437,8 @@ fun PersonalNoteCard(
     onClick: () -> Unit,
     onToggleComplete: () -> Unit,
     onTogglePin: () -> Unit,
+    showDragHandle: Boolean = false,
+    dragHandleModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
     val accent = courseAccentColor(note.colorIndex)
@@ -423,6 +612,25 @@ fun PersonalNoteCard(
                     tint = pinTint,
                     modifier = Modifier.size(20.dp)
                 )
+            }
+
+            if (showDragHandle) {
+                val dragCd = stringResource(R.string.cd_drag_reorder_note)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics { contentDescription = dragCd }
+                        .then(dragHandleModifier)
+                        .testTag("note_drag_handle_${note.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DragHandle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }

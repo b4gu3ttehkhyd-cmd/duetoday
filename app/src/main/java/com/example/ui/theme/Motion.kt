@@ -52,6 +52,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -363,38 +365,46 @@ fun Modifier.detailSectionEntrance(
 fun webTabTransition(isForward: Boolean, density: Density, reducedMotion: Boolean = false): ContentTransform {
     if (reducedMotion) {
         return ContentTransform(
-            targetContentEnter = fadeIn(animationSpec = tween(durationMillis = 120)),
-            initialContentExit = fadeOut(animationSpec = tween(durationMillis = 90)),
+            targetContentEnter = fadeIn(animationSpec = tween(durationMillis = 100)),
+            initialContentExit = fadeOut(animationSpec = tween(durationMillis = 80)),
             sizeTransform = SizeTransform(clip = false)
         )
     }
-    val minShiftPx = with(density) { 40.dp.toPx().roundToInt() }
-    val minExitShiftPx = with(density) { 24.dp.toPx().roundToInt() }
+    val minShiftPx = with(density) { 36.dp.toPx().roundToInt() }
+    val minExitShiftPx = with(density) { 22.dp.toPx().roundToInt() }
     val enterSlide = slideInHorizontally(
-        animationSpec = tween(durationMillis = 250, easing = DueTodayMotion.EaseElegant)
+        animationSpec = spring(
+            dampingRatio = 0.88f,
+            stiffness = 380f,
+            visibilityThreshold = IntOffset(1, 1)
+        )
     ) { width ->
-        val dist = maxOf(minShiftPx, width / 11)
+        val dist = maxOf(minShiftPx, width / 12)
         if (isForward) dist else -dist
     }
     val enterFade = fadeIn(
-        animationSpec = tween(durationMillis = 220, easing = DueTodayMotion.EaseElegant)
+        animationSpec = tween(durationMillis = 190, easing = DueTodayMotion.EaseElegant)
     )
     val enterScale = scaleIn(
-        initialScale = 0.975f,
-        animationSpec = tween(durationMillis = 250, easing = DueTodayMotion.EaseElegant)
+        initialScale = 0.978f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 380f)
     )
     val exitSlide = slideOutHorizontally(
-        animationSpec = tween(durationMillis = 145, easing = DueTodayMotion.EaseInOutStandard)
+        animationSpec = spring(
+            dampingRatio = 0.94f,
+            stiffness = 500f,
+            visibilityThreshold = IntOffset(1, 1)
+        )
     ) { width ->
         val dist = maxOf(minExitShiftPx, width / 16)
         if (isForward) -dist else dist
     }
     val exitFade = fadeOut(
-        animationSpec = tween(durationMillis = 135, easing = DueTodayMotion.EaseInOutStandard)
+        animationSpec = tween(durationMillis = 125, easing = DueTodayMotion.EaseInOutStandard)
     )
     val exitScale = scaleOut(
-        targetScale = 0.985f,
-        animationSpec = tween(durationMillis = 145, easing = DueTodayMotion.EaseInOutStandard)
+        targetScale = 0.986f,
+        animationSpec = spring(dampingRatio = 0.94f, stiffness = 500f)
     )
 
     return ContentTransform(
@@ -472,19 +482,34 @@ fun elegantTabTransition(isForward: Boolean, reducedMotion: Boolean = false): Co
  * Directional horizontal slide + fade transition for day-of-week and section switching.
  */
 fun <S> directionalSlideTransition(
+    reducedMotion: Boolean = false,
     isForward: (initial: S, target: S) -> Boolean
 ): AnimatedContentTransitionScope<S>.() -> ContentTransform = {
-    val forward = isForward(initialState, targetState)
-    val enterSlide = slideInHorizontally(
-        animationSpec = tween(durationMillis = 220, easing = DueTodayMotion.EaseElegant)
-    ) { width -> if (forward) width / 14 else -width / 14 }
-    val exitSlide = slideOutHorizontally(
-        animationSpec = tween(durationMillis = 135, easing = DueTodayMotion.EaseInOutStandard)
-    ) { width -> if (forward) -width / 18 else width / 18 }
+    if (reducedMotion) {
+        fadeIn(animationSpec = tween(100))
+            .togetherWith(fadeOut(animationSpec = tween(80)))
+            .using(SizeTransform(clip = false))
+    } else {
+        val forward = isForward(initialState, targetState)
+        val enterSlide = slideInHorizontally(
+            animationSpec = spring(
+                dampingRatio = 0.88f,
+                stiffness = 380f,
+                visibilityThreshold = IntOffset(1, 1)
+            )
+        ) { width -> if (forward) width / 12 else -width / 12 }
+        val exitSlide = slideOutHorizontally(
+            animationSpec = spring(
+                dampingRatio = 0.94f,
+                stiffness = 500f,
+                visibilityThreshold = IntOffset(1, 1)
+            )
+        ) { width -> if (forward) -width / 16 else width / 16 }
 
-    (enterSlide + fadeIn(animationSpec = tween(210, easing = DueTodayMotion.EaseElegant)))
-        .togetherWith(exitSlide + fadeOut(animationSpec = tween(130, easing = DueTodayMotion.EaseInOutStandard)))
-        .using(SizeTransform(clip = false))
+        (enterSlide + fadeIn(animationSpec = tween(190, easing = DueTodayMotion.EaseElegant)))
+            .togetherWith(exitSlide + fadeOut(animationSpec = tween(125, easing = DueTodayMotion.EaseInOutStandard)))
+            .using(SizeTransform(clip = false))
+    }
 }
 
 /**
@@ -523,14 +548,27 @@ fun CrossfadeIcon(
         )
         return
     }
+    val morphRotation = remember { Animatable(0f) }
+    var initialized by remember { mutableStateOf(false) }
+    LaunchedEffect(imageVector) {
+        if (!initialized) {
+            initialized = true
+        } else {
+            morphRotation.snapTo(-24f)
+            morphRotation.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 290, easing = DueTodayMotion.EaseElegant)
+            )
+        }
+    }
     AnimatedContent(
         targetState = imageVector,
         transitionSpec = {
-            (fadeIn(animationSpec = tween(durationMillis = 170, easing = DueTodayMotion.EaseElegant)) +
-                scaleIn(initialScale = 0.84f, animationSpec = tween(durationMillis = 170, easing = DueTodayMotion.EaseElegant)))
+            (fadeIn(animationSpec = tween(durationMillis = 280, easing = DueTodayMotion.EaseElegant)) +
+                scaleIn(initialScale = 0.72f, animationSpec = tween(durationMillis = 290, easing = DueTodayMotion.EaseElegant)))
                 .togetherWith(
-                    fadeOut(animationSpec = tween(durationMillis = 110, easing = DueTodayMotion.EaseInOutStandard)) +
-                        scaleOut(targetScale = 0.88f, animationSpec = tween(durationMillis = 110, easing = DueTodayMotion.EaseInOutStandard))
+                    fadeOut(animationSpec = tween(durationMillis = 180, easing = DueTodayMotion.EaseInOutStandard)) +
+                        scaleOut(targetScale = 0.76f, animationSpec = tween(durationMillis = 180, easing = DueTodayMotion.EaseInOutStandard))
                 )
         },
         label = "crossfade_icon"
@@ -538,8 +576,71 @@ fun CrossfadeIcon(
         Icon(
             imageVector = iconVec,
             contentDescription = contentDescription,
+            modifier = modifier.graphicsLayer {
+                rotationZ = morphRotation.value
+            },
+            tint = tint
+        )
+    }
+}
+
+/**
+ * ~300ms rotational cross-morph between Play and Pause icons.
+ * Interruptible via animateFloatAsState; instant swap under system reduced motion.
+ */
+@Composable
+fun MorphingPlayPauseIcon(
+    isRunning: Boolean,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    tint: Color = LocalContentColor.current
+) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    if (reducedMotion) {
+        Icon(
+            imageVector = if (isRunning) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+            contentDescription = contentDescription,
             modifier = modifier,
             tint = tint
+        )
+        return
+    }
+    val progress by animateFloatAsState(
+        targetValue = if (isRunning) 1f else 0f,
+        animationSpec = tween(durationMillis = 300, easing = DueTodayMotion.EaseElegant),
+        label = "morph_play_pause"
+    )
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.PlayArrow,
+            contentDescription = if (!isRunning) contentDescription else null,
+            tint = tint,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = (1f - progress).coerceIn(0f, 1f)
+                    rotationZ = progress * 90f
+                    val s = 1f - 0.35f * progress
+                    scaleX = s
+                    scaleY = s
+                }
+        )
+        Icon(
+            imageVector = Icons.Outlined.Pause,
+            contentDescription = if (isRunning) contentDescription else null,
+            tint = tint,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = progress.coerceIn(0f, 1f)
+                    rotationZ = (progress - 1f) * 90f
+                    val s = 0.65f + 0.35f * progress
+                    scaleX = s
+                    scaleY = s
+                }
         )
     }
 }
@@ -587,11 +688,12 @@ fun OdometerText(
     style: TextStyle = LocalTextStyle.current,
     color: Color = Color.Unspecified
 ) {
+    val tabularStyle = remember(style) { style.copy(fontFeatureSettings = "tnum") }
     val reducedMotion = rememberReducedMotionEnabled()
     if (reducedMotion || text.none { it.isDigit() }) {
         Text(
             text = text,
-            style = style,
+            style = tabularStyle,
             color = color,
             maxLines = 1,
             softWrap = false,
@@ -612,13 +714,25 @@ fun OdometerText(
                     targetState = ch,
                     transitionSpec = {
                         val goingUp = targetState >= initialState
-                        (slideInVertically(tween(240, easing = DueTodayMotion.EaseElegant)) { h ->
+                        (slideInVertically(
+                            spring(
+                                dampingRatio = 0.86f,
+                                stiffness = 420f,
+                                visibilityThreshold = IntOffset(1, 1)
+                            )
+                        ) { h ->
                             if (goingUp) h else -h
-                        } + fadeIn(tween(210, easing = DueTodayMotion.EaseElegant)))
+                        } + fadeIn(tween(180, easing = DueTodayMotion.EaseElegant)))
                             .togetherWith(
-                                slideOutVertically(tween(140, easing = DueTodayMotion.EaseInOutStandard)) { h ->
+                                slideOutVertically(
+                                    spring(
+                                        dampingRatio = 0.92f,
+                                        stiffness = 520f,
+                                        visibilityThreshold = IntOffset(1, 1)
+                                    )
+                                ) { h ->
                                     if (goingUp) -h else h
-                                } + fadeOut(tween(130, easing = DueTodayMotion.EaseInOutStandard))
+                                } + fadeOut(tween(120, easing = DueTodayMotion.EaseInOutStandard))
                             )
                             .using(SizeTransform(clip = true))
                     },
@@ -626,7 +740,7 @@ fun OdometerText(
                 ) { digitChar ->
                     Text(
                         text = digitChar.toString(),
-                        style = style,
+                        style = tabularStyle,
                         color = color,
                         maxLines = 1,
                         softWrap = false
@@ -635,7 +749,7 @@ fun OdometerText(
             } else {
                 Text(
                     text = ch.toString(),
-                    style = style,
+                    style = tabularStyle,
                     color = color,
                     maxLines = 1,
                     softWrap = false
@@ -643,6 +757,58 @@ fun OdometerText(
             }
         }
     }
+}
+
+/**
+ * Smoothly counts numeric values (counts, percentages, minutes, grades) up or down with
+ * tabular numerals (`tnum`) so layout width never jitters. Interruptible mid-flight and
+ * guaranteed to land on the exact final formatted value; instant under reduced motion.
+ */
+@Composable
+fun AnimatedCounterText(
+    targetValue: Float,
+    format: (Float) -> String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = LocalTextStyle.current,
+    color: Color = Color.Unspecified
+) {
+    val tabularStyle = remember(style) { style.copy(fontFeatureSettings = "tnum") }
+    val reducedMotion = rememberReducedMotionEnabled()
+    val animated = remember { Animatable(targetValue) }
+    val exactFinal = remember(targetValue) { format(targetValue) }
+
+    LaunchedEffect(targetValue, reducedMotion) {
+        if (reducedMotion || !targetValue.isFinite()) {
+            animated.snapTo(targetValue)
+        } else {
+            animated.animateTo(
+                targetValue = targetValue,
+                animationSpec = spring(
+                    dampingRatio = 0.92f,
+                    stiffness = 220f,
+                    visibilityThreshold = 0.05f
+                )
+            )
+            animated.snapTo(targetValue)
+        }
+    }
+
+    val displayText = if (reducedMotion || abs(animated.value - targetValue) < 0.05f) {
+        exactFinal
+    } else {
+        format(animated.value)
+    }
+
+    Text(
+        text = displayText,
+        style = tabularStyle,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier.semantics {
+            contentDescription = exactFinal
+        }
+    )
 }
 
 /**
@@ -937,9 +1103,10 @@ fun CardToDetailOverlay(
             } else {
                 progress.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = 250,
-                        easing = DueTodayMotion.EaseElegant
+                    animationSpec = spring(
+                        dampingRatio = 0.88f,
+                        stiffness = 420f,
+                        visibilityThreshold = 0.002f
                     )
                 )
             }
@@ -949,9 +1116,10 @@ fun CardToDetailOverlay(
             } else {
                 progress.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(
-                        durationMillis = 160,
-                        easing = DueTodayMotion.EaseInOutStandard
+                    animationSpec = spring(
+                        dampingRatio = 0.92f,
+                        stiffness = 560f,
+                        visibilityThreshold = 0.002f
                     )
                 )
             }
@@ -1029,7 +1197,11 @@ fun Modifier.dialogSurfaceEntrance(): Modifier = composed {
     LaunchedEffect(Unit) {
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 210, easing = DueTodayMotion.EaseElegant)
+            animationSpec = spring(
+                dampingRatio = 0.88f,
+                stiffness = 420f,
+                visibilityThreshold = 0.002f
+            )
         )
     }
     this.graphicsLayer {

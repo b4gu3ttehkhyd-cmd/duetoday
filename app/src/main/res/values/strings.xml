@@ -632,4 +632,15 @@
     <string name="account_terms_of_use">Terms of Use</string>
     <string name="account_contact_support">Contact Support (duetodaysupport@gmail.com)</string>
     <string name="account_support_email">duetodaysupport@gmail.com</string>
+
+    <!-- Sorting, Reordering & Step Flows -->
+    <string name="sort_label">Sort</string>
+    <string name="sort_due_date">Due Date</string>
+    <string name="sort_name">Name</string>
+    <string name="sort_status">Status</string>
+    <string name="sort_time">Time</string>
+    <string name="sort_custom">Custom</string>
+    <string name="cd_drag_reorder_note">Drag to reorder note</string>
+    <string name="import_step_scan">1. Scan</string>
+    <string name="import_step_review">2. Review</string>
 </resources>

@@ -83,6 +83,7 @@ import com.example.ui.components.LiquidGlassSegmentedSlider
 import com.example.ui.focus.FocusMode
 import com.example.ui.focus.FocusSessionEntry
 import com.example.ui.focus.FocusTimerUiState
+import com.example.ui.theme.AnimatedCounterText
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassCluster
 import com.example.ui.theme.tabStaggeredEntrance
@@ -90,11 +91,13 @@ import com.example.ui.theme.LiquidGlassToggle
 import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoStatStyle
+import com.example.ui.theme.MorphingPlayPauseIcon
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.util.DueDateFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun FocusScreen(
@@ -435,9 +438,10 @@ private fun FocusDialCard(
                         .widthIn(min = 152.dp)
                         .testTag("focus_toggle_button")
                 ) {
-                    Icon(
-                        imageVector = if (focusState.isRunning) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    MorphingPlayPauseIcon(
+                        isRunning = focusState.isRunning,
                         contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -805,9 +809,10 @@ private fun FocusStatsCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${focusState.completedFocusSessionsToday}",
-                        style = MonoStatStyle.copy(fontFeatureSettings = "tnum"),
+                    AnimatedCounterText(
+                        targetValue = focusState.completedFocusSessionsToday.toFloat(),
+                        format = { "${it.roundToInt()}" },
+                        style = MonoStatStyle,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
@@ -818,9 +823,10 @@ private fun FocusStatsCard(
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${focusState.focusedMinutesToday}m",
-                        style = MonoStatStyle.copy(fontFeatureSettings = "tnum"),
+                    AnimatedCounterText(
+                        targetValue = focusState.focusedMinutesToday.toFloat(),
+                        format = { "${it.roundToInt()}m" },
+                        style = MonoStatStyle,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(

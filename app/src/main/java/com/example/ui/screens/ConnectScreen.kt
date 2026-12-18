@@ -92,6 +92,8 @@ import com.example.ui.theme.CrossfadeIcon
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
+import androidx.compose.foundation.gestures.Orientation
+import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.rememberReducedMotionEnabled
@@ -160,6 +162,7 @@ fun ConnectScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 580.dp)
+                .dueTodayRubberBandOverscroll(Orientation.Vertical)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)

@@ -1,10 +1,12 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -64,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.AcademicItemEntity
 import com.example.ui.DueAttentionFilter
+import com.example.ui.DueSortOrder
 import com.example.ui.MainUiState
 import com.example.ui.ScheduleStatusFilter
 import com.example.ui.components.AssignmentCard
@@ -81,6 +85,7 @@ import com.example.ui.theme.SkeletonHandoffHost
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.rememberReducedMotionEnabled
 import com.example.ui.theme.resolveSkeletonHandoffMode
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueBucket
@@ -92,6 +97,7 @@ fun ScheduleScreen(
     onSelectCourse: (String?) -> Unit,
     onSelectStatus: (ScheduleStatusFilter) -> Unit,
     onSelectAttention: (DueAttentionFilter) -> Unit,
+    onSelectSortOrder: (DueSortOrder) -> Unit = {},
     onOpenCourseVisibility: () -> Unit = {},
     onToggleCourseVisibleInAll: (String) -> Unit = {},
     onItemClick: (AcademicItemEntity) -> Unit,
@@ -101,6 +107,7 @@ fun ScheduleScreen(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
 ) {
+    val reducedMotion = rememberReducedMotionEnabled()
     val nowMillis = remember(uiState.account.lastSyncEpochMillis, uiState.allItems.size) {
         System.currentTimeMillis()
     }
@@ -582,6 +589,55 @@ fun ScheduleScreen(
             }
         }
 
+        // Sort order controls (smooth animated glide via LazyColumn animateItem)
+        if (uiState.filteredDueGroups.isNotEmpty()) {
+            item(key = "schedule_sort_chips", contentType = "sort_chips") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .dueTodayRubberBandOverscroll(Orientation.Horizontal)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SwapVert,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.sort_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilterChip(
+                        selected = uiState.dueSortOrder == DueSortOrder.DUE_DATE,
+                        onClick = { onSelectSortOrder(DueSortOrder.DUE_DATE) },
+                        label = { Text(stringResource(R.string.sort_due_date), maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("due_sort_due_date")
+                    )
+                    FilterChip(
+                        selected = uiState.dueSortOrder == DueSortOrder.NAME,
+                        onClick = { onSelectSortOrder(DueSortOrder.NAME) },
+                        label = { Text(stringResource(R.string.sort_name), maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("due_sort_name")
+                    )
+                    FilterChip(
+                        selected = uiState.dueSortOrder == DueSortOrder.STATUS,
+                        onClick = { onSelectSortOrder(DueSortOrder.STATUS) },
+                        label = { Text(stringResource(R.string.sort_status), maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("due_sort_status")
+                    )
+                }
+            }
+        }
+
         // Grouped Deadline Buckets (in-place skeleton handoff while syncing with no loaded items yet)
         if (uiState.filteredDueGroups.isEmpty()) {
             item(key = "schedule_empty", contentType = "empty_card") {
@@ -692,7 +748,17 @@ fun ScheduleScreen(
                     key = { _, it -> "due_${group.bucket.name}_${it.id}" },
                     contentType = { _, _ -> "assignment_card" }
                 ) { idx, item ->
-                    Box(modifier = Modifier.tabStaggeredEntrance(groupStartSlot + idx)) {
+                    Box(
+                        modifier = Modifier
+                            .animateItem(
+                                placementSpec = if (reducedMotion) null else spring(
+                                    dampingRatio = 0.86f,
+                                    stiffness = 360f,
+                                    visibilityThreshold = IntOffset(1, 1)
+                                )
+                            )
+                            .tabStaggeredEntrance(groupStartSlot + idx)
+                    ) {
                         AssignmentCard(
                             item = item,
                             onClick = { onItemClick(item) },

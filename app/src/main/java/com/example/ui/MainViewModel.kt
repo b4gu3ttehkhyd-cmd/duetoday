@@ -44,9 +44,11 @@ import com.example.widgets.DueTodayWidgetUpdater
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -145,6 +147,95 @@ enum class NotesFilter {
     DONE
 }
 
+enum class DueSortOrder {
+    DUE_DATE,
+    NAME,
+    STATUS
+}
+
+enum class NotesSortOrder {
+    CUSTOM,
+    NAME,
+    STATUS
+}
+
+enum class ClassesSortOrder {
+    TIME,
+    NAME
+}
+
+internal fun sortAcademicItems(
+    items: List<AcademicItemEntity>,
+    order: DueSortOrder
+): List<AcademicItemEntity> = when (order) {
+    DueSortOrder.DUE_DATE -> items.sortedWith(
+        compareBy<AcademicItemEntity> { it.dueAtMillis ?: Long.MAX_VALUE }
+            .thenBy { it.title.lowercase() }
+    )
+    DueSortOrder.NAME -> items.sortedWith(
+        compareBy<AcademicItemEntity> { it.title.lowercase() }
+            .thenBy { it.dueAtMillis ?: Long.MAX_VALUE }
+    )
+    DueSortOrder.STATUS -> items.sortedWith(
+        compareBy<AcademicItemEntity> {
+            when {
+                !it.isDone && it.canvasMissing -> 0
+                !it.isDone -> 1
+                else -> 2
+            }
+        }
+            .thenBy { it.dueAtMillis ?: Long.MAX_VALUE }
+            .thenBy { it.title.lowercase() }
+    )
+}
+
+internal fun sortClassSessions(
+    sessions: List<ClassSessionEntity>,
+    order: ClassesSortOrder
+): List<ClassSessionEntity> = when (order) {
+    ClassesSortOrder.TIME -> sessions.sortedWith(
+        compareBy<ClassSessionEntity> { it.startMinuteOfDay }
+            .thenBy { it.className.lowercase() }
+    )
+    ClassesSortOrder.NAME -> sessions.sortedWith(
+        compareBy<ClassSessionEntity> { it.className.lowercase() }
+            .thenBy { it.startMinuteOfDay }
+    )
+}
+
+internal fun sortPersonalNotes(
+    notes: List<PersonalNoteEntity>,
+    order: NotesSortOrder,
+    customOrder: List<Long>
+): List<PersonalNoteEntity> = when (order) {
+    NotesSortOrder.CUSTOM -> {
+        if (customOrder.isEmpty()) {
+            notes
+        } else {
+            val rankMap = customOrder.withIndex().associate { (idx, id) -> id to idx }
+            notes.sortedWith(
+                compareBy<PersonalNoteEntity> { !it.isPinned }
+                    .thenBy { rankMap[it.id] ?: Int.MAX_VALUE }
+                    .thenByDescending { it.updatedAtMillis }
+            )
+        }
+    }
+    NotesSortOrder.NAME -> notes.sortedWith(
+        compareBy<PersonalNoteEntity> { it.title.lowercase() }
+            .thenByDescending { it.updatedAtMillis }
+    )
+    NotesSortOrder.STATUS -> notes.sortedWith(
+        compareBy<PersonalNoteEntity> {
+            when {
+                !it.isCompleted && it.isPinned -> 0
+                !it.isCompleted -> 1
+                else -> 2
+            }
+        }
+            .thenBy { it.title.lowercase() }
+    )
+}
+
 @Immutable
 data class DueGroup(
     val bucket: DueBucket,
@@ -194,6 +285,10 @@ private sealed interface PendingUndoAction {
         val noteId: Long,
         val completed: Boolean
     ) : PendingUndoAction
+
+    data class RestoreDeletedNote(
+        val note: PersonalNoteEntity
+    ) : PendingUndoAction
 }
 
 private data class UiControlState(
@@ -207,10 +302,15 @@ private data class UiControlState(
     val snackbarActionLabel: String? = null,
     val snackbarEventId: Long = 0L,
     val pendingUndoAction: PendingUndoAction? = null,
+    val pendingDeletedNoteIds: Set<Long> = emptySet(),
     val searchQuery: String = "",
     val selectedCourseId: String? = null,
     val statusFilter: ScheduleStatusFilter = ScheduleStatusFilter.PENDING,
     val dueAttentionFilter: DueAttentionFilter = DueAttentionFilter.ALL,
+    val dueSortOrder: DueSortOrder = DueSortOrder.DUE_DATE,
+    val notesSortOrder: NotesSortOrder = NotesSortOrder.CUSTOM,
+    val classesSortOrder: ClassesSortOrder = ClassesSortOrder.TIME,
+    val noteCustomOrder: List<Long> = emptyList(),
     val selectedItemIdForDetail: String? = null,
     val isLoadingSubmissionDetail: Boolean = false,
     val selectedAnnouncementIdForDetail: String? = null,
@@ -267,6 +367,9 @@ data class MainUiState(
     val selectedCourseId: String? = null,
     val statusFilter: ScheduleStatusFilter = ScheduleStatusFilter.PENDING,
     val dueAttentionFilter: DueAttentionFilter = DueAttentionFilter.ALL,
+    val dueSortOrder: DueSortOrder = DueSortOrder.DUE_DATE,
+    val notesSortOrder: NotesSortOrder = NotesSortOrder.CUSTOM,
+    val classesSortOrder: ClassesSortOrder = ClassesSortOrder.TIME,
     val dueMissingCount: Int = 0,
     val dueGradedMissingCount: Int = 0,
     val dueLateCount: Int = 0,
@@ -304,8 +407,31 @@ class MainViewModel(
     private fun isVerifiedAdminSession(): Boolean =
         isVerifiedAdminEmail(signedInEmail, isEmailVerified = currentEmailVerified())
 
+    private val noteOrderPrefs by lazy {
+        appContext.getSharedPreferences("duetoday_ui_order_prefs", Context.MODE_PRIVATE)
+    }
+
+    private fun noteOrderPrefKey(): String =
+        "note_order_v1_${signedInEmail.lowercase().hashCode()}"
+
+    private fun loadPersistedNoteOrder(): List<Long> = runCatching {
+        val raw = noteOrderPrefs.getString(noteOrderPrefKey(), "").orEmpty()
+        if (raw.isBlank()) emptyList()
+        else raw.split(",").mapNotNull { it.trim().toLongOrNull() }.distinct()
+    }.getOrDefault(emptyList())
+
+    private fun persistNoteOrder(order: List<Long>) {
+        runCatching {
+            noteOrderPrefs.edit()
+                .putString(noteOrderPrefKey(), order.distinct().joinToString(","))
+                .apply()
+        }
+    }
+
     private val accountIsolated = MutableStateFlow(false)
-    private val controls = MutableStateFlow(UiControlState())
+    private val controls = MutableStateFlow(
+        UiControlState(noteCustomOrder = loadPersistedNoteOrder())
+    )
 
     private val _screenshotImportState = MutableStateFlow<ScreenshotImportUiState>(ScreenshotImportUiState.Idle)
     val screenshotImportState: StateFlow<ScreenshotImportUiState> = _screenshotImportState.asStateFlow()
@@ -358,7 +484,12 @@ class MainViewModel(
             )
         }
         val (courses, announcements) = coursesAndAnnouncements
-        val (classSessions, personalNotes) = sessionsAndNotes
+        val (classSessions, rawPersonalNotes) = sessionsAndNotes
+        val personalNotes = if (ctrl.pendingDeletedNoteIds.isEmpty()) {
+            rawPersonalNotes
+        } else {
+            rawPersonalNotes.filterNot { it.id in ctrl.pendingDeletedNoteIds }
+        }
         val now = System.currentTimeMillis()
         val todayIso = DueDateFormatter.currentIsoDayOfWeek(now)
 
@@ -366,15 +497,16 @@ class MainViewModel(
             .filter { it.dayOfWeek == todayIso }
             .sortedBy { it.startMinuteOfDay }
 
-        val selectedDayClasses = classSessions
-            .filter { it.dayOfWeek == ctrl.selectedClassDayIso }
-            .sortedBy { it.startMinuteOfDay }
+        val selectedDayClasses = sortClassSessions(
+            classSessions.filter { it.dayOfWeek == ctrl.selectedClassDayIso },
+            ctrl.classesSortOrder
+        )
 
         val activeNotes = personalNotes.filter { !it.isCompleted }
         val activeNotesRemindersCount = activeNotes.count {
             it.remindAtMillis != null || com.example.reminders.NoteReminderSchedule.isDailyRecurring(it)
         }
-        val filteredNotes = when (ctrl.notesFilter) {
+        val rawFilteredNotes = when (ctrl.notesFilter) {
             NotesFilter.ACTIVE -> activeNotes
             NotesFilter.REMINDERS -> activeNotes.filter {
                 it.remindAtMillis != null || com.example.reminders.NoteReminderSchedule.isDailyRecurring(it)
@@ -382,7 +514,16 @@ class MainViewModel(
             NotesFilter.PINNED -> activeNotes.filter { it.isPinned }
             NotesFilter.DONE -> personalNotes.filter { it.isCompleted }
         }
-        val todayPreviewNotes = activeNotes.take(4)
+        val filteredNotes = sortPersonalNotes(
+            notes = rawFilteredNotes,
+            order = ctrl.notesSortOrder,
+            customOrder = ctrl.noteCustomOrder
+        )
+        val todayPreviewNotes = sortPersonalNotes(
+            notes = activeNotes,
+            order = NotesSortOrder.CUSTOM,
+            customOrder = ctrl.noteCustomOrder
+        ).take(4)
 
         val overdue = items.filter { item ->
             !item.isDone && (
@@ -499,7 +640,7 @@ class MainViewModel(
         )
 
         val dueGroups = bucketOrder.mapNotNull { bucket ->
-            val list = groupedMap[bucket].orEmpty()
+            val list = sortAcademicItems(groupedMap[bucket].orEmpty(), ctrl.dueSortOrder)
             if (list.isEmpty()) null else DueGroup(bucket, list)
         }
 
@@ -569,6 +710,9 @@ class MainViewModel(
             selectedCourseId = ctrl.selectedCourseId,
             statusFilter = ctrl.statusFilter,
             dueAttentionFilter = ctrl.dueAttentionFilter,
+            dueSortOrder = ctrl.dueSortOrder,
+            notesSortOrder = ctrl.notesSortOrder,
+            classesSortOrder = ctrl.classesSortOrder,
             dueMissingCount = dueMissingCount,
             dueGradedMissingCount = dueGradedMissingCount,
             dueLateCount = dueLateCount,
@@ -952,6 +1096,7 @@ class MainViewModel(
     }
 
     suspend fun prepareForSignOut() {
+        flushPendingNoteDeletesNow()
         accountIsolated.value = false
         lastPublishedPresenceOnline = false
         lastPresenceWriteAtMillis = 0L
@@ -965,6 +1110,14 @@ class MainViewModel(
     }
 
     override fun onCleared() {
+        val pendingIds = controls.value.pendingDeletedNoteIds
+        if (pendingIds.isNotEmpty()) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                pendingIds.forEach { id ->
+                    runCatching { repository.deletePersonalNote(id) }
+                }
+            }
+        }
         presenceHeartbeatJob?.cancel()
         presenceWriteJob?.cancel()
         workspaceAutoSyncJob?.cancel()
@@ -979,6 +1132,40 @@ class MainViewModel(
 
     fun selectClassDay(isoDay: Int) {
         controls.update { it.copy(selectedClassDayIso = isoDay.coerceIn(1, 7)) }
+    }
+
+    fun setDueSortOrder(order: DueSortOrder) {
+        controls.update { it.copy(dueSortOrder = order) }
+    }
+
+    fun setNotesSortOrder(order: NotesSortOrder) {
+        controls.update { it.copy(notesSortOrder = order) }
+    }
+
+    fun setClassesSortOrder(order: ClassesSortOrder) {
+        controls.update { it.copy(classesSortOrder = order) }
+    }
+
+    fun movePersonalNote(fromId: Long, toId: Long) {
+        if (fromId == toId) return
+        val visibleIds = uiState.value.filteredNotes.map { it.id }
+        val existingOrder = controls.value.noteCustomOrder.toMutableList()
+        // Ensure all currently visible notes are represented in customOrder
+        visibleIds.forEach { id ->
+            if (id !in existingOrder) existingOrder.add(id)
+        }
+        val fromIdx = existingOrder.indexOf(fromId)
+        val toIdx = existingOrder.indexOf(toId)
+        if (fromIdx == -1 || toIdx == -1 || fromIdx == toIdx) return
+        val moved = existingOrder.removeAt(fromIdx)
+        existingOrder.add(toIdx, moved)
+        controls.update {
+            it.copy(
+                notesSortOrder = NotesSortOrder.CUSTOM,
+                noteCustomOrder = existingOrder.toList()
+            )
+        }
+        persistNoteOrder(existingOrder)
     }
 
     fun openConnectScreen() {
@@ -1138,6 +1325,7 @@ class MainViewModel(
                         canvasGraded = item.canvasGraded
                     )
                 }
+                flushPendingNoteDeletesNow()
                 controls.update {
                     it.copy(
                         snackbarMessage = if (markAsDue) "Marked as due" else "Marked as done",
@@ -1786,6 +1974,7 @@ class MainViewModel(
             try {
                 val wasCompleted = note.isCompleted
                 repository.setNoteCompleted(note.id, !wasCompleted)
+                flushPendingNoteDeletesNow()
                 controls.update {
                     it.copy(
                         snackbarMessage = if (wasCompleted) "Marked as due" else "Marked as done",
@@ -1818,24 +2007,38 @@ class MainViewModel(
         }
     }
 
+    private suspend fun flushPendingNoteDeletesNow(excludingNoteId: Long? = null) {
+        val idsToCommit = controls.value.pendingDeletedNoteIds.filter { it != excludingNoteId }
+        if (idsToCommit.isEmpty()) return
+        controls.update {
+            it.copy(pendingDeletedNoteIds = it.pendingDeletedNoteIds - idsToCommit.toSet())
+        }
+        idsToCommit.forEach { id ->
+            runCatching { repository.deletePersonalNote(id) }
+        }
+        scheduleWorkspaceAutoSync()
+        DueTodayWidgetUpdater.refreshAllAsync(appContext)
+    }
+
     fun deletePersonalNote(note: PersonalNoteEntity) {
         if (!inFlightNoteMutationIds.add(note.id)) return
         viewModelScope.launch {
             try {
-                repository.deletePersonalNote(note.id)
+                // Commit any earlier deferred deletion so rapid repeated deletes never drop commits
+                flushPendingNoteDeletesNow(excludingNoteId = note.id)
+                val shortTitle = note.title.trim().take(28).ifBlank { "note" }
                 controls.update {
                     it.copy(
                         selectedNoteIdForDetail = if (it.selectedNoteIdForDetail == note.id) null else it.selectedNoteIdForDetail,
                         showAddEditNoteSheet = false,
                         editingNote = null,
-                        snackbarMessage = "Deleted note",
-                        snackbarActionLabel = null,
+                        pendingDeletedNoteIds = it.pendingDeletedNoteIds + note.id,
+                        snackbarMessage = "Deleted \"$shortTitle\"",
+                        snackbarActionLabel = "Undo",
                         snackbarEventId = it.snackbarEventId + 1L,
-                        pendingUndoAction = null
+                        pendingUndoAction = PendingUndoAction.RestoreDeletedNote(note)
                     )
                 }
-                scheduleWorkspaceAutoSync()
-                DueTodayWidgetUpdater.refreshAllAsync(appContext)
             } finally {
                 inFlightNoteMutationIds.remove(note.id)
             }
@@ -1864,10 +2067,15 @@ class MainViewModel(
                 is PendingUndoAction.RestorePersonalNote -> {
                     repository.setNoteCompleted(action.noteId, action.completed)
                 }
+                is PendingUndoAction.RestoreDeletedNote -> {
+                    controls.update {
+                        it.copy(pendingDeletedNoteIds = it.pendingDeletedNoteIds - action.note.id)
+                    }
+                }
             }
             controls.update {
                 it.copy(
-                    snackbarMessage = "Undone",
+                    snackbarMessage = "Restored",
                     snackbarActionLabel = null,
                     snackbarEventId = it.snackbarEventId + 1L,
                     pendingUndoAction = null
@@ -1878,12 +2086,18 @@ class MainViewModel(
     }
 
     fun clearSnackbar() {
+        val pendingIds = controls.value.pendingDeletedNoteIds
         controls.update {
             it.copy(
                 snackbarMessage = null,
                 snackbarActionLabel = null,
                 pendingUndoAction = null
             )
+        }
+        if (pendingIds.isNotEmpty()) {
+            viewModelScope.launch {
+                flushPendingNoteDeletesNow()
+            }
         }
     }
 

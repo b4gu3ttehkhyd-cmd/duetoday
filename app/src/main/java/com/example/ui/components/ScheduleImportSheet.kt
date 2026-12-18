@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -77,6 +78,8 @@ import com.example.ai.ExtractedClassDraft
 import com.example.ui.ScreenshotImportUiState
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.directionalSlideTransition
+import com.example.ui.theme.rememberReducedMotionEnabled
 import com.example.ui.util.DueDateFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,7 +99,15 @@ fun ScheduleImportSheet(
     if (state is ScreenshotImportUiState.Idle) return
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val reducedMotion = rememberReducedMotionEnabled()
     var editingDraft by remember { mutableStateOf<ExtractedClassDraft?>(null) }
+
+    fun importStepRank(step: ScreenshotImportUiState): Int = when (step) {
+        is ScreenshotImportUiState.Idle -> 0
+        is ScreenshotImportUiState.Scanning -> 1
+        is ScreenshotImportUiState.Error -> 1
+        is ScreenshotImportUiState.Review -> 2
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -104,40 +115,88 @@ fun ScheduleImportSheet(
         containerColor = MaterialTheme.colorScheme.surface,
         modifier = Modifier.statusBarsPadding()
     ) {
-        when (state) {
-            is ScreenshotImportUiState.Idle -> Unit
-
-            is ScreenshotImportUiState.Scanning -> {
-                ScanningContent(
-                    imageCount = state.imageCount,
-                    previewBitmaps = state.previewBitmaps,
-                    onCancel = onDismiss
-                )
+        val currentStepRank = importStepRank(state)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf(
+                1 to stringResource(R.string.import_step_scan),
+                2 to stringResource(R.string.import_step_review)
+            ).forEach { (stepNum, label) ->
+                val active = currentStepRank == stepNum
+                val completed = currentStepRank > stepNum
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = when {
+                        active -> MaterialTheme.colorScheme.primaryContainer
+                        completed -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = when {
+                            active -> MaterialTheme.colorScheme.onPrimaryContainer
+                            completed -> MaterialTheme.colorScheme.onSecondaryContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
             }
+        }
 
-            is ScreenshotImportUiState.Error -> {
-                ErrorContent(
-                    message = state.message,
-                    canRetry = state.canRetry,
-                    previewBitmaps = state.previewBitmaps,
-                    onRetry = onRetry,
-                    onPickOther = onPickOtherScreenshots,
-                    onDismiss = onDismiss
-                )
-            }
+        AnimatedContent(
+            targetState = state,
+            contentKey = { it::class },
+            transitionSpec = directionalSlideTransition(reducedMotion = reducedMotion) { oldState, newState ->
+                importStepRank(newState) >= importStepRank(oldState)
+            },
+            label = "schedule_import_step_slide"
+        ) { currentState ->
+            when (currentState) {
+                is ScreenshotImportUiState.Idle -> Unit
 
-            is ScreenshotImportUiState.Review -> {
-                ReviewContent(
-                    state = state,
-                    hasExistingClasses = hasExistingClasses,
-                    onToggleDraft = onToggleDraftSelected,
-                    onEditDraft = { editingDraft = it },
-                    onSetReplaceExisting = onSetReplaceExisting,
-                    onSetReminderSettings = onSetReminderSettings,
-                    onPickOther = onPickOtherScreenshots,
-                    onCancel = onDismiss,
-                    onConfirmImport = onConfirmImport
-                )
+                is ScreenshotImportUiState.Scanning -> {
+                    ScanningContent(
+                        imageCount = currentState.imageCount,
+                        previewBitmaps = currentState.previewBitmaps,
+                        onCancel = onDismiss
+                    )
+                }
+
+                is ScreenshotImportUiState.Error -> {
+                    ErrorContent(
+                        message = currentState.message,
+                        canRetry = currentState.canRetry,
+                        previewBitmaps = currentState.previewBitmaps,
+                        onRetry = onRetry,
+                        onPickOther = onPickOtherScreenshots,
+                        onDismiss = onDismiss
+                    )
+                }
+
+                is ScreenshotImportUiState.Review -> {
+                    ReviewContent(
+                        state = currentState,
+                        hasExistingClasses = hasExistingClasses,
+                        onToggleDraft = onToggleDraftSelected,
+                        onEditDraft = { editingDraft = it },
+                        onSetReplaceExisting = onSetReplaceExisting,
+                        onSetReminderSettings = onSetReminderSettings,
+                        onPickOther = onPickOtherScreenshots,
+                        onCancel = onDismiss,
+                        onConfirmImport = onConfirmImport
+                    )
+                }
             }
         }
     }

@@ -1,13 +1,16 @@
 /**
- * Visible, subtle, themed, compositor-only rubber-band overscroll for DueToday Web/PWA.
- * - Works on BOTH touch (mobile/tablet) AND desktop mouse wheel / trackpad at scroll edges.
- * - Covers vertical scroll panes (.workspace-main, .modal-body, .modal-sheet, .privacy-modal-body,
- *   .note-detail-scroll, .landing-shell / window) and horizontal strips (.chip-scroll, .grade-strip,
- *   .day-strip, .theme-preset-strip, .lg-seg-track overflow).
- * - Never calls preventDefault() on wheel, so scroll is NEVER trapped and hover-wheel behavior in
- *   wheel-scroll.js (scroll down -> right, scroll up -> left) is 100% preserved.
- * - Zero layout jump (uses translate3d + subtle themed edge sheen via data-rb-edge / --rb-intensity).
- * - Strictly disabled under prefers-reduced-motion: reduce.
+ * Smooth, continuous, compositor-only rubber-band overscroll for DueToday Web/PWA.
+ * - Driven by a true continuous rAF damped spring (zero hold timers, zero 2-3s hang,
+ *   zero abrupt pop/stomp on release).
+ * - Progressive exponential resistance while pulling past either top or bottom edge
+ *   (and horizontal strips), even when tab content is too short to scroll.
+ * - Immediately begins gliding back on release (0ms delay), including after pull-hold-release.
+ * - Seamlessly interruptible: catching mid-return continues smoothly from live offset.
+ * - Wheel/trackpad uses continuous spring-impulse physics (spring pulls toward 0 every frame
+ *   and attenuates trailing inertial ticks), eliminating macOS/Windows trackpad inertia hangs.
+ * - Never calls preventDefault() on wheel, so wheel-scroll.js gentle hover-wheel scrolling is
+ *   100% preserved.
+ * - Respects prefers-reduced-motion: reduce (instant settle, no overscroll animation).
  */
 
 const VERTICAL_SELECTORS =
@@ -15,12 +18,26 @@ const VERTICAL_SELECTORS =
 const HORIZONTAL_SELECTORS =
   '.chip-scroll, .grade-strip, .day-strip, .theme-preset-strip';
 
+export const RUBBER_BAND_CONFIG = Object.freeze({
+  maxStretchY: 54,
+  dampingY: 138,
+  maxStretchX: 38,
+  dampingX: 112,
+  wheelMaxStretchY: 40,
+  wheelMaxStretchX: 32,
+  // Soft, gentle spring (zeta ~= 0.86) — glides back smoothly with a tiny soft settle, never stomps
+  stiffness: 108,
+  dampingCoeff: 17.8,
+  restDisplacement: 0.12,
+  restVelocity: 0.45
+});
+
 let observerStarted = false;
 let wheelListenerBound = false;
 let windowTouchBound = false;
 let rescanRaf = 0;
 
-const WHEEL_STATES = new WeakMap();
+const TARGET_SPRINGS = new WeakMap();
 
 export function isReducedMotionPreferred() {
   return Boolean(
@@ -30,11 +47,67 @@ export function isReducedMotionPreferred() {
   );
 }
 
-export function dampedStretch(rawPull, maxStretch = 36, damping = 88) {
-  if (!rawPull) return 0;
+/**
+ * Progressive exponential resistance curve: moves near 1:1 at the edge and
+ * softens asymptotically toward maxStretch as the user pulls further.
+ */
+export function dampedStretch(
+  rawPull,
+  maxStretch = RUBBER_BAND_CONFIG.maxStretchY,
+  damping = RUBBER_BAND_CONFIG.dampingY
+) {
+  if (!rawPull || !Number.isFinite(rawPull)) return 0;
   const abs = Math.abs(rawPull);
-  const offset = maxStretch * (1 - Math.exp(-abs / damping));
-  return Math.sign(rawPull) * Math.round(offset * 10) / 10;
+  const offset = maxStretch * (1 - Math.exp(-abs / Math.max(1, damping)));
+  return Math.sign(rawPull) * offset;
+}
+
+/**
+ * Exact inverse of dampedStretch() so catching the surface mid-return seamlessly
+ * continues pulling from the live spring offset without any visual jump.
+ */
+export function inverseDampedStretch(
+  offset,
+  maxStretch = RUBBER_BAND_CONFIG.maxStretchY,
+  damping = RUBBER_BAND_CONFIG.dampingY
+) {
+  if (!offset || !Number.isFinite(offset) || maxStretch <= 0) return 0;
+  const ratio = Math.min(0.992, Math.abs(offset) / maxStretch);
+  return Math.sign(offset) * -Math.max(1, damping) * Math.log(1 - ratio);
+}
+
+/**
+ * Steps a damped harmonic oscillator toward 0 using sub-stepped semi-implicit Euler
+ * for unconditional stability across 60Hz/120Hz/throttled frame rates.
+ */
+export function stepRubberBandSpring(
+  offset,
+  velocity,
+  dtSeconds,
+  stiffness = RUBBER_BAND_CONFIG.stiffness,
+  dampingCoeff = RUBBER_BAND_CONFIG.dampingCoeff
+) {
+  let x = Number.isFinite(offset) ? offset : 0;
+  let v = Number.isFinite(velocity) ? velocity : 0;
+  const clampedDt = Math.min(0.05, Math.max(0.001, Number.isFinite(dtSeconds) ? dtSeconds : 1 / 60));
+
+  const subSteps = Math.max(1, Math.ceil(clampedDt / 0.008));
+  const h = clampedDt / subSteps;
+
+  for (let i = 0; i < subSteps; i++) {
+    const accel = -stiffness * x - dampingCoeff * v;
+    v += accel * h;
+    x += v * h;
+  }
+
+  const settled =
+    Math.abs(x) <= RUBBER_BAND_CONFIG.restDisplacement &&
+    Math.abs(v) <= RUBBER_BAND_CONFIG.restVelocity;
+
+  if (settled) {
+    return { offset: 0, velocity: 0, settled: true };
+  }
+  return { offset: x, velocity: v, settled: false };
 }
 
 function getRubberBandTransformTarget(container, axis) {
@@ -70,12 +143,17 @@ function getEdgeHostElement(container) {
 
 function isAnimationConflict(elNode) {
   if (!(elNode instanceof HTMLElement)) return true;
-  return (
-    elNode.classList.contains('anim-tab-next') ||
-    elNode.classList.contains('anim-tab-prev') ||
-    elNode.classList.contains('anim-tab-fade') ||
-    elNode.classList.contains('is-reordering')
-  );
+  if (elNode.classList.contains('is-reordering')) return true;
+  // Only defer while an external entrance animation is actively running — never block on stale classes
+  if (typeof elNode.getAnimations === 'function') {
+    const anims = elNode.getAnimations();
+    for (let i = 0; i < anims.length; i++) {
+      if (anims[i].playState === 'running') {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function setEdgeCue(hostEl, edge, intensity) {
@@ -89,8 +167,74 @@ function setEdgeCue(hostEl, edge, intensity) {
   hostEl.style.setProperty('--rb-intensity', String(Math.min(1, Math.max(0, intensity)).toFixed(3)));
 }
 
+function getOrCreateSpringState(elNode, axis, hostEl, maxStretch) {
+  let st = TARGET_SPRINGS.get(elNode);
+  if (!st) {
+    st = {
+      axis,
+      hostEl,
+      maxStretch,
+      offset: 0,
+      velocity: 0,
+      raf: 0,
+      lastTs: 0,
+      touchHeld: false,
+      lastWheelTs: 0,
+      wheelPeakDelta: 0,
+      wheelSign: 0
+    };
+    TARGET_SPRINGS.set(elNode, st);
+  } else {
+    if (st.axis !== axis && Math.abs(st.offset) < 0.5) {
+      st.axis = axis;
+      st.offset = 0;
+      st.velocity = 0;
+    }
+    st.hostEl = hostEl || st.hostEl;
+    st.maxStretch = maxStretch || st.maxStretch;
+  }
+  return st;
+}
+
+function renderSpringTransform(elNode, st) {
+  if (!(elNode instanceof HTMLElement)) return;
+  const rounded = Math.round(st.offset * 20) / 20;
+  if (Math.abs(rounded) < 0.05 && !st.touchHeld) {
+    clearTargetTransform(elNode, st.hostEl, st.axis);
+    return;
+  }
+  elNode.dataset.dtRbActive = st.axis;
+  elNode.classList.remove('is-rb-rebounding');
+  elNode.classList.add('dt-rubber-band-target', 'is-rb-pulling');
+  elNode.style.transform =
+    st.axis === 'x'
+      ? `translate3d(${rounded}px, 0, 0)`
+      : `translate3d(0, ${rounded}px, 0)`;
+
+  const ratio = Math.min(1, Math.abs(rounded) / Math.max(1, st.maxStretch));
+  const edge =
+    st.axis === 'x'
+      ? rounded > 0
+        ? 'left'
+        : 'right'
+      : rounded > 0
+        ? 'top'
+        : 'bottom';
+  setEdgeCue(st.hostEl, edge, ratio);
+}
+
 function clearTargetTransform(elNode, hostEl, axis) {
   if (elNode instanceof HTMLElement) {
+    const st = TARGET_SPRINGS.get(elNode);
+    if (st) {
+      if (st.raf) {
+        cancelAnimationFrame(st.raf);
+        st.raf = 0;
+      }
+      st.offset = 0;
+      st.velocity = 0;
+      st.touchHeld = false;
+    }
     elNode.classList.remove('is-rb-pulling', 'is-rb-rebounding', 'dt-rubber-band-target');
     if (!axis || elNode.dataset.dtRbActive === axis) {
       elNode.style.transform = '';
@@ -100,55 +244,51 @@ function clearTargetTransform(elNode, hostEl, axis) {
   setEdgeCue(hostEl, '', 0);
 }
 
-function applyStretch(elNode, hostEl, axis, offset, maxStretch) {
+/**
+ * Starts (or continues) the continuous rAF spring pulling elNode smoothly back to 0.
+ * Zero delay timer, zero CSS transition pop.
+ */
+function ensureSpringRunning(elNode, st) {
   if (!(elNode instanceof HTMLElement)) return;
-  elNode.dataset.dtRbActive = axis;
-  elNode.classList.remove('is-rb-rebounding');
-  elNode.classList.add('dt-rubber-band-target', 'is-rb-pulling');
-  elNode.style.transform =
-    axis === 'x'
-      ? `translate3d(${offset}px, 0, 0)`
-      : `translate3d(0, ${offset}px, 0)`;
-
-  const ratio = Math.min(1, Math.abs(offset) / Math.max(1, maxStretch));
-  const edge =
-    axis === 'x'
-      ? offset > 0
-        ? 'left'
-        : 'right'
-      : offset > 0
-        ? 'top'
-        : 'bottom';
-  setEdgeCue(hostEl, edge, ratio);
-}
-
-function reboundTarget(elNode, hostEl, axis, onDone) {
-  if (!(elNode instanceof HTMLElement)) {
-    setEdgeCue(hostEl, '', 0);
-    onDone?.();
-    return 0;
-  }
   if (isReducedMotionPreferred()) {
-    clearTargetTransform(elNode, hostEl, axis);
-    onDone?.();
-    return 0;
+    clearTargetTransform(elNode, st.hostEl, st.axis);
+    return;
   }
+  if (st.raf) return;
 
-  elNode.classList.remove('is-rb-pulling');
-  elNode.classList.add('dt-rubber-band-target', 'is-rb-rebounding');
-  elNode.style.transform = 'translate3d(0, 0, 0)';
-  setEdgeCue(hostEl, '', 0);
-
-  return setTimeout(() => {
-    if (elNode.isConnected) {
-      elNode.classList.remove('is-rb-rebounding', 'dt-rubber-band-target');
-      if (elNode.dataset.dtRbActive === axis) {
-        elNode.style.transform = '';
-        delete elNode.dataset.dtRbActive;
-      }
+  st.lastTs = performance.now();
+  const tick = (now) => {
+    st.raf = 0;
+    if (!elNode.isConnected || isReducedMotionPreferred()) {
+      clearTargetTransform(elNode, st.hostEl, st.axis);
+      return;
     }
-    onDone?.();
-  }, 290);
+    if (st.touchHeld) {
+      return;
+    }
+    const dt = (now - st.lastTs) / 1000;
+    st.lastTs = now;
+
+    const next = stepRubberBandSpring(
+      st.offset,
+      st.velocity,
+      dt,
+      RUBBER_BAND_CONFIG.stiffness,
+      RUBBER_BAND_CONFIG.dampingCoeff
+    );
+    st.offset = next.offset;
+    st.velocity = next.velocity;
+
+    if (next.settled) {
+      clearTargetTransform(elNode, st.hostEl, st.axis);
+      return;
+    }
+
+    renderSpringTransform(elNode, st);
+    st.raf = requestAnimationFrame(tick);
+  };
+
+  st.raf = requestAnimationFrame(tick);
 }
 
 function getScrollMetrics(container, axis) {
@@ -172,23 +312,28 @@ function getScrollMetrics(container, axis) {
 
 function isScrollableOnAxis(node, axis) {
   if (!(node instanceof HTMLElement)) return false;
+  if (axis === 'y' && node.matches(VERTICAL_SELECTORS)) return true;
+  if (axis === 'x' && node.matches(HORIZONTAL_SELECTORS)) return true;
   const cs = window.getComputedStyle(node);
   const ov = axis === 'x' ? cs.overflowX : cs.overflowY;
   if (ov !== 'auto' && ov !== 'scroll' && ov !== 'overlay') return false;
   const { maxScroll } = getScrollMetrics(node, axis);
-  if (axis === 'x') {
-    return maxScroll > 1 || node.matches(HORIZONTAL_SELECTORS);
-  }
-  return maxScroll > 1 || node.matches(VERTICAL_SELECTORS);
+  return maxScroll > 1;
 }
 
 function isBlockedTarget(evtTarget) {
   if (!(evtTarget instanceof Element)) return false;
   return Boolean(
     evtTarget.closest(
-      'input[type="range"], [data-lg-slider-id], .notes-reorder-list.is-reordering, .swipe-card-surface.is-swiping, textarea, select, [contenteditable="true"]'
+      'input[type="range"], [data-lg-slider-id], .notes-reorder-list.is-reordering, .note-drag-handle, .swipe-card-surface.is-swiping, textarea, select, [contenteditable="true"]'
     )
   );
+}
+
+function hasActiveTextSelection() {
+  if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return false;
+  const sel = window.getSelection();
+  return Boolean(sel && sel.type === 'Range' && sel.toString().length > 0);
 }
 
 /* ---------- TOUCH RUBBER-BAND ---------- */
@@ -200,8 +345,8 @@ function attachAxisTouchRubberBand(container, axis) {
   container[key] = true;
 
   const isHorizontal = axis === 'x';
-  const maxStretch = isHorizontal ? 38 : 36;
-  const damping = isHorizontal ? 86 : 90;
+  const maxStretch = isHorizontal ? RUBBER_BAND_CONFIG.maxStretchX : RUBBER_BAND_CONFIG.maxStretchY;
+  const damping = isHorizontal ? RUBBER_BAND_CONFIG.dampingX : RUBBER_BAND_CONFIG.dampingY;
 
   let active = false;
   let pulling = false;
@@ -210,20 +355,15 @@ function attachAxisTouchRubberBand(container, axis) {
   let startY = 0;
   let lastCoord = 0;
   let virtualOverscroll = 0;
-  let settleTimer = 0;
   let targetEl = null;
   let hostEl = null;
 
-  const clearSettleTimer = () => {
-    if (settleTimer) {
-      clearTimeout(settleTimer);
-      settleTimer = 0;
-    }
-  };
-
   const resetImmediate = () => {
-    clearSettleTimer();
-    clearTargetTransform(targetEl || getRubberBandTransformTarget(container, axis), hostEl || getEdgeHostElement(container), axis);
+    clearTargetTransform(
+      targetEl || getRubberBandTransformTarget(container, axis),
+      hostEl || getEdgeHostElement(container),
+      axis
+    );
     active = false;
     pulling = false;
     axisLocked = false;
@@ -235,36 +375,53 @@ function attachAxisTouchRubberBand(container, axis) {
   const releaseSpring = () => {
     const elNode = targetEl;
     const edgeHost = hostEl;
-    const hadPull = pulling && Math.abs(virtualOverscroll) > 0.4;
     active = false;
-    pulling = false;
     axisLocked = false;
-    virtualOverscroll = 0;
 
-    if (!hadPull || !(elNode instanceof HTMLElement)) {
-      clearTargetTransform(elNode, edgeHost, axis);
+    if (!elNode || !(elNode instanceof HTMLElement)) {
+      pulling = false;
+      virtualOverscroll = 0;
       targetEl = null;
       hostEl = null;
       return;
     }
 
-    clearSettleTimer();
-    settleTimer = reboundTarget(elNode, edgeHost, axis, () => {
-      settleTimer = 0;
-      if (targetEl === elNode) targetEl = null;
-      if (hostEl === edgeHost) hostEl = null;
-    });
+    const st = TARGET_SPRINGS.get(elNode);
+    if (st) {
+      st.touchHeld = false;
+    }
+
+    const liveOffset = st ? st.offset : 0;
+    pulling = false;
+    virtualOverscroll = 0;
+    targetEl = null;
+    hostEl = null;
+
+    if (Math.abs(liveOffset) < 0.25 || isReducedMotionPreferred()) {
+      clearTargetTransform(elNode, edgeHost, axis);
+      return;
+    }
+
+    // Immediate 0ms gentle return spring from exact live offset (velocity = 0 for soft settle)
+    if (st) {
+      st.velocity = 0;
+      ensureSpringRunning(elNode, st);
+    }
   };
 
   container.addEventListener(
     'touchstart',
     (e) => {
       if (isReducedMotionPreferred() || e.touches.length !== 1) return;
-      if (isBlockedTarget(e.target)) return;
-      if (isWin && e.target instanceof Element && e.target.closest('.workspace-main, .modal-backdrop, .privacy-modal-backdrop, .note-detail-overlay')) {
+      if (isBlockedTarget(e.target) || hasActiveTextSelection()) return;
+      if (
+        isWin &&
+        e.target instanceof Element &&
+        e.target.closest('.workspace-main, .modal-backdrop, .privacy-modal-backdrop, .note-detail-overlay')
+      ) {
         return;
       }
-      clearSettleTimer();
+
       active = true;
       pulling = false;
       axisLocked = false;
@@ -274,6 +431,25 @@ function attachAxisTouchRubberBand(container, axis) {
       virtualOverscroll = 0;
       targetEl = null;
       hostEl = null;
+
+      // Seamless mid-flight catch if surface is currently returning
+      const candidate = getRubberBandTransformTarget(container, axis);
+      if (candidate instanceof HTMLElement) {
+        const st = TARGET_SPRINGS.get(candidate);
+        if (st && st.axis === axis && Math.abs(st.offset) > 0.35) {
+          if (st.raf) {
+            cancelAnimationFrame(st.raf);
+            st.raf = 0;
+          }
+          st.touchHeld = true;
+          st.velocity = 0;
+          targetEl = candidate;
+          hostEl = getEdgeHostElement(container);
+          pulling = true;
+          axisLocked = true;
+          virtualOverscroll = inverseDampedStretch(st.offset, maxStretch, damping);
+        }
+      }
     },
     { passive: true }
   );
@@ -282,7 +458,11 @@ function attachAxisTouchRubberBand(container, axis) {
     'touchmove',
     (e) => {
       if (!active || e.touches.length !== 1 || isReducedMotionPreferred()) return;
-      if (e.target instanceof Element && e.target.closest('.swipe-card-surface.is-swiping, .notes-reorder-list.is-reordering')) {
+      if (
+        hasActiveTextSelection() ||
+        (e.target instanceof Element &&
+          e.target.closest('.swipe-card-surface.is-swiping, .notes-reorder-list.is-reordering'))
+      ) {
         resetImmediate();
         return;
       }
@@ -308,24 +488,27 @@ function attachAxisTouchRubberBand(container, axis) {
       if (!step) return;
 
       const { pos, maxScroll } = getScrollMetrics(container, axis);
+      const isShort = maxScroll <= 1;
       const atStart = pos <= 1;
-      const atEnd = maxScroll <= 1 ? pos <= 1 : pos >= maxScroll - 1;
+      const atEnd = isShort ? true : pos >= maxScroll - 1;
 
       const pullingPastStart = atStart && step > 0;
       const pullingPastEnd = atEnd && step < 0;
 
       if (pulling) {
-        virtualOverscroll += step;
-        if (
-          (virtualOverscroll <= 0 && step < 0 && pos <= 1 && !atEnd) ||
-          (virtualOverscroll >= 0 && step > 0 && pos >= maxScroll - 1 && !atStart) ||
-          Math.abs(virtualOverscroll) < 0.5
-        ) {
-          clearTargetTransform(targetEl, hostEl, axis);
-          pulling = false;
-          virtualOverscroll = 0;
-          return;
+        const nextVirtual = virtualOverscroll + step;
+        // If content can scroll and user pushed back past 0 into scrollable range, hand back cleanly
+        if (!isShort) {
+          const crossedBackFromStart = virtualOverscroll > 0 && nextVirtual <= 0 && !atEnd;
+          const crossedBackFromEnd = virtualOverscroll < 0 && nextVirtual >= 0 && !atStart;
+          if (crossedBackFromStart || crossedBackFromEnd) {
+            clearTargetTransform(targetEl, hostEl, axis);
+            pulling = false;
+            virtualOverscroll = 0;
+            return;
+          }
         }
+        virtualOverscroll = nextVirtual;
       } else if (pullingPastStart || pullingPastEnd) {
         const candidate = getRubberBandTransformTarget(container, axis);
         if (isAnimationConflict(candidate)) return;
@@ -338,8 +521,15 @@ function attachAxisTouchRubberBand(container, axis) {
       }
 
       if (pulling && targetEl instanceof HTMLElement) {
-        const offset = dampedStretch(virtualOverscroll, maxStretch, damping);
-        applyStretch(targetEl, hostEl, axis, offset, maxStretch);
+        const st = getOrCreateSpringState(targetEl, axis, hostEl, maxStretch);
+        if (st.raf) {
+          cancelAnimationFrame(st.raf);
+          st.raf = 0;
+        }
+        st.touchHeld = true;
+        st.velocity = 0;
+        st.offset = dampedStretch(virtualOverscroll, maxStretch, damping);
+        renderSpringTransform(targetEl, st);
       }
     },
     { passive: true }
@@ -351,6 +541,14 @@ function attachAxisTouchRubberBand(container, axis) {
 
 /* ---------- DESKTOP WHEEL / TRACKPAD EDGE RUBBER-BAND ---------- */
 
+/**
+ * Continuous spring-impulse wheel overscroll:
+ * Instead of freezing the offset behind a 115ms setTimeout (which gets repeatedly reset
+ * for 2-3 seconds by macOS/Windows trackpad momentum ticks!), the rAF spring pulls
+ * continuously toward 0 on EVERY frame while wheel events inject damped impulses.
+ * Trailing low-magnitude inertial ticks are naturally damped out so the surface glides
+ * straight back smoothly with zero hang.
+ */
 function triggerWheelOverscroll(container, axis, rawDeltaPx) {
   if (isReducedMotionPreferred()) return;
   const targetEl = getRubberBandTransformTarget(container, axis);
@@ -358,49 +556,63 @@ function triggerWheelOverscroll(container, axis, rawDeltaPx) {
   const hostEl = getEdgeHostElement(container);
 
   const isHorizontal = axis === 'x';
-  const maxStretch = isHorizontal ? 34 : 32;
-  const damping = isHorizontal ? 96 : 102;
+  const maxStretch = isHorizontal
+    ? RUBBER_BAND_CONFIG.wheelMaxStretchX
+    : RUBBER_BAND_CONFIG.wheelMaxStretchY;
 
-  let st = WHEEL_STATES.get(targetEl);
-  if (!st) {
-    st = { axis, virtualOverscroll: 0, reboundTimer: 0, settleTimer: 0, hostEl };
-    WHEEL_STATES.set(targetEl, st);
+  const st = getOrCreateSpringState(targetEl, axis, hostEl, maxStretch);
+  if (st.touchHeld) return;
+
+  const now = performance.now();
+  const absDelta = Math.abs(rawDeltaPx);
+  // delta < 0 (scrolling up/left at start edge) -> positive translate (+Y/+X)
+  // delta > 0 (scrolling down/right at end edge) -> negative translate (-Y/-X)
+  const dirSign = rawDeltaPx < 0 ? 1 : -1;
+
+  const gapMs = now - st.lastWheelTs;
+  const isNewGesture = gapMs > 160 || dirSign !== st.wheelSign;
+  st.lastWheelTs = now;
+
+  if (isNewGesture) {
+    st.wheelPeakDelta = absDelta;
+    st.wheelSign = dirSign;
+  } else if (absDelta > st.wheelPeakDelta) {
+    st.wheelPeakDelta = absDelta;
   }
-  if (st.axis !== axis) {
-    if (st.reboundTimer) clearTimeout(st.reboundTimer);
-    if (st.settleTimer) clearTimeout(st.settleTimer);
-    st.axis = axis;
-    st.virtualOverscroll = 0;
+
+  // Attenuate trailing trackpad momentum tail (small decaying ticks well below gesture peak)
+  // so inertia NEVER holds the page pinned at the edge for 2-3 seconds!
+  const isTrailingInertia =
+    !isNewGesture &&
+    st.wheelPeakDelta >= 16 &&
+    absDelta < st.wheelPeakDelta * 0.32 &&
+    absDelta < 12;
+
+  if (isTrailingInertia) {
+    // Still let the spring run smoothly back to 0 without re-pinning
+    if (Math.abs(st.offset) > 0.15) {
+      ensureSpringRunning(targetEl, st);
+    }
+    return;
   }
-  st.hostEl = hostEl;
 
-  if (st.reboundTimer) {
-    clearTimeout(st.reboundTimer);
-    st.reboundTimer = 0;
+  // Progressive resistance as we approach maxStretch
+  const normalizedPos = Math.min(0.95, Math.abs(st.offset) / Math.max(1, maxStretch));
+  const resistance = Math.pow(1 - normalizedPos, 1.45);
+  const clampedRaw = Math.min(72, absDelta);
+  const pushStep = dirSign * clampedRaw * 0.24 * resistance;
+
+  const nextOffset = Math.max(-maxStretch, Math.min(maxStretch, st.offset + pushStep));
+  st.offset = nextOffset;
+  // Add gentle velocity impulse in pull direction; spring immediately decelerates and glides back
+  st.velocity = Math.max(-240, Math.min(240, st.velocity * 0.45 + pushStep * 5.2));
+
+  if (Math.abs(st.offset) < 0.25 && Math.abs(st.velocity) < 1) {
+    return;
   }
-  if (st.settleTimer) {
-    clearTimeout(st.settleTimer);
-    st.settleTimer = 0;
-  }
 
-  // Convert wheel delta into pull displacement:
-  // delta < 0 (scrolling up / left at start edge) -> positive translate (+Y / +X)
-  // delta > 0 (scrolling down / right at end edge) -> negative translate (-Y / -X)
-  const clampedStep = Math.max(-72, Math.min(72, -rawDeltaPx * 0.55));
-  st.virtualOverscroll = Math.max(-280, Math.min(280, st.virtualOverscroll + clampedStep));
-
-  const offset = dampedStretch(st.virtualOverscroll, maxStretch, damping);
-  if (Math.abs(offset) < 0.6) return;
-
-  applyStretch(targetEl, hostEl, axis, offset, maxStretch);
-
-  st.reboundTimer = setTimeout(() => {
-    st.reboundTimer = 0;
-    st.virtualOverscroll = 0;
-    st.settleTimer = reboundTarget(targetEl, st.hostEl, axis, () => {
-      st.settleTimer = 0;
-    });
-  }, 115);
+  renderSpringTransform(targetEl, st);
+  ensureSpringRunning(targetEl, st);
 }
 
 function normalizeWheelPx(delta, deltaMode) {
@@ -414,7 +626,6 @@ function findWheelOverscrollTarget(startTarget, dx, dy) {
   const absY = Math.abs(dy);
   const horizontalIntent = absX > absY * 1.15 && absX >= 2;
 
-  // 1. Check horizontal strip at left/right boundary (horizontal trackpad OR hover-wheel at boundary when vertical can't scroll)
   let node = startTarget instanceof Element ? startTarget : null;
   let hoveredHorizontalStripAtEdge = null;
   let verticalScrollableAncestor = null;
@@ -432,12 +643,11 @@ function findWheelOverscrollTarget(startTarget, dx, dy) {
       }
     }
 
-    if (!verticalScrollableAncestor && !horizontalIntent && absY >= 2 && isScrollableOnAxis(node, 'y')) {
+    if (!verticalScrollableAncestor && !horizontalIntent && absY >= 1.5 && isScrollableOnAxis(node, 'y')) {
       const { pos, maxScroll } = getScrollMetrics(node, 'y');
       const canScrollInDir =
         (dy < 0 && pos > 1) || (dy > 0 && maxScroll > 1 && pos < maxScroll - 1);
       if (canScrollInDir) {
-        // Container is actively scrolling normally — no overscroll needed!
         return null;
       }
       const atStart = pos <= 1.2 && dy < 0;
@@ -449,26 +659,23 @@ function findWheelOverscrollTarget(startTarget, dx, dy) {
     node = node.parentElement;
   }
 
-  // Horizontal trackpad/wheel swipe at strip boundary always gives subtle horizontal rubber-band
   if (horizontalIntent && hoveredHorizontalStripAtEdge) {
     return { axis: 'x', container: hoveredHorizontalStripAtEdge.container, delta: hoveredHorizontalStripAtEdge.delta };
   }
 
-  // If vertical wheel inside an inner scrollable container at its edge, check whether window/outer container can still scroll
-  if (!horizontalIntent && absY >= 2) {
+  if (!horizontalIntent && absY >= 1.5) {
     if (verticalScrollableAncestor) {
-      // If hovered over a horizontal strip at its boundary AND parent vertical container is also at edge, bounce the strip subtly
       if (hoveredHorizontalStripAtEdge) {
         return { axis: 'x', container: hoveredHorizontalStripAtEdge.container, delta: hoveredHorizontalStripAtEdge.delta };
       }
       return { axis: 'y', container: verticalScrollableAncestor.container, delta: verticalScrollableAncestor.delta };
     }
 
-    // Check landing page / window scroll at top or bottom edge
+    // Check landing page / window scroll at top or bottom edge (including short viewports)
     if (document.querySelector('.landing-shell') && !document.querySelector('.modal-backdrop, .privacy-modal-backdrop')) {
       const { pos, maxScroll } = getScrollMetrics(window, 'y');
       const atTop = pos <= 1.2 && dy < 0;
-      const atBottom = maxScroll > 1 && pos >= maxScroll - 1.2 && dy > 0;
+      const atBottom = (maxScroll <= 1 || pos >= maxScroll - 1.2) && dy > 0;
       if (atTop || atBottom) {
         return { axis: 'y', container: window, delta: dy };
       }

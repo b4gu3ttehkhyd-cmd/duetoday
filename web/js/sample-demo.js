@@ -13,11 +13,14 @@ import {
 import {
   animateSheetBackToTrigger,
   animateSheetFromTrigger,
+  animateTabPanelInterruptible,
   createExpandableSearchControl,
+  createMorphIconSvg,
   enhanceTabPillGlides,
   getRecentTriggerElement,
   syncToggleSquashStates
-} from './motion-effects.js?v=5';
+} from './motion-effects.js?v=6';
+import { applyRubberBandContainers } from './rubber-band.js?v=3';
 
 /**
  * Interactive Sample Workspace Demo — 100% local, clearly labelled example data.
@@ -2078,8 +2081,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
       { passive: false }
     );
 
-    const stackAnimClass = navAnim === 'tab-next' ? ' anim-tab-next' : navAnim === 'tab-prev' ? ' anim-tab-prev' : '';
-    const mainStack = el('div', { className: `workspace-stack${stackAnimClass}` });
+    const mainStack = el('div', { className: 'workspace-stack' });
 
     // Clearly labelled Interactive Demo context ribbon matching the real Liquid Glass aesthetic
     mainStack.appendChild(
@@ -2114,7 +2116,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
                 }
               }
             },
-            icon(currentTheme === 'dark' ? 'sun' : 'moon', 18)
+            createMorphIconSvg('theme', currentTheme === 'dark', 18)
           ),
           el(
             'button',
@@ -2179,6 +2181,10 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
 
     root.replaceChildren(workspaceShell);
     main.scrollTop = prevScrollTop;
+    applyRubberBandContainers(root);
+    if (navAnim === 'tab-next' || navAnim === 'tab-prev') {
+      animateTabPanelInterruptible(mainStack, navAnim);
+    }
 
     if (preserveSearchFocus) {
       const nextSearch = root.querySelector('input[type="search"]');

@@ -12450,13 +12450,9 @@ body:not(.no-webgl) #app-root .switch.on {
   overscroll-behavior-x: contain;
 }
 
-.dt-rubber-band-target.is-rb-pulling {
-  transition: none !important;
-  will-change: transform;
-}
-
+.dt-rubber-band-target.is-rb-pulling,
 .dt-rubber-band-target.is-rb-rebounding {
-  transition: transform 0.28s cubic-bezier(0.22, 1.12, 0.36, 1) !important;
+  transition: none !important;
   will-change: transform;
 }
 
@@ -13026,3 +13022,369 @@ body:not(.no-webgl) #app-root .switch.on {
   }
 }
 
+/* ============================================================================
+ * PART 4 MICROINTERACTIONS (Web)
+ * 1. Animated undo toast shrinking timer bar + restore row motion
+ * 2. Tabular-nums smooth number counters (zero width jitter)
+ * 3. Compact FLIP sort pill bar
+ * 4. Drag-and-drop placeholder gap & touch-safe handle
+ * 5. Onboarding directional step progress bar
+ * 6. ~300ms morphing SVG icons (menu-close, play-pause, theme, chevron, pin)
+ * 7. Desktop hover / focus-visible expanding buttons
+ * 8. Desktop hover-only card mouse spotlight
+ * ============================================================================ */
+
+/* 1. Animated Undo Toast Timer Bar & Row Restore */
+.toast.toast-with-action {
+  position: relative;
+  overflow: hidden;
+  padding-bottom: 14px;
+}
+
+.toast-timer-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.toast-timer-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--primary);
+  transform-origin: left center;
+  will-change: transform;
+}
+
+@keyframes dtRowRestored {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.dt-row-restored {
+  animation: dtRowRestored 0.28s var(--ease-expo) both;
+}
+
+/* 2. Tabular-Nums Smooth Counters */
+.dt-num-counter,
+.odometer,
+.pulse-metric-value,
+.grade-value,
+.focus-stat-value,
+.focus-clock {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* 3. Compact FLIP Sort Pill Bar */
+.dt-sort-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-variant, var(--surface)) 72%, transparent);
+  border: 1px solid var(--outline);
+}
+
+.dt-sort-pill {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.14s ease;
+}
+
+.dt-sort-pill:hover {
+  color: var(--ink);
+}
+
+.dt-sort-pill.selected {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.dt-sort-pill:active {
+  transform: scale(0.96);
+}
+
+/* 4. Drag-and-Drop Reorder Placeholder & Touch Safety */
+.notes-reorder-list {
+  position: relative;
+}
+
+.note-drag-handle {
+  touch-action: none;
+  cursor: grab;
+}
+
+.note-drag-handle:active {
+  cursor: grabbing;
+}
+
+.notes-reorder-list.is-reordering > [data-note-id]:not(.is-drag-lifted) {
+  transition: transform 0.22s var(--ease-expo);
+}
+
+.notes-reorder-list > [data-note-id].is-drag-lifted {
+  position: relative;
+  z-index: 24;
+  pointer-events: none;
+  transition: box-shadow 0.2s ease;
+  filter: drop-shadow(0 16px 28px rgba(15, 23, 42, 0.2));
+}
+
+.dt-drag-placeholder {
+  position: absolute;
+  left: 0;
+  border-radius: 20px;
+  border: 2px dashed color-mix(in srgb, var(--primary) 48%, transparent);
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+  pointer-events: none;
+  z-index: 1;
+  transition: transform 0.22s var(--ease-expo);
+}
+
+/* 5. Onboarding Progress Bar */
+.onboarding-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--outline) 65%, transparent);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.onboarding-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.28s var(--ease-expo);
+}
+
+.onboarding-step-stage {
+  will-change: transform, opacity;
+}
+
+/* 6. ~300ms Morphing Icons */
+.dt-morph-icon {
+  display: inline-block;
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.dt-morph-menu-close .morph-bar {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.3s var(--ease-expo), opacity 0.22s ease;
+}
+
+.dt-morph-menu-close.is-active .morph-bar-1 {
+  transform: translateY(5px) rotate(45deg);
+}
+
+.dt-morph-menu-close.is-active .morph-bar-2 {
+  opacity: 0;
+  transform: scaleX(0.2);
+}
+
+.dt-morph-menu-close.is-active .morph-bar-3 {
+  transform: translateY(-5px) rotate(-45deg);
+}
+
+.dt-morph-play-pause .morph-layer-off,
+.dt-morph-play-pause .morph-layer-on,
+.dt-morph-theme .morph-layer-off,
+.dt-morph-theme .morph-layer-on {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.3s var(--ease-expo), opacity 0.24s ease;
+}
+
+.dt-morph-play-pause .morph-layer-off,
+.dt-morph-theme .morph-layer-off {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+.dt-morph-play-pause .morph-layer-on,
+.dt-morph-theme .morph-layer-on {
+  opacity: 0;
+  transform: rotate(-72deg) scale(0.55);
+}
+
+.dt-morph-play-pause.is-active .morph-layer-off,
+.dt-morph-theme.is-active .morph-layer-off {
+  opacity: 0;
+  transform: rotate(72deg) scale(0.55);
+}
+
+.dt-morph-play-pause.is-active .morph-layer-on,
+.dt-morph-theme.is-active .morph-layer-on {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+.dt-morph-chevron .morph-chevron-path {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.3s var(--ease-expo);
+}
+
+.dt-morph-chevron.is-active .morph-chevron-path {
+  transform: rotate(180deg);
+}
+
+.dt-morph-pin .morph-pin-path {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.3s var(--ease-expo), fill 0.22s ease;
+}
+
+.dt-morph-pin.is-active .morph-pin-path {
+  transform: rotate(-28deg) scale(1.06);
+}
+
+/* 7. Expanding Primary Action Buttons (Desktop hover & keyboard focus-visible only) */
+.dt-expand-btn {
+  gap: 6px;
+}
+
+.dt-expand-btn-label {
+  display: inline-grid;
+  grid-template-columns: 1fr;
+  align-items: center;
+}
+
+.dt-expand-btn-label > span {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) and (min-width: 860px) {
+  .dt-expand-btn {
+    gap: 0;
+    padding-left: 11px;
+    padding-right: 11px;
+    transition:
+      gap 0.24s var(--ease-expo),
+      padding 0.24s var(--ease-expo),
+      transform 0.18s var(--ease-spring),
+      background-color 0.18s ease,
+      box-shadow 0.2s ease;
+  }
+
+  .dt-expand-btn .dt-expand-btn-label {
+    grid-template-columns: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-columns 0.26s var(--ease-expo),
+      opacity 0.2s ease;
+  }
+
+  .dt-expand-btn:hover,
+  .dt-expand-btn:focus-visible {
+    gap: 6px;
+    padding-left: 13px;
+    padding-right: 14px;
+  }
+
+  .dt-expand-btn:hover .dt-expand-btn-label,
+  .dt-expand-btn:focus-visible .dt-expand-btn-label {
+    grid-template-columns: 1fr;
+    opacity: 1;
+  }
+}
+
+/* 8. Desktop Hover-Only Card Mouse Spotlight */
+@media (hover: hover) and (pointer: fine) {
+  .card,
+  .item-card,
+  .grade-card,
+  .feature-card,
+  .platform-card,
+  .focus-hero-card,
+  .card-subtle {
+    position: relative;
+  }
+
+  .card::before,
+  .item-card::before,
+  .grade-card::before,
+  .feature-card::before,
+  .platform-card::before,
+  .focus-hero-card::before,
+  .card-subtle::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+      260px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+      color-mix(in srgb, var(--primary) 11%, transparent),
+      transparent 72%
+    );
+    transition: opacity 0.24s ease;
+    z-index: 0;
+  }
+
+  .card.is-spotlight-active::before,
+  .item-card.is-spotlight-active::before,
+  .grade-card.is-spotlight-active::before,
+  .feature-card.is-spotlight-active::before,
+  .platform-card.is-spotlight-active::before,
+  .focus-hero-card.is-spotlight-active::before,
+  .card-subtle.is-spotlight-active::before {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dt-row-restored {
+    animation: none !important;
+  }
+
+  .toast-timer-fill,
+  .onboarding-progress-fill,
+  .dt-drag-placeholder,
+  .notes-reorder-list.is-reordering > [data-note-id]:not(.is-drag-lifted),
+  .dt-morph-icon *,
+  .dt-expand-btn,
+  .dt-expand-btn .dt-expand-btn-label {
+    transition: none !important;
+  }
+
+  .dt-expand-btn {
+    gap: 6px !important;
+    padding-left: 13px !important;
+    padding-right: 14px !important;
+  }
+
+  .dt-expand-btn .dt-expand-btn-label {
+    grid-template-columns: 1fr !important;
+    opacity: 1 !important;
+  }
+
+  .is-spotlight-active::before {
+    opacity: 0 !important;
+    display: none !important;
+  }
+}

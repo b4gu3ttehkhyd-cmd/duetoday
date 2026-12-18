@@ -4,7 +4,7 @@ import {
   buildSuggestedPrompts,
   buildWorkspaceSnapshot
 } from './ai.js?v=94';
-import { flashButtonCopied, triggerErrorShake } from './motion-effects.js?v=5';
+import { flashButtonCopied, triggerErrorShake } from './motion-effects.js?v=6';
 
 export const GEMINI_WEB_URL = 'https://gemini.google.com/app';
 

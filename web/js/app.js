@@ -4,9 +4,11 @@ import {
   animateDetailBackToCard,
   animateSheetBackToTrigger,
   animateSheetFromTrigger,
+  animateTabPanelInterruptible,
   applyTriggerOriginToElement,
   attachNoteDragLift,
   captureCardTransitionOrigin,
+  captureFlipPositions,
   clearAsyncActionSuccess,
   collapseRowAndRun,
   consumeJustCompleted,
@@ -15,13 +17,16 @@ import {
   createCheckmarkSvg,
   createDueTodayLogoSvg,
   createExpandableSearchControl,
+  createMorphIconSvg,
   createOdometerNode,
   createSkeletonList,
+  createSmoothCounterNode,
   createToastStackController,
   createWordmarkLettersNode,
   crossfadeSwapIcon,
   enhanceTabPillGlides,
   getRecentTriggerElement,
+  installCardMouseSpotlight,
   installPrimaryMagneticButtons,
   installToggleSquashEnhancer,
   installTriggerOriginTracker,
@@ -29,13 +34,14 @@ import {
   markAsyncActionSuccess,
   markCheckCompletedNow,
   markSkeletonHandoffArrival,
+  playFlipTransitions,
   resolveSkeletonHandoffState,
   runThemeCircularWipe,
   sortBySavedNoteOrder,
   syncStageFocus,
   syncToggleSquashStates,
   wrapCardWithSwipeActions
-} from './motion-effects.js?v=5';
+} from './motion-effects.js?v=6';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -115,7 +121,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=104';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=105';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -140,8 +146,8 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=6';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=5';
-import { renderOnboardingWizardModal } from './onboarding.js?v=2';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=6';
+import { renderOnboardingWizardModal } from './onboarding.js?v=3';
 import {
   extractScheduleLocallyFromScreenshots,
   parseScheduleFromPlainText
@@ -168,7 +174,7 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=60';
+} from './focus-tab.js?v=61';
 import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
@@ -181,7 +187,7 @@ import {
   resetScrollRevealScope
 } from './scroll-reveal.js?v=2';
 import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=1';
-import { applyRubberBandContainers, initRubberBandScrolling } from './rubber-band.js?v=2';
+import { applyRubberBandContainers, initRubberBandScrolling } from './rubber-band.js?v=3';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -202,8 +208,9 @@ import { PRESENCE_HEARTBEAT_MS } from './presence-utils.js?v=1';
 installTriggerOriginTracker();
 installToggleSquashEnhancer();
 installPrimaryMagneticButtons({ onFrameWake: wakeLiquidGlassStage });
+installCardMouseSpotlight();
 
-const FALLBACK_WEB_APP_VERSION = 'v136';
+const FALLBACK_WEB_APP_VERSION = 'v137';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -323,7 +330,10 @@ const state = {
   excludedGradeCourseIds: new Set(),
   dueFilter: 'todo', // 'todo' | 'all' | 'done'
   dueAttentionFilter: 'all', // 'all' | 'missing' | 'graded_missing' | 'late'
+  dueSort: 'due_date', // 'due_date' | 'name' | 'status'
   noteFilter: 'todo', // 'todo' | 'reminders' | 'pinned' | 'done'
+  notesSort: 'custom', // 'custom' | 'name' | 'status'
+  classesSort: 'time', // 'time' | 'name'
 
   // Gemini Study Helper state
   geminiOpen: false,
@@ -686,13 +696,30 @@ const visitedTabScopes = new Set();
 let lastThemeIconSwapAtMs = 0;
 const recentPinToggleAtMs = new Map();
 const recentAnnReadToggleAtMs = new Map();
+const recentlyRestoredRowIds = new Map();
+
+function markRowRestored(id) {
+  if (!id) return;
+  recentlyRestoredRowIds.set(String(id), Date.now());
+}
+
+function consumeRowRestored(id) {
+  if (!id) return false;
+  const k = String(id);
+  const ts = recentlyRestoredRowIds.get(k);
+  if (!ts) return false;
+  recentlyRestoredRowIds.delete(k);
+  return Date.now() - ts <= 1200;
+}
 
 function showToast(message, options = {}) {
   if (!toastRoot || !message) return;
   if (!toastStackController) {
     toastStackController = createToastStackController(toastRoot, el);
+    window.addEventListener('pagehide', () => toastStackController?.flushPending?.());
   }
   toastStackController.push(message, options);
+  announceStatus(options?.actionLabel ? `${message}. ${options.actionLabel} available.` : message);
 }
 
 async function copyText(text, successMsg) {
@@ -2750,11 +2777,13 @@ async function executeToggleItem(item) {
     let undoRan = false;
     showToast(markAsDue ? 'Marked as due' : 'Marked as done', {
       actionLabel: 'Undo',
+      actionAriaLabel: `Undo marking ${item.title || 'assignment'} as ${markAsDue ? 'due' : 'done'}`,
       onAction: async () => {
         if (undoRan || inFlightItemToggles.has(item.docId) || state.user?.uid !== uid) return;
         undoRan = true;
         inFlightItemToggles.add(item.docId);
         try {
+          markRowRestored(item.docId || item.itemId);
           applyLocalStatus(prevState);
           if (cloudDocIds.length) {
             await updateAcademicItemStatus(uid, cloudDocIds, prevState);
@@ -2813,10 +2842,12 @@ async function executeToggleNote(note) {
     let undoRan = false;
     showToast(prevDone ? 'Marked as due' : 'Marked as done', {
       actionLabel: 'Undo',
+      actionAriaLabel: `Undo marking ${note.title || 'note'} as ${prevDone ? 'due' : 'done'}`,
       onAction: async () => {
         if (undoRan || inFlightNoteMutations.has(targetDocId) || state.user?.uid !== uid) return;
         undoRan = true;
         inFlightNoteMutations.add(targetDocId);
+        markRowRestored(targetDocId);
         applyLocalCompleted(prevDone);
         try {
           await toggleNoteFieldCloud(uid, note, 'completed', prevDone);
@@ -2865,34 +2896,62 @@ function requestDeleteNote(note) {
   const uid = state.user?.uid;
   if (!uid || !note?.docId) return;
   if (inFlightNoteMutations.has(note.docId)) return;
-  openModal({
-    type: 'confirmDone',
-    title: 'Delete note?',
-    message: `Permanently delete "${note.title || 'Untitled Note'}"? This cannot be undone.`,
-    confirmLabel: 'Hold to Delete',
-    destructive: true,
-    holdToConfirm: true,
-    holdMs: 1000,
-    onConfirm: async () => {
-      if (inFlightNoteMutations.has(note.docId) || state.user?.uid !== uid) return;
-      inFlightNoteMutations.add(note.docId);
-      try {
-        const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-          ? CSS.escape(note.docId)
-          : String(note.docId).replace(/"/g, '\\"');
-        await collapseRowAndRun(`[data-row-id="${escapedId}"]`, () => deletePersonalNoteCloud(uid, note.docId));
-        if (state.detailNoteDocId === note.docId) {
-          state.detailNoteDocId = null;
-        }
-        showToast('Note deleted');
-        render();
-      } catch (err) {
-        showToast(err?.message || 'Could not delete note');
-        throw err;
-      } finally {
-        inFlightNoteMutations.delete(note.docId);
-      }
+
+  const targetDocId = note.docId;
+  const noteSnapshot = { ...note };
+  const originalIdx = state.notes.findIndex((n) => n.docId === targetDocId);
+  if (originalIdx === -1) return;
+
+  inFlightNoteMutations.add(targetDocId);
+  const escapedId =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(targetDocId)
+      : String(targetDocId).replace(/"/g, '\\"');
+
+  collapseRowAndRun(`[data-row-id="${escapedId}"]`, () => {
+    state.notes = state.notes.filter((n) => n.docId !== targetDocId);
+    if (state.detailNoteDocId === targetDocId) {
+      state.detailNoteDocId = null;
     }
+    inFlightNoteMutations.delete(targetDocId);
+    render();
+
+    let settled = false;
+    showToast(`Deleted "${noteSnapshot.title || 'Untitled Note'}"`, {
+      actionLabel: 'Undo',
+      actionAriaLabel: `Undo deleting ${noteSnapshot.title || 'note'}`,
+      durationMs: 6000,
+      onAction: () => {
+        if (settled || state.user?.uid !== uid) return;
+        settled = true;
+        if (!state.notes.some((n) => n.docId === targetDocId)) {
+          const nextNotes = [...state.notes];
+          const insertAt = Math.max(0, Math.min(originalIdx, nextNotes.length));
+          nextNotes.splice(insertAt, 0, noteSnapshot);
+          state.notes = nextNotes;
+        }
+        markRowRestored(targetDocId);
+        render();
+        showToast('Note restored');
+      },
+      onExpire: async () => {
+        if (settled) return;
+        settled = true;
+        try {
+          await deletePersonalNoteCloud(uid, targetDocId);
+        } catch (err) {
+          if (state.user?.uid === uid && !state.notes.some((n) => n.docId === targetDocId)) {
+            const nextNotes = [...state.notes];
+            nextNotes.splice(Math.max(0, Math.min(originalIdx, nextNotes.length)), 0, noteSnapshot);
+            state.notes = nextNotes;
+            render();
+          }
+          showToast(err?.message || 'Could not delete note');
+        }
+      }
+    });
+  }).catch(() => {
+    inFlightNoteMutations.delete(targetDocId);
   });
 }
 
@@ -3765,6 +3824,13 @@ function render() {
   appRoot.appendChild(renderWorkspaceShell(navAnim, switchedTab));
   visitedTabScopes.add(state.activeTab);
 
+  if (switchedTab) {
+    const newStack = appRoot.querySelector('.workspace-stack');
+    if (newStack instanceof HTMLElement) {
+      animateTabPanelInterruptible(newStack, navAnim);
+    }
+  }
+
   if (navAnim === 'item-detail-in') {
     const enteringOverlay = appRoot.querySelector('.assignment-detail-overlay.is-entering');
     if (enteringOverlay instanceof HTMLElement) {
@@ -3964,8 +4030,8 @@ function renderWorkspaceShell(navAnim = null, switchedTab = false) {
         { type: 'button', className: 'rail-btn', onClick: toggleTheme },
         el(
           'span',
-          { className: `dt-icon-slot${Date.now() - lastThemeIconSwapAtMs < 450 ? ' dt-icon-swap' : ''}` },
-          icon(state.theme === 'dark' ? 'sun' : 'moon', 18)
+          { className: 'dt-icon-slot' },
+          createMorphIconSvg('theme', state.theme === 'dark', 18)
         ),
         state.theme === 'dark' ? 'Light Mode' : 'Dark Mode'
       )
@@ -3973,16 +4039,8 @@ function renderWorkspaceShell(navAnim = null, switchedTab = false) {
   );
   desktopRail.addEventListener('wheel', handleDesktopRailWheel, { passive: false });
 
-  const stackAnimClass =
-    navAnim === 'tab-next'
-      ? ' anim-tab-next'
-      : navAnim === 'tab-prev'
-        ? ' anim-tab-prev'
-        : navAnim === 'tab-fade'
-          ? ' anim-tab-fade'
-          : '';
-  const shouldStagger = Boolean(stackAnimClass);
-  const mainStack = el('div', { className: `workspace-stack${stackAnimClass}` });
+  const shouldStagger = navAnim === 'tab-next' || navAnim === 'tab-prev' || navAnim === 'tab-fade';
+  const mainStack = el('div', { className: 'workspace-stack' });
   const main = el('main', { id: 'main-content', tabIndex: '-1', className: 'workspace-main' }, mainStack);
   if (state.syncError) {
     mainStack.appendChild(
@@ -4315,7 +4373,10 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
             'div',
             { className: 'row-between', style: { fontSize: '12.5px', color: 'rgba(255,255,255,0.85)' } },
             el('span', {}, todayTotal > 0 ? `${completedToday.length} of ${todayTotal} done today` : 'All clear for today'),
-            createOdometerNode('today:progress', `${progressPct}%`, { className: 'mono' })
+            createSmoothCounterNode('today:progress', progressPct, {
+              format: (v) => `${Math.round(v)}%`,
+              className: 'mono'
+            })
           ),
           el('div', { className: 'progress-track' }, progressFillEl)
         )
@@ -4741,10 +4802,17 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
 }
 
 function pulseMetric(value, label, { isAlert = false } = {}) {
+  const numVal = Number(value);
   return el(
     'div',
     { className: `pulse-metric${isAlert ? ' is-alert' : ''}` },
-    el('span', { className: 'pulse-metric-value' }, createOdometerNode(`pulse:${label}`, value)),
+    el(
+      'span',
+      { className: 'pulse-metric-value' },
+      Number.isFinite(numVal)
+        ? createSmoothCounterNode(`pulse:${label}`, numVal)
+        : createOdometerNode(`pulse:${label}`, value)
+    ),
     el('span', { className: 'pulse-metric-label' }, label)
   );
 }
@@ -4863,7 +4931,13 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
     const d = Number(c.dayOfWeek);
     countByDay.set(d, (countByDay.get(d) || 0) + 1);
   }
-  const selectedSessions = state.classes.filter((c) => Number(c.dayOfWeek) === state.selectedClassDay);
+  const rawSessions = state.classes.filter((c) => Number(c.dayOfWeek) === state.selectedClassDay);
+  const selectedSessions = [...rawSessions].sort((a, b) => {
+    if (state.classesSort === 'name') {
+      return String(a.className || '').localeCompare(String(b.className || ''));
+    }
+    return (Number(a.startMinuteOfDay) || 0) - (Number(b.startMinuteOfDay) || 0);
+  });
   const isToday = state.selectedClassDay === todayIso;
 
   appendNodes(
@@ -4895,11 +4969,12 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
             'button',
             {
               type: 'button',
-              className: 'btn btn-primary btn-sm desktop-only',
+              className: 'btn btn-primary btn-sm desktop-only dt-expand-btn',
+              'aria-label': 'Add Class',
               onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
             },
             icon('plus', 16),
-            'Add Class'
+            el('span', { className: 'dt-expand-btn-label' }, el('span', {}, 'Add Class'))
           )
         )
       ),
@@ -4939,7 +5014,7 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
     markScrollReveal(
       el(
         'div',
-        { className: 'row-between' },
+        { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
         el(
           'div',
           { className: 'row-gap', style: { gap: '8px' } },
@@ -4956,7 +5031,38 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
                 'Back to Today'
               )
         ),
-        el('span', { className: 'muted', style: { fontSize: '13px' } }, `${selectedSessions.length} ${selectedSessions.length === 1 ? 'class' : 'classes'}`)
+        el(
+          'div',
+          { className: 'row-gap', style: { gap: '8px' } },
+          selectedSessions.length > 1
+            ? el(
+                'div',
+                { className: 'dt-sort-bar', role: 'group', 'aria-label': 'Sort classes' },
+                ...[
+                  { id: 'time', label: 'Time' },
+                  { id: 'name', label: 'Name' }
+                ].map((opt) =>
+                  el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: `dt-sort-pill${state.classesSort === opt.id ? ' selected' : ''}`,
+                      'aria-pressed': String(state.classesSort === opt.id),
+                      onClick: () => {
+                        if (state.classesSort === opt.id) return;
+                        const prevRects = captureFlipPositions(appRoot, 'classes');
+                        state.classesSort = opt.id;
+                        render();
+                        requestAnimationFrame(() => playFlipTransitions(prevRects, appRoot, { scopeKey: 'classes' }));
+                      }
+                    },
+                    opt.label
+                  )
+                )
+              )
+            : null,
+          el('span', { className: 'muted', style: { fontSize: '13px' } }, `${selectedSessions.length} ${selectedSessions.length === 1 ? 'class' : 'classes'}`)
+        )
       ),
       'classes:day-heading'
     )
@@ -5039,6 +5145,8 @@ function renderClassCard(session, showLiveStatus) {
     {
       className: 'item-card',
       'data-card-key': classKey ? `class:${classKey}` : undefined,
+      'data-flip-scope': 'classes',
+      'data-flip-id': classKey ? `class:${classKey}` : undefined,
       onClick: (e) => openModal({ type: 'class', session }, e.currentTarget)
     },
     el('div', { className: 'accent-bar', style: { backgroundColor: courseColor(session.colorIndex) } }),
@@ -5148,6 +5256,46 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
 
   const canvasState = getCanvasConnectionState();
 
+  const dueSortBar = el(
+    'div',
+    { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
+    el('span', { className: 'muted', style: { fontSize: '12px', fontWeight: '600' } }, 'Sort by'),
+    el(
+      'div',
+      { className: 'dt-sort-bar', role: 'group', 'aria-label': 'Sort assignments' },
+      ...[
+        { id: 'due_date', label: 'Due Date' },
+        { id: 'name', label: 'Name' },
+        { id: 'status', label: 'Status' }
+      ].map((opt) =>
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `dt-sort-pill${state.dueSort === opt.id ? ' selected' : ''}`,
+            'aria-pressed': String(state.dueSort === opt.id),
+            onClick: (e) => {
+              if (state.dueSort === opt.id) return;
+              const prevRects = captureFlipPositions(dueResultsHost, 'due');
+              state.dueSort = opt.id;
+              const bar = e.currentTarget.parentElement;
+              if (bar) {
+                bar.querySelectorAll('.dt-sort-pill').forEach((b) => {
+                  const active = b === e.currentTarget;
+                  b.classList.toggle('selected', active);
+                  b.setAttribute('aria-pressed', String(active));
+                });
+              }
+              updateDueResultsOnly();
+              requestAnimationFrame(() => playFlipTransitions(prevRects, dueResultsHost, { scopeKey: 'due' }));
+            }
+          },
+          opt.label
+        )
+      )
+    )
+  );
+
   appendNodes(
     container,
     markScrollReveal(
@@ -5210,6 +5358,7 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
       : null,
     markScrollReveal(searchInput, 'due:search'),
     markScrollReveal(filterChips, 'due:filters'),
+    markScrollReveal(dueSortBar, 'due:sort'),
     markScrollReveal(dueAttentionHost, 'due:attention'),
     markScrollReveal(dueCourseWrapHost, 'due:courses'),
     dueHiddenBannerHost,
@@ -5465,32 +5614,58 @@ function updateDueResultsOnly() {
     return;
   }
 
-  const buckets = new Map();
-  for (const it of filtered) {
-    const bucket = classifyBucket(it.dueAtMillis, isItemDone(it), Boolean(it.canvasMissing), nowMs, it);
-    if (!buckets.has(bucket)) buckets.set(bucket, []);
-    buckets.get(bucket).push(it);
-  }
-
-  for (const key of BUCKET_ORDER) {
-    const list = buckets.get(key);
-    if (!list || !list.length) continue;
+  if (state.dueSort === 'name' || state.dueSort === 'status') {
+    const statusRank = (it) => {
+      if (isItemMissingOnly(it) || isItemGradedMissing(it)) return 0;
+      if (isItemOverdue(it, nowMs)) return 1;
+      if (!isItemDone(it)) return 2;
+      return 3;
+    };
+    const sorted = [...filtered].sort((a, b) => {
+      if (state.dueSort === 'name') {
+        return String(a.title || '').localeCompare(String(b.title || ''));
+      }
+      const sr = statusRank(a) - statusRank(b);
+      if (sr !== 0) return sr;
+      return (Number(a.dueAtMillis) || Number.MAX_SAFE_INTEGER) - (Number(b.dueAtMillis) || Number.MAX_SAFE_INTEGER);
+    });
     dueResultsHost.appendChild(
       el(
         'section',
         { className: 'stack-sm' },
-        markScrollReveal(
-          el(
-            'div',
-            { className: 'row-between' },
-            el('h2', { className: 'heading-sm', style: { color: key === 'OVERDUE' ? 'var(--error)' : 'var(--ink)' } }, BUCKET_LABELS[key]),
-            el('span', { className: 'muted mono', style: { fontSize: '12px' } }, String(list.length))
-          ),
-          `due:bucket:${key}`
-        ),
-        ...list.map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `due:item:${it.docId || it.itemId || idx}`))
+        ...sorted.map((it, idx) =>
+          markScrollReveal(renderAcademicItemCard(it, cMap), `due:item:${it.docId || it.itemId || idx}`)
+        )
       )
     );
+  } else {
+    const buckets = new Map();
+    for (const it of filtered) {
+      const bucket = classifyBucket(it.dueAtMillis, isItemDone(it), Boolean(it.canvasMissing), nowMs, it);
+      if (!buckets.has(bucket)) buckets.set(bucket, []);
+      buckets.get(bucket).push(it);
+    }
+
+    for (const key of BUCKET_ORDER) {
+      const list = buckets.get(key);
+      if (!list || !list.length) continue;
+      dueResultsHost.appendChild(
+        el(
+          'section',
+          { className: 'stack-sm' },
+          markScrollReveal(
+            el(
+              'div',
+              { className: 'row-between' },
+              el('h2', { className: 'heading-sm', style: { color: key === 'OVERDUE' ? 'var(--error)' : 'var(--ink)' } }, BUCKET_LABELS[key]),
+              el('span', { className: 'muted mono', style: { fontSize: '12px' } }, String(list.length))
+            ),
+            `due:bucket:${key}`
+          ),
+          ...list.map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `due:item:${it.docId || it.itemId || idx}`))
+        )
+      );
+    }
   }
 
   markSkeletonHandoffArrival(dueResultsHost, dueSkelState.animateHandoff);
@@ -5670,11 +5845,20 @@ function renderAcademicItemCard(item, courseMap) {
     )
   );
 
-  return wrapCardWithSwipeActions(cardEl, {
+  const wrapped = wrapCardWithSwipeActions(cardEl, {
     done,
     onToggleComplete: () => requestToggleItem(item),
     itemId: item.docId || item.itemId || ''
   });
+  const flipId = String(item.docId || item.itemId || item.title || '');
+  if (flipId) {
+    wrapped.dataset.flipScope = 'due';
+    wrapped.dataset.flipId = flipId;
+    if (consumeRowRestored(flipId)) {
+      wrapped.classList.add('dt-row-restored');
+    }
+  }
+  return wrapped;
 }
 
 /* ---------- NOTES TAB ---------- */
@@ -5703,11 +5887,12 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
           'button',
           {
             type: 'button',
-            className: 'btn btn-primary btn-sm desktop-only',
+            className: 'btn btn-primary btn-sm desktop-only dt-expand-btn',
+            'aria-label': 'Add Note',
             onClick: () => openModal({ type: 'note' })
           },
           icon('plus', 16),
-          'Add Note'
+          el('span', { className: 'dt-expand-btn-label' }, el('span', {}, 'Add Note'))
         )
       ),
       'notes:header'
@@ -5748,17 +5933,67 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
   );
 
   const noteOrderKey = state.user?.uid ? `duetoday_note_order_v1_${state.user.uid}_${state.noteFilter}` : '';
-  const orderedNotes = sortBySavedNoteOrder(filtered, noteOrderKey);
+  let orderedNotes = sortBySavedNoteOrder(filtered, noteOrderKey);
+  if (state.notesSort === 'name') {
+    orderedNotes = [...orderedNotes].sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+  } else if (state.notesSort === 'status') {
+    orderedNotes = [...orderedNotes].sort((a, b) => {
+      const rank = (n) => (n.completed ? 2 : n.pinned ? 0 : 1);
+      const diff = rank(a) - rank(b);
+      if (diff !== 0) return diff;
+      return String(a.title || '').localeCompare(String(b.title || ''));
+    });
+  }
 
+  if (orderedNotes.length > 1) {
+    container.appendChild(
+      markScrollReveal(
+        el(
+          'div',
+          { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
+          el('span', { className: 'muted', style: { fontSize: '12px', fontWeight: '600' } }, 'Sort by'),
+          el(
+            'div',
+            { className: 'dt-sort-bar', role: 'group', 'aria-label': 'Sort notes' },
+            ...[
+              { id: 'custom', label: 'Custom' },
+              { id: 'name', label: 'Name' },
+              { id: 'status', label: 'Status' }
+            ].map((opt) =>
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: `dt-sort-pill${state.notesSort === opt.id ? ' selected' : ''}`,
+                  'aria-pressed': String(state.notesSort === opt.id),
+                  onClick: () => {
+                    if (state.notesSort === opt.id) return;
+                    const prevRects = captureFlipPositions(appRoot, 'notes');
+                    state.notesSort = opt.id;
+                    render();
+                    requestAnimationFrame(() => playFlipTransitions(prevRects, appRoot, { scopeKey: 'notes' }));
+                  }
+                },
+                opt.label
+              )
+            )
+          )
+        ),
+        'notes:sort'
+      )
+    );
+  }
+
+  const allowCustomDrag = state.notesSort === 'custom' && orderedNotes.length > 1;
   if (orderedNotes.length) {
     const listEl = el(
       'div',
       { className: 'stack-sm notes-reorder-list' },
       ...orderedNotes.map((n, idx) =>
-        markScrollReveal(renderNoteCard(n, { enableDrag: orderedNotes.length > 1 }), `notes:item:${state.noteFilter}:${n.docId || idx}`)
+        markScrollReveal(renderNoteCard(n, { enableDrag: allowCustomDrag }), `notes:item:${state.noteFilter}:${n.docId || idx}`)
       )
     );
-    if (orderedNotes.length > 1) {
+    if (allowCustomDrag) {
       attachNoteDragLift(listEl, { storageKey: noteOrderKey, onAnnounce: announceStatus });
     }
     container.appendChild(listEl);
@@ -5842,12 +6077,8 @@ function renderNoteCard(note, { enableDrag = false } = {}) {
             },
             el(
               'span',
-              {
-                className: `dt-icon-slot${
-                  Date.now() - (recentPinToggleAtMs.get(note.docId) || 0) < 450 ? ' dt-icon-swap' : ''
-                }`
-              },
-              icon('pin', 17)
+              { className: 'dt-icon-slot' },
+              createMorphIconSvg('pin', Boolean(note.pinned), 17)
             )
           )
         )
@@ -5882,7 +6113,14 @@ function renderNoteCard(note, { enableDrag = false } = {}) {
     onDelete: () => requestDeleteNote(note),
     itemId: note.docId || ''
   });
-  if (note.docId) wrapped.dataset.noteId = String(note.docId);
+  if (note.docId) {
+    wrapped.dataset.noteId = String(note.docId);
+    wrapped.dataset.flipScope = 'notes';
+    wrapped.dataset.flipId = String(note.docId);
+    if (consumeRowRestored(note.docId)) {
+      wrapped.classList.add('dt-row-restored');
+    }
+  }
   return wrapped;
 }
 

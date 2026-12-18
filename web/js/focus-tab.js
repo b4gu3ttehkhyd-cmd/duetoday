@@ -1,6 +1,7 @@
 import { el, icon } from './dom.js?v=86';
 import { courseColor, isItemDone } from './formatters.js?v=33';
 import { markScrollReveal } from './scroll-reveal.js?v=2';
+import { createMorphIconSvg, createSmoothCounterNode } from './motion-effects.js?v=6';
 
 export const FOCUS_MODES = {
   focus: {
@@ -462,7 +463,7 @@ export function renderFocusTab(
               dataset: { magnetic: 'primary' },
               onClick: onToggleRun
             },
-            icon(focusState.isRunning ? 'pause' : 'play', 20),
+            createMorphIconSvg('play-pause', focusState.isRunning, 20),
             el('span', {}, toggleLabel)
           ),
           el(
@@ -664,13 +665,19 @@ export function renderFocusTab(
           el(
             'div',
             { className: 'focus-stat-cell' },
-            el('span', { className: 'focus-stat-value' }, String(focusState.completedFocusSessionsToday)),
+            el('span', { className: 'focus-stat-value' }, createSmoothCounterNode('focus:sessions', focusState.completedFocusSessionsToday)),
             el('span', { className: 'focus-stat-label' }, 'Sessions')
           ),
           el(
             'div',
             { className: 'focus-stat-cell' },
-            el('span', { className: 'focus-stat-value' }, `${focusState.focusedMinutesToday}m`),
+            el(
+              'span',
+              { className: 'focus-stat-value' },
+              createSmoothCounterNode('focus:minutes', focusState.focusedMinutesToday, {
+                format: (v) => `${Math.round(v)}m`
+              })
+            ),
             el('span', { className: 'focus-stat-label' }, 'Minutes')
           ),
           el(

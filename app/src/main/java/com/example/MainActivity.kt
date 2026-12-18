@@ -19,6 +19,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -30,6 +31,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,9 +43,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBars
@@ -102,9 +108,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarData
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -115,7 +122,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -648,12 +660,22 @@ fun DueTodayApp(
         val actionLabel = uiState.snackbarActionLabel
         if (!msg.isNullOrBlank()) {
             snackbarHostState.currentSnackbarData?.dismiss()
-            val result = snackbarHostState.showSnackbar(
-                message = msg,
-                actionLabel = actionLabel,
-                duration = if (!actionLabel.isNullOrBlank()) SnackbarDuration.Long else SnackbarDuration.Short
-            )
-            if (result == SnackbarResult.ActionPerformed && !actionLabel.isNullOrBlank()) {
+            val hasUndo = !actionLabel.isNullOrBlank()
+            val timeoutMs = if (hasUndo) 5500L else 3200L
+            val autoDismissJob = launch {
+                delay(timeoutMs)
+                snackbarHostState.currentSnackbarData?.dismiss()
+            }
+            val result = try {
+                snackbarHostState.showSnackbar(
+                    message = msg,
+                    actionLabel = actionLabel,
+                    duration = SnackbarDuration.Indefinite
+                )
+            } finally {
+                autoDismissJob.cancel()
+            }
+            if (result == SnackbarResult.ActionPerformed && hasUndo) {
                 viewModel.performUndo()
             } else {
                 viewModel.clearSnackbar()
@@ -741,13 +763,7 @@ fun DueTodayApp(
                         },
                         snackbarHost = {
                             SnackbarHost(hostState = snackbarHostState) { data ->
-                                Snackbar(
-                                    snackbarData = data,
-                                    shape = RoundedCornerShape(24.dp),
-                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                    actionColor = MaterialTheme.colorScheme.primary
-                                )
+                                DueTodayAnimatedSnackbar(data = data)
                             }
                         },
                     bottomBar = {
@@ -1305,9 +1321,11 @@ private fun MainTabContent(
             label = "web_main_tab_transition"
         ) { tab ->
             val meta = tabEntranceMeta[tab] ?: (1 to 0L)
+            @OptIn(ExperimentalFoundationApi::class)
             CompositionLocalProvider(
                 LocalTabEntranceKey provides meta.first,
-                LocalTabEnteredAtMs provides meta.second
+                LocalTabEnteredAtMs provides meta.second,
+                LocalOverscrollConfiguration provides null
             ) {
                 when (tab) {
             AppTab.TODAY -> TodayScreen(
@@ -1344,6 +1362,7 @@ private fun MainTabContent(
             AppTab.CLASSES -> ClassScheduleScreen(
                 uiState = uiState,
                 onSelectDay = { viewModel.selectClassDay(it) },
+                onSelectSortOrder = { viewModel.setClassesSortOrder(it) },
                 onAddClassClick = { viewModel.openAddClassSheet() },
                 onImportFromScreenshotClick = onLaunchScheduleImport,
                 onEditClassClick = { viewModel.openEditClassSheet(it) },
@@ -1361,6 +1380,7 @@ private fun MainTabContent(
                 onSelectCourse = { viewModel.selectCourseFilter(it) },
                 onSelectStatus = { viewModel.selectStatusFilter(it) },
                 onSelectAttention = { viewModel.selectDueAttentionFilter(it) },
+                onSelectSortOrder = { viewModel.setDueSortOrder(it) },
                 onOpenCourseVisibility = { viewModel.openCourseVisibilitySheet() },
                 onToggleCourseVisibleInAll = { viewModel.toggleCourseVisibleInDueAll(it) },
                 onItemClick = { viewModel.openItemDetail(it) },
@@ -1395,6 +1415,8 @@ private fun MainTabContent(
             AppTab.NOTES -> NotesScreen(
                 uiState = uiState,
                 onSelectFilter = { viewModel.selectNotesFilter(it) },
+                onSelectSortOrder = { viewModel.setNotesSortOrder(it) },
+                onMoveNote = { fromId, toId -> viewModel.movePersonalNote(fromId, toId) },
                 onAddNoteClick = { viewModel.openAddNoteSheet() },
                 onNoteClick = { viewModel.openNoteDetail(it) },
                 onToggleComplete = onRequestToggleNote,
@@ -1445,6 +1467,91 @@ private fun launchExternalUpdateDownload(
         context.startActivity(intent)
     }.onFailure {
         onError()
+    }
+}
+
+@Composable
+private fun DueTodayAnimatedSnackbar(data: SnackbarData) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    val hasAction = !data.visuals.actionLabel.isNullOrBlank()
+    val durationMs = if (hasAction) 5500 else 3200
+    val timerProgress = remember(data) { Animatable(1f) }
+
+    LaunchedEffect(data, reducedMotion) {
+        if (!hasAction) return@LaunchedEffect
+        timerProgress.snapTo(1f)
+        if (!reducedMotion) {
+            timerProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
+            )
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        shadowElevation = 6.dp,
+        modifier = Modifier
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .fillMaxWidth()
+            .widthIn(max = 520.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .testTag("duetoday_undo_snackbar")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = 18.dp,
+                        end = if (hasAction) 8.dp else 18.dp,
+                        top = 8.dp,
+                        bottom = 8.dp
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = data.visuals.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                data.visuals.actionLabel?.let { label ->
+                    TextButton(
+                        onClick = { data.performAction() },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("undo_snackbar_action")
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            if (hasAction) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(if (reducedMotion) 1f else timerProgress.value.coerceIn(0f, 1f))
+                            .clip(RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp))
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+            }
+        }
     }
 }
 
