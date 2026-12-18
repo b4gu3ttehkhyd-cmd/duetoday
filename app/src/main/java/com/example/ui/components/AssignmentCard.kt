@@ -55,11 +55,13 @@ import androidx.compose.material3.ripple
 import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.AnimatedCheckCircle
 import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.LocalCardOriginRegistry
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.OdometerText
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.registerCardOrigin
 import com.example.ui.util.DueDateFormatter
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -150,6 +152,8 @@ fun AssignmentCard(
     }
 
     val cardInteraction = remember { MutableInteractionSource() }
+    val cardOriginRegistry = LocalCardOriginRegistry.current
+    val cardKey = "item:${item.id}"
     val cardAccent = when {
         isMissing -> MaterialTheme.colorScheme.error
         isUnsubmittedLate -> MaterialTheme.colorScheme.secondary
@@ -159,6 +163,7 @@ fun AssignmentCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .registerCardOrigin(cardKey)
             .pressScale(cardInteraction, pressedScale = 0.985f)
             .liquidGlassSurface(
                 shape = RoundedCornerShape(22.dp),
@@ -170,7 +175,10 @@ fun AssignmentCard(
             .clickable(
                 interactionSource = cardInteraction,
                 indication = ripple(),
-                onClick = onClick
+                onClick = {
+                    cardOriginRegistry?.capture(cardKey)
+                    onClick()
+                }
             )
             .testTag("assignment_card_${item.id}")
     ) {

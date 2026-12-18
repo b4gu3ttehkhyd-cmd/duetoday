@@ -1,6 +1,6 @@
 import { el, icon, isSafeExternalUrl } from './dom.js?v=86';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=4';
-import { handleTermsLinkClick } from './terms-modal.js?v=1';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=5';
+import { handleTermsLinkClick } from './terms-modal.js?v=2';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -17,7 +17,7 @@ import {
   flashButtonCopied,
   setButtonAsyncFeedback,
   triggerErrorShake
-} from './motion-effects.js?v=3';
+} from './motion-effects.js?v=4';
 import { resizeImageFileToAttachment } from './ai.js?v=94';
 import {
   buildReminderPayloadFromDraft,

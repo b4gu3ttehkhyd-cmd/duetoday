@@ -7,7 +7,7 @@ import {
   attachHoldToConfirm,
   setButtonAsyncFeedback,
   triggerErrorShake
-} from './motion-effects.js?v=3';
+} from './motion-effects.js?v=4';
 
 const DEFAULT_CANVAS_HOST = 'hkaa.instructure.com';
 

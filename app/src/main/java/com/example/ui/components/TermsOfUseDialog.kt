@@ -35,9 +35,13 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.dialogSurfaceEntrance
 import com.example.ui.theme.dueTodayRubberBandOverscroll
+import com.example.ui.theme.liquidGlassSurface
 
 private data class TermsSection(
     val heading: String,
@@ -84,17 +88,20 @@ fun TermsOfUseDialog(
             dismissOnClickOutside = true
         )
     ) {
-        Surface(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 20.dp)
                 .widthIn(max = 640.dp)
                 .heightIn(max = 720.dp)
-                .testTag("terms_of_use_dialog"),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 4.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                .dialogSurfaceEntrance()
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(26.dp),
+                    style = GlassSurfaceStyle.SHEET,
+                    cornerRadiusDp = 26.dp,
+                    elevation = 12.dp
+                )
+                .testTag("terms_of_use_dialog")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(

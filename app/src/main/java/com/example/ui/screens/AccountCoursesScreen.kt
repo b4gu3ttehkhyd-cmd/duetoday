@@ -159,6 +159,16 @@ fun AccountCoursesScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val openExternalDoc: (String) -> Unit = remember(context) {
+        { url ->
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }
+        }
+    }
     var showDisconnectDialog by remember { mutableStateOf(false) }
     var showSignOutDialog by remember { mutableStateOf(false) }
     var showLinkPasswordDialog by remember { mutableStateOf(false) }
@@ -1591,14 +1601,6 @@ fun AccountCoursesScreen(
         }
 
         item(key = "legal_accessibility_card", contentType = "settings_card") {
-            val openExternalDoc = { url: String ->
-                runCatching {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(intent)
-                }
-            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

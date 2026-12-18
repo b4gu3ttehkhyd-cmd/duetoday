@@ -7,6 +7,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -516,12 +517,16 @@ fun ScheduleScreen(
                     it.courseCode.ifBlank { it.name }
                 }
                 item(key = "schedule_hidden_classes_banner", contentType = "hidden_classes_banner") {
-                    Surface(
-                        onClick = onOpenCourseVisibility,
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .liquidGlassSurface(
+                                shape = MaterialTheme.shapes.medium,
+                                style = GlassSurfaceStyle.SUBTLE_CARD,
+                                cornerRadiusDp = 16.dp,
+                                elevation = 0.dp
+                            )
+                            .clickable(onClick = onOpenCourseVisibility)
                             .testTag("due_hidden_classes_banner")
                     ) {
                         Row(
@@ -556,12 +561,16 @@ fun ScheduleScreen(
             } else if (uiState.selectedCourseId != null && hiddenIds.contains(uiState.selectedCourseId)) {
                 val selectedId = uiState.selectedCourseId
                 item(key = "schedule_single_hidden_banner", contentType = "hidden_classes_banner") {
-                    Surface(
-                        onClick = { onToggleCourseVisibleInAll(selectedId) },
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .liquidGlassSurface(
+                                shape = MaterialTheme.shapes.medium,
+                                style = GlassSurfaceStyle.SUBTLE_CARD,
+                                cornerRadiusDp = 16.dp,
+                                elevation = 0.dp
+                            )
+                            .clickable(onClick = { onToggleCourseVisibleInAll(selectedId) })
                             .testTag("due_single_hidden_banner")
                     ) {
                         Row(
@@ -597,12 +606,16 @@ fun ScheduleScreen(
         // Grouped Deadline Buckets
         if (uiState.filteredDueGroups.isEmpty()) {
             item(key = "schedule_empty", contentType = "empty_card") {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .tabStaggeredEntrance(5)
+                        .liquidGlassSurface(
+                            shape = MaterialTheme.shapes.large,
+                            style = GlassSurfaceStyle.CARD,
+                            cornerRadiusDp = 22.dp,
+                            elevation = 2.dp
+                        )
                 ) {
                     Column(
                         modifier = Modifier

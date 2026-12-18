@@ -56,7 +56,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.cloud.CloudUserPresence
 import com.example.data.cloud.PresencePolicy
+import com.example.ui.theme.GlassSurfaceStyle
+import com.example.ui.theme.dialogSurfaceEntrance
 import com.example.ui.theme.dueTodayRubberBandOverscroll
+import com.example.ui.theme.liquidGlassSurface
 import androidx.compose.foundation.gestures.Orientation
 import kotlinx.coroutines.delay
 
@@ -97,16 +100,19 @@ fun AdminPresenceDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 24.dp)
                 .widthIn(max = 580.dp)
                 .heightIn(max = 720.dp)
+                .dialogSurfaceEntrance()
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(26.dp),
+                    style = GlassSurfaceStyle.SHEET,
+                    cornerRadiusDp = 26.dp,
+                    elevation = 12.dp
+                )
                 .testTag("admin_presence_dialog")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {

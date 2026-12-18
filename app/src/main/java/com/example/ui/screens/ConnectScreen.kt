@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -85,12 +87,14 @@ import com.example.data.security.UrlSecurityValidator
 import com.example.ui.components.AsyncButtonContent
 import com.example.ui.components.errorShake
 import com.example.ui.components.rememberAsyncButtonPhase
+import androidx.compose.ui.draw.rotate
 import com.example.ui.theme.CrossfadeIcon
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.rememberReducedMotionEnabled
 import com.example.ui.theme.staggeredEntrance
 
 private const val DEFAULT_CANVAS_HOST = "hkaa.instructure.com"
@@ -387,13 +391,25 @@ fun ConnectScreen(
             }
 
             // Expandable Step-by-Step Canvas Guide
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            val reducedMotionHelp = rememberReducedMotionEnabled()
+            val helpChevronRotation by animateFloatAsState(
+                targetValue = if (showHelpSteps) 180f else 0f,
+                animationSpec = tween(
+                    durationMillis = if (reducedMotionHelp) 1 else 220,
+                    easing = DueTodayMotion.EaseElegant
+                ),
+                label = "connect_help_chevron"
+            )
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .staggeredEntrance(index = 4)
-                    .clip(MaterialTheme.shapes.medium)
+                    .liquidGlassSurface(
+                        shape = MaterialTheme.shapes.medium,
+                        style = GlassSurfaceStyle.SUBTLE_CARD,
+                        cornerRadiusDp = 18.dp,
+                        elevation = 1.dp
+                    )
                     .clickable { showHelpSteps = !showHelpSteps }
                     .testTag("connect_help_toggle")
             ) {
@@ -420,13 +436,30 @@ fun ConnectScreen(
                             )
                         }
                         Icon(
-                            imageVector = if (showHelpSteps) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            imageVector = Icons.Outlined.ExpandMore,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.rotate(helpChevronRotation)
                         )
                     }
 
-                    AnimatedVisibility(visible = showHelpSteps) {
+                    AnimatedVisibility(
+                        visible = showHelpSteps,
+                        enter = if (reducedMotionHelp) {
+                            fadeIn(tween(1))
+                        } else {
+                            expandVertically(
+                                animationSpec = tween(240, easing = DueTodayMotion.EaseElegant)
+                            ) + fadeIn(tween(200, easing = DueTodayMotion.EaseElegant))
+                        },
+                        exit = if (reducedMotionHelp) {
+                            fadeOut(tween(1))
+                        } else {
+                            shrinkVertically(
+                                animationSpec = tween(155, easing = DueTodayMotion.EaseInOutStandard)
+                            ) + fadeOut(tween(130, easing = DueTodayMotion.EaseInOutStandard))
+                        }
+                    ) {
                         Text(
                             text = stringResource(R.string.connect_help_token_steps),
                             style = MaterialTheme.typography.bodySmall,

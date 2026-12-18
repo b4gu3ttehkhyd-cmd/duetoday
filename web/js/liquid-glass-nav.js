@@ -328,6 +328,18 @@ const GLASS_SURFACE_SELECTOR = [
   '.detail-grade-card',
   '.detail-comment-card',
   '.feature-card',
+  '.platform-card',
+  '.workflow-step',
+  '.canvas-compare-card',
+  '.canvas-safety-grid',
+  '.faq-item',
+  '.about-card',
+  '.trust-banner',
+  '.hero-trust-strip',
+  '.exam-countdown-chip',
+  '.about-disclaimer',
+  '.feedback-placeholder-box',
+  '.apk-trust-box',
   '.focus-hero-card',
   '.focus-stat-cell',
   '.ai-promo-card',
@@ -428,11 +440,20 @@ function classifySurface(node) {
     const tinted = cl.contains('is-graded') || cl.contains('is-error') || cl.contains('is-late');
     return { tp: 0, zoom: 1.0, mr: 0.24, va: 0.9 * CFG.cardVeil, am: tinted ? 0.08 : 0.0, radPx };
   }
-  if (cl.contains('card-subtle') || cl.contains('detail-comment-card') || cl.contains('focus-stat-cell') || cl.contains('info-callout')) {
+  if (
+    cl.contains('card-subtle') ||
+    cl.contains('detail-comment-card') ||
+    cl.contains('focus-stat-cell') ||
+    cl.contains('info-callout') ||
+    cl.contains('exam-countdown-chip') ||
+    cl.contains('about-disclaimer') ||
+    cl.contains('feedback-placeholder-box') ||
+    cl.contains('apk-trust-box')
+  ) {
     return { tp: 0, zoom: 1.0, mr: 0.2, va: 0.8 * CFG.cardVeil, am: 0.0, radPx };
   }
 
-  // Standard Liquid Glass cards (.card, .item-card, .grade-card, .feature-card, etc.)
+  // Standard Liquid Glass cards (.card, .item-card, .grade-card, .feature-card, .platform-card, etc.)
   return { tp: 0, zoom: 1.0, mr: 0.2, va: 1.0 * CFG.cardVeil, am: 0.0, radPx };
 }
 
@@ -448,8 +469,10 @@ function createLiquidGlassStageController() {
   const budget = isBudgetDevice();
   const reduceMotion =
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduceTransparency =
+    window.matchMedia && window.matchMedia('(prefers-reduced-transparency: reduce)').matches;
   const bgCtx = bgCanvas.getContext('2d', { alpha: false });
-  const glBundle = !reduceMotion ? createGlContext(glCanvas) : null;
+  const glBundle = !reduceMotion && !reduceTransparency ? createGlContext(glCanvas) : null;
 
   let gl = glBundle ? glBundle.gl : null;
   let prog = glBundle ? glBundle.prog : null;

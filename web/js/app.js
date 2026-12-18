@@ -1,7 +1,12 @@
 import { el, icon } from './dom.js?v=86';
 import {
+  animateCardToDetail,
+  animateDetailBackToCard,
+  animateSheetBackToTrigger,
+  animateSheetFromTrigger,
   applyTriggerOriginToElement,
   attachNoteDragLift,
+  captureCardTransitionOrigin,
   clearAsyncActionSuccess,
   collapseRowAndRun,
   consumeJustCompleted,
@@ -13,6 +18,7 @@ import {
   createToastStackController,
   createWordmarkLettersNode,
   crossfadeSwapIcon,
+  getRecentTriggerElement,
   installTriggerOriginTracker,
   isAsyncActionSuccess,
   markAsyncActionSuccess,
@@ -21,7 +27,7 @@ import {
   sortBySavedNoteOrder,
   syncStageFocus,
   wrapCardWithSwipeActions
-} from './motion-effects.js?v=3';
+} from './motion-effects.js?v=4';
 
 installTriggerOriginTracker();
 import {
@@ -103,7 +109,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=101';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=103';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -121,13 +127,13 @@ import {
   renderNoteModal,
   renderScheduleScanModal
 } from './modals.js?v=109';
-import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=4';
-import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=1';
+import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=5';
+import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=2';
 import {
   handleAccessibilityLinkClick,
   isAccessibilityModalOpen,
   openAccessibilityModal
-} from './accessibility-modal.js?v=4';
+} from './accessibility-modal.js?v=5';
 import { renderInteractiveDemoShell } from './sample-demo.js?v=4';
 import { renderOnboardingWizardModal } from './onboarding.js?v=1';
 import {
@@ -162,12 +168,12 @@ import {
   initLiquidGlassStage,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=119';
+} from './liquid-glass-nav.js?v=120';
 import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
-} from './scroll-reveal.js?v=1';
+} from './scroll-reveal.js?v=2';
 import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=1';
 import { applyRubberBandContainers, initRubberBandScrolling } from './rubber-band.js?v=2';
 import {
@@ -187,7 +193,7 @@ import {
 } from './note-reminder.js?v=2';
 import { PRESENCE_HEARTBEAT_MS } from './presence-utils.js?v=1';
 
-const FALLBACK_WEB_APP_VERSION = 'v128';
+const FALLBACK_WEB_APP_VERSION = 'v135';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -420,13 +426,22 @@ try {
 let pendingNavAnim = null;
 let pendingFocusGeminiInput = false;
 let pendingModalCloseTimer = null;
+let cancelModalCloseAnim = null;
+let lastAnimatedModalObj = null;
 let pendingGeminiCloseTimer = null;
 let pendingNoteDetailCloseTimer = null;
+let cancelDetailNoteCloseAnim = null;
+let isClosingNoteDetail = false;
+let detailNoteSessionSeq = 0;
+let activeDetailNoteOrigin = null;
+let lastDetailNoteTriggerEl = null;
 let pendingItemDetailCloseTimer = null;
+let cancelDetailItemCloseAnim = null;
 let pendingItemDetailPostAnimTimer = null;
 let lastItemDetailOpenedAtMs = 0;
 let detailItemSessionSeq = 0;
 let isClosingAssignmentDetail = false;
+let activeDetailItemOrigin = null;
 let lastDetailItemTriggerEl = null;
 let lastProgressPct = null;
 let landingAnimDone = false;
@@ -950,18 +965,29 @@ async function fetchBuildInfo() {
   }
 }
 
-function openModal(modalDescriptor) {
+function openModal(modalDescriptor, sourceEl = null) {
   if (pendingModalCloseTimer) {
     clearTimeout(pendingModalCloseTimer);
     pendingModalCloseTimer = null;
   }
+  if (cancelModalCloseAnim) {
+    cancelModalCloseAnim();
+    cancelModalCloseAnim = null;
+  }
   const activeEl = document.activeElement;
-  if (
-    activeEl instanceof HTMLElement &&
-    activeEl !== document.body &&
-    (!modalRoot || !modalRoot.contains(activeEl))
-  ) {
-    lastModalTriggerEl = activeEl;
+  const recentTrigger = getRecentTriggerElement();
+  const candidate =
+    sourceEl instanceof HTMLElement
+      ? sourceEl
+      : recentTrigger instanceof HTMLElement && (!modalRoot || !modalRoot.contains(recentTrigger))
+        ? recentTrigger
+        : activeEl instanceof HTMLElement &&
+            activeEl !== document.body &&
+            (!modalRoot || !modalRoot.contains(activeEl))
+          ? activeEl
+          : null;
+  if (candidate) {
+    lastModalTriggerEl = candidate;
   }
   state.modal = modalDescriptor;
   renderModal();
@@ -982,12 +1008,17 @@ function clearDetailItemState() {
     clearTimeout(pendingItemDetailCloseTimer);
     pendingItemDetailCloseTimer = null;
   }
+  if (cancelDetailItemCloseAnim) {
+    cancelDetailItemCloseAnim();
+    cancelDetailItemCloseAnim = null;
+  }
   if (pendingItemDetailPostAnimTimer) {
     clearTimeout(pendingItemDetailPostAnimTimer);
     pendingItemDetailPostAnimTimer = null;
   }
   lastItemDetailOpenedAtMs = 0;
   isClosingAssignmentDetail = false;
+  activeDetailItemOrigin = null;
   state.detailItemKey = null;
   state.detailItemFallback = null;
   state.detailItemCourse = null;
@@ -996,14 +1027,28 @@ function clearDetailItemState() {
   state.detailItemProxyNeedsCommentsUpdate = false;
 }
 
-function restoreDetailItemFocus() {
+function restoreDetailItemFocus(cardKey = '') {
   const trigger = lastDetailItemTriggerEl;
   lastDetailItemTriggerEl = null;
-  if (trigger && typeof trigger.focus === 'function' && document.contains(trigger)) {
+  let target = trigger && document.contains(trigger) ? trigger : null;
+  if (!target && cardKey && appRoot) {
     try {
-      trigger.focus({ preventScroll: true });
+      const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(cardKey)
+        : cardKey.replace(/"/g, '\\"');
+      target = appRoot.querySelector(`[data-card-key="${escaped}"]`);
     } catch {
-      trigger.focus();
+      target = null;
+    }
+  }
+  if (target instanceof HTMLElement) {
+    if (!target.hasAttribute('tabindex') && target.tagName !== 'BUTTON' && target.tagName !== 'A') {
+      target.setAttribute('tabindex', '-1');
+    }
+    try {
+      target.focus({ preventScroll: true });
+    } catch {
+      target.focus();
     }
   }
 }
@@ -1049,7 +1094,7 @@ function patchOpenAssignmentDetailOverlay() {
   return true;
 }
 
-function openAssignmentDetailScreen(item, course) {
+function openAssignmentDetailScreen(item, course, sourceEl = null) {
   const key = item?.docId || item?.itemId;
   if (!key) return;
   detailItemSessionSeq += 1;
@@ -1057,6 +1102,10 @@ function openAssignmentDetailScreen(item, course) {
   if (pendingItemDetailCloseTimer) {
     clearTimeout(pendingItemDetailCloseTimer);
     pendingItemDetailCloseTimer = null;
+  }
+  if (cancelDetailItemCloseAnim) {
+    cancelDetailItemCloseAnim();
+    cancelDetailItemCloseAnim = null;
   }
   if (pendingItemDetailPostAnimTimer) {
     clearTimeout(pendingItemDetailPostAnimTimer);
@@ -1066,16 +1115,26 @@ function openAssignmentDetailScreen(item, course) {
     clearTimeout(pendingNoteDetailCloseTimer);
     pendingNoteDetailCloseTimer = null;
   }
+  if (cancelDetailNoteCloseAnim) {
+    cancelDetailNoteCloseAnim();
+    cancelDetailNoteCloseAnim = null;
+  }
   isClosingAssignmentDetail = false;
+  isClosingNoteDetail = false;
   state.detailNoteDocId = null;
 
-  const activeEl = document.activeElement;
-  if (
-    wasClosedOrClosing &&
-    activeEl instanceof HTMLElement &&
-    !activeEl.closest('.assignment-detail-overlay')
-  ) {
-    lastDetailItemTriggerEl = activeEl;
+  const cardKey = `item:${key}`;
+  if (wasClosedOrClosing) {
+    activeDetailItemOrigin = captureCardTransitionOrigin(sourceEl, cardKey);
+    const activeEl = document.activeElement;
+    if (sourceEl instanceof HTMLElement) {
+      lastDetailItemTriggerEl = sourceEl;
+    } else if (
+      activeEl instanceof HTMLElement &&
+      !activeEl.closest('.assignment-detail-overlay')
+    ) {
+      lastDetailItemTriggerEl = activeEl;
+    }
   }
 
   const canRefresh = canRefreshCanvasSubmission(item);
@@ -1113,31 +1172,37 @@ function closeAssignmentDetailScreen() {
     clearTimeout(pendingItemDetailCloseTimer);
     pendingItemDetailCloseTimer = null;
   }
+  if (cancelDetailItemCloseAnim) {
+    cancelDetailItemCloseAnim();
+    cancelDetailItemCloseAnim = null;
+  }
   if (pendingItemDetailPostAnimTimer) {
     clearTimeout(pendingItemDetailPostAnimTimer);
     pendingItemDetailPostAnimTimer = null;
   }
-  const reducedMotion = Boolean(
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
+  const closingCardKey = `item:${state.detailItemKey}`;
+  const savedOrigin = activeDetailItemOrigin;
   const overlay = appRoot?.querySelector('.assignment-detail-overlay');
-  if (overlay && !reducedMotion) {
-    overlay.classList.remove('is-entering');
-    overlay.classList.add('closing');
-    const closeSeq = detailItemSessionSeq;
-    pendingItemDetailCloseTimer = setTimeout(() => {
-      pendingItemDetailCloseTimer = null;
-      if (closeSeq !== detailItemSessionSeq) return;
-      clearDetailItemState();
-      render();
-      restoreDetailItemFocus();
-    }, 150);
-  } else {
+  const closeSeq = detailItemSessionSeq;
+  const finishClose = () => {
+    cancelDetailItemCloseAnim = null;
+    pendingItemDetailCloseTimer = null;
+    if (closeSeq !== detailItemSessionSeq) return;
     clearDetailItemState();
     render();
-    restoreDetailItemFocus();
+    restoreDetailItemFocus(closingCardKey);
+  };
+  if (overlay instanceof HTMLElement) {
+    cancelDetailItemCloseAnim = animateDetailBackToCard(overlay, {
+      cardKey: closingCardKey,
+      fallbackRect: savedOrigin?.rect || null,
+      borderRadius: savedOrigin?.borderRadius || '22px',
+      rootContainer: appRoot || document,
+      onFrameWake: wakeLiquidGlassStage,
+      onDone: finishClose
+    });
+  } else {
+    finishClose();
   }
 }
 
@@ -1243,26 +1308,37 @@ function restoreModalFocus() {
 
 function closeModal() {
   const backdrop = modalRoot?.querySelector('.modal-backdrop');
+  const activeSheet = modalRoot?.querySelector('.modal-sheet');
   if (!state.modal && !backdrop && (!modalRoot || !modalRoot.childNodes.length)) return;
   if (pendingModalCloseTimer) {
     clearTimeout(pendingModalCloseTimer);
     pendingModalCloseTimer = null;
   }
+  if (cancelModalCloseAnim) {
+    cancelModalCloseAnim();
+    cancelModalCloseAnim = null;
+  }
   detachModalFocusTrap();
-  if (backdrop) {
-    backdrop.classList.add('closing');
-    syncStageFocus(false);
-    pendingModalCloseTimer = setTimeout(() => {
-      pendingModalCloseTimer = null;
-      state.modal = null;
-      renderModal();
-      restoreModalFocus();
-    }, 150);
-  } else {
+  const finishClose = () => {
+    cancelModalCloseAnim = null;
+    pendingModalCloseTimer = null;
+    lastAnimatedModalObj = null;
     state.modal = null;
     syncStageFocus(false);
     renderModal();
     restoreModalFocus();
+  };
+  if (backdrop && activeSheet instanceof HTMLElement) {
+    syncStageFocus(false);
+    cancelModalCloseAnim = animateSheetBackToTrigger(backdrop, activeSheet, lastModalTriggerEl, {
+      onDone: finishClose
+    });
+  } else if (backdrop) {
+    backdrop.classList.add('closing');
+    syncStageFocus(false);
+    pendingModalCloseTimer = setTimeout(finishClose, 145);
+  } else {
+    finishClose();
   }
 }
 
@@ -1358,42 +1434,113 @@ function closeGeminiOverlay() {
   }
 }
 
-function openNoteDetailScreen(note) {
+function restoreDetailNoteFocus(cardKey = '') {
+  const trigger = lastDetailNoteTriggerEl;
+  lastDetailNoteTriggerEl = null;
+  let target = trigger && document.contains(trigger) ? trigger : null;
+  if (!target && cardKey && appRoot) {
+    try {
+      const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(cardKey)
+        : cardKey.replace(/"/g, '\\"');
+      target = appRoot.querySelector(`[data-card-key="${escaped}"]`);
+    } catch {
+      target = null;
+    }
+  }
+  if (target instanceof HTMLElement) {
+    if (!target.hasAttribute('tabindex') && target.tagName !== 'BUTTON' && target.tagName !== 'A') {
+      target.setAttribute('tabindex', '-1');
+    }
+    try {
+      target.focus({ preventScroll: true });
+    } catch {
+      target.focus();
+    }
+  }
+}
+
+function openNoteDetailScreen(note, sourceEl = null) {
   if (!note?.docId) return;
+  detailNoteSessionSeq += 1;
+  const wasClosedOrClosing = !state.detailNoteDocId || isClosingNoteDetail;
   if (pendingNoteDetailCloseTimer) {
     clearTimeout(pendingNoteDetailCloseTimer);
     pendingNoteDetailCloseTimer = null;
+  }
+  if (cancelDetailNoteCloseAnim) {
+    cancelDetailNoteCloseAnim();
+    cancelDetailNoteCloseAnim = null;
   }
   if (pendingItemDetailCloseTimer) {
     clearTimeout(pendingItemDetailCloseTimer);
     pendingItemDetailCloseTimer = null;
   }
+  isClosingNoteDetail = false;
   clearDetailItemState();
-  if (state.detailNoteDocId !== note.docId) {
+  const cardKey = `note:${note.docId}`;
+  if (wasClosedOrClosing) {
+    activeDetailNoteOrigin = captureCardTransitionOrigin(sourceEl, cardKey);
+    const activeEl = document.activeElement;
+    if (sourceEl instanceof HTMLElement) {
+      lastDetailNoteTriggerEl = sourceEl;
+    } else if (activeEl instanceof HTMLElement && !activeEl.closest('.note-detail-overlay')) {
+      lastDetailNoteTriggerEl = activeEl;
+    }
+  }
+  if (wasClosedOrClosing || state.detailNoteDocId !== note.docId) {
     pendingNavAnim = 'note-detail-in';
   }
   state.detailNoteDocId = note.docId;
   render();
+
+  const backBtn = appRoot?.querySelector('.note-detail-overlay:not(.assignment-detail-overlay) .note-detail-header .icon-btn');
+  if (backBtn instanceof HTMLElement) {
+    try {
+      backBtn.focus({ preventScroll: true });
+    } catch {
+      backBtn.focus();
+    }
+  }
 }
 
 function closeNoteDetailScreen() {
-  if (!state.detailNoteDocId) return;
+  if (!state.detailNoteDocId || isClosingNoteDetail) return;
+  detailNoteSessionSeq += 1;
+  isClosingNoteDetail = true;
   if (pendingNoteDetailCloseTimer) {
     clearTimeout(pendingNoteDetailCloseTimer);
     pendingNoteDetailCloseTimer = null;
   }
+  if (cancelDetailNoteCloseAnim) {
+    cancelDetailNoteCloseAnim();
+    cancelDetailNoteCloseAnim = null;
+  }
+  const closingCardKey = `note:${state.detailNoteDocId}`;
+  const savedOrigin = activeDetailNoteOrigin;
+  const closeSeq = detailNoteSessionSeq;
   const overlay = appRoot?.querySelector('.note-detail-overlay:not(.assignment-detail-overlay)');
-  if (overlay) {
-    overlay.classList.remove('is-entering');
-    overlay.classList.add('closing');
-    pendingNoteDetailCloseTimer = setTimeout(() => {
-      pendingNoteDetailCloseTimer = null;
-      state.detailNoteDocId = null;
-      render();
-    }, 155);
-  } else {
+  const finishClose = () => {
+    cancelDetailNoteCloseAnim = null;
+    pendingNoteDetailCloseTimer = null;
+    if (closeSeq !== detailNoteSessionSeq) return;
+    isClosingNoteDetail = false;
+    activeDetailNoteOrigin = null;
     state.detailNoteDocId = null;
     render();
+    restoreDetailNoteFocus(closingCardKey);
+  };
+  if (overlay instanceof HTMLElement) {
+    cancelDetailNoteCloseAnim = animateDetailBackToCard(overlay, {
+      cardKey: closingCardKey,
+      fallbackRect: savedOrigin?.rect || null,
+      borderRadius: savedOrigin?.borderRadius || '22px',
+      rootContainer: appRoot || document,
+      onFrameWake: wakeLiquidGlassStage,
+      onDone: finishClose
+    });
+  } else {
+    finishClose();
   }
 }
 
@@ -3103,13 +3250,13 @@ async function setAnnouncementReadState(announcement, nextRead) {
   }
 }
 
-function openAnnouncementDetail(announcement) {
+function openAnnouncementDetail(announcement, sourceEl = null) {
   if (!announcement) return;
   const nextAnn = announcement.read ? announcement : { ...announcement, read: true };
   if (!announcement.read) {
     setAnnouncementReadState(announcement, true);
   }
-  openModal({ type: 'announcementDetail', announcement: nextAnn });
+  openModal({ type: 'announcementDetail', announcement: nextAnn }, sourceEl);
 }
 
 async function handleToggleAnnouncementRead(announcement) {
@@ -3579,13 +3726,19 @@ function render() {
         onOpenFeedback: ({ category = 'bug' } = {}) => openModal({ type: 'feedback', initialCategory: category }),
         onOpenPrivacy: openPrivacyModalWithLinks,
         onOpenTerms: openTermsModalWithLinks,
-        onOpenAccessibility: openAccessibilityModalWithLinks
+        onOpenAccessibility: openAccessibilityModalWithLinks,
+        onLayoutMotion: wakeLiquidGlassStage
       })
     );
     observeScrollReveals(appRoot, {
       scope: 'landing',
       controllerId: 'landing-main',
       scrollRoot: null,
+      rootMargin: '0px 0px -64px 0px',
+      threshold: 0.06,
+      maxStaggerIndex: 6,
+      staggerStepMs: 55,
+      animDurationMs: 440,
       onReveal: wakeLiquidGlassStage
     });
     notifyLiquidGlassLayout(state.theme);
@@ -3593,17 +3746,29 @@ function render() {
   }
 
   const switchedTab = navAnim === 'tab-next' || navAnim === 'tab-prev' || navAnim === 'tab-fade';
-  const isFirstTabVisit = !visitedTabScopes.has(state.activeTab);
-  if (switchedTab && isFirstTabVisit) {
+  if (switchedTab) {
     resetScrollRevealScope(state.activeTab);
   }
 
-  appRoot.appendChild(renderWorkspaceShell(navAnim, isFirstTabVisit));
+  appRoot.appendChild(renderWorkspaceShell(navAnim, switchedTab));
   visitedTabScopes.add(state.activeTab);
 
-  if (navAnim === 'item-detail-in' || navAnim === 'note-detail-in') {
-    const enteringOverlay = appRoot.querySelector('.note-detail-overlay.is-entering');
-    if (enteringOverlay) applyTriggerOriginToElement(enteringOverlay);
+  if (navAnim === 'item-detail-in') {
+    const enteringOverlay = appRoot.querySelector('.assignment-detail-overlay.is-entering');
+    if (enteringOverlay instanceof HTMLElement) {
+      const animated = animateCardToDetail(enteringOverlay, activeDetailItemOrigin, {
+        onFrameWake: wakeLiquidGlassStage
+      });
+      if (!animated) applyTriggerOriginToElement(enteringOverlay);
+    }
+  } else if (navAnim === 'note-detail-in') {
+    const enteringOverlay = appRoot.querySelector('.note-detail-overlay:not(.assignment-detail-overlay).is-entering');
+    if (enteringOverlay instanceof HTMLElement) {
+      const animated = animateCardToDetail(enteringOverlay, activeDetailNoteOrigin, {
+        onFrameWake: wakeLiquidGlassStage
+      });
+      if (!animated) applyTriggerOriginToElement(enteringOverlay);
+    }
   }
   applyRubberBandContainers(appRoot);
 
@@ -3732,7 +3897,7 @@ function getDesktopRailSliderTrack() {
   return track;
 }
 
-function renderWorkspaceShell(navAnim = null, isFirstTabVisit = false) {
+function renderWorkspaceShell(navAnim = null, switchedTab = false) {
   const railName = state.profile?.displayName || state.user?.displayName || 'DueToday Student';
   const railEmail = state.profile?.email || state.user?.email || '';
   const railInitial = (railName.trim()[0] || 'D').toUpperCase();
@@ -3802,7 +3967,7 @@ function renderWorkspaceShell(navAnim = null, isFirstTabVisit = false) {
         : navAnim === 'tab-fade'
           ? ' anim-tab-fade'
           : '';
-  const shouldStagger = Boolean(stackAnimClass) && isFirstTabVisit;
+  const shouldStagger = Boolean(stackAnimClass);
   const mainStack = el('div', { className: `workspace-stack${stackAnimClass}` });
   const main = el('main', { id: 'main-content', tabIndex: '-1', className: 'workspace-main' }, mainStack);
   if (state.syncError) {
@@ -4572,9 +4737,13 @@ function sectionHeader(title, actionLabel, onAction) {
 function renderAnnouncementRowCard(ann) {
   const color = courseColor(ann?.courseColorIndex ?? 0);
   const snippet = String(ann?.messagePlain || '').replace(/\s+/g, ' ').trim();
+  const annKey = ann?.announcementId || ann?.docId || '';
   return el(
     'div',
-    { className: `announcement-card announcement-card-shell${ann?.read ? '' : ' unread'}` },
+    {
+      className: `announcement-card announcement-card-shell${ann?.read ? '' : ' unread'}`,
+      'data-card-key': annKey ? `ann:${annKey}` : undefined
+    },
     el('div', { className: 'accent-bar', style: { backgroundColor: color } }),
     el(
       'div',
@@ -4584,7 +4753,10 @@ function renderAnnouncementRowCard(ann) {
         {
           type: 'button',
           className: 'announcement-card-open',
-          onClick: () => openAnnouncementDetail(ann)
+          onClick: (e) => {
+            const cardRoot = e.currentTarget.closest('.announcement-card') || e.currentTarget;
+            openAnnouncementDetail(ann, cardRoot);
+          }
         },
         el(
           'div',
@@ -4835,11 +5007,13 @@ function renderClassCard(session, showLiveStatus) {
   if (session.location) metaParts.push(session.location);
   if (session.instructor) metaParts.push(session.instructor);
 
+  const classKey = session.docId || session.className || '';
   return el(
     'div',
     {
       className: 'item-card',
-      onClick: () => openModal({ type: 'class', session })
+      'data-card-key': classKey ? `class:${classKey}` : undefined,
+      onClick: (e) => openModal({ type: 'class', session }, e.currentTarget)
     },
     el('div', { className: 'accent-bar', style: { backgroundColor: courseColor(session.colorIndex) } }),
     el(
@@ -5391,12 +5565,14 @@ function renderAcademicItemCard(item, courseMap) {
   if (missing) cardClasses.push('is-missing');
   else if (unsubmittedLate) cardClasses.push('is-late');
 
+  const itemKey = item.docId || item.itemId || '';
   const animateCheck = consumeJustCompleted(item.docId);
   const cardEl = el(
     'div',
     {
       className: cardClasses.join(' '),
-      onClick: () => openAssignmentDetailScreen(item, course)
+      'data-card-key': itemKey ? `item:${itemKey}` : undefined,
+      onClick: (e) => openAssignmentDetailScreen(item, course, e.currentTarget)
     },
     el('div', { className: 'accent-bar', style: { backgroundColor: color } }),
     el(
@@ -5553,7 +5729,8 @@ function renderNoteCard(note, { enableDrag = false } = {}) {
     'div',
     {
       className: `item-card${done ? ' done' : ''}`,
-      onClick: () => openNoteDetailScreen(note)
+      'data-card-key': note.docId ? `note:${note.docId}` : undefined,
+      onClick: (e) => openNoteDetailScreen(note, e.currentTarget)
     },
     el('div', { className: 'accent-bar', style: { backgroundColor: courseColor(note.colorIndex) } }),
     el(
@@ -6767,10 +6944,21 @@ function renderModal() {
       })
     );
   }
+  const activeBackdrop = modalRoot?.querySelector('.modal-backdrop');
   const activeSheet = modalRoot?.querySelector('.modal-sheet');
   detachModalFocusTrap();
   if (activeSheet) {
-    applyTriggerOriginToElement(activeSheet);
+    const isFreshModalOpen = lastAnimatedModalObj !== state.modal;
+    lastAnimatedModalObj = state.modal;
+    if (isFreshModalOpen) {
+      animateSheetFromTrigger(activeBackdrop, activeSheet, lastModalTriggerEl, {
+        onFrameWake: wakeLiquidGlassStage
+      });
+    } else {
+      if (activeBackdrop instanceof HTMLElement) activeBackdrop.dataset.flipManaged = 'true';
+      if (activeSheet instanceof HTMLElement) activeSheet.dataset.flipManaged = 'true';
+      applyTriggerOriginToElement(activeSheet, lastModalTriggerEl);
+    }
     applyRubberBandContainers(modalRoot);
     if (!activeSheet.hasAttribute('tabindex')) {
       activeSheet.setAttribute('tabindex', '-1');

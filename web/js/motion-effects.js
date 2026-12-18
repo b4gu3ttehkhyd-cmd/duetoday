@@ -19,7 +19,15 @@ const odometerPrevValues = new Map();
 const recentlyCompletedIds = new Map();
 
 let lastPointerOrigin = { x: 0, y: 0, atMs: 0 };
+let lastTriggerRecord = { el: null, rect: null, atMs: 0 };
 let pointerTrackerInstalled = false;
+
+export const MOTION_EASE_OUT = 'cubic-bezier(0.16, 1, 0.3, 1)';
+export const MOTION_EASE_EXIT = 'cubic-bezier(0.4, 0, 0.2, 1)';
+export const CARD_ENTER_MS = 250;
+export const CARD_EXIT_MS = 160;
+export const SHEET_ENTER_MS = 230;
+export const SHEET_EXIT_MS = 145;
 
 export function isReducedMotion() {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -30,6 +38,28 @@ export function isReducedMotion() {
   }
 }
 
+function snapshotRect(rect) {
+  if (!rect) return null;
+  const width = Number(rect.width) || 0;
+  const height = Number(rect.height) || 0;
+  if (width <= 0 || height <= 0) return null;
+  return {
+    left: Number(rect.left) || 0,
+    top: Number(rect.top) || 0,
+    width,
+    height
+  };
+}
+
+function readElementRect(el) {
+  if (!(el instanceof Element) || !el.isConnected) return null;
+  try {
+    return snapshotRect(el.getBoundingClientRect());
+  } catch {
+    return null;
+  }
+}
+
 export function installTriggerOriginTracker() {
   if (pointerTrackerInstalled || typeof document === 'undefined') return;
   pointerTrackerInstalled = true;
@@ -37,13 +67,19 @@ export function installTriggerOriginTracker() {
     if (!e) return;
     let x = typeof e.clientX === 'number' && e.clientX > 0 ? e.clientX : 0;
     let y = typeof e.clientY === 'number' && e.clientY > 0 ? e.clientY : 0;
-    if ((!x && !y) && e.target instanceof Element) {
-      const btn = e.target.closest('button, a, [role="button"], [role="tab"], .item-card, .course-row');
-      if (btn) {
-        const r = btn.getBoundingClientRect();
-        if (r.width > 0 || r.height > 0) {
-          x = r.left + r.width / 2;
-          y = r.top + r.height / 2;
+    let matchedEl = null;
+    if (e.target instanceof Element) {
+      matchedEl = e.target.closest(
+        '[data-card-key], .item-card, .announcement-card, button, a, [role="button"], [role="tab"], .course-row'
+      );
+      if (matchedEl) {
+        const r = readElementRect(matchedEl);
+        if (r) {
+          lastTriggerRecord = { el: matchedEl, rect: r, atMs: Date.now() };
+          if (!x && !y) {
+            x = r.left + r.width / 2;
+            y = r.top + r.height / 2;
+          }
         }
       }
     }
@@ -55,17 +91,293 @@ export function installTriggerOriginTracker() {
   document.addEventListener('click', record, { capture: true, passive: true });
 }
 
-export function getRecentTriggerOrigin(triggerEl = null) {
-  if (triggerEl instanceof Element) {
-    const r = triggerEl.getBoundingClientRect();
-    if (r.width > 0 || r.height > 0) {
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    }
-  }
-  if (Date.now() - lastPointerOrigin.atMs <= 750 && (lastPointerOrigin.x > 0 || lastPointerOrigin.y > 0)) {
-    return { x: lastPointerOrigin.x, y: lastPointerOrigin.y };
+export function getRecentTriggerElement(maxAgeMs = 850) {
+  if (Date.now() - lastTriggerRecord.atMs > maxAgeMs) return null;
+  if (lastTriggerRecord.el instanceof Element && lastTriggerRecord.el.isConnected) {
+    return lastTriggerRecord.el;
   }
   return null;
+}
+
+export function getRecentTriggerRect(triggerEl = null, maxAgeMs = 850) {
+  const direct = readElementRect(triggerEl);
+  if (direct) return direct;
+  if (Date.now() - lastTriggerRecord.atMs <= maxAgeMs) {
+    const live = readElementRect(lastTriggerRecord.el);
+    if (live) return live;
+    if (lastTriggerRecord.rect) return { ...lastTriggerRecord.rect };
+  }
+  if (Date.now() - lastPointerOrigin.atMs <= maxAgeMs && (lastPointerOrigin.x > 0 || lastPointerOrigin.y > 0)) {
+    return {
+      left: lastPointerOrigin.x - 24,
+      top: lastPointerOrigin.y - 18,
+      width: 48,
+      height: 36
+    };
+  }
+  return null;
+}
+
+export function getRecentTriggerOrigin(triggerEl = null) {
+  const rect = getRecentTriggerRect(triggerEl);
+  if (rect) {
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  }
+  return null;
+}
+
+/**
+ * Pure FLIP geometry helper: computes the transform that maps a target surface
+ * (`toRect`) back onto a source card/button (`fromRect`) using center translation
+ * and clamped non-degenerate scaling.
+ */
+export function computeFlipTransform(fromRect, toRect, { minScale = 0.2, maxScale = 1.0 } = {}) {
+  if (!fromRect || !toRect || toRect.width <= 0 || toRect.height <= 0 || fromRect.width <= 0 || fromRect.height <= 0) {
+    return null;
+  }
+  const fromCx = fromRect.left + fromRect.width / 2;
+  const fromCy = fromRect.top + fromRect.height / 2;
+  const toCx = toRect.left + toRect.width / 2;
+  const toCy = toRect.top + toRect.height / 2;
+
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const sx = clamp(fromRect.width / toRect.width, minScale, maxScale);
+  const sy = clamp(fromRect.height / toRect.height, minScale, maxScale);
+  const dx = fromCx - toCx;
+  const dy = fromCy - toCy;
+
+  // Origin percent inside target element closest to the trigger button/card
+  const originXPct = clamp(((fromCx - toRect.left) / toRect.width) * 100, 6, 94);
+  const originYPct = clamp(((fromCy - toRect.top) / toRect.height) * 100, 6, 94);
+
+  return { dx, dy, sx, sy, originXPct, originYPct };
+}
+
+/**
+ * Captures the exact viewport slot and corner radius of a tapped card before
+ * opening its full-screen detail view so the detail surface morphs seamlessly
+ * out of that exact card and collapses back into it on Back/close.
+ */
+export function captureCardTransitionOrigin(elOrEvent = null, cardKey = '') {
+  let cardEl = null;
+  if (elOrEvent instanceof Element) {
+    cardEl = elOrEvent.closest('[data-card-key]') || elOrEvent;
+  } else if (elOrEvent && elOrEvent.currentTarget instanceof Element) {
+    cardEl = elOrEvent.currentTarget.closest('[data-card-key]') || elOrEvent.currentTarget;
+  } else if (elOrEvent && elOrEvent.target instanceof Element) {
+    cardEl = elOrEvent.target.closest('[data-card-key], .item-card, .announcement-card');
+  }
+  if (!cardEl && cardKey && typeof document !== 'undefined') {
+    try {
+      const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(String(cardKey))
+        : String(cardKey).replace(/"/g, '\\"');
+      cardEl = document.querySelector(`[data-card-key="${escaped}"]`);
+    } catch {
+      cardEl = null;
+    }
+  }
+  if (!cardEl) {
+    cardEl = getRecentTriggerElement();
+  }
+  const rect = readElementRect(cardEl) || getRecentTriggerRect();
+  if (!rect) return null;
+  let borderRadius = '22px';
+  if (cardEl && typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    try {
+      const computed = window.getComputedStyle(cardEl).borderRadius;
+      if (computed && computed !== '0px') borderRadius = computed;
+    } catch {
+      // Keep default 22px
+    }
+  }
+  return {
+    cardKey: String(cardKey || cardEl?.getAttribute?.('data-card-key') || ''),
+    rect,
+    borderRadius,
+    atMs: Date.now()
+  };
+}
+
+function cancelElementAnimations(el) {
+  if (!el || typeof el.getAnimations !== 'function') return;
+  try {
+    el.getAnimations().forEach((anim) => anim.cancel());
+  } catch {
+    // Ignore unsupported animation APIs
+  }
+}
+
+function findLiveCardRect(cardKey, rootContainer = typeof document !== 'undefined' ? document : null) {
+  if (!cardKey || !rootContainer || typeof rootContainer.querySelector !== 'function') return null;
+  try {
+    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(String(cardKey))
+      : String(cardKey).replace(/"/g, '\\"');
+    const cardEl = rootContainer.querySelector(`[data-card-key="${escaped}"]`);
+    return readElementRect(cardEl);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Expands a full-screen detail overlay continuously from the tapped card's
+ * exact list/grid position (FLIP morph via WAAPI). Fast non-linear ease-out,
+ * zero flicker, and clean reduced-motion fallback.
+ */
+export function animateCardToDetail(
+  overlayEl,
+  origin = null,
+  { durationMs = CARD_ENTER_MS, onFrameWake = null } = {}
+) {
+  if (!(overlayEl instanceof HTMLElement)) return false;
+  cancelElementAnimations(overlayEl);
+  if (isReducedMotion() || typeof overlayEl.animate !== 'function') {
+    delete overlayEl.dataset.flipManaged;
+    overlayEl.classList.remove('is-entering');
+    return false;
+  }
+  const toRect = readElementRect(overlayEl);
+  const fromRect = origin?.rect || getRecentTriggerRect();
+  const flip = computeFlipTransform(fromRect, toRect, { minScale: 0.16, maxScale: 1 });
+  if (!flip) return false;
+
+  overlayEl.dataset.flipManaged = 'true';
+  overlayEl.classList.remove('is-entering');
+  overlayEl.style.transformOrigin = '50% 50%';
+  const startRadius = origin?.borderRadius || '22px';
+  const startTransform = `translate3d(${flip.dx.toFixed(1)}px, ${flip.dy.toFixed(1)}px, 0) scale(${flip.sx.toFixed(4)}, ${flip.sy.toFixed(4)})`;
+
+  try {
+    const anim = overlayEl.animate(
+      [
+        {
+          transform: startTransform,
+          borderRadius: startRadius,
+          opacity: 0.72,
+          boxShadow: '0 22px 48px rgba(15, 23, 42, 0.24)'
+        },
+        {
+          transform: 'translate3d(0, 0, 0) scale(1, 1)',
+          borderRadius: '0px',
+          opacity: 1,
+          boxShadow: '0 0 0 rgba(15, 23, 42, 0)'
+        }
+      ],
+      {
+        duration: durationMs,
+        easing: MOTION_EASE_OUT,
+        fill: 'none'
+      }
+    );
+    const inner = overlayEl.firstElementChild;
+    if (inner instanceof HTMLElement && typeof inner.animate === 'function') {
+      cancelElementAnimations(inner);
+      inner.animate(
+        [
+          { opacity: 0.45 },
+          { opacity: 1 }
+        ],
+        {
+          duration: Math.round(durationMs * 0.68),
+          easing: MOTION_EASE_OUT,
+          fill: 'none'
+        }
+      );
+    }
+    if (typeof onFrameWake === 'function') onFrameWake(durationMs + 60);
+    anim.onfinish = () => {
+      overlayEl.style.transformOrigin = '';
+    };
+    return true;
+  } catch {
+    delete overlayEl.dataset.flipManaged;
+    return false;
+  }
+}
+
+/**
+ * Reverses the card-to-detail transition: shrinks the detail overlay directly
+ * back into the original card's exact live slot in the list/grid. Strictly
+ * faster than entrance (160ms vs 250ms) and respects reduced motion.
+ */
+export function animateDetailBackToCard(
+  overlayEl,
+  {
+    cardKey = '',
+    fallbackRect = null,
+    borderRadius = '22px',
+    rootContainer = typeof document !== 'undefined' ? document : null,
+    durationMs = CARD_EXIT_MS,
+    onFrameWake = null,
+    onDone = null
+  } = {}
+) {
+  let finished = false;
+  const finishOnce = () => {
+    if (finished) return;
+    finished = true;
+    if (typeof onDone === 'function') onDone();
+  };
+
+  if (!(overlayEl instanceof HTMLElement) || isReducedMotion() || typeof overlayEl.animate !== 'function') {
+    finishOnce();
+    return null;
+  }
+
+  cancelElementAnimations(overlayEl);
+  const fromRect = readElementRect(overlayEl);
+  const targetRect = findLiveCardRect(cardKey, rootContainer) || fallbackRect;
+  const flip = computeFlipTransform(targetRect, fromRect, { minScale: 0.16, maxScale: 1 });
+
+  overlayEl.dataset.flipManaged = 'true';
+  overlayEl.classList.remove('is-entering', 'closing');
+  overlayEl.style.pointerEvents = 'none';
+  overlayEl.style.transformOrigin = '50% 50%';
+
+  const endTransform = flip
+    ? `translate3d(${flip.dx.toFixed(1)}px, ${flip.dy.toFixed(1)}px, 0) scale(${flip.sx.toFixed(4)}, ${flip.sy.toFixed(4)})`
+    : 'translate3d(0, 14px, 0) scale(0.96)';
+
+  const safetyTimer = setTimeout(finishOnce, durationMs + 50);
+  try {
+    const anim = overlayEl.animate(
+      [
+        {
+          transform: 'translate3d(0, 0, 0) scale(1, 1)',
+          borderRadius: '0px',
+          opacity: 1
+        },
+        {
+          transform: endTransform,
+          borderRadius: flip ? borderRadius : '16px',
+          opacity: 0.12
+        }
+      ],
+      {
+        duration: durationMs,
+        easing: MOTION_EASE_EXIT,
+        fill: 'forwards'
+      }
+    );
+    if (typeof onFrameWake === 'function') onFrameWake(durationMs + 50);
+    anim.onfinish = () => {
+      clearTimeout(safetyTimer);
+      finishOnce();
+    };
+    anim.oncancel = () => {
+      clearTimeout(safetyTimer);
+    };
+    return () => {
+      clearTimeout(safetyTimer);
+      anim.cancel();
+    };
+  } catch {
+    clearTimeout(safetyTimer);
+    finishOnce();
+    return null;
+  }
 }
 
 /**
@@ -79,15 +391,179 @@ export function applyTriggerOriginToElement(targetEl, triggerEl = null) {
   const vw = window.innerWidth || 1024;
   const vh = window.innerHeight || 768;
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-  const oxPct = clamp(Math.round((origin.x / vw) * 100), 12, 88);
-  const oyPct = clamp(Math.round((origin.y / vh) * 100), 12, 88);
-  const dx = clamp(Math.round((origin.x - vw / 2) * 0.24), -84, 84);
-  const dy = clamp(Math.round((origin.y - vh / 2) * 0.22), -72, 72);
+  const oxPct = clamp(Math.round((origin.x / vw) * 100), 8, 92);
+  const oyPct = clamp(Math.round((origin.y / vh) * 100), 8, 92);
+  const dx = clamp(Math.round((origin.x - vw / 2) * 0.28), -96, 96);
+  const dy = clamp(Math.round((origin.y - vh / 2) * 0.26), -84, 84);
   targetEl.style.setProperty('--origin-x', `${oxPct}%`);
   targetEl.style.setProperty('--origin-y', `${oyPct}%`);
   targetEl.style.setProperty('--origin-dx', `${dx}px`);
   targetEl.style.setProperty('--origin-dy', `${dy}px`);
   targetEl.classList.add('has-trigger-origin');
+}
+
+/**
+ * Grows a modal, sheet, or menu panel directly out of the button/card that opened
+ * it and stores that anchor so closing collapses it back into the same control.
+ */
+export function animateSheetFromTrigger(
+  backdropEl,
+  sheetEl,
+  triggerEl = null,
+  { durationMs = SHEET_ENTER_MS, onFrameWake = null } = {}
+) {
+  if (!(sheetEl instanceof HTMLElement)) return false;
+  applyTriggerOriginToElement(sheetEl, triggerEl);
+  const resolvedTrigger =
+    triggerEl instanceof Element && triggerEl.isConnected
+      ? triggerEl
+      : getRecentTriggerElement();
+  const triggerRect = getRecentTriggerRect(resolvedTrigger);
+  sheetEl._dtTriggerMeta = {
+    el: resolvedTrigger || null,
+    rect: triggerRect || null
+  };
+
+  if (isReducedMotion() || typeof sheetEl.animate !== 'function') {
+    if (backdropEl instanceof HTMLElement) delete backdropEl.dataset.flipManaged;
+    delete sheetEl.dataset.flipManaged;
+    return false;
+  }
+
+  const sheetRect = readElementRect(sheetEl);
+  const flip = computeFlipTransform(triggerRect, sheetRect, { minScale: 0.34, maxScale: 0.94 });
+  if (!flip) return false;
+
+  if (backdropEl instanceof HTMLElement) {
+    cancelElementAnimations(backdropEl);
+    backdropEl.dataset.flipManaged = 'true';
+    backdropEl.animate(
+      [{ opacity: 0 }, { opacity: 1 }],
+      { duration: Math.min(180, durationMs), easing: MOTION_EASE_OUT, fill: 'none' }
+    );
+  }
+
+  cancelElementAnimations(sheetEl);
+  sheetEl.dataset.flipManaged = 'true';
+  sheetEl.style.transformOrigin = '50% 50%';
+  // Pull starting displacement smoothly toward the trigger control so the sheet visibly
+  // emerges from that exact button/card without extreme aspect-ratio distortion.
+  const startScale = Math.max(0.46, Math.min(0.86, Math.sqrt(flip.sx * flip.sy) * 1.15));
+  const pull = 0.62;
+  const startDx = flip.dx * pull;
+  const startDy = flip.dy * pull;
+
+  try {
+    const anim = sheetEl.animate(
+      [
+        {
+          transform: `translate3d(${startDx.toFixed(1)}px, ${startDy.toFixed(1)}px, 0) scale(${startScale.toFixed(3)})`,
+          opacity: 0.25
+        },
+        {
+          transform: 'translate3d(0, 0, 0) scale(1)',
+          opacity: 1
+        }
+      ],
+      {
+        duration: durationMs,
+        easing: MOTION_EASE_OUT,
+        fill: 'none'
+      }
+    );
+    if (typeof onFrameWake === 'function') onFrameWake(durationMs + 50);
+    anim.onfinish = () => {
+      sheetEl.style.transformOrigin = '';
+    };
+    return true;
+  } catch {
+    if (backdropEl instanceof HTMLElement) delete backdropEl.dataset.flipManaged;
+    delete sheetEl.dataset.flipManaged;
+    return false;
+  }
+}
+
+/**
+ * Collapses a modal, sheet, or menu panel smoothly back into the button/card that
+ * opened it (faster exit than entrance: 145ms vs 230ms).
+ */
+export function animateSheetBackToTrigger(
+  backdropEl,
+  sheetEl,
+  triggerEl = null,
+  { durationMs = SHEET_EXIT_MS, onDone = null } = {}
+) {
+  let finished = false;
+  const finishOnce = () => {
+    if (finished) return;
+    finished = true;
+    if (typeof onDone === 'function') onDone();
+  };
+
+  if (!(sheetEl instanceof HTMLElement) || isReducedMotion() || typeof sheetEl.animate !== 'function') {
+    finishOnce();
+    return null;
+  }
+
+  const savedMeta = sheetEl._dtTriggerMeta || null;
+  const liveRect =
+    readElementRect(triggerEl) ||
+    readElementRect(savedMeta?.el) ||
+    savedMeta?.rect ||
+    null;
+  const sheetRect = readElementRect(sheetEl);
+  const flip = computeFlipTransform(liveRect, sheetRect, { minScale: 0.34, maxScale: 0.94 });
+
+  if (backdropEl instanceof HTMLElement) {
+    cancelElementAnimations(backdropEl);
+    backdropEl.dataset.flipManaged = 'true';
+    backdropEl.style.pointerEvents = 'none';
+    backdropEl.animate(
+      [{ opacity: 1 }, { opacity: 0 }],
+      { duration: durationMs, easing: MOTION_EASE_EXIT, fill: 'forwards' }
+    );
+  }
+
+  cancelElementAnimations(sheetEl);
+  sheetEl.dataset.flipManaged = 'true';
+  sheetEl.style.transformOrigin = '50% 50%';
+
+  let endTransform = 'translate3d(0, 12px, 0) scale(0.93)';
+  if (flip) {
+    const endScale = Math.max(0.46, Math.min(0.86, Math.sqrt(flip.sx * flip.sy) * 1.15));
+    const pull = 0.62;
+    endTransform = `translate3d(${(flip.dx * pull).toFixed(1)}px, ${(flip.dy * pull).toFixed(1)}px, 0) scale(${endScale.toFixed(3)})`;
+  }
+
+  const safetyTimer = setTimeout(finishOnce, durationMs + 50);
+  try {
+    const anim = sheetEl.animate(
+      [
+        { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
+        { transform: endTransform, opacity: 0.05 }
+      ],
+      {
+        duration: durationMs,
+        easing: MOTION_EASE_EXIT,
+        fill: 'forwards'
+      }
+    );
+    anim.onfinish = () => {
+      clearTimeout(safetyTimer);
+      finishOnce();
+    };
+    anim.oncancel = () => {
+      clearTimeout(safetyTimer);
+    };
+    return () => {
+      clearTimeout(safetyTimer);
+      anim.cancel();
+    };
+  } catch {
+    clearTimeout(safetyTimer);
+    finishOnce();
+    return null;
+  }
 }
 
 /**

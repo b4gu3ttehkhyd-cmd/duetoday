@@ -1,6 +1,6 @@
 import { el, icon } from './dom.js?v=86';
 import { COURSE_PALETTE, courseColor, formatFullDueDateTime } from './formatters.js?v=33';
-import { flashButtonCopied } from './motion-effects.js?v=3';
+import { flashButtonCopied } from './motion-effects.js?v=4';
 import {
   computeNextTriggerMillis,
   formatNoteScheduleSummary,

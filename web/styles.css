@@ -8065,11 +8065,19 @@ body {
   background: transparent;
 }
 
-/* --- Liquid Glass Cards & Containers --- */
+/* --- Liquid Glass Cards & Containers (Unified Material Across Landing & Workspace) --- */
 .card,
 .item-card,
 .grade-card,
 .feature-card,
+.platform-card,
+.workflow-step,
+.canvas-compare-card,
+.canvas-safety-grid,
+.faq-item,
+.about-card,
+.trust-banner,
+.hero-trust-strip,
 .focus-hero-card,
 .admin-presence-card,
 .course-visibility-row,
@@ -8085,7 +8093,11 @@ body {
 .card-subtle,
 .focus-stat-cell,
 .ai-auto-rule-row,
-.info-callout {
+.info-callout,
+.exam-countdown-chip,
+.about-disclaimer,
+.feedback-placeholder-box,
+.apk-trust-box {
   background: var(--lg-card-subtle-bg);
   backdrop-filter: blur(18px) saturate(175%);
   -webkit-backdrop-filter: blur(18px) saturate(175%);
@@ -8099,6 +8111,9 @@ body {
 .item-card,
 .grade-card,
 .feature-card,
+.platform-card,
+.workflow-step,
+.faq-item,
 .course-visibility-row {
   transition:
     transform 0.24s var(--ease-spring),
@@ -8108,7 +8123,10 @@ body {
 
 .item-card:hover,
 .grade-card:hover,
-.feature-card:hover {
+.feature-card:hover,
+.platform-card:hover,
+.workflow-step:hover,
+.faq-item:hover {
   transform: translateY(-1.5px);
   border-color: color-mix(in srgb, var(--primary) 26%, var(--lg-rim-border));
 }
@@ -8862,9 +8880,9 @@ select.input:focus {
 
 .modal-sheet,
 .modal-sheet.modal-confirm {
-  background: color-mix(in srgb, var(--surface) 97%, transparent);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  background: var(--lg-sheet-bg);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
   border: 1px solid var(--lg-rim-border);
   box-shadow: var(--lg-shadow-sheet);
   border-radius: 30px 30px 0 0;
@@ -8971,6 +8989,18 @@ body:not(.no-webgl) #app-root :where(
   .detail-grade-card,
   .detail-comment-card,
   .feature-card,
+  .platform-card,
+  .workflow-step,
+  .canvas-compare-card,
+  .canvas-safety-grid,
+  .faq-item,
+  .about-card,
+  .trust-banner,
+  .hero-trust-strip,
+  .exam-countdown-chip,
+  .about-disclaimer,
+  .feedback-placeholder-box,
+  .apk-trust-box,
   .focus-hero-card,
   .focus-stat-cell,
   .ai-promo-card,
@@ -8994,7 +9024,7 @@ body:not(.no-webgl) #app-root :where(
   .sync-status-pill,
   .switch,
   .input
-):where(:not(.pulse-card):not(.hero-card):not(.lg-dock):not(.lg-dock-bubble):not(.lg-seg-thumb):not(.fab-extended)) {
+):where(:not(.pulse-card):not(.hero-card):not(.closing-cta-card):not(.lg-dock):not(.lg-dock-bubble):not(.lg-seg-thumb):not(.fab-extended)) {
   background: transparent;
   border-color: transparent;
   backdrop-filter: none;
@@ -9458,6 +9488,12 @@ body.no-webgl #app-root :is(
 
 .note-detail-overlay.closing .detail-anim-stagger {
   animation: none;
+}
+
+.note-detail-overlay[data-flip-managed="true"],
+.modal-backdrop[data-flip-managed="true"],
+.modal-sheet[data-flip-managed="true"] {
+  animation: none !important;
 }
 
 @keyframes detailOverlayIn {
@@ -10502,45 +10538,116 @@ body::-webkit-scrollbar,
 }
 
 .faq-item {
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--outline);
-  padding: 14px 18px;
+  border-radius: 20px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.faq-heading {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
 }
 
 .faq-summary {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
+  padding: 16px 20px;
+  min-height: 54px;
+  border: 0;
+  background: transparent;
+  text-align: left;
   font-family: var(--font-display);
   font-size: 15px;
   font-weight: 700;
+  line-height: 1.4;
   color: var(--ink);
   cursor: pointer;
   list-style: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.18s var(--ease-standard), transform 0.14s var(--ease-standard);
+}
+
+.faq-summary:active {
+  transform: scale(0.992);
+}
+
+.faq-summary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -3px;
+  border-radius: 18px;
 }
 
 .faq-summary::-webkit-details-marker {
   display: none;
 }
 
-.faq-chevron {
-  flex-shrink: 0;
-  display: inline-flex;
-  color: var(--muted);
-  transition: transform 0.18s ease;
+.faq-question-text {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
+.faq-chevron {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  transition:
+    transform 0.24s var(--ease-spring),
+    color 0.18s var(--ease-standard),
+    background 0.18s var(--ease-standard);
+}
+
+.faq-item.is-open .faq-chevron,
 .faq-item[open] .faq-chevron {
   transform: rotate(45deg);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+}
+
+.faq-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 0.16s var(--ease-standard),
+    opacity 0.13s var(--ease-standard);
+}
+
+.faq-item.is-open .faq-panel {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 0.26s var(--ease-elegant),
+    opacity 0.22s var(--ease-elegant);
+}
+
+.faq-panel-inner {
+  overflow: hidden;
+  min-height: 0;
 }
 
 .faq-answer {
-  margin: 10px 0 0;
+  margin: 0;
+  padding: 0 20px 18px;
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 1.62;
   color: var(--text-secondary);
+  transform: translate3d(0, -6px, 0);
+  transition: transform 0.16s var(--ease-standard);
+}
+
+.faq-item.is-open .faq-answer {
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.26s var(--ease-elegant);
 }
 
 .legal-list {
@@ -12391,6 +12498,90 @@ body:not(.no-webgl) #app-root .switch.on {
   gap: 10px;
 }
 
+/* --- Landing Scroll-In (Visible, Themed, Staggered; Higher Precedence Than Card Hover Transitions) --- */
+.landing-shell .scroll-reveal.sr-pending {
+  opacity: 0;
+  transform: translate3d(0, 26px, 0) scale(0.975);
+  will-change: transform, opacity;
+}
 
+.landing-shell .scroll-reveal.sr-animating {
+  transition:
+    opacity 0.44s var(--ease-elegant) calc(var(--stagger-i, 0) * 55ms),
+    transform 0.44s var(--ease-elegant) calc(var(--stagger-i, 0) * 55ms) !important;
+  will-change: transform, opacity;
+}
 
+.workspace-main .scroll-reveal.sr-animating {
+  transition:
+    opacity 0.28s var(--ease-expo) calc(var(--stagger-i, 0) * 32ms),
+    transform 0.28s var(--ease-expo) calc(var(--stagger-i, 0) * 32ms) !important;
+  will-change: transform, opacity;
+}
 
+@media (prefers-reduced-motion: reduce) {
+  .landing-shell .scroll-reveal.sr-pending,
+  .landing-shell .scroll-reveal.sr-animating,
+  .workspace-main .scroll-reveal.sr-pending,
+  .workspace-main .scroll-reveal.sr-animating {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+    will-change: auto !important;
+  }
+
+  .faq-panel,
+  .faq-answer,
+  .faq-chevron {
+    transition: none !important;
+  }
+
+  .faq-answer {
+    transform: none !important;
+  }
+}
+
+/* --- Reduced Transparency Accessibility Fallback (Preserves Crisp Readability & Contrast) --- */
+@media (prefers-reduced-transparency: reduce) {
+  .card,
+  .item-card,
+  .grade-card,
+  .feature-card,
+  .platform-card,
+  .workflow-step,
+  .canvas-compare-card,
+  .canvas-safety-grid,
+  .faq-item,
+  .about-card,
+  .trust-banner,
+  .hero-trust-strip,
+  .focus-hero-card,
+  .admin-presence-card,
+  .course-visibility-row,
+  .empty-state,
+  .modal-sheet,
+  .modal-sheet.modal-confirm,
+  .landing-topbar,
+  .desktop-rail,
+  .toast,
+  .note-detail-overlay {
+    background: var(--surface) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border-color: var(--outline) !important;
+  }
+
+  .card-subtle,
+  .focus-stat-cell,
+  .ai-auto-rule-row,
+  .info-callout,
+  .exam-countdown-chip,
+  .about-disclaimer,
+  .feedback-placeholder-box,
+  .apk-trust-box {
+    background: var(--surface-variant) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border-color: var(--outline) !important;
+  }
+}

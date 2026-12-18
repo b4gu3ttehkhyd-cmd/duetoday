@@ -341,12 +341,16 @@ fun ClassScheduleScreen(
         // Day's Classes List or Empty State
         if (uiState.selectedDayClasses.isEmpty()) {
             item(key = "empty_day_card", contentType = "empty_card") {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .tabStaggeredEntrance(3)
+                        .liquidGlassSurface(
+                            shape = MaterialTheme.shapes.large,
+                            style = GlassSurfaceStyle.CARD,
+                            cornerRadiusDp = 22.dp,
+                            elevation = 2.dp
+                        )
                 ) {
                     Column(
                         modifier = Modifier
@@ -433,14 +437,18 @@ fun ClassScheduleScreen(
 
         // HKAA Alma quick link + Class Reminders placed below the timetable (matching clean iOS top layout)
         item(key = "alma_portal_card", contentType = "alma_portal_card") {
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp)
                     .tabStaggeredEntrance(5)
+                    .liquidGlassSurface(
+                        shape = MaterialTheme.shapes.large,
+                        style = GlassSurfaceStyle.SUBTLE_CARD,
+                        cornerRadiusDp = 22.dp,
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        elevation = 1.dp
+                    )
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),

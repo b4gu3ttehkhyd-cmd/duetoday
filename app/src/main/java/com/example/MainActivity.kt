@@ -661,6 +661,11 @@ fun DueTodayApp(
         }
     }
 
+    val cardOriginRegistry = remember { com.example.ui.theme.CardOriginRegistry() }
+
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.example.ui.theme.LocalCardOriginRegistry provides cardOriginRegistry
+    ) {
     AnimatedContent(
         targetState = uiState.shouldShowConnectScreen,
         transitionSpec = {
@@ -1003,39 +1008,20 @@ fun DueTodayApp(
         )
     }
 
-    // Full-screen Assignment Detail Screen (opened when tapping an assignment)
+    // Full-screen Assignment Detail Screen (expands continuously from tapped card & shrinks back into its exact slot)
     val detailItem = uiState.selectedDetailItem
-    val reducedMotionDetail = com.example.ui.theme.rememberReducedMotionEnabled()
-    val detailTransitionState = remember { androidx.compose.animation.core.MutableTransitionState(false) }
     var renderedDetailItem by remember { mutableStateOf(detailItem) }
     if (detailItem != null) {
         renderedDetailItem = detailItem
     }
-    detailTransitionState.targetState = detailItem != null
-    LaunchedEffect(detailTransitionState.isIdle, detailTransitionState.currentState, detailItem) {
-        if (detailTransitionState.isIdle && !detailTransitionState.currentState && detailItem == null) {
-            renderedDetailItem = null
-        }
-    }
-    AnimatedVisibility(
-        visibleState = detailTransitionState,
-        enter = if (reducedMotionDetail) {
-            androidx.compose.animation.EnterTransition.None
-        } else {
-            fadeIn(tween(190, easing = DueTodayMotion.EaseElegant)) +
-                scaleIn(
-                    initialScale = 0.97f,
-                    animationSpec = tween(210, easing = DueTodayMotion.EaseElegant)
-                )
-        },
-        exit = if (reducedMotionDetail) {
-            androidx.compose.animation.ExitTransition.None
-        } else {
-            fadeOut(tween(150, easing = DueTodayMotion.EaseInOutStandard)) +
-                scaleOut(
-                    targetScale = 0.97f,
-                    animationSpec = tween(160, easing = DueTodayMotion.EaseInOutStandard)
-                )
+    val activeDetailItemKey = (detailItem ?: renderedDetailItem)?.id?.let { "item:$it" }
+    com.example.ui.theme.CardToDetailOverlay(
+        visible = detailItem != null,
+        originRect = cardOriginRegistry.getOrigin(activeDetailItemKey),
+        onExitFinished = {
+            if (uiState.selectedDetailItem == null) {
+                renderedDetailItem = null
+            }
         }
     ) {
         val activeDetailItem = detailItem ?: renderedDetailItem
@@ -1061,30 +1047,21 @@ fun DueTodayApp(
         }
     }
 
-    // Full-screen Personal Note Detail Screen (opened when tapping a note)
+    // Full-screen Personal Note Detail Screen (expands continuously from tapped note card & shrinks back into its exact slot)
     val detailNote = uiState.selectedDetailNote
     var renderedDetailNote by remember { mutableStateOf(detailNote) }
     if (detailNote != null) {
         renderedDetailNote = detailNote
     }
-    AnimatedVisibility(
+    val activeDetailNoteKey = (detailNote ?: renderedDetailNote)?.id?.let { "note:$it" }
+    com.example.ui.theme.CardToDetailOverlay(
         visible = detailNote != null,
-        enter = fadeIn(tween(240, easing = DueTodayMotion.EaseElegant)) +
-            scaleIn(
-                initialScale = 0.94f,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
-            ) +
-            slideInVertically(
-                animationSpec = spring(dampingRatio = 0.74f, stiffness = 350f)
-            ) { it / 8 },
-        exit = fadeOut(tween(220, easing = DueTodayMotion.EaseInOutStandard)) +
-            scaleOut(
-                targetScale = 0.92f,
-                animationSpec = tween(260, easing = DueTodayMotion.EaseElegant)
-            ) +
-            slideOutVertically(
-                animationSpec = tween(260, easing = DueTodayMotion.EaseElegant)
-            ) { it / 6 }
+        originRect = cardOriginRegistry.getOrigin(activeDetailNoteKey),
+        onExitFinished = {
+            if (uiState.selectedDetailNote == null) {
+                renderedDetailNote = null
+            }
+        }
     ) {
         val activeDetailNote = detailNote ?: renderedDetailNote
         if (activeDetailNote != null) {
@@ -1196,6 +1173,7 @@ fun DueTodayApp(
             onDismiss = { viewModel.closeAdminPresenceDialog() }
         )
     }
+    }
 }
 
 @Composable
@@ -1229,7 +1207,8 @@ private fun MainTabContent(
     val latestOnSwipeToTab by rememberUpdatedState(onSwipeToTab)
 
     val reducedMotion = rememberReducedMotionEnabled()
-    // Per-tab entrance version & timestamp so only the first tab entry plays staggered reveal
+    // Per-tab entrance version & timestamp: increment on every tab switch so repeated
+    // switches always animate smoothly (suppressed only when system reduced-motion is enabled).
     val tabEntranceMeta = remember {
         mutableStateMapOf<AppTab, Pair<Int, Long>>().apply {
             put(selectedTab, 1 to SystemClock.uptimeMillis())
@@ -1237,9 +1216,8 @@ private fun MainTabContent(
     }
     var lastObservedTab by remember { mutableStateOf(selectedTab) }
     if (selectedTab != lastObservedTab) {
-        if (selectedTab !in tabEntranceMeta) {
-            tabEntranceMeta[selectedTab] = 1 to SystemClock.uptimeMillis()
-        }
+        val nextVersion = (tabEntranceMeta[selectedTab]?.first ?: 0) + 1
+        tabEntranceMeta[selectedTab] = nextVersion to SystemClock.uptimeMillis()
         lastObservedTab = selectedTab
     }
 

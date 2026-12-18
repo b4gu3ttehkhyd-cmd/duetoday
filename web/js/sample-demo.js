@@ -4,12 +4,12 @@ import {
   getLiquidGlassBottomNav,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=119';
+} from './liquid-glass-nav.js?v=120';
 import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
-} from './scroll-reveal.js?v=1';
+} from './scroll-reveal.js?v=2';
 
 /**
  * Interactive Sample Workspace Demo — 100% local, clearly labelled example data.

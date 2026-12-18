@@ -13,7 +13,7 @@ import {
   isItemOverdue,
   parseTeacherComments
 } from './formatters.js?v=33';
-import { flashButtonCopied } from './motion-effects.js?v=3';
+import { flashButtonCopied } from './motion-effects.js?v=4';
 
 function formatItemTypeLabel(raw) {
   const map = {

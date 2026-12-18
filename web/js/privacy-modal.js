@@ -1,6 +1,10 @@
 import { el, icon } from './dom.js?v=86';
 import { PRIVACY_POLICY_CONTENT, buildPrivacyContentNodes } from './privacy-content.js?v=3';
-import { applyTriggerOriginToElement, syncStageFocus } from './motion-effects.js?v=3';
+import {
+  animateSheetBackToTrigger,
+  animateSheetFromTrigger,
+  syncStageFocus
+} from './motion-effects.js?v=4';
 import { applyRubberBandContainers } from './rubber-band.js?v=2';
 
 /**
@@ -287,8 +291,8 @@ export function openPrivacyModal({ triggerEl = null, onOpenTerms = null } = {}) 
     overlaySheet
   );
 
-  applyTriggerOriginToElement(overlaySheet, previousActiveElement);
   root.replaceChildren(overlayBackdrop);
+  animateSheetFromTrigger(overlayBackdrop, overlaySheet, previousActiveElement);
   syncStageFocus(true);
   applyRubberBandContainers(root);
 
@@ -374,8 +378,13 @@ export function closePrivacyModal({ fromPopState = false, immediate = false, res
     return;
   }
 
-  backdrop.classList.add('closing');
-  closingTimer = setTimeout(finishClose, 150);
+  const sheet = overlaySheet || backdrop.querySelector('.modal-sheet');
+  if (sheet instanceof HTMLElement) {
+    animateSheetBackToTrigger(backdrop, sheet, restoreTarget, { onDone: finishClose });
+  } else {
+    backdrop.classList.add('closing');
+    closingTimer = setTimeout(finishClose, 145);
+  }
 }
 
 /**

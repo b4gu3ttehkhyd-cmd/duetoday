@@ -65,9 +65,11 @@ import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import androidx.compose.foundation.lazy.itemsIndexed
+import com.example.ui.theme.LocalCardOriginRegistry
 import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.registerCardOrigin
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueDateFormatter
 
@@ -287,9 +289,12 @@ fun PersonalNoteCard(
     }
 
     val cardInteraction = remember { MutableInteractionSource() }
+    val cardOriginRegistry = LocalCardOriginRegistry.current
+    val cardKey = "note:${note.id}"
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .registerCardOrigin(cardKey)
             .pressScale(cardInteraction, pressedScale = 0.985f)
             .liquidGlassSurface(
                 shape = RoundedCornerShape(22.dp),
@@ -301,7 +306,10 @@ fun PersonalNoteCard(
             .clickable(
                 interactionSource = cardInteraction,
                 indication = ripple(),
-                onClick = onClick
+                onClick = {
+                    cardOriginRegistry?.capture(cardKey)
+                    onClick()
+                }
             )
             .testTag("personal_note_card_${note.id}")
     ) {

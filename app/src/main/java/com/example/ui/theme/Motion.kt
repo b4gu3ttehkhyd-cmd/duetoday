@@ -25,10 +25,14 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
@@ -47,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -56,6 +61,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -64,6 +71,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -186,7 +194,7 @@ val LocalTabEnteredAtMs = compositionLocalOf { 0L }
  */
 fun Modifier.tabStaggeredEntrance(
     index: Int,
-    offsetYDp: Float = 18f
+    offsetYDp: Float = 24f
 ): Modifier = composed {
     val reducedMotion = rememberReducedMotionEnabled()
     val entranceKey = LocalTabEntranceKey.current
@@ -198,13 +206,14 @@ fun Modifier.tabStaggeredEntrance(
         if (entranceKey <= 0 || enteredAtMs <= 0L) Long.MAX_VALUE
         else (SystemClock.uptimeMillis() - enteredAtMs).coerceAtLeast(0L)
     }
-    val shouldAnimate = !reducedMotion && initialElapsedMs < 460L
+    val shouldAnimate = !reducedMotion && initialElapsedMs < 520L
     val alphaAnim = remember(entranceKey, reducedMotion) { Animatable(if (shouldAnimate) 0f else 1f) }
     val slideAnim = remember(entranceKey, reducedMotion) { Animatable(if (shouldAnimate) 0f else 1f) }
+    val scaleAnim = remember(entranceKey, reducedMotion) { Animatable(if (shouldAnimate) 0.955f else 1f) }
 
     LaunchedEffect(entranceKey, reducedMotion) {
         if (shouldAnimate) {
-            val delayMs = ((index.coerceIn(0, 6)) * 24L - initialElapsedMs).coerceAtLeast(0L)
+            val delayMs = ((index.coerceIn(0, 7)) * 32L - initialElapsedMs).coerceAtLeast(0L)
             if (delayMs > 0L) {
                 delay(delayMs)
             }
@@ -212,7 +221,7 @@ fun Modifier.tabStaggeredEntrance(
                 alphaAnim.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(
-                        durationMillis = 190,
+                        durationMillis = 220,
                         easing = DueTodayMotion.EaseElegant
                     )
                 )
@@ -220,9 +229,18 @@ fun Modifier.tabStaggeredEntrance(
             launch {
                 slideAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = 220,
-                        easing = DueTodayMotion.EaseOutExpo
+                    animationSpec = spring(
+                        dampingRatio = 0.78f,
+                        stiffness = 380f
+                    )
+                )
+            }
+            launch {
+                scaleAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.78f,
+                        stiffness = 360f
                     )
                 )
             }
@@ -232,9 +250,12 @@ fun Modifier.tabStaggeredEntrance(
     this.graphicsLayer {
         val a = alphaAnim.value.coerceIn(0f, 1f)
         val b = slideAnim.value
-        if (a < 0.999f || abs(1f - b) > 0.0005f) {
+        val s = scaleAnim.value
+        if (a < 0.999f || abs(1f - b) > 0.0005f || abs(1f - s) > 0.0005f) {
             alpha = a
             translationY = (1f - b) * offsetYPx
+            scaleX = s
+            scaleY = s
         }
     }
 }
@@ -305,7 +326,8 @@ fun Modifier.detailSectionEntrance(
 }
 
 /**
- * Crisp directional tab transition (under 220ms) honoring reduced motion.
+ * Responsive directional tab-switching transition (fast entrance, faster exit)
+ * honoring genuine system reduced-motion settings only.
  */
 fun webTabTransition(isForward: Boolean, density: Density, reducedMotion: Boolean = false): ContentTransform {
     if (reducedMotion) {
@@ -315,30 +337,44 @@ fun webTabTransition(isForward: Boolean, density: Density, reducedMotion: Boolea
             sizeTransform = SizeTransform(clip = false)
         )
     }
-    val shiftPx = with(density) { 24.dp.toPx().roundToInt() }
-    val exitShiftPx = with(density) { 14.dp.toPx().roundToInt() }
+    val minShiftPx = with(density) { 40.dp.toPx().roundToInt() }
+    val minExitShiftPx = with(density) { 24.dp.toPx().roundToInt() }
     val enterSlide = slideInHorizontally(
-        animationSpec = tween(durationMillis = 210, easing = DueTodayMotion.EaseElegant)
-    ) { if (isForward) shiftPx else -shiftPx }
+        animationSpec = tween(durationMillis = 250, easing = DueTodayMotion.EaseElegant)
+    ) { width ->
+        val dist = maxOf(minShiftPx, width / 11)
+        if (isForward) dist else -dist
+    }
     val enterFade = fadeIn(
-        animationSpec = tween(durationMillis = 190, easing = DueTodayMotion.EaseElegant)
+        animationSpec = tween(durationMillis = 220, easing = DueTodayMotion.EaseElegant)
+    )
+    val enterScale = scaleIn(
+        initialScale = 0.975f,
+        animationSpec = tween(durationMillis = 250, easing = DueTodayMotion.EaseElegant)
     )
     val exitSlide = slideOutHorizontally(
-        animationSpec = tween(durationMillis = 115, easing = DueTodayMotion.EaseInOutStandard)
-    ) { if (isForward) -exitShiftPx else exitShiftPx }
+        animationSpec = tween(durationMillis = 145, easing = DueTodayMotion.EaseInOutStandard)
+    ) { width ->
+        val dist = maxOf(minExitShiftPx, width / 16)
+        if (isForward) -dist else dist
+    }
     val exitFade = fadeOut(
-        animationSpec = tween(durationMillis = 105, easing = DueTodayMotion.EaseInOutStandard)
+        animationSpec = tween(durationMillis = 135, easing = DueTodayMotion.EaseInOutStandard)
+    )
+    val exitScale = scaleOut(
+        targetScale = 0.985f,
+        animationSpec = tween(durationMillis = 145, easing = DueTodayMotion.EaseInOutStandard)
     )
 
     return ContentTransform(
-        targetContentEnter = enterSlide + enterFade,
-        initialContentExit = exitSlide + exitFade,
+        targetContentEnter = enterSlide + enterFade + enterScale,
+        initialContentExit = exitSlide + exitFade + exitScale,
         sizeTransform = SizeTransform(clip = false)
     )
 }
 
 /**
- * Subtle FAB pop-in, honoring reduced motion.
+ * Spring FAB pop-in, honoring genuine system reduced-motion.
  */
 fun webFabPopTransition(density: Density, reducedMotion: Boolean = false): ContentTransform {
     if (reducedMotion) {
@@ -348,12 +384,12 @@ fun webFabPopTransition(density: Density, reducedMotion: Boolean = false): Conte
             sizeTransform = SizeTransform(clip = false)
         )
     }
-    val risePx = with(density) { 12.dp.toPx().roundToInt() }
-    val enter = fadeIn(animationSpec = tween(durationMillis = 180, easing = DueTodayMotion.EaseElegant)) +
-        scaleIn(initialScale = 0.88f, animationSpec = tween(durationMillis = 200, easing = DueTodayMotion.EaseOutExpo)) +
-        slideInVertically(animationSpec = tween(durationMillis = 200, easing = DueTodayMotion.EaseOutExpo)) { risePx }
-    val exit = fadeOut(animationSpec = tween(durationMillis = 110, easing = DueTodayMotion.EaseInOutStandard)) +
-        scaleOut(targetScale = 0.90f, animationSpec = tween(durationMillis = 110, easing = DueTodayMotion.EaseInOutStandard))
+    val risePx = with(density) { 16.dp.toPx().roundToInt() }
+    val enter = fadeIn(animationSpec = tween(durationMillis = 190, easing = DueTodayMotion.EaseElegant)) +
+        scaleIn(initialScale = 0.84f, animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)) +
+        slideInVertically(animationSpec = spring(dampingRatio = 0.76f, stiffness = 400f)) { risePx }
+    val exit = fadeOut(animationSpec = tween(durationMillis = 115, easing = DueTodayMotion.EaseInOutStandard)) +
+        scaleOut(targetScale = 0.88f, animationSpec = tween(durationMillis = 115, easing = DueTodayMotion.EaseInOutStandard))
     return ContentTransform(
         targetContentEnter = enter,
         initialContentExit = exit,
@@ -787,6 +823,191 @@ fun DueTodayLogoMark(
                 )
             )
         }
+    }
+}
+
+/**
+ * Tracks exact window bounds of tapped cards so full-screen detail views expand
+ * directly out of the tapped card's slot and shrink cleanly back into that same
+ * slot on Back/close without losing list scroll position.
+ */
+class CardOriginRegistry {
+    private val liveBounds = LinkedHashMap<String, Rect>()
+    private var capturedKey: String? = null
+    private var capturedRect: Rect? = null
+
+    fun updateBounds(key: String, rect: Rect) {
+        if (rect.width <= 0f || rect.height <= 0f) return
+        liveBounds[key] = rect
+        if (liveBounds.size > 160) {
+            val oldest = liveBounds.keys.firstOrNull()
+            if (oldest != null && oldest != key) liveBounds.remove(oldest)
+        }
+    }
+
+    fun capture(key: String, fallbackRect: Rect? = null) {
+        capturedKey = key
+        capturedRect = liveBounds[key] ?: fallbackRect
+    }
+
+    fun getOrigin(key: String?): Rect? {
+        if (key.isNullOrBlank()) return capturedRect
+        return liveBounds[key] ?: if (capturedKey == key) capturedRect else null
+    }
+}
+
+val LocalCardOriginRegistry = compositionLocalOf<CardOriginRegistry?> { null }
+
+/**
+ * Registers a card's live window bounds in [LocalCardOriginRegistry] for continuous
+ * card-to-detail expansion and reverse-collapse motion.
+ */
+fun Modifier.registerCardOrigin(cardKey: String): Modifier = composed {
+    val registry = LocalCardOriginRegistry.current
+    if (registry == null) return@composed this
+    this.onGloballyPositioned { coords ->
+        if (coords.isAttached) {
+            registry.updateBounds(cardKey, coords.boundsInWindow())
+        }
+    }
+}
+
+/**
+ * Continuous card-to-detail container: expands the detail surface from [originRect]
+ * (250ms ease-out) and shrinks it back into [originRect] on Back/close (160ms —
+ * strictly faster exit than entrance). Handles rapid open/close seamlessly via
+ * [Animatable] cancellation and respects genuine system reduced-motion settings.
+ */
+@Composable
+fun CardToDetailOverlay(
+    visible: Boolean,
+    originRect: Rect?,
+    onExitFinished: () -> Unit = {},
+    content: @Composable () -> Unit
+) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    var isMounted by remember { mutableStateOf(visible) }
+    val progress = remember { Animatable(if (visible) 1f else 0f) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var activeOrigin by remember { mutableStateOf(originRect) }
+
+    if (originRect != null) {
+        activeOrigin = originRect
+    }
+    if (visible && !isMounted) {
+        isMounted = true
+    }
+
+    LaunchedEffect(visible, reducedMotion) {
+        if (visible) {
+            isMounted = true
+            if (reducedMotion) {
+                progress.snapTo(1f)
+            } else {
+                progress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = 250,
+                        easing = DueTodayMotion.EaseElegant
+                    )
+                )
+            }
+        } else if (isMounted) {
+            if (reducedMotion) {
+                progress.snapTo(0f)
+            } else {
+                progress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = 160,
+                        easing = DueTodayMotion.EaseInOutStandard
+                    )
+                )
+            }
+            isMounted = false
+            onExitFinished()
+        }
+    }
+
+    if (!isMounted) return
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { containerSize = it.size }
+    ) {
+        val t = progress.value.coerceIn(0f, 1f)
+        if (!reducedMotion && t > 0.001f && t < 0.999f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.24f * t))
+            )
+        }
+        val origin = activeOrigin
+        val containerW = containerSize.width.toFloat()
+        val containerH = containerSize.height.toFloat()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (reducedMotion || t >= 0.999f) {
+                        alpha = 1f
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationX = 0f
+                        translationY = 0f
+                        clip = false
+                    } else if (origin != null && containerW > 1f && containerH > 1f) {
+                        val startSx = (origin.width / containerW).coerceIn(0.24f, 1f)
+                        val startSy = (origin.height / containerH).coerceIn(0.14f, 1f)
+                        val startDx = (origin.left + origin.width / 2f) - (containerW / 2f)
+                        val startDy = (origin.top + origin.height / 2f) - (containerH / 2f)
+                        scaleX = startSx + (1f - startSx) * t
+                        scaleY = startSy + (1f - startSy) * t
+                        translationX = startDx * (1f - t)
+                        translationY = startDy * (1f - t)
+                        alpha = (0.18f + 0.82f * (t / 0.45f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                        val cornerDp = ((1f - t) * 22f).dp
+                        shape = RoundedCornerShape(cornerDp)
+                        clip = true
+                    } else {
+                        val s = 0.94f + 0.06f * t
+                        scaleX = s
+                        scaleY = s
+                        translationY = (1f - t) * 32f
+                        alpha = t
+                    }
+                }
+        ) {
+            content()
+        }
+    }
+}
+
+/**
+ * Crisp ease-out entrance for modal dialogs and sheets so they emerge smoothly
+ * from their anchored surface rather than hard-cutting in. Respects reduced motion.
+ */
+fun Modifier.dialogSurfaceEntrance(): Modifier = composed {
+    val reducedMotion = rememberReducedMotionEnabled()
+    if (reducedMotion) return@composed this
+    val density = LocalDensity.current
+    val shiftPx = remember(density) { with(density) { 14.dp.toPx() } }
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 210, easing = DueTodayMotion.EaseElegant)
+        )
+    }
+    this.graphicsLayer {
+        val t = progress.value.coerceIn(0f, 1f)
+        val s = 0.92f + 0.08f * t
+        scaleX = s
+        scaleY = s
+        translationY = (1f - t) * shiftPx
+        alpha = t
     }
 }
 

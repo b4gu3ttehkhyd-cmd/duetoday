@@ -312,10 +312,22 @@ export function observeScrollReveals(
     revealBatch(all, { immediate: true });
   };
 
+  const isNearDocumentBottom = () => {
+    if (obsRoot) {
+      return obsRoot.scrollTop + obsRoot.clientHeight >= obsRoot.scrollHeight - 48;
+    }
+    if (typeof document === 'undefined' || typeof window === 'undefined') return false;
+    const docEl = document.documentElement;
+    const scrollH = Math.max(docEl?.scrollHeight || 0, document.body?.scrollHeight || 0);
+    const viewBottom = (window.scrollY || window.pageYOffset || 0) + (window.innerHeight || 0);
+    return scrollH > 0 && viewBottom >= scrollH - 48;
+  };
+
   const runFallbackSweep = () => {
     sweepRaf = 0;
     if (disposed || !pendingMap.size) return;
     const curBounds = getViewportBounds(obsRoot);
+    const nearBottom = isNearDocumentBottom();
     const toReveal = [];
     const passedAbove = [];
     pendingMap.forEach((key, el) => {
@@ -327,7 +339,7 @@ export function observeScrollReveals(
       if (r.width === 0 && r.height === 0) return;
       if (r.bottom <= curBounds.top) {
         passedAbove.push({ el, key, top: r.top, left: r.left });
-      } else if (r.top <= curBounds.bottom + 24 && r.bottom >= curBounds.top) {
+      } else if (nearBottom || (r.top <= curBounds.bottom - 18 && r.bottom >= curBounds.top)) {
         toReveal.push({ el, key, top: r.top, left: r.left });
       }
     });
@@ -454,6 +466,12 @@ export function observeScrollReveals(
           // Optional enhancement
         }
       }
+      // Fail-safe sweep after layout settles (fonts/images) so mid-page refreshes or short viewports never trap cards
+      const settleTimer = setTimeout(() => {
+        cleanupTimers.delete(settleTimer);
+        if (!disposed && pendingMap.size) runFallbackSweep();
+      }, 420);
+      cleanupTimers.add(settleTimer);
     } catch {
       // Fail open: never leave cards invisible if observer initialization throws
       revealAllPendingImmediate();

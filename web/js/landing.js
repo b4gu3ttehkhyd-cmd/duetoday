@@ -1,10 +1,10 @@
 import { el, icon } from './dom.js?v=86';
 import { formatFileSize } from './formatters.js?v=33';
-import { markScrollReveal } from './scroll-reveal.js?v=1';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=4';
-import { handleTermsLinkClick } from './terms-modal.js?v=1';
-import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=4';
-import { createDueTodayLogoSvg } from './motion-effects.js?v=3';
+import { markScrollReveal } from './scroll-reveal.js?v=2';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=5';
+import { handleTermsLinkClick } from './terms-modal.js?v=2';
+import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=5';
+import { createDueTodayLogoSvg } from './motion-effects.js?v=4';
 
 function resolveApkDownload(buildInfo) {
   const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';
@@ -42,6 +42,7 @@ export function renderLandingHub({
   onOpenPrivacy,
   onOpenTerms,
   onOpenAccessibility,
+  onLayoutMotion,
   animateEnter = false
 }) {
   const handleSignInChooser = onOpenSignIn || onSignInEmail;
@@ -306,10 +307,10 @@ export function renderLandingHub({
       'main',
       { id: 'main-content', tabIndex: '-1', className: 'landing-inner' },
       ...callouts,
-      markScrollReveal(
-        el(
-          'div',
-          { className: 'hero-stage' },
+      el(
+        'div',
+        { className: 'hero-stage' },
+        markScrollReveal(
           el(
             'section',
             { className: 'hero-card', 'aria-label': 'Product overview' },
@@ -357,9 +358,9 @@ export function renderLandingHub({
             renderHeroPreviewWindow({ onOpenDemo })
           )
         ),
-        renderHeroTrustStrip()
-      ),
-      'landing:hero'
+          'landing:hero'
+        ),
+        markScrollReveal(renderHeroTrustStrip(), 'landing:hero-trust')
       ),
       renderFeaturesSection(),
       renderInteractiveMotionShowcase({ onOpenDemo }),
@@ -397,7 +398,7 @@ export function renderLandingHub({
         )
       ),
       renderCommunityAndChangelogSection({ buildInfo, appVersion, onOpenFeedback }),
-      renderFaqSection(),
+      renderFaqSection({ onLayoutMotion }),
       renderAboutSection(),
       renderTrustBanner({ onOpenPrivacy, onOpenTerms, onOpenAccessibility }),
       renderClosingCtaSection({
@@ -407,7 +408,10 @@ export function renderLandingHub({
         onOpenDemo,
         onOpenWorkspace
       }),
-      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy, onOpenTerms, onOpenAccessibility })
+      markScrollReveal(
+        renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy, onOpenTerms, onOpenAccessibility }),
+        'landing:footer'
+      )
     ),
     !user
       ? el(
@@ -936,13 +940,16 @@ function renderCanvasWalkthroughSection() {
     'div',
     { className: 'canvas-steps-grid' },
     ...tokenSteps.map((step) =>
-      el(
-        'article',
-        { className: 'workflow-step canvas-step-card' },
-        el('span', { className: 'canvas-step-icon', 'aria-hidden': 'true' }, icon(step.iconName, 17)),
-        el('h3', { className: 'heading-md' }, step.title),
-        el('div', { className: 'canvas-path-chip mono' }, step.path),
-        el('p', {}, step.desc)
+      markScrollReveal(
+        el(
+          'article',
+          { className: 'workflow-step canvas-step-card' },
+          el('span', { className: 'canvas-step-icon', 'aria-hidden': 'true' }, icon(step.iconName, 17)),
+          el('h3', { className: 'heading-md' }, step.title),
+          el('div', { className: 'canvas-path-chip mono' }, step.path),
+          el('p', {}, step.desc)
+        ),
+        `landing:canvas-step:${step.num}`
       )
     )
   );
@@ -964,12 +971,12 @@ function renderCanvasWalkthroughSection() {
       ),
       'landing:canvas-intro'
     ),
-    markScrollReveal(stepsHost, 'landing:canvas-steps'),
-    el(
-      'div',
-      { className: 'canvas-safety-grid' },
-      ...safetyPoints.map((pt, idx) =>
-        markScrollReveal(
+    stepsHost,
+    markScrollReveal(
+      el(
+        'div',
+        { className: 'canvas-safety-grid' },
+        ...safetyPoints.map((pt) =>
           el(
             'div',
             { className: 'canvas-safety-item' },
@@ -980,10 +987,10 @@ function renderCanvasWalkthroughSection() {
               el('strong', { className: 'canvas-safety-title' }, pt.title),
               el('p', { className: 'canvas-safety-desc' }, pt.desc)
             )
-          ),
-          `landing:canvas-safety:${idx}`
+          )
         )
-      )
+      ),
+      'landing:canvas-safety-grid'
     ),
     markScrollReveal(
       el(
@@ -1135,7 +1142,7 @@ function renderCommunityAndChangelogSection({ buildInfo, appVersion = '', onOpen
   );
 }
 
-function renderFaqSection() {
+function renderFaqSection({ onLayoutMotion } = {}) {
   const faqs = [
     {
       q: 'My Canvas access token isn’t working — what should I check?',
@@ -1182,22 +1189,56 @@ function renderFaqSection() {
     el(
       'div',
       { className: 'faq-list' },
-      ...faqs.map((item, idx) =>
-        markScrollReveal(
-          el(
-            'details',
-            { className: 'faq-item', open: idx === 0 },
-            el(
-              'summary',
-              { className: 'faq-summary' },
-              el('span', {}, item.q),
-              el('span', { className: 'faq-chevron', 'aria-hidden': 'true' }, icon('plus', 16))
-            ),
-            el('p', { className: 'faq-answer' }, item.a)
-          ),
-          `landing:faq:${idx}`
-        )
-      )
+      ...faqs.map((item, idx) => {
+        const initiallyOpen = idx === 0;
+        const triggerId = `faq-trigger-${idx}`;
+        const panelId = `faq-panel-${idx}`;
+        const triggerBtn = el(
+          'button',
+          {
+            type: 'button',
+            id: triggerId,
+            className: 'faq-summary',
+            'aria-expanded': String(initiallyOpen),
+            'aria-controls': panelId
+          },
+          el('span', { className: 'faq-question-text' }, item.q),
+          el('span', { className: 'faq-chevron', 'aria-hidden': 'true' }, icon('plus', 16))
+        );
+        const panelEl = el(
+          'div',
+          {
+            id: panelId,
+            className: 'faq-panel',
+            role: 'region',
+            'aria-labelledby': triggerId,
+            'aria-hidden': String(!initiallyOpen)
+          },
+          el('div', { className: 'faq-panel-inner' }, el('p', { className: 'faq-answer' }, item.a))
+        );
+        const faqCard = el(
+          'article',
+          {
+            className: `faq-item${initiallyOpen ? ' is-open' : ''}`,
+            dataset: { faqOpen: String(initiallyOpen) }
+          },
+          el('h3', { className: 'faq-heading' }, triggerBtn),
+          panelEl
+        );
+
+        triggerBtn.addEventListener('click', () => {
+          const nextOpen = !faqCard.classList.contains('is-open');
+          faqCard.classList.toggle('is-open', nextOpen);
+          faqCard.dataset.faqOpen = String(nextOpen);
+          triggerBtn.setAttribute('aria-expanded', String(nextOpen));
+          panelEl.setAttribute('aria-hidden', String(!nextOpen));
+          if (typeof onLayoutMotion === 'function') {
+            onLayoutMotion(360);
+          }
+        });
+
+        return markScrollReveal(faqCard, `landing:faq:${idx}`);
+      })
     )
   );
 }

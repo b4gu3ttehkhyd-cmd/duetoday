@@ -3,7 +3,11 @@ import {
   ACCESSIBILITY_STATEMENT_CONTENT,
   buildAccessibilityContentNodes
 } from './accessibility-content.js?v=3';
-import { applyTriggerOriginToElement, syncStageFocus } from './motion-effects.js?v=3';
+import {
+  animateSheetBackToTrigger,
+  animateSheetFromTrigger,
+  syncStageFocus
+} from './motion-effects.js?v=4';
 import { applyRubberBandContainers } from './rubber-band.js?v=2';
 
 const FOCUSABLE_SELECTOR = [
@@ -224,9 +228,8 @@ export function openAccessibilityModal({
     sheet
   );
 
-  applyTriggerOriginToElement(sheet, returnFocusEl);
-
   let closeTimer = null;
+  let cancelCloseAnim = null;
   let closed = false;
 
   const onKeyDown = (e) => {
@@ -263,6 +266,10 @@ export function openAccessibilityModal({
     if (closeTimer) {
       clearTimeout(closeTimer);
       closeTimer = null;
+    }
+    if (cancelCloseAnim) {
+      cancelCloseAnim();
+      cancelCloseAnim = null;
     }
     document.removeEventListener('keydown', onKeyDown, true);
     document.body.style.overflow = prevOverflow;
@@ -308,29 +315,36 @@ export function openAccessibilityModal({
         cleanupDom(restoreFocus);
         return;
       }
-      backdrop.classList.remove('is-open');
-      backdrop.classList.add('is-closing');
-      closeTimer = window.setTimeout(() => {
-        cleanupDom(restoreFocus);
-      }, CLOSE_ANIMATION_MS);
+      const restoreTarget = restoreFocus ? returnFocusEl : null;
+      if (sheet instanceof HTMLElement) {
+        cancelCloseAnim = animateSheetBackToTrigger(backdrop, sheet, restoreTarget, {
+          onDone: () => {
+            cancelCloseAnim = null;
+            cleanupDom(restoreFocus);
+          }
+        });
+      } else {
+        backdrop.classList.add('closing');
+        closeTimer = window.setTimeout(() => {
+          cleanupDom(restoreFocus);
+        }, CLOSE_ANIMATION_MS);
+      }
     }
   };
 
   activeController = controller;
   root.replaceChildren(backdrop);
+  animateSheetFromTrigger(backdrop, sheet, returnFocusEl);
   syncStageFocus(true);
   applyRubberBandContainers(root);
   document.body.style.overflow = 'hidden';
   document.addEventListener('keydown', onKeyDown, true);
 
   if (isReducedMotionPreferred()) {
-    backdrop.classList.add('is-open');
     controller.focusDialog();
   } else {
-    void backdrop.offsetWidth;
     requestAnimationFrame(() => {
       if (!closed) {
-        backdrop.classList.add('is-open');
         controller.focusDialog();
       }
     });
