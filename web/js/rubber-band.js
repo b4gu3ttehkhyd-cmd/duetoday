@@ -36,8 +36,22 @@ let observerStarted = false;
 let wheelListenerBound = false;
 let windowTouchBound = false;
 let rescanRaf = 0;
+let overflowCacheEpoch = 1;
+const pendingAddedRoots = new Set();
 
 const TARGET_SPRINGS = new WeakMap();
+const OVERFLOW_CACHE = new WeakMap();
+
+function getCachedOverflow(node) {
+  const hit = OVERFLOW_CACHE.get(node);
+  if (hit && hit.epoch === overflowCacheEpoch) {
+    return hit;
+  }
+  const cs = window.getComputedStyle(node);
+  const entry = { epoch: overflowCacheEpoch, ox: cs.overflowX, oy: cs.overflowY };
+  OVERFLOW_CACHE.set(node, entry);
+  return entry;
+}
 
 export function isReducedMotionPreferred() {
   return Boolean(
@@ -158,13 +172,15 @@ function isAnimationConflict(elNode) {
 
 function setEdgeCue(hostEl, edge, intensity) {
   if (!(hostEl instanceof HTMLElement)) return;
-  if (!edge || intensity <= 0.02) {
-    delete hostEl.dataset.rbEdge;
-    hostEl.style.removeProperty('--rb-intensity');
+  if (!edge || intensity <= 0.08) {
+    if (hostEl.dataset.rbEdge) {
+      delete hostEl.dataset.rbEdge;
+    }
     return;
   }
-  hostEl.dataset.rbEdge = edge;
-  hostEl.style.setProperty('--rb-intensity', String(Math.min(1, Math.max(0, intensity)).toFixed(3)));
+  if (hostEl.dataset.rbEdge !== edge) {
+    hostEl.dataset.rbEdge = edge;
+  }
 }
 
 function getOrCreateSpringState(elNode, axis, hostEl, maxStretch) {
@@ -314,8 +330,8 @@ function isScrollableOnAxis(node, axis) {
   if (!(node instanceof HTMLElement)) return false;
   if (axis === 'y' && node.matches(VERTICAL_SELECTORS)) return true;
   if (axis === 'x' && node.matches(HORIZONTAL_SELECTORS)) return true;
-  const cs = window.getComputedStyle(node);
-  const ov = axis === 'x' ? cs.overflowX : cs.overflowY;
+  const cached = getCachedOverflow(node);
+  const ov = axis === 'x' ? cached.ox : cached.oy;
   if (ov !== 'auto' && ov !== 'scroll' && ov !== 'overlay') return false;
   const { maxScroll } = getScrollMetrics(node, axis);
   return maxScroll > 1;
@@ -737,16 +753,48 @@ export function initRubberBandScrolling() {
   if (!windowTouchBound && typeof window !== 'undefined') {
     windowTouchBound = true;
     attachAxisTouchRubberBand(window, 'y');
+    window.addEventListener(
+      'resize',
+      () => {
+        overflowCacheEpoch += 1;
+      },
+      { passive: true }
+    );
   }
 
   if (observerStarted || typeof MutationObserver !== 'function') return;
   observerStarted = true;
 
-  const observer = new MutationObserver(() => {
-    if (rescanRaf) return;
+  const observer = new MutationObserver((mutations) => {
+    let found = false;
+    for (let i = 0; i < mutations.length; i++) {
+      const added = mutations[i].addedNodes;
+      for (let j = 0; j < added.length; j++) {
+        const node = added[j];
+        if (node && node.nodeType === 1) {
+          pendingAddedRoots.add(node);
+          found = true;
+        }
+      }
+    }
+    if (!found || rescanRaf) return;
     rescanRaf = requestAnimationFrame(() => {
       rescanRaf = 0;
-      applyRubberBandContainers(document);
+      const batch = Array.from(pendingAddedRoots);
+      pendingAddedRoots.clear();
+      for (let i = 0; i < batch.length; i++) {
+        const el = batch[i];
+        if (!el.isConnected) continue;
+        if (el.matches && el.matches(VERTICAL_SELECTORS)) {
+          attachAxisTouchRubberBand(el, 'y');
+        }
+        if (el.matches && el.matches(HORIZONTAL_SELECTORS)) {
+          attachAxisTouchRubberBand(el, 'x');
+        }
+        if (el.childElementCount > 0) {
+          applyRubberBandContainers(el);
+        }
+      }
     });
   });
 

@@ -19,7 +19,7 @@ import {
   markSkeletonHandoffArrival,
   setButtonAsyncFeedback,
   triggerErrorShake
-} from './motion-effects.js?v=9';
+} from './motion-effects.js?v=10';
 import { resizeImageFileToAttachment } from './ai.js?v=94';
 import {
   buildReminderPayloadFromDraft,

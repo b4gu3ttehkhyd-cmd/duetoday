@@ -47,7 +47,7 @@ import {
   syncToggleSquashStates,
   triggerCompletionConfetti,
   wrapCardWithSwipeActions
-} from './motion-effects.js?v=9';
+} from './motion-effects.js?v=10';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -188,14 +188,14 @@ import {
   isNavWheelScrubbing,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=123';
+} from './liquid-glass-nav.js?v=124';
 import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
-} from './scroll-reveal.js?v=5';
-import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=2';
-import { applyRubberBandContainers, initRubberBandScrolling } from './rubber-band.js?v=4';
+} from './scroll-reveal.js?v=6';
+import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=3';
+import { applyRubberBandContainers, initRubberBandScrolling } from './rubber-band.js?v=5';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -219,7 +219,7 @@ installPrimaryMagneticButtons({ onFrameWake: wakeLiquidGlassStage });
 installCardMouseSpotlight();
 installBorderBeamLifecycleController();
 
-const FALLBACK_WEB_APP_VERSION = 'v143';
+const FALLBACK_WEB_APP_VERSION = 'v144';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -5650,15 +5650,27 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
     icon('arrowRight', 14)
   );
   dueCourseWrapHost = el('div', { className: 'chip-scroll-wrap' }, dueCourseHost, courseScrollHintBtn);
-  const updateCourseScrollHints = () => {
+  let courseScrollMaxCached = 0;
+  let courseScrollHintRaf = 0;
+  const flushCourseScrollHints = () => {
+    courseScrollHintRaf = 0;
     if (!dueCourseHost || !dueCourseWrapHost) return;
-    const maxScroll = Math.max(0, dueCourseHost.scrollWidth - dueCourseHost.clientWidth);
-    const hasLeft = dueCourseHost.scrollLeft > 4;
-    const hasRight = maxScroll - dueCourseHost.scrollLeft > 6;
+    const sl = dueCourseHost.scrollLeft;
+    const hasLeft = sl > 4;
+    const hasRight = courseScrollMaxCached - sl > 6;
     dueCourseWrapHost.classList.toggle('has-overflow-left', hasLeft);
     dueCourseWrapHost.classList.toggle('has-overflow-right', hasRight);
   };
-  dueCourseHost.addEventListener('scroll', updateCourseScrollHints, { passive: true });
+  const updateCourseScrollHints = () => {
+    if (!dueCourseHost || !dueCourseWrapHost) return;
+    courseScrollMaxCached = Math.max(0, dueCourseHost.scrollWidth - dueCourseHost.clientWidth);
+    flushCourseScrollHints();
+  };
+  const onCourseScroll = () => {
+    if (courseScrollHintRaf) return;
+    courseScrollHintRaf = requestAnimationFrame(flushCourseScrollHints);
+  };
+  dueCourseHost.addEventListener('scroll', onCourseScroll, { passive: true });
   dueCourseWrapHost._updateHints = updateCourseScrollHints;
 
   dueHiddenBannerHost = el('div', { style: { display: 'none' } });

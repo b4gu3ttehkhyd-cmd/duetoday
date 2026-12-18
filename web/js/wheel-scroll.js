@@ -316,6 +316,21 @@ const scrollAnimMap = new WeakMap();
 const rangeAnimMap = new WeakMap();
 const segWheelStateMap = new WeakMap();
 const horizStreamStateMap = new WeakMap();
+const overflowXCache = new WeakMap();
+let overflowCacheEpoch = 1;
+
+function getCachedOverflowX(node) {
+  const cached = overflowXCache.get(node);
+  if (cached && cached.epoch === overflowCacheEpoch) {
+    return cached.value;
+  }
+  const ox = window.getComputedStyle(node).overflowX;
+  overflowXCache.set(node, { epoch: overflowCacheEpoch, value: ox });
+  return ox;
+}
+
+const HORIZ_SCROLL_FAST_CLASS_REGEX =
+  /\b(chip-scroll|grade-strip|day-strip|theme-preset-strip|focus-preset-row|dt-sort-bar)\b/;
 
 function cancelScrollAnim(node) {
   const state = scrollAnimMap.get(node);
@@ -565,11 +580,11 @@ function isHorizontalScrollableElement(node) {
   ) {
     return false;
   }
-  const maxScroll = node.scrollWidth - node.clientWidth;
-  if (maxScroll <= 1) return false;
-  const cs = window.getComputedStyle(node);
-  const ox = cs.overflowX;
-  return ox === 'auto' || ox === 'scroll';
+  const isKnownStrip =
+    typeof node.className === 'string' && HORIZ_SCROLL_FAST_CLASS_REGEX.test(node.className);
+  const ox = isKnownStrip ? 'auto' : getCachedOverflowX(node);
+  if (ox !== 'auto' && ox !== 'scroll') return false;
+  return node.scrollWidth - node.clientWidth > 1;
 }
 
 function handleHorizontalScrollContainerWheel(container, e) {
@@ -647,14 +662,19 @@ function handleHorizontalScrollContainerWheel(container, e) {
     state = {
       pos: currentPos,
       target: currentPos,
+      maxScroll,
+      maxSpeedPerSec: Math.min(920, Math.max(320, container.clientWidth * 1.15)),
       lastTs: performance.now(),
       raf: 0
     };
     scrollAnimMap.set(container, state);
-  } else if (Math.abs(container.scrollLeft - state.pos) > 2) {
-    // Sync if external scroll (e.g., hint button or programmatic scroll) moved scrollLeft
-    state.pos = container.scrollLeft;
-    state.target = container.scrollLeft;
+  } else {
+    state.maxScroll = maxScroll;
+    if (Math.abs(container.scrollLeft - state.pos) > 2) {
+      // Sync if external scroll (e.g., hint button or programmatic scroll) moved scrollLeft
+      state.pos = container.scrollLeft;
+      state.target = container.scrollLeft;
+    }
   }
 
   const maxLead = Math.min(130, Math.max(48, maxScroll * 0.45));
@@ -664,8 +684,6 @@ function handleHorizontalScrollContainerWheel(container, e) {
     Math.min(state.pos + maxLead, rawNextTarget)
   );
   state.target = Math.max(0, Math.min(maxScroll, leadClamped));
-
-  const maxSpeedPerSec = Math.min(920, Math.max(320, container.clientWidth * 1.15));
 
   const tick = (now) => {
     const s = scrollAnimMap.get(container);
@@ -681,13 +699,12 @@ function handleHorizontalScrollContainerWheel(container, e) {
       return;
     }
 
-    const liveMax = Math.max(0, container.scrollWidth - container.clientWidth);
-    s.target = Math.max(0, Math.min(liveMax, s.target));
+    s.target = Math.max(0, Math.min(s.maxScroll, s.target));
 
     const dt = (now - s.lastTs) / 1000;
     s.lastTs = now;
 
-    s.pos = stepCriticallyDamped(s.pos, s.target, dt, 14, maxSpeedPerSec);
+    s.pos = stepCriticallyDamped(s.pos, s.target, dt, 14, s.maxSpeedPerSec);
     container.scrollLeft = s.pos;
 
     if (Math.abs(s.target - s.pos) > 0.4) {
@@ -708,6 +725,13 @@ function handleHorizontalScrollContainerWheel(container, e) {
 export function initGlobalHoverWheelScrolling() {
   if (globalHoverWheelBound || typeof window === 'undefined') return;
   globalHoverWheelBound = true;
+  window.addEventListener(
+    'resize',
+    () => {
+      overflowCacheEpoch += 1;
+    },
+    { passive: true }
+  );
 
   window.addEventListener(
     'wheel',

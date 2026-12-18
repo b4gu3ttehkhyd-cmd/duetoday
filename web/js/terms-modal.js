@@ -4,8 +4,8 @@ import {
   animateSheetBackToTrigger,
   animateSheetFromTrigger,
   syncStageFocus
-} from './motion-effects.js?v=9';
-import { applyRubberBandContainers } from './rubber-band.js?v=4';
+} from './motion-effects.js?v=10';
+import { applyRubberBandContainers } from './rubber-band.js?v=5';
 
 /**
  * Instant in-page Terms of Use dialog mounted on a dedicated top-layer root

@@ -570,13 +570,34 @@ export function observeScrollReveals(
     teardownListeners();
   };
 
+  let cachedScrollHeight = 0;
+  let cachedBounds = bounds;
+  let boundsDirty = false;
+
+  const refreshScrollMetricsCache = () => {
+    boundsDirty = false;
+    cachedBounds = getViewportBounds(obsRoot);
+    if (obsRoot) {
+      cachedScrollHeight = obsRoot.scrollHeight || 0;
+    } else if (typeof document !== 'undefined') {
+      const docEl = document.documentElement;
+      cachedScrollHeight = Math.max(docEl?.scrollHeight || 0, document.body?.scrollHeight || 0);
+    }
+  };
+  refreshScrollMetricsCache();
+
+  const markBoundsDirty = () => {
+    boundsDirty = true;
+    scheduleFallbackSweep();
+  };
+
   const isNearDocumentBottom = () => {
     if (obsRoot) {
-      return obsRoot.scrollTop + obsRoot.clientHeight >= obsRoot.scrollHeight - 48;
+      const scrollH = cachedScrollHeight || obsRoot.scrollHeight || 0;
+      return scrollH > 0 && obsRoot.scrollTop + obsRoot.clientHeight >= scrollH - 48;
     }
     if (typeof document === 'undefined' || typeof window === 'undefined') return false;
-    const docEl = document.documentElement;
-    const scrollH = Math.max(docEl?.scrollHeight || 0, document.body?.scrollHeight || 0);
+    const scrollH = cachedScrollHeight || 0;
     const viewBottom = (window.scrollY || window.pageYOffset || 0) + (window.innerHeight || 0);
     return scrollH > 0 && viewBottom >= scrollH - 48;
   };
@@ -584,7 +605,10 @@ export function observeScrollReveals(
   const runFallbackSweep = () => {
     sweepRaf = 0;
     if (disposed || !pendingMap.size) return;
-    const curBounds = getViewportBounds(obsRoot);
+    if (boundsDirty || !cachedBounds) {
+      refreshScrollMetricsCache();
+    }
+    const curBounds = cachedBounds;
     const nearBottom = isNearDocumentBottom();
     const toReveal = [];
     const passedAbove = [];
@@ -632,7 +656,7 @@ export function observeScrollReveals(
       scrollTarget.removeEventListener('scroll', scheduleFallbackSweep);
     }
     if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-      window.removeEventListener('resize', scheduleFallbackSweep);
+      window.removeEventListener('resize', markBoundsDirty);
     }
     if (visibilityListener && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
       document.removeEventListener('visibilitychange', visibilityListener);
@@ -741,7 +765,7 @@ export function observeScrollReveals(
         scrollTarget.addEventListener('scroll', scheduleFallbackSweep, { passive: true });
       }
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-        window.addEventListener('resize', scheduleFallbackSweep, { passive: true });
+        window.addEventListener('resize', markBoundsDirty, { passive: true });
       }
     } catch {
       // Fail open: never leave cards invisible if observer initialization throws

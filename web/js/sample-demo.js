@@ -4,12 +4,12 @@ import {
   getLiquidGlassBottomNav,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=123';
+} from './liquid-glass-nav.js?v=124';
 import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
-} from './scroll-reveal.js?v=5';
+} from './scroll-reveal.js?v=6';
 import {
   animateSheetBackToTrigger,
   animateSheetFromTrigger,
@@ -23,8 +23,8 @@ import {
   shouldTriggerCompletionConfetti,
   syncToggleSquashStates,
   triggerCompletionConfetti
-} from './motion-effects.js?v=9';
-import { applyRubberBandContainers } from './rubber-band.js?v=4';
+} from './motion-effects.js?v=10';
+import { applyRubberBandContainers } from './rubber-band.js?v=5';
 
 /**
  * Interactive Sample Workspace Demo — 100% local, clearly labelled example data.

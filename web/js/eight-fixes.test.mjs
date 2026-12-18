@@ -820,18 +820,18 @@ test('Item 8: collapsible announcements wire per-user/device persistence, aria-e
 /* ============================================================================
  * CACHE / VERSION CONSISTENCY CHECK
  * ============================================================================ */
-test('Version sync: web-version.json, index.html, sw.js, and app.js all agree on v143 and asset ?v= tags', () => {
+test('Version sync: web-version.json, index.html, sw.js, and app.js all agree on v144 and asset ?v= tags', () => {
   const webVersion = JSON.parse(readWebFile('web-version.json'));
   const swJs = readWebFile('sw.js');
   const indexHtml = readWebFile('index.html');
   const appJs = readWebFile('js/app.js');
 
-  assert.equal(webVersion.version, 'v143');
-  assert.equal(webVersion.versionNumber, 143);
-  assert.equal(webVersion.swCacheName, 'duetoday-shell-v143');
-  assert.match(swJs, /const CACHE_NAME = 'duetoday-shell-v143'/);
-  assert.match(indexHtml, /name="duetoday-web-version" content="v143"/);
-  assert.match(appJs, /const FALLBACK_WEB_APP_VERSION = 'v143'/);
+  assert.equal(webVersion.version, 'v144');
+  assert.equal(webVersion.versionNumber, 144);
+  assert.equal(webVersion.swCacheName, 'duetoday-shell-v144');
+  assert.match(swJs, /const CACHE_NAME = 'duetoday-shell-v144'/);
+  assert.match(indexHtml, /name="duetoday-web-version" content="v144"/);
+  assert.match(appJs, /const FALLBACK_WEB_APP_VERSION = 'v144'/);
 
   // Every versioned JS/CSS asset imported across web/js/*.js must match the exact ?v= entry in sw.js
   const swMatches = [...swJs.matchAll(/'\.\/((?:js\/)?[^']+\.(?:js|css)\?v=\d+)'/g)].map((m) => m[1]);
@@ -1116,4 +1116,62 @@ test('v143 regression: app.js render validates Node before clearing #app-root, e
   assert.match(appJs, /function buildRenderRecoveryFallbackNode\(/);
   assert.match(appJs, /rootMargin:\s*'0px 0px 16px 0px'/);
   assert.match(appJs, /resetScrollRevealScope\('landing'\)/);
+});
+
+test('v144 perf regression: scroll & bar CSS drops permanent will-change and pauses spotlight/border-beam during active scroll', () => {
+  const css = readWebFile('styles.css');
+  assert.doesNotMatch(css, /\.scroll-reveal\.sr-pending\s*\{[^}]*will-change:/);
+  assert.doesNotMatch(css, /\[data-sr-inner="1"\]\.sr-inner-pending\s*\{[^}]*will-change:/);
+  assert.doesNotMatch(css, /\.lg-dock-bubble\s*\{[^}]*will-change:\s*transform,\s*width/);
+  assert.doesNotMatch(css, /\.lg-slider-ready\s*>\s*\.lg-seg-thumb\s*\{[^}]*will-change:\s*transform,\s*width/);
+  assert.doesNotMatch(css, /\.dt-tab-glide-pill\s*\{[^}]*will-change:\s*transform,\s*width/);
+  assert.match(css, /html\.dt-is-scrolling \.is-spotlight-active::before/);
+  assert.match(css, /html\.dt-is-scrolling \.dt-beam-ring::before/);
+  assert.match(css, /\.lg-dock\.is-moving \.lg-dock-base\s*\{[\s\S]*mask-image:\s*none/);
+  assert.match(css, /\.lg-slider-ready\.is-dragging\s*>\s*\.lg-seg-thumb[\s\S]*backdrop-filter:\s*none/);
+  assert.doesNotMatch(css, /\[data-rb-edge="top"\][^}]*--rb-intensity/);
+});
+
+test('v144 perf regression: liquid-glass-nav dock & sliders use cached geometry, pointer capture, compositor transforms, and release-only tab commit', () => {
+  const lg = readWebFile('js/liquid-glass-nav.js');
+  // Dock scroll handler must not re-upload 2D backdrop texture per frame
+  assert.match(lg, /const handleScroll = \(\) => \{\s*\/\/ Scroll no longer redraws/);
+  // Both dock and sliders must handle lostpointercapture & setPointerCapture
+  assert.equal((lg.match(/setPointerCapture/g) || []).length >= 2, true);
+  assert.equal((lg.match(/lostpointercapture/g) || []).length >= 2, true);
+  // Compositor-only scale3d transforms for dock bubble and slider thumb
+  assert.match(lg, /bubble\.style\.transform = `translate3d\([^`]*scale3d\(/);
+  assert.match(lg, /thumb\.style\.transform = `translate3d\([^`]*scale3d\(/);
+  // Dock pointermove must NOT trigger onSelectCb mid-drag
+  const dockMoveBlock = lg.slice(lg.indexOf("dock.addEventListener('pointermove'"), lg.indexOf('const finishPointer ='));
+  assert.doesNotMatch(dockMoveBlock, /onSelectCb\(/);
+  // Slider handleLiveDragMove must NOT trigger targetBtn.click() mid-drag
+  const sliderMoveBlock = lg.slice(lg.indexOf('function handleLiveDragMove('), lg.indexOf("track.addEventListener('pointermove'"));
+  assert.doesNotMatch(sliderMoveBlock, /\.click\(\)/);
+  // Stage controller drops noisy transitionrun/transitionstart/animationstart wake storms
+  assert.doesNotMatch(lg, /addEventListener\('transitionrun'/);
+  assert.doesNotMatch(lg, /addEventListener\('transitionstart'/);
+  assert.doesNotMatch(lg, /addEventListener\('animationstart'/);
+});
+
+test('v144 perf regression: wheel-scroll, rubber-band, and motion-effects cache layout reads and throttle scroll/observer work', () => {
+  const wheelJs = readWebFile('js/wheel-scroll.js');
+  const rbJs = readWebFile('js/rubber-band.js');
+  const motionJs = readWebFile('js/motion-effects.js');
+  const appJs = readWebFile('js/app.js');
+
+  assert.match(wheelJs, /const overflowXCache = new WeakMap\(\)/);
+  assert.match(wheelJs, /function getCachedOverflowX\(/);
+  assert.match(wheelJs, /Math\.min\(s\.maxScroll, s\.target\)/);
+
+  assert.match(rbJs, /const OVERFLOW_CACHE = new WeakMap\(\)/);
+  assert.match(rbJs, /function getCachedOverflow\(/);
+  assert.match(rbJs, /pendingAddedRoots\.add\(node\)/);
+
+  assert.match(motionJs, /function ensureGlobalScrollActivityFlag\(/);
+  assert.match(motionJs, /dt-is-scrolling/);
+  assert.match(motionJs, /pill\.style\.transform = `translate3d\([^`]*scale3d\(/);
+
+  assert.match(appJs, /let courseScrollMaxCached = 0;/);
+  assert.match(appJs, /courseScrollHintRaf = requestAnimationFrame\(flushCourseScrollHints\)/);
 });

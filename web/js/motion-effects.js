@@ -2403,11 +2403,16 @@ export function installTabPillGlide(container, { id = null, durationMs = 235 } =
         Math.abs(a.height - b.height) < 0.8
     );
 
+  const BASE_W = 100;
+  const BASE_H = 40;
+  pill.style.width = `${BASE_W}px`;
+  pill.style.height = `${BASE_H}px`;
+
   const paintPill = (rect) => {
-    if (!rect) return;
-    pill.style.width = `${rect.width.toFixed(2)}px`;
-    pill.style.height = `${rect.height.toFixed(2)}px`;
-    pill.style.transform = `translate3d(${rect.left.toFixed(2)}px, ${rect.top.toFixed(2)}px, 0)`;
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const sx = rect.width / BASE_W;
+    const sy = rect.height / BASE_H;
+    pill.style.transform = `translate3d(${rect.left.toFixed(2)}px, ${rect.top.toFixed(2)}px, 0) scale3d(${sx.toFixed(4)}, ${sy.toFixed(4)}, 1)`;
     pill.style.opacity = '1';
   };
 
@@ -2416,6 +2421,7 @@ export function installTabPillGlide(container, { id = null, durationMs = 235 } =
       cancelAnimationFrame(rafId);
       rafId = 0;
     }
+    pill.classList.remove('is-animating');
     activeTargetRect = null;
   };
 
@@ -2454,10 +2460,14 @@ export function installTabPillGlide(container, { id = null, durationMs = 235 } =
     const startTime = performance.now();
     const startSnap = { ...fromRect };
     activeTargetRect = toRect;
+    pill.classList.add('is-animating');
 
     const step = (now) => {
       rafId = 0;
-      if (!container.isConnected) return;
+      if (!container.isConnected) {
+        pill.classList.remove('is-animating');
+        return;
+      }
       const elapsed = now - startTime;
       const progress = Math.min(1, elapsed / durationMs);
       const geom = computeLeadingEdgePillGeometry({
@@ -2477,6 +2487,7 @@ export function installTabPillGlide(container, { id = null, durationMs = 235 } =
         currentRect = toRect;
         tabGlideMemory.set(glideId, toRect);
         paintPill(toRect);
+        pill.classList.remove('is-animating');
       }
     };
 
@@ -3464,9 +3475,32 @@ const SPOTLIGHT_SELECTOR =
  * Strictly gated to fine mouse pointers, off for touch & prefers-reduced-motion,
  * single passive delegated listener with rAF coalescing for zero frame drops.
  */
+let globalScrollFlagInstalled = false;
+let isGlobalScrolling = false;
+let globalScrollClearTimer = 0;
+
+function ensureGlobalScrollActivityFlag() {
+  if (globalScrollFlagInstalled || typeof document === 'undefined') return;
+  globalScrollFlagInstalled = true;
+  const onAnyScroll = () => {
+    if (!isGlobalScrolling) {
+      isGlobalScrolling = true;
+      document.documentElement.classList.add('dt-is-scrolling');
+    }
+    if (globalScrollClearTimer) clearTimeout(globalScrollClearTimer);
+    globalScrollClearTimer = setTimeout(() => {
+      globalScrollClearTimer = 0;
+      isGlobalScrolling = false;
+      document.documentElement.classList.remove('dt-is-scrolling');
+    }, 150);
+  };
+  document.addEventListener('scroll', onAnyScroll, { capture: true, passive: true });
+}
+
 export function installCardMouseSpotlight() {
   if (spotlightInstalled || typeof document === 'undefined') return;
   spotlightInstalled = true;
+  ensureGlobalScrollActivityFlag();
 
   const clearSpotlight = () => {
     if (activeSpotlightCard instanceof HTMLElement) {
@@ -3479,7 +3513,7 @@ export function installCardMouseSpotlight() {
     spotlightRaf = 0;
     const evt = pendingSpotEvent;
     pendingSpotEvent = null;
-    if (!evt || isReducedMotion() || !isFineMousePointer()) {
+    if (!evt || isGlobalScrolling || isReducedMotion() || !isFineMousePointer()) {
       clearSpotlight();
       return;
     }
@@ -3502,6 +3536,9 @@ export function installCardMouseSpotlight() {
   document.addEventListener(
     'pointermove',
     (e) => {
+      if (isGlobalScrolling) {
+        return;
+      }
       if (e.pointerType && e.pointerType !== 'mouse') {
         clearSpotlight();
         return;
@@ -3786,6 +3823,7 @@ export function createBorderBeamNode() {
 export function installBorderBeamLifecycleController() {
   if (borderBeamControllerInstalled || typeof document === 'undefined') return;
   borderBeamControllerInstalled = true;
+  ensureGlobalScrollActivityFlag();
 
   const syncPageVisibility = () => {
     document.documentElement.classList.toggle('dt-page-hidden', Boolean(document.hidden));
@@ -3819,8 +3857,15 @@ export function installBorderBeamLifecycleController() {
 
   scan();
 
+  let scanRaf = 0;
   if (typeof MutationObserver === 'function' && document.body) {
-    const mo = new MutationObserver(() => scan());
+    const mo = new MutationObserver(() => {
+      if (scanRaf) return;
+      scanRaf = requestAnimationFrame(() => {
+        scanRaf = 0;
+        scan();
+      });
+    });
     mo.observe(document.body, { childList: true, subtree: true });
   }
 }

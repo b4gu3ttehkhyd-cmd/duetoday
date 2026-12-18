@@ -1,12 +1,12 @@
 import { el, icon } from './dom.js?v=86';
 import { courseColor, isItemDone } from './formatters.js?v=34';
-import { markScrollReveal } from './scroll-reveal.js?v=5';
+import { markScrollReveal } from './scroll-reveal.js?v=6';
 import {
   animateProgressRingStroke,
   createBorderBeamNode,
   createMorphIconSvg,
   createSmoothCounterNode
-} from './motion-effects.js?v=9';
+} from './motion-effects.js?v=10';
 
 export const FOCUS_MODES = {
   focus: {

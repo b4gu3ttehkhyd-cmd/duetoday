@@ -1,5 +1,5 @@
 import { el, icon } from './dom.js?v=86';
-import { isReducedMotion, MOTION_EASE_OUT, setButtonAsyncFeedback } from './motion-effects.js?v=9';
+import { isReducedMotion, MOTION_EASE_OUT, setButtonAsyncFeedback } from './motion-effects.js?v=10';
 
 /**
  * Guided Onboarding Wizard for first-time (or returning) students.
