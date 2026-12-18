@@ -35,10 +35,18 @@ let lastTriggerRecord = { el: null, rect: null, atMs: 0 };
 let pointerTrackerInstalled = false;
 
 export const MOTION_EASE_OUT = 'cubic-bezier(0.16, 1, 0.3, 1)';
+export const MOTION_EASE_OUT_SOFT = 'cubic-bezier(0.22, 1, 0.36, 1)';
+export const MOTION_EASE_SPRING_LINEAR =
+  'linear(0, .006, .025 2.8%, .101 6.1%, .539 18.9%, .721 25.3%, .849 31.5%, .937 38.1%, .968 41.8%, .991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001)';
+export const MOTION_EASE_SPRING_FALLBACK = 'cubic-bezier(0.34, 1.35, 0.64, 1)';
+export const MOTION_EASE_SPRING =
+  typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('animation-timing-function', 'linear(0, 1)')
+    ? MOTION_EASE_SPRING_LINEAR
+    : MOTION_EASE_SPRING_FALLBACK;
 export const MOTION_EASE_EXIT = 'cubic-bezier(0.4, 0, 0.2, 1)';
 export const CARD_ENTER_MS = 250;
 export const CARD_EXIT_MS = 160;
-export const SHEET_ENTER_MS = 230;
+export const SHEET_ENTER_MS = 240;
 export const SHEET_EXIT_MS = 145;
 
 export function isReducedMotion() {
@@ -481,7 +489,7 @@ export function animateSheetFromTrigger(
     backdropEl.dataset.flipManaged = 'true';
     backdropEl.animate(
       [{ opacity: 0 }, { opacity: 1 }],
-      { duration: Math.min(180, durationMs), easing: MOTION_EASE_OUT, fill: 'none' }
+      { duration: Math.min(180, durationMs), easing: MOTION_EASE_OUT_SOFT, fill: 'none' }
     );
   }
 
@@ -509,7 +517,7 @@ export function animateSheetFromTrigger(
       ],
       {
         duration: durationMs,
-        easing: MOTION_EASE_OUT,
+        easing: MOTION_EASE_SPRING,
         fill: 'none'
       }
     );
@@ -3287,7 +3295,7 @@ export function captureFlipPositions(root = document, scopeKey = '') {
  * Glides `[data-flip-id]` elements from their previously captured rects to their
  * newly sorted positions via interruptible WAAPI (zero layout jump, off in reduced motion).
  */
-export function playFlipTransitions(prevRects, root = document, { scopeKey = '', durationMs = 260 } = {}) {
+export function playFlipTransitions(prevRects, root = document, { scopeKey = '', durationMs = 320 } = {}) {
   if (!prevRects || prevRects.size === 0 || isReducedMotion()) return;
   if (!root || typeof root.querySelectorAll !== 'function') return;
 
@@ -3320,13 +3328,31 @@ export function playFlipTransitions(prevRects, root = document, { scopeKey = '',
         ],
         {
           duration: durationMs,
-          easing: MOTION_EASE_OUT,
+          easing: MOTION_EASE_OUT_SOFT,
           fill: 'none'
         }
       );
     } catch {
       // Ignore unsupported animate calls
     }
+  }
+}
+
+/**
+ * Convenience wrapper that snapshots current FLIP rects, runs `mutateFn`, and glides
+ * surviving rows into their new positions on the next frame (interruptible on rapid updates).
+ */
+export function runFlipReorder(container, mutateFn, { scopeKey = '', durationMs = 320 } = {}) {
+  const root = container || (typeof document !== 'undefined' ? document : null);
+  const prevRects = root ? captureFlipPositions(root, scopeKey) : new Map();
+  if (typeof mutateFn === 'function') {
+    mutateFn();
+  }
+  if (!root || prevRects.size === 0 || isReducedMotion()) return;
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => playFlipTransitions(prevRects, root, { scopeKey, durationMs }));
+  } else {
+    playFlipTransitions(prevRects, root, { scopeKey, durationMs });
   }
 }
 
@@ -3463,3 +3489,340 @@ export function installCardMouseSpotlight() {
 
   window.addEventListener('blur', clearSpotlight);
 }
+
+/* ---------- VIEW TRANSITIONS FOR PLAIN TAB / PAGE CHANGES ---------- */
+
+let activeViewTransition = null;
+
+/**
+ * Wraps a DOM update in `document.startViewTransition` when supported, motion is allowed,
+ * and no theme wipe is running. Rapid repeated calls skip the previous transition cleanly
+ * or execute synchronously so tab switching never stalls or leaves invisible content.
+ */
+export function runViewTransitionUpdate(updateFn, { kind = 'fade', enabled = true } = {}) {
+  if (typeof updateFn !== 'function') return;
+  if (
+    !enabled ||
+    isReducedMotion() ||
+    typeof document === 'undefined' ||
+    typeof document.startViewTransition !== 'function'
+  ) {
+    updateFn();
+    return;
+  }
+
+  const root = document.documentElement;
+  if (root.classList.contains('theme-wiping')) {
+    updateFn();
+    return;
+  }
+
+  if (activeViewTransition) {
+    try {
+      if (typeof activeViewTransition.skipTransition === 'function') {
+        activeViewTransition.skipTransition();
+      }
+    } catch {
+      // Ignore skip errors on settled transitions
+    }
+    activeViewTransition = null;
+    root.classList.remove('dt-view-transition');
+    delete root.dataset.vtKind;
+    updateFn();
+    return;
+  }
+
+  try {
+    root.classList.add('dt-view-transition');
+    root.dataset.vtKind = kind === 'slide' ? 'slide' : 'fade';
+    const vt = document.startViewTransition(() => {
+      updateFn();
+    });
+    activeViewTransition = vt;
+    const cleanup = () => {
+      if (activeViewTransition === vt) {
+        activeViewTransition = null;
+        root.classList.remove('dt-view-transition');
+        delete root.dataset.vtKind;
+      }
+    };
+    if (vt && vt.finished && typeof vt.finished.finally === 'function') {
+      vt.finished.catch(() => {}).finally(cleanup);
+    } else {
+      cleanup();
+    }
+  } catch {
+    activeViewTransition = null;
+    root.classList.remove('dt-view-transition');
+    delete root.dataset.vtKind;
+    updateFn();
+  }
+}
+
+/* ---------- COMPLETION CONFETTI BURST (< 1s, NON-BLOCKING) ---------- */
+
+let activeConfettiCleanup = null;
+
+/**
+ * Pure gating rule: confetti fires ONLY when
+ * (a) completing an assignment brings today's pending due-today count from >0 to 0, OR
+ * (b) a Canvas submission refresh confirms an assignment due today transitioned to submitted.
+ * Never fires on partial taps, deletes, undo/mark-due, or empty lists.
+ */
+export function shouldTriggerCompletionConfetti({
+  prevPendingDueToday = 0,
+  nextPendingDueToday = 0,
+  nextTotalDueToday = 0,
+  newlySubmittedDueToday = false,
+  isDeleteAction = false,
+  isUndoOrMarkDue = false
+} = {}) {
+  if (isDeleteAction || isUndoOrMarkDue) return false;
+  if (newlySubmittedDueToday) return true;
+  return prevPendingDueToday > 0 && nextPendingDueToday === 0 && nextTotalDueToday > 0;
+}
+
+/**
+ * Renders a short, tasteful canvas particle burst (<1s) that auto-cleans and never blocks input.
+ * Under prefers-reduced-motion it does not render particles (returning false so callers keep checkmark only).
+ */
+export function triggerCompletionConfetti({ originEl = null } = {}) {
+  if (
+    isReducedMotion() ||
+    typeof document === 'undefined' ||
+    typeof window === 'undefined' ||
+    !document.body
+  ) {
+    return false;
+  }
+
+  if (typeof activeConfettiCleanup === 'function') {
+    activeConfettiCleanup();
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.className = 'dt-confetti-canvas';
+  canvas.setAttribute('aria-hidden', 'true');
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const vw = window.innerWidth || 390;
+  const vh = window.innerHeight || 844;
+  canvas.width = Math.max(1, Math.round(vw * dpr));
+  canvas.height = Math.max(1, Math.round(vh * dpr));
+
+  const ctx = canvas.getContext && canvas.getContext('2d');
+  if (!ctx) return false;
+  ctx.scale(dpr, dpr);
+
+  let originX = vw * 0.5;
+  let originY = Math.min(vh * 0.34, 280);
+  const rect = readElementRect(originEl);
+  if (rect) {
+    originX = Math.max(36, Math.min(vw - 36, rect.left + rect.width * 0.5));
+    originY = Math.max(48, Math.min(vh - 80, rect.top + rect.height * 0.5));
+  }
+
+  const cs = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(document.documentElement) : null;
+  const palette = [
+    cs?.getPropertyValue('--primary')?.trim() || '#2E8B73',
+    cs?.getPropertyValue('--tertiary')?.trim() || '#3B9E8A',
+    cs?.getPropertyValue('--secondary')?.trim() || '#4A7BD0',
+    '#E8A838',
+    '#E06C75'
+  ].filter(Boolean);
+
+  const count = 28;
+  const particles = [];
+  for (let i = 0; i < count; i++) {
+    const angle = (-Math.PI * 0.88) + (Math.PI * 0.76) * (i / Math.max(1, count - 1)) + (Math.random() - 0.5) * 0.24;
+    const speed = 150 + Math.random() * 210;
+    particles.push({
+      x: originX + (Math.random() - 0.5) * 14,
+      y: originY + (Math.random() - 0.5) * 8,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 40,
+      w: 5 + Math.random() * 3.5,
+      h: 3 + Math.random() * 2.5,
+      rot: Math.random() * Math.PI * 2,
+      vrot: (Math.random() - 0.5) * 9,
+      color: palette[i % palette.length],
+      circle: i % 5 === 0
+    });
+  }
+
+  document.body.appendChild(canvas);
+
+  const DURATION_MS = 820;
+  const GRAVITY = 560;
+  let rafId = 0;
+  let cleaned = false;
+  let startMs = 0;
+  let lastMs = 0;
+
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = 0;
+    document.removeEventListener('visibilitychange', onVisChange);
+    canvas.remove();
+    if (activeConfettiCleanup === cleanup) activeConfettiCleanup = null;
+  };
+
+  const onVisChange = () => {
+    if (document.hidden) cleanup();
+  };
+  document.addEventListener('visibilitychange', onVisChange, { passive: true });
+  activeConfettiCleanup = cleanup;
+
+  const tick = (now) => {
+    if (cleaned) return;
+    if (!startMs) {
+      startMs = now;
+      lastMs = now;
+    }
+    const elapsed = now - startMs;
+    const dt = Math.min(0.04, Math.max(0.001, (now - lastMs) / 1000));
+    lastMs = now;
+
+    if (elapsed >= DURATION_MS) {
+      cleanup();
+      return;
+    }
+
+    const progress = elapsed / DURATION_MS;
+    const alpha = progress < 0.65 ? 1 : Math.max(0, 1 - (progress - 0.65) / 0.35);
+
+    ctx.clearRect(0, 0, vw, vh);
+    ctx.globalAlpha = alpha;
+
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      p.vy += GRAVITY * dt;
+      p.vx *= 0.985;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.rot += p.vrot * dt;
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = p.color;
+      if (p.circle) {
+        ctx.beginPath();
+        ctx.arc(0, 0, p.h * 0.65, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(-p.w * 0.5, -p.h * 0.5, p.w, p.h);
+      }
+      ctx.restore();
+    }
+
+    rafId = requestAnimationFrame(tick);
+  };
+
+  rafId = requestAnimationFrame(tick);
+  return true;
+}
+
+/* ---------- BORDER BEAM LIFECYCLE CONTROLLER (FOCUS CARD & LANDING CTA ONLY) ---------- */
+
+let borderBeamControllerInstalled = false;
+let borderBeamObserver = null;
+
+/**
+ * Creates the decorative border-beam ring element placed inside `.dt-border-beam` hosts.
+ */
+export function createBorderBeamNode() {
+  const ring = document.createElement('span');
+  ring.className = 'dt-beam-ring';
+  ring.setAttribute('aria-hidden', 'true');
+  return ring;
+}
+
+/**
+ * Pauses border-beam animations when the browser tab is hidden or the host element scrolls
+ * off-screen so idle/background tabs consume zero GPU frames.
+ */
+export function installBorderBeamLifecycleController() {
+  if (borderBeamControllerInstalled || typeof document === 'undefined') return;
+  borderBeamControllerInstalled = true;
+
+  const syncPageVisibility = () => {
+    document.documentElement.classList.toggle('dt-page-hidden', Boolean(document.hidden));
+  };
+  syncPageVisibility();
+  document.addEventListener('visibilitychange', syncPageVisibility, { passive: true });
+
+  if (typeof IntersectionObserver !== 'function') return;
+
+  const observed = new WeakSet();
+  borderBeamObserver = new IntersectionObserver(
+    (entries) => {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        entry.target.classList.toggle('is-beam-offscreen', !entry.isIntersecting);
+      }
+    },
+    { threshold: 0.01 }
+  );
+
+  const scan = () => {
+    const nodes = document.querySelectorAll('.dt-border-beam');
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      if (!observed.has(node)) {
+        observed.add(node);
+        borderBeamObserver.observe(node);
+      }
+    }
+  };
+
+  scan();
+
+  if (typeof MutationObserver === 'function' && document.body) {
+    const mo = new MutationObserver(() => scan());
+    mo.observe(document.body, { childList: true, subtree: true });
+  }
+}
+
+/* ---------- PROGRESS RING SPRING DRAW ---------- */
+
+const progressRingPrevOffsets = new Map();
+
+/**
+ * Updates an SVG progress ring's stroke-dashoffset so value changes draw smoothly with
+ * CSS spring easing (`.focus-ring-fg`) without jumping on full re-renders or jittering counters.
+ */
+export function animateProgressRingStroke(circleEl, { key = 'focus-ring', circumference, progress }) {
+  if (!circleEl || !Number.isFinite(circumference) || circumference <= 0) return;
+  const clamped = Math.max(0, Math.min(1, Number(progress) || 0));
+  const targetOffset = circumference * (1 - clamped);
+  const prevOffset = progressRingPrevOffsets.has(key) ? progressRingPrevOffsets.get(key) : null;
+  progressRingPrevOffsets.set(key, targetOffset);
+
+  if (isReducedMotion() || prevOffset === null || Math.abs(prevOffset - targetOffset) < 0.25) {
+    circleEl.style.strokeDashoffset = targetOffset.toFixed(2);
+    circleEl.setAttribute('stroke-dashoffset', targetOffset.toFixed(2));
+    return;
+  }
+
+  // Start at the last known offset without transition, then glide smoothly to target on next frame
+  const prevTransition = circleEl.style.transition;
+  circleEl.style.transition = 'none';
+  circleEl.style.strokeDashoffset = prevOffset.toFixed(2);
+  circleEl.setAttribute('stroke-dashoffset', prevOffset.toFixed(2));
+
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      if (!circleEl.isConnected) return;
+      circleEl.style.transition = prevTransition || '';
+      circleEl.style.strokeDashoffset = targetOffset.toFixed(2);
+      circleEl.setAttribute('stroke-dashoffset', targetOffset.toFixed(2));
+    });
+  } else {
+    circleEl.style.transition = prevTransition || '';
+    circleEl.style.strokeDashoffset = targetOffset.toFixed(2);
+    circleEl.setAttribute('stroke-dashoffset', targetOffset.toFixed(2));
+  }
+}
+

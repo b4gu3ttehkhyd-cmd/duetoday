@@ -1,7 +1,12 @@
 import { el, icon } from './dom.js?v=86';
 import { courseColor, isItemDone } from './formatters.js?v=33';
-import { markScrollReveal } from './scroll-reveal.js?v=2';
-import { createMorphIconSvg, createSmoothCounterNode } from './motion-effects.js?v=7';
+import { markScrollReveal } from './scroll-reveal.js?v=3';
+import {
+  animateProgressRingStroke,
+  createBorderBeamNode,
+  createMorphIconSvg,
+  createSmoothCounterNode
+} from './motion-effects.js?v=8';
 
 export const FOCUS_MODES = {
   focus: {
@@ -263,7 +268,9 @@ export function updateFocusClockDom(focusState) {
     endsEl.textContent = getStatusLineText(focusState);
   }
   if (ringFgEl) {
-    const offset = RING_CIRCUMFERENCE * (1 - focusProgressFraction(focusState));
+    const progress = focusProgressFraction(focusState);
+    const offset = RING_CIRCUMFERENCE * (1 - progress);
+    ringFgEl.style.strokeDashoffset = offset.toFixed(2);
     ringFgEl.setAttribute('stroke-dashoffset', offset.toFixed(2));
   }
   return true;
@@ -335,7 +342,7 @@ export function renderFocusTab(
     .filter((n) => !n.completed)
     .slice(0, 6);
 
-  const ringSvg = createRingSvg(focusState.mode, initialDashOffset);
+  const ringSvg = createRingSvg(focusState.mode, progress);
 
   const customInput = el('input', {
     className: 'input',
@@ -419,7 +426,8 @@ export function renderFocusTab(
     reveal(
       el(
         'section',
-        { className: `card focus-hero-card mode-${focusState.mode}`, 'aria-label': 'Countdown dial' },
+        { className: `card focus-hero-card dt-border-beam mode-${focusState.mode}`, 'aria-label': 'Countdown dial' },
+        createBorderBeamNode(),
         el(
           'div',
           { className: 'focus-ring-wrap' },
@@ -769,7 +777,7 @@ function renderCompletedEntryCard(entry) {
   );
 }
 
-function createRingSvg(mode, dashOffset) {
+function createRingSvg(mode, progress) {
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 220 220');
@@ -792,10 +800,15 @@ function createRingSvg(mode, dashOffset) {
   fg.setAttribute('stroke-width', '12');
   fg.setAttribute('stroke-linecap', 'round');
   fg.setAttribute('stroke-dasharray', RING_CIRCUMFERENCE.toFixed(2));
-  fg.setAttribute('stroke-dashoffset', dashOffset.toFixed(2));
   fg.setAttribute('transform', 'rotate(-90 110 110)');
   fg.setAttribute('class', 'focus-ring-fg');
   fg.dataset.focusRingFg = 'true';
+
+  animateProgressRingStroke(fg, {
+    key: 'focus:main-ring',
+    circumference: RING_CIRCUMFERENCE,
+    progress
+  });
 
   svg.appendChild(track);
   svg.appendChild(fg);

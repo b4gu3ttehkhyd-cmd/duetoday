@@ -751,9 +751,7 @@ fun ScheduleScreen(
                     Box(
                         modifier = Modifier
                             .animateItem(
-                                placementSpec = if (reducedMotion) null else spring(
-                                    dampingRatio = 0.86f,
-                                    stiffness = 360f,
+                                placementSpec = if (reducedMotion) null else DueTodayMotion.softSpring(
                                     visibilityThreshold = IntOffset(1, 1)
                                 )
                             )

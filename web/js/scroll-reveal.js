@@ -163,6 +163,12 @@ export function observeScrollReveals(
     return () => {};
   }
 
+  const useNativeLandingViewTimeline =
+    scope === 'landing' &&
+    typeof CSS !== 'undefined' &&
+    typeof CSS.supports === 'function' &&
+    CSS.supports('animation-timeline', 'view()');
+
   const obsRoot = resolveObserverRoot(scrollRoot);
   const bounds = getViewportBounds(obsRoot);
 
@@ -177,6 +183,13 @@ export function observeScrollReveals(
     const key = el.dataset?.srKey || `idx:${i}`;
     if (scopeSet.has(key)) {
       alreadyRevealed.push(el);
+      continue;
+    }
+    const isHero = el.classList.contains('hero-card') || key === 'landing:hero';
+    if (useNativeLandingViewTimeline && !isHero) {
+      // Handled progressively by CSS `@supports (animation-timeline: view())` — keep visible by default
+      alreadyRevealed.push(el);
+      scopeSet.add(key);
       continue;
     }
     const rect = el.getBoundingClientRect();

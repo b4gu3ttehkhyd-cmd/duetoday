@@ -9,17 +9,21 @@ import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
-} from './scroll-reveal.js?v=2';
+} from './scroll-reveal.js?v=3';
 import {
   animateSheetBackToTrigger,
   animateSheetFromTrigger,
   animateTabPanelInterruptible,
+  createBorderBeamNode,
   createExpandableSearchControl,
   createMorphIconSvg,
   enhanceTabPillGlides,
   getRecentTriggerElement,
-  syncToggleSquashStates
-} from './motion-effects.js?v=7';
+  runViewTransitionUpdate,
+  shouldTriggerCompletionConfetti,
+  syncToggleSquashStates,
+  triggerCompletionConfetti
+} from './motion-effects.js?v=8';
 import { applyRubberBandContainers } from './rubber-band.js?v=3';
 
 /**
@@ -394,7 +398,9 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
     navAnim = nextIdx > prevIdx ? 'tab-next' : 'tab-prev';
     demo.tab = nextTabId;
     resetScrollRevealScope(`demo:${nextTabId}`);
-    render({ resetScroll: true });
+    runViewTransitionUpdate(() => {
+      render({ resetScroll: true });
+    }, { kind: 'slide' });
     navAnim = '';
   }
 
@@ -486,8 +492,23 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
           'aria-label': done ? `Mark ${item.title} as due` : `Mark ${item.title} as done`,
           onClick: (e) => {
             e.stopPropagation();
-            item.done = !item.done;
+            const originBtn = e.currentTarget;
+            const prevPendingToday = demo.items.filter((it) => it.bucket === 'today' && !it.done).length;
+            const wasDone = Boolean(item.done);
+            item.done = !wasDone;
+            const todayItems = demo.items.filter((it) => it.bucket === 'today');
+            const nextPendingToday = todayItems.filter((it) => !it.done).length;
             render();
+            if (
+              shouldTriggerCompletionConfetti({
+                prevPendingDueToday: prevPendingToday,
+                nextPendingDueToday: nextPendingToday,
+                nextTotalDueToday: todayItems.length,
+                isUndoOrMarkDue: wasDone
+              })
+            ) {
+              triggerCompletionConfetti({ originEl: originBtn });
+            }
           }
         },
         done ? icon('check', 16) : null
@@ -1399,7 +1420,8 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
       markScrollReveal(
         el(
           'section',
-          { className: 'card stack-md', style: { textAlign: 'center', padding: '26px 22px' } },
+          { className: 'card focus-hero-card dt-border-beam stack-md', style: { textAlign: 'center', padding: '26px 22px' } },
+          createBorderBeamNode(),
           modeSwitcher,
           el(
             'div',

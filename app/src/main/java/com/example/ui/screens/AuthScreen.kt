@@ -102,6 +102,7 @@ import com.example.ui.theme.DueTodayLogoMark
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
+import com.example.ui.theme.borderBeam
 import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import androidx.compose.foundation.gestures.Orientation
@@ -448,6 +449,10 @@ fun AuthScreen(
                         .height(54.dp)
                         .staggeredEntrance(index = 3)
                         .pressScale(signInInteraction)
+                        .borderBeam(
+                            cornerRadiusDp = 16.dp,
+                            accentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                        )
                         .testTag("auth_google_sign_in_button")
                 ) {
                     AnimatedContent(

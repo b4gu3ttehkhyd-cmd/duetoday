@@ -57,10 +57,17 @@
   --safe-left: env(safe-area-inset-left, 0px);
   --rail-width: 256px;
 
-  --ease-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-expo: var(--ease-out-soft);
   --ease-elegant: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --ease-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
   --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@supports (animation-timing-function: linear(0, 1)) {
+  :root {
+    --ease-spring: linear(0, .006, .025 2.8%, .101 6.1%, .539 18.9%, .721 25.3%, .849 31.5%, .937 38.1%, .968 41.8%, .991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001);
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -3362,7 +3369,7 @@ a:hover {
   align-items: flex-end;
   justify-content: center;
   padding: 0;
-  animation: backdropFadeIn 0.2s var(--ease-expo) both;
+  animation: backdropFadeIn 0.2s var(--ease-out-soft) both;
 }
 
 .modal-backdrop.closing {
@@ -3401,7 +3408,7 @@ a:hover {
   flex-direction: column;
   gap: 16px;
   transform-origin: var(--origin-x, 50%) var(--origin-y, 100%);
-  animation: sheetSlideUp 0.24s var(--ease-expo) both;
+  animation: sheetSlideUp 0.26s var(--ease-spring) both;
   contain: layout style paint;
 }
 
@@ -3423,7 +3430,7 @@ a:hover {
   border-radius: var(--radius-xl);
   padding: 22px;
   transform-origin: var(--origin-x, 50%) var(--origin-y, 50%);
-  animation: modalPopIn 0.24s var(--ease-expo) both;
+  animation: modalPopIn 0.26s var(--ease-spring) both;
 }
 
 .modal-backdrop.closing .modal-sheet.modal-confirm {
@@ -3435,11 +3442,83 @@ a:hover {
     border-radius: var(--radius-xl);
     padding: 24px;
     transform-origin: var(--origin-x, 50%) var(--origin-y, 50%);
-    animation: modalPopIn 0.24s var(--ease-expo) both;
+    animation: modalPopIn 0.26s var(--ease-spring) both;
   }
 
   .modal-backdrop.closing .modal-sheet {
     animation: modalPopOut 0.15s var(--ease-standard) forwards;
+  }
+}
+
+/* Native @starting-style enter/exit for menus, popovers, and non-WAAPI modal dialogs */
+.dt-menu,
+.dt-popover {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-origin: var(--origin-x, 50%) var(--origin-y, 0%);
+  transition:
+    opacity 0.18s var(--ease-out-soft),
+    transform 0.24s var(--ease-spring),
+    display 0.24s allow-discrete;
+}
+
+.dt-menu[hidden],
+.dt-popover[hidden],
+.dt-menu.closing,
+.dt-popover.closing {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0) scale(0.98);
+}
+
+@starting-style {
+  .dt-menu:not([hidden]),
+  .dt-popover:not([hidden]) {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.98);
+  }
+}
+
+@supports (transition-behavior: allow-discrete) {
+  .modal-backdrop:not([data-flip-managed="true"]) {
+    animation: none;
+    opacity: 1;
+    transition:
+      opacity 0.18s var(--ease-out-soft),
+      display 0.22s allow-discrete;
+  }
+
+  .modal-backdrop:not([data-flip-managed="true"]).closing,
+  .modal-backdrop:not([data-flip-managed="true"])[hidden] {
+    animation: none;
+    opacity: 0;
+  }
+
+  .modal-backdrop:not([data-flip-managed="true"]) .modal-sheet:not([data-flip-managed="true"]) {
+    animation: none;
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+      opacity 0.18s var(--ease-out-soft),
+      transform 0.26s var(--ease-spring),
+      display 0.26s allow-discrete;
+  }
+
+  .modal-backdrop:not([data-flip-managed="true"]).closing .modal-sheet:not([data-flip-managed="true"]),
+  .modal-backdrop:not([data-flip-managed="true"])[hidden] .modal-sheet:not([data-flip-managed="true"]) {
+    animation: none;
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.975);
+  }
+
+  @starting-style {
+    .modal-backdrop:not([data-flip-managed="true"]):not([hidden]) {
+      opacity: 0;
+    }
+
+    .modal-backdrop:not([data-flip-managed="true"]):not([hidden]) .modal-sheet:not([data-flip-managed="true"]) {
+      opacity: 0;
+      transform: translate3d(0, 12px, 0) scale(0.975);
+    }
   }
 }
 
@@ -4453,8 +4532,8 @@ a:hover {
 
 .scroll-reveal.sr-animating {
   transition:
-    opacity 0.26s var(--ease-expo) calc(var(--stagger-i, 0) * 28ms),
-    transform 0.26s var(--ease-expo) calc(var(--stagger-i, 0) * 28ms);
+    opacity 0.24s var(--ease-out-soft) calc(var(--stagger-i, 0) * 28ms),
+    transform 0.3s var(--ease-spring) calc(var(--stagger-i, 0) * 28ms);
   will-change: transform, opacity;
 }
 
@@ -4667,7 +4746,7 @@ a:hover {
 
 .focus-ring-fg {
   stroke: var(--primary);
-  transition: stroke-dashoffset 0.24s var(--ease-expo), stroke 0.24s ease-out;
+  transition: stroke-dashoffset 0.8s var(--ease-spring), stroke 0.28s var(--ease-out-soft);
 }
 
 .focus-ring-svg.mode-short .focus-ring-fg {
@@ -11965,14 +12044,51 @@ body:not(.no-webgl) #app-root .switch.on {
 
 /* --- High-Craft Transitions: Theme Circular Wipe, Odometer, Checkmark Draw, Swipe Actions, Delete Collapse, Drag Lift --- */
 
-::view-transition-old(root),
-::view-transition-new(root) {
+/* Theme circular wipe disables default View Transition crossfade only while wiping */
+html.theme-wiping::view-transition-old(root),
+html.theme-wiping::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
 }
 
-::view-transition-new(root) {
+html.theme-wiping::view-transition-new(root) {
   z-index: 9999;
+}
+
+/* View Transitions API for plain tab / page switches */
+@keyframes dt-vt-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes dt-vt-fade-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+}
+
+@keyframes dt-vt-crossfade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+html.dt-view-transition[data-vt-kind="fade"]::view-transition-old(root) {
+  animation: dt-vt-fade-out 0.16s var(--ease-out-soft) both;
+}
+
+html.dt-view-transition[data-vt-kind="fade"]::view-transition-new(root) {
+  animation: dt-vt-fade-in 0.22s var(--ease-out-soft) both;
+}
+
+html.dt-view-transition[data-vt-kind="slide"]::view-transition-old(root) {
+  animation: dt-vt-fade-out 0.14s var(--ease-out-soft) both;
+}
+
+html.dt-view-transition[data-vt-kind="slide"]::view-transition-new(root) {
+  animation: dt-vt-crossfade-in 0.18s var(--ease-out-soft) both;
 }
 
 .theme-wipe-veil {
@@ -12510,12 +12626,33 @@ body:not(.no-webgl) #app-root .switch.on {
 
 .workspace-main .scroll-reveal.sr-animating {
   transition:
-    opacity 0.28s var(--ease-expo) calc(var(--stagger-i, 0) * 32ms),
-    transform 0.28s var(--ease-expo) calc(var(--stagger-i, 0) * 32ms) !important;
+    opacity 0.24s var(--ease-out-soft) calc(var(--stagger-i, 0) * 32ms),
+    transform 0.3s var(--ease-spring) calc(var(--stagger-i, 0) * 32ms) !important;
   will-change: transform, opacity;
 }
 
+/* Scroll-driven landing reveals (progressive enhancement; content stays visible if unsupported) */
+@supports (animation-timeline: view()) {
+  @keyframes dt-landing-scroll-reveal {
+    from {
+      opacity: 0.35;
+      transform: translate3d(0, 14px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .landing-shell .scroll-reveal:not(.hero-card):not([data-sr-key="landing:hero"]):not(.sr-pending) {
+    animation: dt-landing-scroll-reveal linear both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 55%;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .landing-shell .scroll-reveal,
   .landing-shell .scroll-reveal.sr-pending,
   .landing-shell .scroll-reveal.sr-animating,
   .workspace-main .scroll-reveal.sr-pending,
@@ -12523,6 +12660,7 @@ body:not(.no-webgl) #app-root .switch.on {
     opacity: 1 !important;
     transform: none !important;
     transition: none !important;
+    animation: none !important;
     will-change: auto !important;
   }
 
@@ -13408,5 +13546,113 @@ body:not(.no-webgl) #app-root .switch.on {
   .is-spotlight-active::before {
     opacity: 0 !important;
     display: none !important;
+  }
+
+  .dt-menu,
+  .dt-popover,
+  .modal-backdrop,
+  .modal-sheet,
+  .focus-ring-fg {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  html.dt-view-transition::view-transition-old(root),
+  html.dt-view-transition::view-transition-new(root) {
+    animation: none !important;
+  }
+
+  .dt-beam-ring {
+    display: none !important;
+  }
+
+  .dt-beam-ring::before {
+    animation: none !important;
+  }
+}
+
+/* --- Completion Confetti Overlay (non-blocking, <1s auto-cleanup) --- */
+.dt-confetti-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 9998;
+}
+
+/* --- Border Beam (Focus Timer Card & Landing Primary CTA only) --- */
+.dt-border-beam {
+  position: relative;
+  isolation: isolate;
+}
+
+.dt-beam-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+
+.dt-beam-ring::before {
+  content: "";
+  position: absolute;
+  inset: -45%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0 76%,
+    color-mix(in srgb, var(--dt-beam-accent, var(--primary)) 65%, transparent) 85%,
+    transparent 94%
+  );
+  animation: dt-beam-spin 5.2s linear infinite;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.focus-hero-card.dt-border-beam {
+  --dt-beam-accent: var(--primary);
+}
+
+.focus-hero-card.mode-short.dt-border-beam {
+  --dt-beam-accent: var(--tertiary);
+}
+
+.focus-hero-card.mode-long.dt-border-beam {
+  --dt-beam-accent: var(--secondary);
+}
+
+.hero-btn-primary.dt-border-beam {
+  --dt-beam-accent: color-mix(in srgb, var(--on-primary) 90%, transparent);
+}
+
+.hero-btn-primary.dt-border-beam .dt-beam-ring {
+  padding: 1.75px;
+}
+
+@keyframes dt-beam-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+html.dt-page-hidden .dt-beam-ring::before,
+.dt-border-beam.is-beam-offscreen .dt-beam-ring::before {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dt-beam-ring {
+    display: none !important;
+  }
+
+  .dt-beam-ring::before {
+    animation: none !important;
   }
 }

@@ -74,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -88,6 +89,7 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
@@ -103,22 +105,76 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.random.Random
 
 /**
  * Centralized spring and easing tokens tuned for 60/120Hz fluidity
  * and aligned with the Web/iOS PWA motion language.
  */
 object DueTodayMotion {
-    val EaseOutExpo = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val EaseOutSoft = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val EaseOutExpo = EaseOutSoft
     val EaseElegant = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
     val EaseInOutStandard = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+
+    /**
+     * Physical spring matching Web `--ease-spring` (subtle ~1.7% overshoot, snappy settle).
+     * Use for cards, list item placement, and surface lifts — never for opacity or text.
+     */
+    fun <T> softSpring(
+        dampingRatio: Float = 0.84f,
+        stiffness: Float = 380f,
+        visibilityThreshold: T? = null
+    ) = spring<T>(
+        dampingRatio = dampingRatio,
+        stiffness = stiffness,
+        visibilityThreshold = visibilityThreshold
+    )
+
+    /**
+     * Critically damped spring (zero bounce overshoot) for text, opacity, and reading surfaces.
+     */
+    fun <T> noBounceSpring(
+        stiffness: Float = 420f,
+        visibilityThreshold: T? = null
+    ) = spring<T>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = stiffness,
+        visibilityThreshold = visibilityThreshold
+    )
+
+    /**
+     * Menu, popover, and dialog entrance spring.
+     */
+    fun <T> menuSpring(
+        visibilityThreshold: T? = null
+    ) = spring<T>(
+        dampingRatio = 0.86f,
+        stiffness = 420f,
+        visibilityThreshold = visibilityThreshold
+    )
+
+    /**
+     * Smooth spring for progress ring stroke draws (Focus dial & Today/Widget rings).
+     */
+    fun <T> ringSpring(
+        visibilityThreshold: T? = null
+    ) = spring<T>(
+        dampingRatio = 0.82f,
+        stiffness = 260f,
+        visibilityThreshold = visibilityThreshold
+    )
 
     fun <T> spatialSpring(
         dampingRatio: Float = 0.88f,
@@ -144,9 +200,9 @@ object DueTodayMotion {
         stiffness = stiffness
     )
 
-    fun <T> fastFadeTween(durationMillis: Int = 220) = tween<T>(
+    fun <T> fastFadeTween(durationMillis: Int = 200) = tween<T>(
         durationMillis = durationMillis,
-        easing = EaseElegant
+        easing = EaseOutSoft
     )
 
     fun <T> exitTween(durationMillis: Int = 145) = tween<T>(
@@ -154,10 +210,10 @@ object DueTodayMotion {
         easing = EaseInOutStandard
     )
 
-    fun <T> entranceTween(durationMillis: Int = 260, delayMillis: Int = 0) = tween<T>(
+    fun <T> entranceTween(durationMillis: Int = 240, delayMillis: Int = 0) = tween<T>(
         durationMillis = durationMillis,
         delayMillis = delayMillis,
-        easing = EaseElegant
+        easing = EaseOutSoft
     )
 }
 
@@ -254,27 +310,21 @@ fun Modifier.tabStaggeredEntrance(
                 alphaAnim.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(
-                        durationMillis = 220,
-                        easing = DueTodayMotion.EaseElegant
+                        durationMillis = 200,
+                        easing = DueTodayMotion.EaseOutSoft
                     )
                 )
             }
             launch {
                 slideAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.78f,
-                        stiffness = 380f
-                    )
+                    animationSpec = DueTodayMotion.softSpring()
                 )
             }
             launch {
                 scaleAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.78f,
-                        stiffness = 360f
-                    )
+                    animationSpec = DueTodayMotion.softSpring(stiffness = 360f)
                 )
             }
         }
@@ -321,26 +371,20 @@ fun Modifier.detailSectionEntrance(
                 targetValue = 1f,
                 animationSpec = tween(
                     durationMillis = 200,
-                    easing = DueTodayMotion.EaseElegant
+                    easing = DueTodayMotion.EaseOutSoft
                 )
             )
         }
         launch {
             slideAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.78f,
-                    stiffness = 380f
-                )
+                animationSpec = DueTodayMotion.softSpring()
             )
         }
         launch {
             scaleAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.78f,
-                    stiffness = 360f
-                )
+                animationSpec = DueTodayMotion.softSpring(stiffness = 360f)
             )
         }
     }
@@ -1197,19 +1241,16 @@ fun Modifier.dialogSurfaceEntrance(): Modifier = composed {
     LaunchedEffect(Unit) {
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = spring(
-                dampingRatio = 0.88f,
-                stiffness = 420f,
-                visibilityThreshold = 0.002f
-            )
+            animationSpec = DueTodayMotion.menuSpring(visibilityThreshold = 0.002f)
         )
     }
     this.graphicsLayer {
-        val t = progress.value.coerceIn(0f, 1f)
-        val s = 0.92f + 0.08f * t
+        val raw = progress.value
+        val t = raw.coerceIn(0f, 1f)
+        val s = (0.93f + 0.07f * raw).coerceIn(0.93f, 1.015f)
         scaleX = s
         scaleY = s
-        translationY = (1f - t) * shiftPx
+        translationY = (1f - raw) * shiftPx
         alpha = t
     }
 }
@@ -1556,7 +1597,7 @@ fun Modifier.originAwareDialogEntrance(originKey: String? = null): Modifier = co
     LaunchedEffect(originKey) {
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 220, easing = DueTodayMotion.EaseElegant)
+            animationSpec = DueTodayMotion.menuSpring(visibilityThreshold = 0.002f)
         )
     }
 
@@ -1567,21 +1608,247 @@ fun Modifier.originAwareDialogEntrance(originKey: String? = null): Modifier = co
             }
         }
         .graphicsLayer {
-            val t = progress.value.coerceIn(0f, 1f)
-            val s = 0.90f + 0.10f * t
+            val raw = progress.value
+            val t = raw.coerceIn(0f, 1f)
+            val s = (0.91f + 0.09f * raw).coerceIn(0.91f, 1.015f)
             val dRect = dialogRect
             if (originRect != null && dRect != null) {
                 val dx = (originRect.center.x - dRect.center.x).coerceIn(-maxOriginOffsetPx, maxOriginOffsetPx)
                 val dy = (originRect.center.y - dRect.center.y).coerceIn(-maxOriginOffsetPx, maxOriginOffsetPx)
-                translationX = dx * (1f - t)
-                translationY = dy * (1f - t)
+                translationX = dx * (1f - raw)
+                translationY = dy * (1f - raw)
             } else {
-                translationY = (1f - t) * defaultShiftPx
+                translationY = (1f - raw) * defaultShiftPx
             }
             scaleX = s
             scaleY = s
             alpha = t
         }
 }
+
+/**
+ * Pure gating rule for completion confetti bursts: fires ONLY when
+ * (a) completing an assignment brings today's pending due-today count from >0 to 0, OR
+ * (b) a Canvas submission refresh confirms an assignment due today transitioned to submitted.
+ * Never fires on partial taps, deletes, undo/mark-due, or empty lists.
+ */
+fun shouldTriggerCompletionConfetti(
+    prevPendingDueToday: Int,
+    nextPendingDueToday: Int,
+    nextTotalDueToday: Int,
+    newlySubmittedDueToday: Boolean = false,
+    isDeleteAction: Boolean = false,
+    isUndoOrMarkDue: Boolean = false
+): Boolean {
+    if (isDeleteAction || isUndoOrMarkDue) return false
+    if (newlySubmittedDueToday) return true
+    return prevPendingDueToday > 0 && nextPendingDueToday == 0 && nextTotalDueToday > 0
+}
+
+private data class ConfettiParticleSpec(
+    val vxNorm: Float,
+    val vyNorm: Float,
+    val widthDp: Float,
+    val heightDp: Float,
+    val startRotDeg: Float,
+    val rotSpeedDeg: Float,
+    val colorIndex: Int,
+    val isCircle: Boolean
+)
+
+/**
+ * Short, tasteful, non-blocking Canvas confetti burst (< 1s, auto-cleaned).
+ * Renders nothing under reduced motion so reduced-motion users see only the crisp checkmark.
+ */
+@Composable
+fun CompletionConfettiOverlay(
+    burstKey: Long,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    if (reducedMotion || burstKey <= 0L) return
+
+    var activeKey by remember { mutableStateOf(0L) }
+    val progress = remember { Animatable(0f) }
+
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val palette = remember(primary, tertiary, secondary) {
+        listOf(
+            primary,
+            tertiary,
+            secondary,
+            Color(0xFFE8A838),
+            Color(0xFFE06C75)
+        )
+    }
+
+    val particles = remember(burstKey) {
+        val rng = Random(burstKey)
+        List(28) { idx ->
+            val spread = -PI * 0.88 + (PI * 0.76) * (idx.toDouble() / 27.0) + (rng.nextDouble() - 0.5) * 0.24
+            val speed = 0.22 + rng.nextDouble() * 0.28
+            ConfettiParticleSpec(
+                vxNorm = (cos(spread) * speed).toFloat(),
+                vyNorm = (sin(spread) * speed - 0.06).toFloat(),
+                widthDp = 5.5f + rng.nextFloat() * 3.5f,
+                heightDp = 3.2f + rng.nextFloat() * 2.5f,
+                startRotDeg = rng.nextFloat() * 360f,
+                rotSpeedDeg = (rng.nextFloat() - 0.5f) * 520f,
+                colorIndex = idx % 5,
+                isCircle = idx % 5 == 0
+            )
+        }
+    }
+
+    LaunchedEffect(burstKey) {
+        if (burstKey <= 0L) return@LaunchedEffect
+        activeKey = burstKey
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 820, easing = LinearEasing)
+        )
+        if (activeKey == burstKey) {
+            activeKey = 0L
+        }
+    }
+
+    if (activeKey == 0L) return
+
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("completion_confetti_overlay")
+    ) {
+        val t = progress.value.coerceIn(0f, 1f)
+        val alpha = if (t < 0.65f) 1f else ((1f - t) / 0.35f).coerceIn(0f, 1f)
+        if (alpha <= 0.01f) return@Canvas
+
+        val originX = size.width * 0.5f
+        val originY = (size.height * 0.30f).coerceAtMost(280.dp.toPx())
+        val scale = size.minDimension
+        val gravity = 0.62f * scale
+
+        for (p in particles) {
+            val x = originX + p.vxNorm * scale * t * 1.35f
+            val y = originY + p.vyNorm * scale * t * 1.35f + 0.5f * gravity * t * t
+            val w = p.widthDp.dp.toPx()
+            val h = p.heightDp.dp.toPx()
+            val rot = p.startRotDeg + p.rotSpeedDeg * t
+            val color = palette[p.colorIndex % palette.size].copy(alpha = alpha)
+
+            rotate(degrees = rot, pivot = Offset(x, y)) {
+                if (p.isCircle) {
+                    drawCircle(color = color, radius = h * 0.65f, center = Offset(x, y))
+                } else {
+                    drawRect(
+                        color = color,
+                        topLeft = Offset(x - w * 0.5f, y - h * 0.5f),
+                        size = Size(w, h)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Slow travelling light around the outer border of the Focus timer card and primary CTA only.
+ * Drawn strictly as an outer border stroke so interior background and text contrast never change.
+ * Automatically pauses when reduced motion is enabled, when the app is backgrounded, or when
+ * the host card is scrolled off-screen.
+ */
+fun Modifier.borderBeam(
+    cornerRadiusDp: Dp,
+    accentColor: Color,
+    strokeWidth: Dp = 1.75.dp,
+    durationMillis: Int = 5200
+): Modifier = composed {
+    val reducedMotion = rememberReducedMotionEnabled()
+    if (reducedMotion) return@composed this
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val context = LocalContext.current
+    val screenHeightPx = remember(context) {
+        context.resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(1f)
+    }
+    val screenWidthPx = remember(context) {
+        context.resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
+    }
+    var isOnScreen by remember { mutableStateOf(true) }
+
+    val shouldAnimate = isResumed && isOnScreen
+    val angle = if (shouldAnimate) {
+        val transition = rememberInfiniteTransition(label = "border_beam_spin")
+        val animatedAngle by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = durationMillis, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "border_beam_angle"
+        )
+        animatedAngle
+    } else {
+        0f
+    }
+
+    this
+        .onGloballyPositioned { coords ->
+            if (!coords.isAttached) {
+                isOnScreen = false
+            } else {
+                val rect = coords.boundsInWindow()
+                val visible = rect.width > 0f &&
+                    rect.height > 0f &&
+                    rect.bottom > 0f &&
+                    rect.top < screenHeightPx &&
+                    rect.right > 0f &&
+                    rect.left < screenWidthPx
+                if (visible != isOnScreen) {
+                    isOnScreen = visible
+                }
+            }
+        }
+        .drawWithContent {
+            drawContent()
+            if (!shouldAnimate || size.width <= 0f || size.height <= 0f) return@drawWithContent
+            val strokePx = strokeWidth.toPx()
+            val inset = strokePx * 0.5f
+            val cornerPx = (cornerRadiusDp.toPx() - inset).coerceAtLeast(0f)
+            val sweepBrush = Brush.sweepGradient(
+                0.00f to Color.Transparent,
+                0.76f to Color.Transparent,
+                0.85f to accentColor.copy(alpha = 0.62f),
+                0.94f to Color.Transparent,
+                1.00f to Color.Transparent,
+                center = center
+            )
+            rotate(degrees = angle, pivot = center) {
+                drawRoundRect(
+                    brush = sweepBrush,
+                    topLeft = Offset(inset, inset),
+                    size = Size(size.width - strokePx, size.height - strokePx),
+                    cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    style = Stroke(width = strokePx)
+                )
+            }
+        }
+}
+
 
 

@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +59,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.AcademicItemEntity
@@ -88,6 +90,7 @@ import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.rememberReducedMotionEnabled
 import com.example.ui.theme.resolveSkeletonHandoffMode
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.theme.tickerContentTransform
@@ -134,12 +137,13 @@ fun TodayScreen(
     val todayIso = remember(nowMillis) { DueDateFormatter.currentIsoDayOfWeek(nowMillis) }
     val nowMinute = remember(nowMillis) { DueDateFormatter.currentMinuteOfDay(nowMillis) }
     val headerDateLabel = remember(nowMillis) { DueDateFormatter.formatHeaderDate(nowMillis) }
+    val reducedMotion = rememberReducedMotionEnabled()
     val totalTodayTasks = uiState.dueTodayPendingItems.size + uiState.dueTodayCompletedItems.size
     val doneTodayTasks = uiState.dueTodayCompletedItems.size
     val progress = if (totalTodayTasks > 0) doneTodayTasks.toFloat() / totalTodayTasks.toFloat() else 1f
     val animatedProgress by animateFloatAsState(
         targetValue = progress,
-        animationSpec = DueTodayMotion.spatialSpring(),
+        animationSpec = if (reducedMotion) snap() else DueTodayMotion.ringSpring(visibilityThreshold = 0.001f),
         label = "today_pulse_progress"
     )
     val eligibleGradeCourses = remember(uiState.courses, uiState.excludedGradeCourseIds) {
@@ -650,7 +654,15 @@ fun TodayScreen(
                 key = { _, it -> "overdue_${it.id}" },
                 contentType = { _, _ -> "assignment_card" }
             ) { idx, item ->
-                Box(modifier = Modifier.tabStaggeredEntrance(7 + idx)) {
+                Box(
+                    modifier = Modifier
+                        .animateItem(
+                            placementSpec = if (reducedMotion) null else DueTodayMotion.softSpring(
+                                visibilityThreshold = IntOffset(1, 1)
+                            )
+                        )
+                        .tabStaggeredEntrance(7 + idx)
+                ) {
                     AssignmentCard(
                         item = item,
                         onClick = { onItemClick(item) },
@@ -735,7 +747,15 @@ fun TodayScreen(
                 key = { _, it -> "today_${it.id}" },
                 contentType = { _, _ -> "assignment_card" }
             ) { idx, item ->
-                Box(modifier = Modifier.tabStaggeredEntrance(7 + idx)) {
+                Box(
+                    modifier = Modifier
+                        .animateItem(
+                            placementSpec = if (reducedMotion) null else DueTodayMotion.softSpring(
+                                visibilityThreshold = IntOffset(1, 1)
+                            )
+                        )
+                        .tabStaggeredEntrance(7 + idx)
+                ) {
                     AssignmentCard(
                         item = item,
                         onClick = { onItemClick(item) },
@@ -759,13 +779,21 @@ fun TodayScreen(
                 key = { "upcoming_${it.id}" },
                 contentType = { "assignment_card" }
             ) { item ->
-                AssignmentCard(
-                    item = item,
-                    onClick = { onItemClick(item) },
-                    onToggleComplete = { onToggleComplete(item) },
-                    showFullDate = true,
-                    nowMillis = nowMillis
-                )
+                Box(
+                    modifier = Modifier.animateItem(
+                        placementSpec = if (reducedMotion) null else DueTodayMotion.softSpring(
+                            visibilityThreshold = IntOffset(1, 1)
+                        )
+                    )
+                ) {
+                    AssignmentCard(
+                        item = item,
+                        onClick = { onItemClick(item) },
+                        onToggleComplete = { onToggleComplete(item) },
+                        showFullDate = true,
+                        nowMillis = nowMillis
+                    )
+                }
             }
         }
 
@@ -782,12 +810,20 @@ fun TodayScreen(
                 key = { "done_${it.id}" },
                 contentType = { "assignment_card" }
             ) { item ->
-                AssignmentCard(
-                    item = item,
-                    onClick = { onItemClick(item) },
-                    onToggleComplete = { onToggleComplete(item) },
-                    nowMillis = nowMillis
-                )
+                Box(
+                    modifier = Modifier.animateItem(
+                        placementSpec = if (reducedMotion) null else DueTodayMotion.softSpring(
+                            visibilityThreshold = IntOffset(1, 1)
+                        )
+                    )
+                ) {
+                    AssignmentCard(
+                        item = item,
+                        onClick = { onItemClick(item) },
+                        onToggleComplete = { onToggleComplete(item) },
+                        nowMillis = nowMillis
+                    )
+                }
             }
         }
 

@@ -37,6 +37,7 @@ import com.example.data.workspace.WorkspaceAuthExpiredException
 import com.example.reminders.ClassReminderScheduler
 import com.example.ui.focus.FocusMode
 import com.example.ui.focus.FocusTimerUiState
+import com.example.ui.theme.shouldTriggerCompletionConfetti
 import com.example.ui.util.DueBucket
 import com.example.ui.util.DueDateFormatter
 import com.example.ui.util.GradeFormatter
@@ -56,6 +57,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -301,6 +303,7 @@ private data class UiControlState(
     val snackbarMessage: String? = null,
     val snackbarActionLabel: String? = null,
     val snackbarEventId: Long = 0L,
+    val confettiBurstEventId: Long = 0L,
     val pendingUndoAction: PendingUndoAction? = null,
     val pendingDeletedNoteIds: Set<Long> = emptySet(),
     val searchQuery: String = "",
@@ -363,6 +366,7 @@ data class MainUiState(
     val snackbarMessage: String? = null,
     val snackbarActionLabel: String? = null,
     val snackbarEventId: Long = 0L,
+    val confettiBurstEventId: Long = 0L,
     val searchQuery: String = "",
     val selectedCourseId: String? = null,
     val statusFilter: ScheduleStatusFilter = ScheduleStatusFilter.PENDING,
@@ -706,6 +710,7 @@ class MainViewModel(
             snackbarMessage = ctrl.snackbarMessage,
             snackbarActionLabel = ctrl.snackbarActionLabel,
             snackbarEventId = ctrl.snackbarEventId,
+            confettiBurstEventId = ctrl.confettiBurstEventId,
             searchQuery = ctrl.searchQuery,
             selectedCourseId = ctrl.selectedCourseId,
             statusFilter = ctrl.statusFilter,
@@ -1236,6 +1241,16 @@ class MainViewModel(
     fun syncCanvas(silentOnSuccess: Boolean = false) {
         if (controls.value.isSyncing || !repository.accountMetadata.value.isConnected) return
         viewModelScope.launch {
+            val syncNowMillis = System.currentTimeMillis()
+            val priorItems = runCatching { repository.academicItems.first() }.getOrDefault(uiState.value.allItems)
+            val prevUnsubmittedDueTodayIds = if (priorItems.isNotEmpty()) {
+                priorItems
+                    .filter { !it.canvasSubmitted && DueDateFormatter.isDueTodayCalendarDay(it.dueAtMillis, syncNowMillis) }
+                    .map { it.id }
+                    .toSet()
+            } else {
+                emptySet()
+            }
             controls.update { it.copy(isSyncing = true, connectError = null, syncError = null) }
             try {
                 val result = withTimeout(45_000L) {
@@ -1243,12 +1258,30 @@ class MainViewModel(
                 }
                 result.fold(
                     onSuccess = { summary ->
+                        val newlySubmittedDueToday = if (prevUnsubmittedDueTodayIds.isNotEmpty()) {
+                            val updatedItems = runCatching { repository.academicItems.first() }.getOrDefault(emptyList())
+                            updatedItems.any { nextIt ->
+                                nextIt.id in prevUnsubmittedDueTodayIds &&
+                                    nextIt.canvasSubmitted &&
+                                    DueDateFormatter.isDueTodayCalendarDay(nextIt.dueAtMillis, syncNowMillis)
+                            }
+                        } else {
+                            false
+                        }
+                        val fireConfetti = shouldTriggerCompletionConfetti(
+                            prevPendingDueToday = 0,
+                            nextPendingDueToday = 0,
+                            nextTotalDueToday = 0,
+                            newlySubmittedDueToday = newlySubmittedDueToday
+                        )
                         controls.update {
+                            val nextConfettiId = if (fireConfetti) it.confettiBurstEventId + 1L else it.confettiBurstEventId
                             if (silentOnSuccess) {
                                 it.copy(
                                     isSyncing = false,
                                     connectError = null,
-                                    syncError = null
+                                    syncError = null,
+                                    confettiBurstEventId = nextConfettiId
                                 )
                             } else {
                                 it.copy(
@@ -1258,6 +1291,7 @@ class MainViewModel(
                                     snackbarMessage = "Canvas up to date (${summary.itemCount} items)",
                                     snackbarActionLabel = null,
                                     snackbarEventId = it.snackbarEventId + 1L,
+                                    confettiBurstEventId = nextConfettiId,
                                     pendingUndoAction = null
                                 )
                             }
@@ -1303,6 +1337,11 @@ class MainViewModel(
         if (!inFlightItemToggleIds.add(item.id)) return
         viewModelScope.launch {
             try {
+                val nowMillis = System.currentTimeMillis()
+                val currentItems = runCatching { repository.academicItems.first() }.getOrDefault(uiState.value.allItems)
+                val prevDueToday = currentItems.filter { DueDateFormatter.isDueTodayCalendarDay(it.dueAtMillis, nowMillis) }
+                val prevPendingDueToday = prevDueToday.count { !it.isDone }
+
                 val prevAction = PendingUndoAction.RestoreAcademicItem(
                     itemId = item.id,
                     localCompleted = item.localCompleted,
@@ -1325,12 +1364,25 @@ class MainViewModel(
                         canvasGraded = item.canvasGraded
                     )
                 }
+                val isItemDueToday = DueDateFormatter.isDueTodayCalendarDay(item.dueAtMillis, nowMillis)
+                val nextPendingDueToday = when {
+                    !isItemDueToday -> prevPendingDueToday
+                    markAsDue -> prevPendingDueToday + 1
+                    else -> (prevPendingDueToday - 1).coerceAtLeast(0)
+                }
+                val fireConfetti = shouldTriggerCompletionConfetti(
+                    prevPendingDueToday = prevPendingDueToday,
+                    nextPendingDueToday = nextPendingDueToday,
+                    nextTotalDueToday = prevDueToday.size,
+                    isUndoOrMarkDue = markAsDue
+                )
                 flushPendingNoteDeletesNow()
                 controls.update {
                     it.copy(
                         snackbarMessage = if (markAsDue) "Marked as due" else "Marked as done",
                         snackbarActionLabel = "Undo",
                         snackbarEventId = it.snackbarEventId + 1L,
+                        confettiBurstEventId = if (fireConfetti) it.confettiBurstEventId + 1L else it.confettiBurstEventId,
                         pendingUndoAction = prevAction
                     )
                 }
@@ -1362,9 +1414,27 @@ class MainViewModel(
 
         submissionDetailRefreshJob?.cancel()
         submissionDetailRefreshJob = viewModelScope.launch {
+            val wasUnsubmittedDueToday = !item.canvasSubmitted &&
+                DueDateFormatter.isDueTodayCalendarDay(item.dueAtMillis, System.currentTimeMillis())
             controls.update { it.copy(isLoadingSubmissionDetail = true) }
             try {
                 repository.refreshAssignmentSubmissionDetails(item)
+                if (wasUnsubmittedDueToday) {
+                    val refreshed = runCatching {
+                        repository.academicItems.first().firstOrNull { it.id == item.id }
+                    }.getOrNull()
+                    if (
+                        refreshed != null &&
+                        shouldTriggerCompletionConfetti(
+                            prevPendingDueToday = 0,
+                            nextPendingDueToday = 0,
+                            nextTotalDueToday = 0,
+                            newlySubmittedDueToday = refreshed.canvasSubmitted
+                        )
+                    ) {
+                        controls.update { it.copy(confettiBurstEventId = it.confettiBurstEventId + 1L) }
+                    }
+                }
             } finally {
                 controls.update {
                     if (it.selectedItemIdForDetail == item.id || it.selectedItemIdForDetail == null) {

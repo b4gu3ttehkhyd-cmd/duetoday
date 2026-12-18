@@ -175,6 +175,7 @@ import com.example.ui.screens.NoteDetailScreen
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.TodayScreen
+import com.example.ui.theme.CompletionConfettiOverlay
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.DueTodayTheme
 import com.example.ui.theme.GlassSurfaceStyle
@@ -875,6 +876,7 @@ fun DueTodayApp(
             }
             }
         }
+        CompletionConfettiOverlay(burstKey = uiState.confettiBurstEventId)
     }
 
     // All Canvas Announcements Bottom Sheet

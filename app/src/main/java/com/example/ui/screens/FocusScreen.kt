@@ -2,8 +2,11 @@ package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.borderBeam
+import com.example.ui.theme.rememberReducedMotionEnabled
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -304,9 +307,10 @@ private fun FocusDialCard(
     onAdjustMinutes: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val reducedMotion = rememberReducedMotionEnabled()
     val animatedProgress by animateFloatAsState(
         targetValue = focusState.progressFraction,
-        animationSpec = tween(durationMillis = 240, easing = DueTodayMotion.EaseElegant),
+        animationSpec = if (reducedMotion) snap() else DueTodayMotion.ringSpring(visibilityThreshold = 0.001f),
         label = "focus_ring_progress"
     )
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
@@ -342,6 +346,10 @@ private fun FocusDialCard(
                 cornerRadiusDp = 28.dp,
                 accentColor = accentColor,
                 elevation = 3.dp
+            )
+            .borderBeam(
+                cornerRadiusDp = 28.dp,
+                accentColor = accentColor
             )
             .testTag("focus_dial_card")
     ) {

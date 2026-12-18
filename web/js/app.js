@@ -26,6 +26,7 @@ import {
   crossfadeSwapIcon,
   enhanceTabPillGlides,
   getRecentTriggerElement,
+  installBorderBeamLifecycleController,
   installCardMouseSpotlight,
   installPrimaryMagneticButtons,
   installToggleSquashEnhancer,
@@ -36,12 +37,16 @@ import {
   markSkeletonHandoffArrival,
   playFlipTransitions,
   resolveSkeletonHandoffState,
+  runFlipReorder,
   runThemeCircularWipe,
+  runViewTransitionUpdate,
+  shouldTriggerCompletionConfetti,
   sortBySavedNoteOrder,
   syncStageFocus,
   syncToggleSquashStates,
+  triggerCompletionConfetti,
   wrapCardWithSwipeActions
-} from './motion-effects.js?v=7';
+} from './motion-effects.js?v=8';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -121,7 +126,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=106';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=107';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -146,7 +151,7 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=7';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=7';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=8';
 import { renderOnboardingWizardModal } from './onboarding.js?v=4';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -174,7 +179,7 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=62';
+} from './focus-tab.js?v=63';
 import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
@@ -185,7 +190,7 @@ import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
-} from './scroll-reveal.js?v=2';
+} from './scroll-reveal.js?v=3';
 import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=1';
 import { applyRubberBandContainers, initRubberBandScrolling } from './rubber-band.js?v=3';
 import {
@@ -209,8 +214,9 @@ installTriggerOriginTracker();
 installToggleSquashEnhancer();
 installPrimaryMagneticButtons({ onFrameWake: wakeLiquidGlassStage });
 installCardMouseSpotlight();
+installBorderBeamLifecycleController();
 
-const FALLBACK_WEB_APP_VERSION = 'v139';
+const FALLBACK_WEB_APP_VERSION = 'v140';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -1397,6 +1403,7 @@ function navigateToTab(tabId) {
   const wasItemDetail = Boolean(state.detailItemKey);
   const prevIdx = TABS.findIndex((t) => t.id === state.activeTab);
   const nextIdx = TABS.findIndex((t) => t.id === tabId);
+  const prevTab = state.activeTab;
   state.geminiOpen = false;
   state.detailNoteDocId = null;
   clearDetailItemState();
@@ -1408,7 +1415,16 @@ function navigateToTab(tabId) {
     pendingNavAnim = null;
   }
   state.activeTab = tabId;
-  render();
+  const shouldUseViewTransition =
+    prevTab !== tabId || wasGemini || wasNoteDetail || wasItemDetail;
+  if (shouldUseViewTransition) {
+    const vtKind = pendingNavAnim === 'tab-next' || pendingNavAnim === 'tab-prev' ? 'slide' : 'fade';
+    runViewTransitionUpdate(() => {
+      render();
+    }, { kind: vtKind });
+  } else {
+    render();
+  }
 }
 
 function selectClassDay(dayIso) {
@@ -2586,7 +2602,31 @@ async function runCanvasSync({ silent = false } = {}) {
       return;
     }
 
+    const nowMs = Date.now();
+    const hadPriorItems = state.items.length > 0;
+    const prevUnsubmittedDueTodayKeys = new Set();
+    if (hadPriorItems) {
+      for (const prevIt of state.items) {
+        if (!prevIt.canvasSubmitted && isDueTodayCalendarDay(prevIt.dueAtMillis, nowMs)) {
+          for (const key of canonicalAcademicKeys(prevIt)) {
+            prevUnsubmittedDueTodayKeys.add(key);
+          }
+        }
+      }
+    }
+
     applyCanvasSnapshotLocally(uid, syncedSnapshot);
+
+    const newlySubmittedDueToday =
+      hadPriorItems &&
+      prevUnsubmittedDueTodayKeys.size > 0 &&
+      state.items.some(
+        (nextIt) =>
+          Boolean(nextIt.canvasSubmitted) &&
+          isDueTodayCalendarDay(nextIt.dueAtMillis, nowMs) &&
+          canonicalAcademicKeys(nextIt).some((k) => prevUnsubmittedDueTodayKeys.has(k))
+      );
+
     updatedConn = {
       ...conn,
       proxyUrl: '',
@@ -2599,6 +2639,10 @@ async function runCanvasSync({ silent = false } = {}) {
     state.canvasSyncError = null;
     saveCanvasConnection(updatedConn, uid);
     syncSucceeded = true;
+
+    if (shouldTriggerCompletionConfetti({ newlySubmittedDueToday })) {
+      triggerCompletionConfetti();
+    }
 
     if (!silent) {
       const annCount = Array.isArray(syncedSnapshot.announcements) ? syncedSnapshot.announcements.length : 0;
@@ -2763,16 +2807,39 @@ async function executeToggleItem(item) {
     ? { localCompleted: false, canvasSubmitted: false, canvasGraded: false }
     : { localCompleted: true, canvasSubmitted: prevState.canvasSubmitted, canvasGraded: prevState.canvasGraded };
 
-  const applyLocalStatus = (patch) => {
+  const applyLocalStatus = (patch, { animateFlip = true } = {}) => {
+    const prevRects = animateFlip ? captureFlipPositions(appRoot, 'due') : new Map();
     const idSet = new Set(targetDocIds);
     state.items = state.items.map((it) => (idSet.has(it.docId) ? { ...it, ...patch } : it));
     saveCachedCanvasData(uid, { courses: state.courses, items: state.items, announcements: state.announcements });
     render();
+    if (animateFlip && prevRects.size > 0) {
+      requestAnimationFrame(() => playFlipTransitions(prevRects, appRoot, { scopeKey: 'due' }));
+    }
   };
 
   try {
+    const triggerEl = getRecentTriggerElement();
+    const nowMs = Date.now();
+    const prevDueToday = state.items.filter((it) => isDueTodayCalendarDay(it.dueAtMillis, nowMs));
+    const prevPendingDueToday = prevDueToday.filter((it) => !isItemDone(it)).length;
+
     if (!markAsDue) markCheckCompletedNow(item.docId);
     applyLocalStatus(nextState);
+
+    const nextDueToday = state.items.filter((it) => isDueTodayCalendarDay(it.dueAtMillis, nowMs));
+    const nextPendingDueToday = nextDueToday.filter((it) => !isItemDone(it)).length;
+    if (
+      shouldTriggerCompletionConfetti({
+        prevPendingDueToday,
+        nextPendingDueToday,
+        nextTotalDueToday: nextDueToday.length,
+        isUndoOrMarkDue: markAsDue
+      })
+    ) {
+      triggerCompletionConfetti({ originEl: triggerEl });
+    }
+
     if (cloudDocIds.length) {
       await updateAcademicItemStatus(uid, cloudDocIds, nextState);
     }
@@ -2800,7 +2867,7 @@ async function executeToggleItem(item) {
       }
     });
   } catch (err) {
-    applyLocalStatus(prevState);
+    applyLocalStatus(prevState, { animateFlip: false });
     showToast(err?.message || 'Could not update assignment');
   } finally {
     inFlightItemToggles.delete(item.docId);
@@ -3791,7 +3858,9 @@ function render() {
         onOpenWorkspace: () => {
           pendingNavAnim = 'tab-fade';
           state.showLanding = false;
-          render();
+          runViewTransitionUpdate(() => {
+            render();
+          }, { kind: 'fade' });
         },
         onOpenIosGuide: () => openModal({ type: 'ios' }),
         onOpenFeedback: ({ category = 'bug' } = {}) => openModal({ type: 'feedback', initialCategory: category }),
@@ -5192,8 +5261,14 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
       dueSearchExpanded = next;
     },
     onInput: (val) => {
-      state.dueSearch = val;
-      updateDueResultsOnly();
+      runFlipReorder(
+        dueResultsHost,
+        () => {
+          state.dueSearch = val;
+          updateDueResultsOnly();
+        },
+        { scopeKey: 'due' }
+      );
     }
   });
   const searchInput = searchCtrl.root;
@@ -5219,8 +5294,15 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
           'aria-selected': String(state.dueFilter === f.id),
           className: `segment-btn${state.dueFilter === f.id ? ' selected' : ''}`,
           onClick: () => {
-            state.dueFilter = f.id;
-            render();
+            if (state.dueFilter === f.id) return;
+            runFlipReorder(
+              appRoot,
+              () => {
+                state.dueFilter = f.id;
+                render();
+              },
+              { scopeKey: 'due' }
+            );
           }
         },
         f.label
@@ -5413,8 +5495,15 @@ function renderDueCourseControls() {
             type: 'button',
             className: `chip${state.dueCourseId === null ? ' selected' : ''}`,
             onClick: () => {
-              state.dueCourseId = null;
-              updateDueResultsOnly();
+              if (state.dueCourseId === null) return;
+              runFlipReorder(
+                dueResultsHost,
+                () => {
+                  state.dueCourseId = null;
+                  updateDueResultsOnly();
+                },
+                { scopeKey: 'due' }
+              );
             }
           },
           'All Courses'
@@ -5428,8 +5517,14 @@ function renderDueCourseControls() {
               type: 'button',
               className: `chip${isSelected ? ' selected' : ''}`,
               onClick: () => {
-                state.dueCourseId = isSelected ? null : cid;
-                updateDueResultsOnly();
+                runFlipReorder(
+                  dueResultsHost,
+                  () => {
+                    state.dueCourseId = isSelected ? null : cid;
+                    updateDueResultsOnly();
+                  },
+                  { scopeKey: 'due' }
+                );
               }
             },
             el('span', { className: 'course-dot', style: { backgroundColor: courseColor(c.colorIndex) } }),
@@ -5517,10 +5612,16 @@ function renderDueAttentionChips(missingCount, gradedMissingCount, lateCount) {
           className: cls.join(' '),
           'aria-pressed': String(selected),
           onClick: () => {
-            state.dueAttentionFilter = def.id === 'all'
-              ? 'all'
-              : (selected ? 'all' : def.id);
-            updateDueResultsOnly();
+            const nextAttention = def.id === 'all' ? 'all' : (selected ? 'all' : def.id);
+            if (nextAttention === state.dueAttentionFilter) return;
+            runFlipReorder(
+              dueResultsHost,
+              () => {
+                state.dueAttentionFilter = nextAttention;
+                updateDueResultsOnly();
+              },
+              { scopeKey: 'due' }
+            );
           }
         },
         def.iconName ? icon(def.iconName, 14) : null,
