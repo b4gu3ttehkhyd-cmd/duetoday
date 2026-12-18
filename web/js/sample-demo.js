@@ -4,12 +4,20 @@ import {
   getLiquidGlassBottomNav,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=120';
+} from './liquid-glass-nav.js?v=121';
 import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
 } from './scroll-reveal.js?v=2';
+import {
+  animateSheetBackToTrigger,
+  animateSheetFromTrigger,
+  createExpandableSearchControl,
+  enhanceTabPillGlides,
+  getRecentTriggerElement,
+  syncToggleSquashStates
+} from './motion-effects.js?v=5';
 
 /**
  * Interactive Sample Workspace Demo — 100% local, clearly labelled example data.
@@ -1182,6 +1190,8 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
       return true;
     });
 
+    const countBadge = el('span', { className: 'badge badge-neutral mono' }, `${filtered.length} shown`);
+
     container.appendChild(
       markScrollReveal(
         el(
@@ -1193,23 +1203,74 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
             el('span', { className: 'eyebrow' }, 'CANVAS ASSIGNMENTS · EXAMPLE DATA'),
             el('h1', { className: 'heading-lg' }, 'Due Dates')
           ),
-          el('span', { className: 'badge badge-neutral mono' }, `${filtered.length} shown`)
+          countBadge
         ),
         'demo:due:header'
       )
     );
 
-    const searchInput = el('input', {
-      className: 'input',
-      type: 'search',
-      placeholder: 'Search example assignments, quizzes, courses…',
-      'aria-label': 'Search example assignments',
+    const resultsHost = el('div', { className: 'stack-sm' });
+    const renderFilteredDemoItems = () => {
+      const nextFiltered = demo.items.filter((it) => {
+        if (demo.dueStatus === 'todo' && it.done) return false;
+        if (demo.dueStatus === 'done' && !it.done) return false;
+        if (demo.dueCourseId !== 'all' && it.courseId !== demo.dueCourseId) return false;
+        if (demo.dueSearch.trim()) {
+          const q = demo.dueSearch.trim().toLowerCase();
+          if (
+            !it.title.toLowerCase().includes(q) &&
+            !it.course.toLowerCase().includes(q) &&
+            !it.courseCode.toLowerCase().includes(q)
+          ) {
+            return false;
+          }
+        }
+        return true;
+      });
+      countBadge.textContent = `${nextFiltered.length} shown`;
+      if (nextFiltered.length) {
+        resultsHost.replaceChildren(
+          ...nextFiltered.map((it) => markScrollReveal(renderDemoItemCard(it), `demo:due:item:${it.id}`))
+        );
+      } else {
+        resultsHost.replaceChildren(
+          markScrollReveal(
+            el(
+              'div',
+              { className: 'empty-state' },
+              el('strong', { className: 'heading-sm' }, 'No matching example deadlines'),
+              el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'Try clearing your search or switching filters.')
+            ),
+            'demo:due:empty'
+          )
+        );
+      }
+      if (resultsHost.isConnected) {
+        const mainEl = resultsHost.closest('.workspace-main');
+        observeScrollReveals(resultsHost, {
+          scope: 'demo:due',
+          controllerId: 'demo-due-results',
+          scrollRoot: mainEl,
+          onReveal: wakeLiquidGlassStage
+        });
+      }
+    };
+
+    const searchCtrl = createExpandableSearchControl({
       value: demo.dueSearch,
-      onInput: (e) => {
-        demo.dueSearch = e.target.value;
-        render({ preserveSearchFocus: true });
+      placeholder: 'Search example assignments, quizzes, courses…',
+      ariaLabel: 'Search example assignments',
+      collapsedLabel: 'Search',
+      initialExpanded: Boolean(demo.dueSearchExpanded || demo.dueSearch),
+      onExpandedChange: (next) => {
+        demo.dueSearchExpanded = next;
+      },
+      onInput: (val) => {
+        demo.dueSearch = val;
+        renderFilteredDemoItems();
       }
     });
+    const searchInput = searchCtrl.root;
 
     const statusTabs = el(
       'div',
@@ -1274,28 +1335,8 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
     );
 
     container.appendChild(markScrollReveal(el('div', { className: 'stack-sm' }, searchInput, statusTabs, courseChips), 'demo:due:controls'));
-
-    if (filtered.length) {
-      container.appendChild(
-        el(
-          'div',
-          { className: 'stack-sm' },
-          ...filtered.map((it) => markScrollReveal(renderDemoItemCard(it), `demo:due:item:${it.id}`))
-        )
-      );
-    } else {
-      container.appendChild(
-        markScrollReveal(
-          el(
-            'div',
-            { className: 'empty-state' },
-            el('strong', { className: 'heading-sm' }, 'No matching example items'),
-            el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'Try clearing the search box or switching to All Courses.')
-          ),
-          'demo:due:empty'
-        )
-      );
-    }
+    renderFilteredDemoItems();
+    container.appendChild(resultsHost);
   }
 
   function renderFocusTab(container) {
@@ -1741,21 +1782,46 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
     );
   }
 
+  let lastAnimatedDemoOverlayKey = null;
+  let closingDemoOverlay = false;
+
+  function closeDemoOverlayAnimated(backdropEl, onAfterClose) {
+    if (closingDemoOverlay) return;
+    const sheetEl = backdropEl?.querySelector?.('.modal-sheet') || null;
+    if (!sheetEl) {
+      lastAnimatedDemoOverlayKey = null;
+      onAfterClose();
+      return;
+    }
+    closingDemoOverlay = true;
+    animateSheetBackToTrigger(backdropEl, sheetEl, null, {
+      onDone: () => {
+        closingDemoOverlay = false;
+        lastAnimatedDemoOverlayKey = null;
+        onAfterClose();
+      }
+    });
+  }
+
   function renderOverlayModal() {
     const selectedItem = demo.items.find((i) => i.id === demo.selectedItemId) || null;
     if (selectedItem) {
-      const backdrop = el(
+      let backdrop = null;
+      const closeItemModal = () =>
+        closeDemoOverlayAnimated(backdrop, () => {
+          demo.selectedItemId = null;
+          render();
+        });
+      backdrop = el(
         'div',
         {
           className: 'modal-backdrop',
           role: 'dialog',
           'aria-modal': 'true',
           'aria-label': selectedItem.title,
+          dataset: { demoOverlayKey: `item:${selectedItem.id}` },
           onClick: (e) => {
-            if (e.target === backdrop) {
-              demo.selectedItemId = null;
-              render();
-            }
+            if (e.target === backdrop) closeItemModal();
           }
         },
         el(
@@ -1771,10 +1837,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
                 type: 'button',
                 className: 'icon-btn',
                 'aria-label': 'Close assignment preview',
-                onClick: () => {
-                  demo.selectedItemId = null;
-                  render();
-                }
+                onClick: closeItemModal
               },
               icon('close', 20)
             )
@@ -1804,10 +1867,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
               {
                 type: 'button',
                 className: 'btn btn-outline btn-sm',
-                onClick: () => {
-                  demo.selectedItemId = null;
-                  render();
-                }
+                onClick: closeItemModal
               },
               'Close'
             ),
@@ -1816,11 +1876,12 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
               {
                 type: 'button',
                 className: 'btn btn-primary btn-sm',
-                onClick: () => {
-                  selectedItem.done = !selectedItem.done;
-                  demo.selectedItemId = null;
-                  render();
-                }
+                onClick: () =>
+                  closeDemoOverlayAnimated(backdrop, () => {
+                    selectedItem.done = !selectedItem.done;
+                    demo.selectedItemId = null;
+                    render();
+                  })
               },
               icon('check', 15),
               selectedItem.done ? 'Mark as To Do' : 'Mark Done'
@@ -1833,18 +1894,22 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
 
     const selectedAnn = demo.announcements.find((a) => a.id === demo.selectedAnnouncementId) || null;
     if (selectedAnn) {
-      const backdrop = el(
+      let backdrop = null;
+      const closeAnnModal = () =>
+        closeDemoOverlayAnimated(backdrop, () => {
+          demo.selectedAnnouncementId = null;
+          render();
+        });
+      backdrop = el(
         'div',
         {
           className: 'modal-backdrop',
           role: 'dialog',
           'aria-modal': 'true',
           'aria-label': selectedAnn.title,
+          dataset: { demoOverlayKey: `ann:${selectedAnn.id}` },
           onClick: (e) => {
-            if (e.target === backdrop) {
-              demo.selectedAnnouncementId = null;
-              render();
-            }
+            if (e.target === backdrop) closeAnnModal();
           }
         },
         el(
@@ -1860,10 +1925,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
                 type: 'button',
                 className: 'icon-btn',
                 'aria-label': 'Close announcement',
-                onClick: () => {
-                  demo.selectedAnnouncementId = null;
-                  render();
-                }
+                onClick: closeAnnModal
               },
               icon('close', 20)
             )
@@ -1879,10 +1941,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
               {
                 type: 'button',
                 className: 'btn btn-primary btn-sm',
-                onClick: () => {
-                  demo.selectedAnnouncementId = null;
-                  render();
-                }
+                onClick: closeAnnModal
               },
               'Done'
             )
@@ -2072,6 +2131,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
             {
               type: 'button',
               className: 'btn btn-primary btn-sm',
+              dataset: { magnetic: 'primary' },
               onClick: () => exitDemoSafely(onCreateAccount)
             },
             'Create Real Account',
@@ -2134,6 +2194,19 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
       }
     }
 
+    if (overlayModal) {
+      const overlayKey = overlayModal.dataset?.demoOverlayKey || null;
+      const overlaySheet = overlayModal.querySelector('.modal-sheet');
+      if (overlaySheet && overlayKey && overlayKey !== lastAnimatedDemoOverlayKey) {
+        lastAnimatedDemoOverlayKey = overlayKey;
+        animateSheetFromTrigger(overlayModal, overlaySheet, getRecentTriggerElement(), {
+          onFrameWake: wakeLiquidGlassStage
+        });
+      }
+    } else {
+      lastAnimatedDemoOverlayKey = null;
+    }
+
     observeScrollReveals(main, {
       scope: `demo:${demo.tab}`,
       controllerId: 'demo-workspace-main',
@@ -2141,6 +2214,8 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
       onReveal: wakeLiquidGlassStage
     });
     enhanceLiquidGlassSliders(root);
+    enhanceTabPillGlides(root);
+    syncToggleSquashStates(root);
     notifyLiquidGlassLayout(currentTheme);
   }
 

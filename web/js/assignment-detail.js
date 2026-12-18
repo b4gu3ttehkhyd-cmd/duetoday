@@ -13,7 +13,7 @@ import {
   isItemOverdue,
   parseTeacherComments
 } from './formatters.js?v=33';
-import { flashButtonCopied } from './motion-effects.js?v=4';
+import { createSkeletonList, flashButtonCopied } from './motion-effects.js?v=5';
 
 function formatItemTypeLabel(raw) {
   const map = {
@@ -329,7 +329,11 @@ export function renderAssignmentDetailScreen({
       );
     } else if (isRefreshingSubmission) {
       commentNodes.push(
-        el('div', { className: 'detail-comments-empty' }, 'Checking Canvas for grade and teacher comments…')
+        createSkeletonList({
+          count: 2,
+          variant: 'comment',
+          label: 'Checking Canvas for grade and teacher comments…'
+        })
       );
     } else {
       commentNodes.push(

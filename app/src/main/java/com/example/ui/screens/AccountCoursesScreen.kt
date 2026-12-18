@@ -127,6 +127,7 @@ import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.registerCardOrigin
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueDateFormatter
 import com.example.ui.util.GradeFormatter
@@ -520,6 +521,7 @@ fun AccountCoursesScreen(
                             onClick = onOpenAdminPresenceDialog,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .registerCardOrigin("admin_presence_trigger")
                                 .testTag("account_open_admin_console_button"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
@@ -1674,6 +1676,7 @@ fun AccountCoursesScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
+                                .registerCardOrigin("terms_of_use_trigger")
                                 .testTag("account_terms_of_use_button")
                         ) {
                             Icon(

@@ -80,14 +80,17 @@ import com.example.data.security.UrlSecurityValidator
 import com.example.ui.components.AsyncButtonPhase
 import com.example.ui.components.CopyFeedbackContent
 import com.example.ui.components.rememberAsyncButtonPhase
+import com.example.ui.theme.DueTodaySkeletonList
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.LiquidGlassIconButton
 import com.example.ui.theme.MonoBadgeStyle
+import com.example.ui.theme.SkeletonHandoffHost
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.resolveSkeletonHandoffMode
 import androidx.compose.foundation.gestures.Orientation
 import com.example.ui.util.DueDateFormatter
 import kotlinx.coroutines.delay
@@ -691,47 +694,46 @@ fun AssignmentDetailScreen(
                                         }
                                     }
 
-                                    if (teacherComments.isNotEmpty()) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("detail_comments_list")
-                                        ) {
-                                            teacherComments.forEachIndexed { index, comment ->
-                                                if (index > 0) {
-                                                    HorizontalDivider(
-                                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
-                                                        modifier = Modifier.padding(vertical = 10.dp)
-                                                    )
+                                    val commentsHandoffMode = resolveSkeletonHandoffMode(
+                                        isLoading = isRefreshingSubmission,
+                                        hasData = teacherComments.isNotEmpty(),
+                                        hasError = false
+                                    )
+                                    SkeletonHandoffHost(
+                                        mode = commentsHandoffMode,
+                                        skeletonContent = {
+                                            DueTodaySkeletonList(
+                                                count = 2,
+                                                compact = true,
+                                                contentDescriptionLabel = stringResource(R.string.detail_comments_loading)
+                                            )
+                                        },
+                                        emptyContent = {
+                                            Text(
+                                                text = stringResource(R.string.detail_comments_empty),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.testTag("detail_comments_empty")
+                                            )
+                                        },
+                                        content = {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("detail_comments_list")
+                                            ) {
+                                                teacherComments.forEachIndexed { index, comment ->
+                                                    if (index > 0) {
+                                                        HorizontalDivider(
+                                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                                            modifier = Modifier.padding(vertical = 10.dp)
+                                                        )
+                                                    }
+                                                    TeacherCommentCard(comment = comment)
                                                 }
-                                                TeacherCommentCard(comment = comment)
                                             }
                                         }
-                                    } else if (isRefreshingSubmission) {
-                                        Row(
-                                            modifier = Modifier.padding(vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.detail_comments_loading),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    } else {
-                                        Text(
-                                            text = stringResource(R.string.detail_comments_empty),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.testTag("detail_comments_empty")
-                                        )
-                                    }
+                                    )
                                 }
                             }
                         }

@@ -1,10 +1,10 @@
 import { el, icon } from './dom.js?v=86';
 import { formatFileSize } from './formatters.js?v=33';
 import { markScrollReveal } from './scroll-reveal.js?v=2';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=5';
-import { handleTermsLinkClick } from './terms-modal.js?v=2';
-import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=5';
-import { createDueTodayLogoSvg } from './motion-effects.js?v=4';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=6';
+import { handleTermsLinkClick } from './terms-modal.js?v=3';
+import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=6';
+import { createButtonSpinnerNode, createDueTodayLogoSvg } from './motion-effects.js?v=5';
 
 function resolveApkDownload(buildInfo) {
   const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';
@@ -69,7 +69,12 @@ export function renderLandingHub({
     heroCtas.push(
       el(
         'button',
-        { type: 'button', className: 'btn hero-btn-primary', onClick: onOpenWorkspace },
+        {
+          type: 'button',
+          className: 'btn hero-btn-primary',
+          dataset: { magnetic: 'primary' },
+          onClick: onOpenWorkspace
+        },
         icon('today', 18),
         'Open My Workspace'
       )
@@ -108,7 +113,13 @@ export function renderLandingHub({
     heroCtas.push(
       el(
         'button',
-        { type: 'button', className: 'btn hero-btn-primary', disabled: !firebaseReady, onClick: handleGetStarted },
+        {
+          type: 'button',
+          className: 'btn hero-btn-primary',
+          dataset: { magnetic: 'primary' },
+          disabled: !firebaseReady,
+          onClick: handleGetStarted
+        },
         'Get started',
         icon('arrowRight', 17)
       )
@@ -156,7 +167,12 @@ export function renderLandingHub({
     navActions.push(
       el(
         'button',
-        { type: 'button', className: 'btn btn-primary btn-sm', onClick: onOpenWorkspace },
+        {
+          type: 'button',
+          className: 'btn btn-primary btn-sm',
+          dataset: { magnetic: 'primary' },
+          onClick: onOpenWorkspace
+        },
         'Open Workspace'
       )
     );
@@ -166,10 +182,13 @@ export function renderLandingHub({
         'button',
         {
           type: 'button',
-          className: 'btn btn-primary btn-sm',
-          disabled: !firebaseReady,
+          className: `btn btn-primary btn-sm${authBusy ? ' dt-btn-busy' : ''}`,
+          dataset: { magnetic: 'primary' },
+          disabled: !firebaseReady || Boolean(authBusy),
+          'aria-busy': authBusy ? 'true' : null,
           onClick: handleSignInChooser
         },
+        authBusy ? createButtonSpinnerNode(14) : null,
         authBusy ? 'Signing in…' : 'Sign In'
       )
     );
@@ -822,7 +841,17 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
             { className: 'stack-sm', style: { gap: '2px' } },
             el('h2', { className: 'heading-md' }, 'See Canvas sync & timetable scanning in action')
           ),
-          el('div', { className: 'segmented', role: 'tablist', 'aria-label': 'Interactive preview mode' }, tabSyncBtn, tabScanBtn)
+          el(
+            'div',
+            {
+              className: 'segmented',
+              role: 'tablist',
+              'aria-label': 'Interactive preview mode',
+              dataset: { tabGlideId: 'landing-showcase-tabs' }
+            },
+            tabSyncBtn,
+            tabScanBtn
+          )
         ),
         stageHost
       ),
@@ -1377,7 +1406,12 @@ function renderClosingCtaSection({
       user
         ? el(
             'button',
-            { type: 'button', className: 'btn hero-btn-primary', onClick: onOpenWorkspace },
+            {
+              type: 'button',
+              className: 'btn hero-btn-primary',
+              dataset: { magnetic: 'primary' },
+              onClick: onOpenWorkspace
+            },
             icon('today', 18),
             'Open My Workspace'
           )
@@ -1387,6 +1421,7 @@ function renderClosingCtaSection({
               {
                 type: 'button',
                 className: 'btn hero-btn-primary',
+                dataset: { magnetic: 'primary' },
                 disabled: !firebaseReady,
                 onClick: onGetStarted
               },
@@ -1685,6 +1720,7 @@ function renderWebCard({ platform, user, firebaseReady, onOpenSignIn, onOpenWork
               {
                 type: 'button',
                 className: 'btn btn-primary btn-block',
+                dataset: { magnetic: 'primary' },
                 disabled: !firebaseReady,
                 onClick: onOpenSignIn
               },

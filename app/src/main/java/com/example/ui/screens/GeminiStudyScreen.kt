@@ -77,6 +77,7 @@ import com.example.ui.components.CopyFeedbackContent
 import com.example.ui.components.DisabledReasonHelper
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
+import com.example.ui.theme.LiquidGlassToggle
 import com.example.ui.theme.liquidGlassSurface
 
 const val GEMINI_OFFICIAL_URL = "https://gemini.google.com/app"
@@ -449,7 +450,7 @@ fun GeminiStudyScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Switch(
+                            LiquidGlassToggle(
                                 checked = includeCourseworkContext,
                                 onCheckedChange = { includeCourseworkContext = it }
                             )

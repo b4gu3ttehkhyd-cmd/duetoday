@@ -56,10 +56,13 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.cloud.CloudUserPresence
 import com.example.data.cloud.PresencePolicy
+import com.example.ui.theme.DueTodaySkeletonList
 import com.example.ui.theme.GlassSurfaceStyle
-import com.example.ui.theme.dialogSurfaceEntrance
+import com.example.ui.theme.SkeletonHandoffHost
 import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.originAwareDialogEntrance
+import com.example.ui.theme.resolveSkeletonHandoffMode
 import androidx.compose.foundation.gestures.Orientation
 import kotlinx.coroutines.delay
 
@@ -106,7 +109,7 @@ fun AdminPresenceDialog(
                 .padding(horizontal = 16.dp, vertical = 24.dp)
                 .widthIn(max = 580.dp)
                 .heightIn(max = 720.dp)
-                .dialogSurfaceEntrance()
+                .originAwareDialogEntrance("admin_presence_trigger")
                 .liquidGlassSurface(
                     shape = RoundedCornerShape(26.dp),
                     style = GlassSurfaceStyle.SHEET,
@@ -136,8 +139,8 @@ fun AdminPresenceDialog(
                         )
                     }
                     IconButton(
-                        onClick = { if (!isPresenceLoading) onRefresh() },
-                        enabled = !isPresenceLoading,
+                        onClick = { if (refreshPhase.isInteractive) onRefresh() },
+                        enabled = refreshPhase.isInteractive,
                         modifier = Modifier.testTag("admin_presence_refresh_button")
                     ) {
                         when (refreshPhase) {
@@ -233,8 +236,8 @@ fun AdminPresenceDialog(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Button(
-                                        onClick = { if (!isSendingVerificationEmail) onSendVerificationEmail() },
-                                        enabled = !isSendingVerificationEmail,
+                                        onClick = { if (verifyPhase.isInteractive) onSendVerificationEmail() },
+                                        enabled = verifyPhase.isInteractive,
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                         modifier = Modifier.testTag("admin_send_verify_email_button")
                                     ) {
@@ -264,90 +267,98 @@ fun AdminPresenceDialog(
                     }
                 }
 
-                if (isPresenceLoading && presenceUsers.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                } else if (presenceUsers.isEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.ai_admin_presence_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
+                val presenceHandoffMode = resolveSkeletonHandoffMode(
+                    isLoading = isPresenceLoading,
+                    hasData = presenceUsers.isNotEmpty(),
+                    hasError = !presenceErrorMessage.isNullOrBlank()
+                )
+                SkeletonHandoffHost(
+                    mode = presenceHandoffMode,
+                    modifier = Modifier.weight(1f, fill = false),
+                    skeletonContent = {
+                        DueTodaySkeletonList(
+                            count = 3,
+                            compact = true,
+                            contentDescriptionLabel = stringResource(R.string.ai_admin_refresh),
+                            modifier = Modifier.padding(16.dp)
                         )
-                        Text(
-                            text = stringResource(R.string.ai_admin_presence_note),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .fillMaxWidth()
-                            .dueTodayRubberBandOverscroll(Orientation.Vertical)
-                            .testTag("admin_presence_list"),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        item(key = "presence_note") {
+                    },
+                    emptyContent = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.ai_admin_presence_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
                             Text(
                                 text = stringResource(R.string.ai_admin_presence_note),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 2.dp)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                textAlign = TextAlign.Center
                             )
                         }
-                        if (onlineUsers.isNotEmpty()) {
-                            item(key = "header_online") {
+                    },
+                    content = {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .dueTodayRubberBandOverscroll(Orientation.Vertical)
+                                .testTag("admin_presence_list"),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            item(key = "presence_note") {
                                 Text(
-                                    text = "${stringResource(R.string.ai_admin_presence_online_section)} (${onlineUsers.size})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF059669),
-                                    modifier = Modifier.padding(top = 2.dp)
-                                )
-                            }
-                            items(
-                                items = onlineUsers,
-                                key = { "on_${it.userId.ifBlank { it.id }}" }
-                            ) { user ->
-                                AdminPresenceUserCard(user = user, nowMillis = nowMillis)
-                            }
-                        }
-                        if (offlineUsers.isNotEmpty()) {
-                            item(key = "header_offline") {
-                                Text(
-                                    text = "${stringResource(R.string.ai_admin_presence_offline_section)} (${offlineUsers.size})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
+                                    text = stringResource(R.string.ai_admin_presence_note),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = if (onlineUsers.isNotEmpty()) 8.dp else 2.dp)
+                                    modifier = Modifier.padding(bottom = 2.dp)
                                 )
                             }
-                            items(
-                                items = offlineUsers,
-                                key = { "off_${it.userId.ifBlank { it.id }}" }
-                            ) { user ->
-                                AdminPresenceUserCard(user = user, nowMillis = nowMillis)
+                            if (onlineUsers.isNotEmpty()) {
+                                item(key = "header_online") {
+                                    Text(
+                                        text = "${stringResource(R.string.ai_admin_presence_online_section)} (${onlineUsers.size})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF059669),
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
+                                }
+                                items(
+                                    items = onlineUsers,
+                                    key = { "on_${it.userId.ifBlank { it.id }}" }
+                                ) { user ->
+                                    AdminPresenceUserCard(user = user, nowMillis = nowMillis)
+                                }
+                            }
+                            if (offlineUsers.isNotEmpty()) {
+                                item(key = "header_offline") {
+                                    Text(
+                                        text = "${stringResource(R.string.ai_admin_presence_offline_section)} (${offlineUsers.size})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = if (onlineUsers.isNotEmpty()) 8.dp else 2.dp)
+                                    )
+                                }
+                                items(
+                                    items = offlineUsers,
+                                    key = { "off_${it.userId.ifBlank { it.id }}" }
+                                ) { user ->
+                                    AdminPresenceUserCard(user = user, nowMillis = nowMillis)
+                                }
                             }
                         }
                     }
-                }
+                )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 

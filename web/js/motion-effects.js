@@ -13,6 +13,17 @@
  *    static fade under prefers-reduced-motion.
  */
 
+import {
+  computeToggleSquashMetrics,
+  computeLeadingEdgePillGeometry,
+  resolveSkeletonHandoffState,
+  transitionAsyncButtonState,
+  computeSearchExpandState,
+  computeMagneticOffset
+} from './motion-part3-math.js?v=1';
+
+export { resolveSkeletonHandoffState, transitionAsyncButtonState };
+
 const LOGO_REVEAL_SESSION_KEY = 'duetoday_logo_reveal_seen_v1';
 const ODOMETER_CACHE_MAX = 256;
 const odometerPrevValues = new Map();
@@ -1494,9 +1505,14 @@ export function isAsyncActionSuccess(key) {
   return false;
 }
 
+const asyncButtonIdleSnapshots = new WeakMap();
+
 /**
- * Imperative spinner-to-check helper for modal buttons that stay mounted.
- * phase: 'busy' | 'success' | 'idle'
+ * Imperative button-to-progress-to-success helper for async buttons that stay mounted.
+ * phase: 'busy' | 'success' | 'error' | 'idle'
+ * - Prevents double-submit during both 'busy' and 'success'.
+ * - Stabilizes width during morph so nearby controls never jump.
+ * - On 'error', restores usability immediately with an error shake and original label.
  */
 export function setButtonAsyncFeedback(
   btn,
@@ -1516,21 +1532,51 @@ export function setButtonAsyncFeedback(
     btn._dtAsyncTimer = null;
   }
 
-  btn.classList.remove('dt-btn-busy', 'dt-btn-success');
+  // Snapshot original idle DOM before first transition so 'error' or 'idle' can always recover cleanly
+  if (!asyncButtonIdleSnapshots.has(btn) && !btn.classList.contains('dt-btn-busy') && !btn.classList.contains('dt-btn-success')) {
+    asyncButtonIdleSnapshots.set(
+      btn,
+      Array.from(btn.childNodes).map((n) => n.cloneNode(true))
+    );
+  }
+
+  const restoreNodes = () => {
+    if (Array.isArray(idleNodes)) {
+      btn.replaceChildren(...idleNodes);
+    } else if (asyncButtonIdleSnapshots.has(btn)) {
+      btn.replaceChildren(...asyncButtonIdleSnapshots.get(btn).map((n) => n.cloneNode(true)));
+    }
+  };
+
+  const wrapMorph = (...nodes) => {
+    const span = document.createElement('span');
+    span.className = 'dt-btn-phase-content';
+    nodes.forEach((n) => span.appendChild(n));
+    return span;
+  };
+
+  btn.classList.remove('dt-btn-busy', 'dt-btn-success', 'dt-btn-error');
 
   if (phase === 'busy') {
+    const rect = btn.getBoundingClientRect();
+    if (rect.width > 0 && !btn.dataset.dtLockedMinWidth) {
+      btn.dataset.dtLockedMinWidth = btn.style.minWidth || '';
+      btn.style.minWidth = `${Math.ceil(rect.width)}px`;
+    }
+    btn.dataset.dtAsyncPhase = 'busy';
     btn.disabled = true;
     btn.setAttribute('aria-busy', 'true');
     btn.classList.add('dt-btn-busy');
-    btn.replaceChildren(createButtonSpinnerNode(spinnerSize), document.createTextNode(busyLabel));
+    btn.replaceChildren(wrapMorph(createButtonSpinnerNode(spinnerSize), document.createTextNode(busyLabel)));
     return;
   }
 
   if (phase === 'success') {
+    btn.dataset.dtAsyncPhase = 'success';
     btn.disabled = true;
     btn.setAttribute('aria-busy', 'false');
     btn.classList.add('dt-btn-success');
-    btn.replaceChildren(createButtonCheckNode(spinnerSize), document.createTextNode(successLabel));
+    btn.replaceChildren(wrapMorph(createButtonCheckNode(spinnerSize), document.createTextNode(successLabel)));
     if (successDurationMs > 0) {
       btn._dtAsyncTimer = setTimeout(() => {
         btn._dtAsyncTimer = null;
@@ -1542,11 +1588,35 @@ export function setButtonAsyncFeedback(
     return;
   }
 
+  if (phase === 'error') {
+    btn.dataset.dtAsyncPhase = 'error';
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+    if (btn.dataset.dtLockedMinWidth !== undefined) {
+      btn.style.minWidth = btn.dataset.dtLockedMinWidth;
+      delete btn.dataset.dtLockedMinWidth;
+    }
+    btn.classList.add('dt-btn-error');
+    restoreNodes();
+    triggerErrorShake(btn);
+    btn._dtAsyncTimer = setTimeout(() => {
+      btn._dtAsyncTimer = null;
+      if (btn.isConnected) {
+        btn.classList.remove('dt-btn-error');
+        btn.dataset.dtAsyncPhase = 'idle';
+      }
+    }, 450);
+    return;
+  }
+
+  btn.dataset.dtAsyncPhase = 'idle';
   btn.disabled = false;
   btn.removeAttribute('aria-busy');
-  if (Array.isArray(idleNodes)) {
-    btn.replaceChildren(...idleNodes);
+  if (btn.dataset.dtLockedMinWidth !== undefined) {
+    btn.style.minWidth = btn.dataset.dtLockedMinWidth;
+    delete btn.dataset.dtLockedMinWidth;
   }
+  restoreNodes();
 }
 
 /**
@@ -1830,4 +1900,695 @@ export function attachHoldToConfirm(
   holdConfirmControllers.set(btn, controller);
   return controller;
 }
+
+/* ============================================================================
+ * PART 3 HIGH-CRAFT MOTION PRIMITIVES
+ * 1. Toggle squash (travel stretch + settle on real .switch / [role="switch"])
+ * 2. Tab pill glide (front-edge-leading sliding pill on non-LG tab bars)
+ * 3. Skeleton handoff (geometry-matched placeholders morphing in place)
+ * 4. Expandable search keeping focus continuously in the field
+ * 5. Primary-only magnetic buttons (fine mouse pointer only, zero layout shift)
+ * ============================================================================ */
+
+/* ---------- 1. TOGGLE SQUASH ---------- */
+
+let toggleSquashInstalled = false;
+const pendingSwitchSquashByKey = new Map();
+
+function resolveSwitchKey(sw) {
+  if (!(sw instanceof Element)) return '';
+  return (
+    sw.id ||
+    sw.getAttribute('data-switch-key') ||
+    sw.getAttribute('aria-label') ||
+    sw.getAttribute('aria-labelledby') ||
+    ''
+  ).trim();
+}
+
+function readSwitchChecked(sw) {
+  if (!(sw instanceof Element)) return false;
+  const aria = sw.getAttribute('aria-checked');
+  if (aria === 'true') return true;
+  if (aria === 'false') return false;
+  return sw.classList.contains('on');
+}
+
+function applyToggleSquashClass(sw, checked, prevChecked) {
+  if (!(sw instanceof HTMLElement)) return;
+  const metrics = computeToggleSquashMetrics({
+    checked,
+    prevChecked,
+    reducedMotion: isReducedMotion()
+  });
+  if (!metrics.shouldAnimate) return;
+  const cls = metrics.direction > 0 ? 'dt-switch-squash-on' : 'dt-switch-squash-off';
+  sw.classList.remove('dt-switch-squash-on', 'dt-switch-squash-off');
+  void sw.offsetWidth;
+  sw.classList.add(cls);
+  if (sw._dtSquashTimer) clearTimeout(sw._dtSquashTimer);
+  sw._dtSquashTimer = setTimeout(() => {
+    sw._dtSquashTimer = null;
+    sw.classList.remove('dt-switch-squash-on', 'dt-switch-squash-off');
+  }, metrics.durationMs + 40);
+}
+
+/**
+ * Installs delegated toggle-squash travel stretch on all real DueToday switches.
+ * Handles both in-place toggles (modals/onboarding) and re-rendered toggles (app.js render).
+ */
+export function installToggleSquashEnhancer() {
+  if (toggleSquashInstalled || typeof document === 'undefined') return;
+  toggleSquashInstalled = true;
+
+  const captureBeforeToggle = (e) => {
+    const sw = e.target instanceof Element ? e.target.closest('.switch, [role="switch"]') : null;
+    if (!(sw instanceof HTMLElement) || sw.disabled) return;
+    if (isReducedMotion()) return;
+    const prevChecked = readSwitchChecked(sw);
+    const key = resolveSwitchKey(sw);
+    const stampedAt = Date.now();
+    if (key) {
+      pendingSwitchSquashByKey.set(key, { prevChecked, atMs: stampedAt });
+    }
+    // Check on next microtask/frame for switches mutated in place without re-rendering
+    requestAnimationFrame(() => {
+      if (sw.isConnected) {
+        const nextChecked = readSwitchChecked(sw);
+        if (nextChecked !== prevChecked) {
+          if (key) pendingSwitchSquashByKey.delete(key);
+          applyToggleSquashClass(sw, nextChecked, prevChecked);
+        }
+      }
+    });
+  };
+
+  document.addEventListener('click', captureBeforeToggle, { capture: true });
+}
+
+/**
+ * Plays travel-squash on any freshly re-rendered switch whose checked state just flipped.
+ */
+export function syncToggleSquashStates(root = document) {
+  if (!root || typeof root.querySelectorAll !== 'function' || pendingSwitchSquashByKey.size === 0) return;
+  if (isReducedMotion()) {
+    pendingSwitchSquashByKey.clear();
+    return;
+  }
+  const now = Date.now();
+  const switches = root.querySelectorAll('.switch, [role="switch"]');
+  for (let i = 0; i < switches.length; i++) {
+    const sw = switches[i];
+    const key = resolveSwitchKey(sw);
+    if (!key || !pendingSwitchSquashByKey.has(key)) continue;
+    const record = pendingSwitchSquashByKey.get(key);
+    if (now - record.atMs > 320) {
+      pendingSwitchSquashByKey.delete(key);
+      continue;
+    }
+    const nextChecked = readSwitchChecked(sw);
+    if (nextChecked !== record.prevChecked) {
+      pendingSwitchSquashByKey.delete(key);
+      applyToggleSquashClass(sw, nextChecked, record.prevChecked);
+    }
+  }
+}
+
+/* ---------- 2. TAB PILL GLIDE (FRONT EDGE LEADING) ---------- */
+
+const tabGlideMemory = new Map();
+
+function deriveTabGlideId(container, buttons) {
+  if (container.dataset.tabGlideId) return container.dataset.tabGlideId;
+  const aria = container.getAttribute('aria-label') || '';
+  const labels = buttons.slice(0, 4).map((b) => (b.textContent || '').trim().slice(0, 14)).join('|');
+  return `${container.className.split(' ')[0] || 'tabs'}:${aria}:${buttons.length}:${labels}`;
+}
+
+function measureLocalRect(container, btn) {
+  if (btn.offsetParent === container && btn.offsetWidth >= 4 && btn.offsetHeight >= 4) {
+    return {
+      left: btn.offsetLeft,
+      top: btn.offsetTop,
+      width: btn.offsetWidth,
+      height: btn.offsetHeight
+    };
+  }
+  const cRect = container.getBoundingClientRect();
+  const bRect = btn.getBoundingClientRect();
+  if (bRect.width < 4 || bRect.height < 4) return null;
+  const scaleX = container.offsetWidth > 0 ? cRect.width / container.offsetWidth : 1;
+  const scaleY = container.offsetHeight > 0 ? cRect.height / container.offsetHeight : 1;
+  return {
+    left: (bRect.left - cRect.left) / (scaleX || 1) - container.clientLeft + container.scrollLeft,
+    top: (bRect.top - cRect.top) / (scaleY || 1) - container.clientTop + container.scrollTop,
+    width: bRect.width / (scaleX || 1),
+    height: bRect.height / (scaleY || 1)
+  };
+}
+
+function findActiveTabButton(buttons) {
+  return (
+    buttons.find(
+      (b) =>
+        b.classList.contains('is-active') ||
+        b.classList.contains('active') ||
+        b.classList.contains('selected') ||
+        b.getAttribute('aria-selected') === 'true'
+    ) || null
+  );
+}
+
+/**
+ * Enhances a segmented control or tablist with a front-edge-leading gliding active pill.
+ * Respects prefers-reduced-motion and handles narrow multi-row wrapping gracefully.
+ */
+export function installTabPillGlide(container, { id = null, durationMs = 235 } = {}) {
+  if (!(container instanceof HTMLElement)) return;
+  if (container.dataset.lgSliderId) return; // Managed by Liquid Glass WebGL slider
+
+  const getButtons = () =>
+    Array.from(container.querySelectorAll(':scope > button:not([hidden])'));
+
+  const buttons = getButtons();
+  if (buttons.length < 2) return;
+
+  if (container.dataset.tabGlideBound === '1') {
+    if (typeof container._dtTabGlideSync === 'function') {
+      container._dtTabGlideSync(true);
+    }
+    return;
+  }
+
+  const glideId = id || deriveTabGlideId(container, buttons);
+  container.dataset.tabGlideBound = '1';
+  container.dataset.tabGlideId = glideId;
+  container.classList.add('has-tab-glide');
+
+  let pill = container.querySelector(':scope > .dt-tab-glide-pill');
+  if (!pill) {
+    pill = document.createElement('span');
+    pill.className = 'dt-tab-glide-pill';
+    pill.setAttribute('aria-hidden', 'true');
+    container.prepend(pill);
+  }
+
+  let currentRect = null;
+  let activeTargetRect = null;
+  let rafId = 0;
+
+  const rectsMatch = (a, b) =>
+    Boolean(
+      a &&
+        b &&
+        Math.abs(a.left - b.left) < 0.8 &&
+        Math.abs(a.top - b.top) < 0.8 &&
+        Math.abs(a.width - b.width) < 0.8 &&
+        Math.abs(a.height - b.height) < 0.8
+    );
+
+  const paintPill = (rect) => {
+    if (!rect) return;
+    pill.style.width = `${rect.width.toFixed(2)}px`;
+    pill.style.height = `${rect.height.toFixed(2)}px`;
+    pill.style.transform = `translate3d(${rect.left.toFixed(2)}px, ${rect.top.toFixed(2)}px, 0)`;
+    pill.style.opacity = '1';
+  };
+
+  const stopAnim = () => {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    activeTargetRect = null;
+  };
+
+  const sync = (animate = true) => {
+    if (!container.isConnected) {
+      stopAnim();
+      return;
+    }
+    const btns = getButtons();
+    const activeBtn = findActiveTabButton(btns);
+    if (!activeBtn) {
+      pill.style.opacity = '0';
+      return;
+    }
+    const toRect = measureLocalRect(container, activeBtn);
+    if (!toRect) return;
+
+    // Avoid restarting an already in-flight glide to the exact same destination
+    if (animate && rafId && rectsMatch(activeTargetRect, toRect)) {
+      return;
+    }
+
+    const memRect = tabGlideMemory.get(glideId);
+    const fromRect = currentRect || memRect || null;
+    const sameSpot = rectsMatch(fromRect, toRect);
+
+    stopAnim();
+
+    if (!animate || !fromRect || sameSpot || isReducedMotion()) {
+      currentRect = toRect;
+      tabGlideMemory.set(glideId, toRect);
+      paintPill(toRect);
+      return;
+    }
+
+    const startTime = performance.now();
+    const startSnap = { ...fromRect };
+    activeTargetRect = toRect;
+
+    const step = (now) => {
+      rafId = 0;
+      if (!container.isConnected) return;
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / durationMs);
+      const geom = computeLeadingEdgePillGeometry({
+        fromRect: startSnap,
+        toRect,
+        progress,
+        reducedMotion: false
+      });
+      if (geom) {
+        currentRect = geom;
+        paintPill(geom);
+      }
+      if (progress < 1) {
+        rafId = requestAnimationFrame(step);
+      } else {
+        activeTargetRect = null;
+        currentRect = toRect;
+        tabGlideMemory.set(glideId, toRect);
+        paintPill(toRect);
+      }
+    };
+
+    rafId = requestAnimationFrame(step);
+  };
+
+  container._dtTabGlideSync = sync;
+
+  if (typeof MutationObserver !== 'undefined') {
+    const mo = new MutationObserver(() => {
+      if (!container.isConnected) {
+        mo.disconnect();
+        return;
+      }
+      sync(true);
+    });
+    buttons.forEach((btn) => {
+      mo.observe(btn, { attributes: true, attributeFilter: ['class', 'aria-selected'] });
+    });
+  }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      if (!container.isConnected) {
+        ro.disconnect();
+        return;
+      }
+      sync(false);
+    });
+    ro.observe(container);
+  }
+
+  // Initial layout measurement (use memory to glide across full DOM re-renders)
+  requestAnimationFrame(() => sync(Boolean(tabGlideMemory.has(glideId))));
+}
+
+/**
+ * Enhances all eligible non-LG segmented controls and tab bars inside `root`.
+ */
+export function enhanceTabPillGlides(root = document) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  const targets = root.querySelectorAll('.segmented, .admin-seg-tabs, [data-tab-glide-id]');
+  for (let i = 0; i < targets.length; i++) {
+    installTabPillGlide(targets[i]);
+  }
+}
+
+/* ---------- 3. SKELETON HANDOFF ---------- */
+
+/**
+ * Builds geometry-matched loading skeleton cards/rows that morph smoothly into real content.
+ * variant: 'assignment' | 'grade' | 'presence' | 'comment'
+ */
+export function createSkeletonList({ count = 3, variant = 'assignment', label = 'Loading content…' } = {}) {
+  const wrap = document.createElement('div');
+  wrap.className = `dt-skeleton-list dt-skeleton-variant-${variant}`;
+  wrap.setAttribute('role', 'status');
+  wrap.setAttribute('aria-live', 'polite');
+  wrap.setAttribute('aria-label', label);
+
+  const safeCount = Math.max(1, Math.min(8, Number(count) || 3));
+  for (let i = 0; i < safeCount; i++) {
+    const card = document.createElement('div');
+    card.className = `dt-skeleton-card dt-skeleton-${variant}`;
+    card.style.setProperty('--skel-i', String(i));
+
+    if (variant === 'grade') {
+      card.innerHTML =
+        '<div class="dt-skeleton-line dt-skel-w-55 dt-skel-h-sm"></div>' +
+        '<div class="dt-skeleton-line dt-skel-w-35 dt-skel-h-lg"></div>' +
+        '<div class="dt-skeleton-line dt-skel-w-70 dt-skel-h-xs"></div>';
+    } else if (variant === 'presence') {
+      card.innerHTML =
+        '<div class="dt-skeleton-row">' +
+          '<span class="dt-skeleton-avatar"></span>' +
+          '<div class="dt-skeleton-col">' +
+            '<div class="dt-skeleton-line dt-skel-w-45"></div>' +
+            '<div class="dt-skeleton-line dt-skel-w-75 dt-skel-h-xs"></div>' +
+          '</div>' +
+          '<span class="dt-skeleton-pill"></span>' +
+        '</div>';
+    } else if (variant === 'comment') {
+      card.innerHTML =
+        '<div class="dt-skeleton-row">' +
+          '<div class="dt-skeleton-col">' +
+            '<div class="dt-skeleton-line dt-skel-w-35 dt-skel-h-xs"></div>' +
+            '<div class="dt-skeleton-line dt-skel-w-90"></div>' +
+            '<div class="dt-skeleton-line dt-skel-w-65"></div>' +
+          '</div>' +
+        '</div>';
+    } else {
+      // assignment card matching .item-card height & rhythm
+      card.innerHTML =
+        '<div class="dt-skeleton-row">' +
+          '<span class="dt-skeleton-bar"></span>' +
+          '<div class="dt-skeleton-col">' +
+            '<div class="dt-skeleton-line dt-skel-w-70"></div>' +
+            '<div class="dt-skeleton-line dt-skel-w-45 dt-skel-h-xs"></div>' +
+          '</div>' +
+          '<span class="dt-skeleton-circle"></span>' +
+        '</div>';
+    }
+    wrap.appendChild(card);
+  }
+  return wrap;
+}
+
+/**
+ * Triggers a smooth in-place handoff reveal on a container transitioning out of skeleton loading.
+ */
+export function markSkeletonHandoffArrival(container, shouldAnimate = true) {
+  if (!(container instanceof HTMLElement) || !shouldAnimate || isReducedMotion()) return;
+  container.classList.remove('dt-skeleton-handoff-in');
+  void container.offsetWidth;
+  container.classList.add('dt-skeleton-handoff-in');
+  const cleanup = () => container.classList.remove('dt-skeleton-handoff-in');
+  container.addEventListener('animationend', cleanup, { once: true });
+  setTimeout(cleanup, 320);
+}
+
+/* ---------- 4. EXPANDABLE SEARCH KEEPING FOCUS ---------- */
+
+/**
+ * Creates an expandable search control that keeps its <input type="search"> continuously
+ * mounted so expanding, typing, clearing, or collapsing NEVER drops keyboard focus or caret.
+ */
+export function createExpandableSearchControl({
+  value = '',
+  placeholder = 'Search assignments, quizzes, courses…',
+  ariaLabel = 'Search assignments',
+  collapsedLabel = 'Search',
+  initialExpanded = false,
+  onInput = null,
+  onExpandedChange = null,
+  searchIconNode = null,
+  clearIconNode = null
+} = {}) {
+  let expanded = Boolean(initialExpanded || String(value || '').trim().length > 0);
+  let lastNotifiedExpanded = expanded;
+
+  const root = document.createElement('div');
+  root.className = `dt-search-expand${expanded ? ' is-expanded' : ''}`;
+  root.dataset.searchExpanded = expanded ? 'true' : 'false';
+
+  const triggerBtn = document.createElement('button');
+  triggerBtn.type = 'button';
+  triggerBtn.className = 'dt-search-trigger';
+  triggerBtn.setAttribute('aria-label', ariaLabel);
+  triggerBtn.setAttribute('aria-expanded', String(expanded));
+  if (searchIconNode) {
+    triggerBtn.appendChild(searchIconNode);
+  } else {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '17');
+    svg.setAttribute('height', '17');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML =
+      '<circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2.1"/>' +
+      '<path d="M20 20l-3.8-3.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>';
+    triggerBtn.appendChild(svg);
+  }
+  const triggerText = document.createElement('span');
+  triggerText.className = 'dt-search-trigger-label';
+  triggerText.textContent = collapsedLabel;
+  triggerBtn.appendChild(triggerText);
+
+  const input = document.createElement('input');
+  input.type = 'search';
+  input.className = 'input dt-search-input';
+  input.placeholder = placeholder;
+  input.setAttribute('aria-label', ariaLabel);
+  input.value = String(value || '');
+
+  const clearBtn = document.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.className = 'dt-search-clear-btn';
+  clearBtn.setAttribute('aria-label', 'Clear search');
+  clearBtn.hidden = !input.value.trim();
+  if (clearIconNode) {
+    clearBtn.appendChild(clearIconNode);
+  } else {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '15');
+    svg.setAttribute('height', '15');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML =
+      '<path d="M18 6L6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>';
+    clearBtn.appendChild(svg);
+  }
+
+  const syncFullWidthVar = () => {
+    const parent = root.parentElement;
+    if (!parent) return;
+    const cs = getComputedStyle(parent);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const avail = Math.max(132, Math.floor(parent.clientWidth - padX));
+    if (avail > 132) {
+      root.style.setProperty('--dt-search-full-w', `${avail}px`);
+    }
+  };
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      if (!root.isConnected) {
+        ro.disconnect();
+        return;
+      }
+      syncFullWidthVar();
+    });
+    requestAnimationFrame(() => {
+      if (root.parentElement) {
+        syncFullWidthVar();
+        ro.observe(root.parentElement);
+      }
+    });
+  }
+
+  const syncDom = (nextExpanded) => {
+    syncFullWidthVar();
+    expanded = Boolean(nextExpanded);
+    root.classList.toggle('is-expanded', expanded);
+    root.dataset.searchExpanded = expanded ? 'true' : 'false';
+    triggerBtn.setAttribute('aria-expanded', String(expanded));
+    clearBtn.hidden = !expanded || !input.value.length;
+    if (expanded !== lastNotifiedExpanded) {
+      lastNotifiedExpanded = expanded;
+      if (typeof onExpandedChange === 'function') onExpandedChange(expanded);
+    }
+  };
+
+  const applyEvent = (eventName) => {
+    const next = computeSearchExpandState({
+      expanded,
+      query: input.value,
+      event: eventName
+    });
+    if (next.shouldClear) {
+      input.value = '';
+      if (typeof onInput === 'function') onInput('');
+    }
+    syncDom(next.expanded);
+    if (next.keepFocus && document.activeElement !== input) {
+      try {
+        input.focus({ preventScroll: true });
+      } catch {
+        input.focus();
+      }
+    } else if (!next.expanded && document.activeElement === input) {
+      input.blur();
+    }
+  };
+
+  // Prevent trigger mousedown from stealing focus away from input if already focused
+  triggerBtn.addEventListener('pointerdown', (e) => {
+    if (expanded) e.preventDefault();
+  });
+
+  triggerBtn.addEventListener('click', () => {
+    applyEvent('trigger');
+  });
+
+  input.addEventListener('focus', () => {
+    applyEvent('focus');
+  });
+
+  input.addEventListener('input', () => {
+    syncDom(true);
+    if (typeof onInput === 'function') onInput(input.value);
+  });
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      applyEvent('escape');
+    }
+  });
+
+  input.addEventListener('blur', (e) => {
+    // Keep focus if user clicked our internal clear or trigger button
+    if (e.relatedTarget && root.contains(e.relatedTarget)) return;
+    applyEvent('blur');
+  });
+
+  clearBtn.addEventListener('pointerdown', (e) => {
+    // Keep keyboard focus continuously inside the search input
+    e.preventDefault();
+  });
+
+  clearBtn.addEventListener('click', () => {
+    applyEvent('clear');
+  });
+
+  root.appendChild(triggerBtn);
+  root.appendChild(input);
+  root.appendChild(clearBtn);
+
+  return {
+    root,
+    input,
+    setExpanded: (next) => syncDom(next),
+    isExpanded: () => expanded
+  };
+}
+
+/* ---------- 5. MAGNETIC BUTTONS (PRIMARY CTAs ONLY) ---------- */
+
+let magneticInstalled = false;
+let activeMagneticEl = null;
+
+function isFineMousePointer() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  try {
+    return window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  } catch {
+    return false;
+  }
+}
+
+function resetMagneticEl(el) {
+  if (!(el instanceof HTMLElement)) return;
+  el.style.setProperty('--mag-x', '0px');
+  el.style.setProperty('--mag-y', '0px');
+  el.classList.remove('is-magnetic-active');
+}
+
+/**
+ * Installs subtle mouse-only magnetic cursor pull strictly on primary CTA buttons
+ * explicitly marked with `data-magnetic="primary"`. Never activates on touch or
+ * coarse pointers, never shifts layout, and respects prefers-reduced-motion.
+ */
+export function installPrimaryMagneticButtons({ onFrameWake = null } = {}) {
+  if (magneticInstalled || typeof document === 'undefined') return;
+  magneticInstalled = true;
+
+  const findPrimaryMagnetic = (target) => {
+    if (!(target instanceof Element)) return null;
+    const btn = target.closest('[data-magnetic="primary"]');
+    if (!(btn instanceof HTMLElement)) return null;
+    return btn;
+  };
+
+  document.addEventListener(
+    'pointermove',
+    (e) => {
+      const btn = findPrimaryMagnetic(e.target);
+      if (activeMagneticEl && activeMagneticEl !== btn) {
+        resetMagneticEl(activeMagneticEl);
+        activeMagneticEl = null;
+      }
+      if (!btn) return;
+      const fine = isFineMousePointer();
+      const disabled = Boolean(
+        btn.disabled ||
+          btn.getAttribute('aria-disabled') === 'true' ||
+          btn.classList.contains('dt-btn-busy') ||
+          btn.classList.contains('dt-btn-success')
+      );
+      const offset = computeMagneticOffset({
+        clientX: e.clientX,
+        clientY: e.clientY,
+        rect: btn.getBoundingClientRect(),
+        pointerType: e.pointerType || 'mouse',
+        isFinePointer: fine,
+        reducedMotion: isReducedMotion(),
+        disabled
+      });
+
+      if (!offset.active) {
+        resetMagneticEl(btn);
+        activeMagneticEl = null;
+        return;
+      }
+
+      activeMagneticEl = btn;
+      btn.classList.add('is-magnetic-active');
+      btn.style.setProperty('--mag-x', `${offset.x}px`);
+      btn.style.setProperty('--mag-y', `${offset.y}px`);
+      if (typeof onFrameWake === 'function') onFrameWake(120);
+    },
+    { passive: true }
+  );
+
+  const releaseActive = () => {
+    if (!activeMagneticEl) return;
+    resetMagneticEl(activeMagneticEl);
+    activeMagneticEl = null;
+    if (typeof onFrameWake === 'function') onFrameWake(260);
+  };
+
+  document.addEventListener(
+    'pointerout',
+    (e) => {
+      if (!activeMagneticEl) return;
+      const related = e.relatedTarget;
+      if (!(related instanceof Node) || !activeMagneticEl.contains(related)) {
+        releaseActive();
+      }
+    },
+    { passive: true }
+  );
+
+  document.addEventListener('pointerdown', releaseActive, { capture: true, passive: true });
+  window.addEventListener('blur', releaseActive);
+}
+
 

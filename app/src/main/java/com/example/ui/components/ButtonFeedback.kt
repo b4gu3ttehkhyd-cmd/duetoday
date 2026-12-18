@@ -5,7 +5,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -97,12 +99,31 @@ import kotlin.math.roundToInt
 enum class AsyncButtonPhase {
     IDLE,
     BUSY,
-    SUCCESS
+    SUCCESS;
+
+    /** Prevents double-submit while an async action is running or displaying its brief confirmation. */
+    val isInteractive: Boolean
+        get() = this == IDLE
+}
+
+/**
+ * Pure state-transition resolver for [rememberAsyncButtonPhase]:
+ * busy -> BUSY; finished without error -> SUCCESS; error -> IDLE (usable recovery).
+ */
+fun resolveNextAsyncButtonPhase(
+    wasBusy: Boolean,
+    isBusy: Boolean,
+    hasError: Boolean
+): AsyncButtonPhase = when {
+    isBusy -> AsyncButtonPhase.BUSY
+    wasBusy && !hasError -> AsyncButtonPhase.SUCCESS
+    else -> AsyncButtonPhase.IDLE
 }
 
 /**
  * Tracks an async flag (`isBusy`) and automatically plays a brief checkmark (`SUCCESS`) phase
  * when `isBusy` finishes without `hasError`, before returning cleanly to `IDLE`.
+ * If `hasError` is true when `isBusy` finishes, returns immediately to `IDLE` so the user can retry.
  */
 @Composable
 fun rememberAsyncButtonPhase(
@@ -114,19 +135,11 @@ fun rememberAsyncButtonPhase(
     var wasBusy by remember { mutableStateOf(isBusy) }
 
     LaunchedEffect(isBusy, hasError) {
-        if (isBusy) {
-            wasBusy = true
-            phase = AsyncButtonPhase.BUSY
-        } else if (wasBusy) {
-            wasBusy = false
-            if (!hasError) {
-                phase = AsyncButtonPhase.SUCCESS
-                delay(successDurationMs)
-                phase = AsyncButtonPhase.IDLE
-            } else {
-                phase = AsyncButtonPhase.IDLE
-            }
-        } else {
+        val next = resolveNextAsyncButtonPhase(wasBusy = wasBusy, isBusy = isBusy, hasError = hasError)
+        wasBusy = isBusy
+        phase = next
+        if (next == AsyncButtonPhase.SUCCESS) {
+            delay(successDurationMs)
             phase = AsyncButtonPhase.IDLE
         }
     }
@@ -174,6 +187,16 @@ fun AsyncButtonContent(
         },
         label = "async_button_phase",
         modifier = modifier
+            .animateContentSize(
+                animationSpec = if (reducedMotion) snap() else tween(200, easing = DueTodayMotion.EaseElegant)
+            )
+            .semantics {
+                stateDescription = when (phase) {
+                    AsyncButtonPhase.BUSY -> busyLabel
+                    AsyncButtonPhase.SUCCESS -> successLabel
+                    AsyncButtonPhase.IDLE -> idleLabel
+                }
+            }
     ) { state ->
         Row(
             verticalAlignment = Alignment.CenterVertically,

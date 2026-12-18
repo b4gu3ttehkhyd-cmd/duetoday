@@ -4,7 +4,7 @@ import {
   animateSheetBackToTrigger,
   animateSheetFromTrigger,
   syncStageFocus
-} from './motion-effects.js?v=4';
+} from './motion-effects.js?v=5';
 import { applyRubberBandContainers } from './rubber-band.js?v=2';
 
 /**

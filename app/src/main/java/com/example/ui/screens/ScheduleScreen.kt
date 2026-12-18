@@ -71,13 +71,17 @@ import com.example.ui.components.AsyncButtonContent
 import com.example.ui.components.LiquidGlassSegmentedSlider
 import com.example.ui.components.rememberAsyncButtonPhase
 import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.DueTodaySkeletonList
+import com.example.ui.theme.ExpandableSearchField
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.MonoBadgeStyle
+import com.example.ui.theme.SkeletonHandoffHost
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.resolveSkeletonHandoffMode
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueBucket
 
@@ -134,8 +138,8 @@ fun ScheduleScreen(
                         hasError = !uiState.syncError.isNullOrBlank() || !uiState.connectError.isNullOrBlank()
                     )
                     FilledTonalButton(
-                        onClick = { if (!uiState.isSyncing) onSyncNow() },
-                        enabled = !uiState.isSyncing,
+                        onClick = { if (syncPhase.isInteractive) onSyncNow() },
+                        enabled = syncPhase.isInteractive,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.testTag("schedule_sync_button")
                     ) {
@@ -224,41 +228,16 @@ fun ScheduleScreen(
             return@LazyColumn
         }
 
-        // Search input
+        // Expandable search input preserving focus across expand/clear/collapse
         item(key = "schedule_search", contentType = "search") {
-            OutlinedTextField(
-                value = uiState.searchQuery,
-                onValueChange = onSearchChange,
-                placeholder = { Text(stringResource(R.string.schedule_search_placeholder)) },
-                leadingIcon = {
-                    Icon(imageVector = Icons.Outlined.Search, contentDescription = null)
-                },
-                trailingIcon = {
-                    AnimatedVisibility(
-                        visible = uiState.searchQuery.isNotEmpty(),
-                        enter = fadeIn(DueTodayMotion.fastFadeTween(140)) + scaleIn(
-                            initialScale = 0.8f,
-                            animationSpec = DueTodayMotion.expressiveSpring()
-                        ),
-                        exit = fadeOut(DueTodayMotion.fastFadeTween(120)) + scaleOut(targetScale = 0.8f)
-                    ) {
-                        IconButton(
-                            onClick = { onSearchChange("") },
-                            modifier = Modifier.testTag("schedule_clear_search")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = stringResource(R.string.cd_clear_search)
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .tabStaggeredEntrance(1)
-                    .testTag("schedule_search_input")
+            ExpandableSearchField(
+                query = uiState.searchQuery,
+                onQueryChange = onSearchChange,
+                placeholderText = stringResource(R.string.schedule_search_placeholder),
+                clearContentDescription = stringResource(R.string.cd_clear_search),
+                inputTestTag = "schedule_search_input",
+                clearTestTag = "schedule_clear_search",
+                modifier = Modifier.tabStaggeredEntrance(1)
             )
         }
 
@@ -603,45 +582,63 @@ fun ScheduleScreen(
             }
         }
 
-        // Grouped Deadline Buckets
+        // Grouped Deadline Buckets (in-place skeleton handoff while syncing with no loaded items yet)
         if (uiState.filteredDueGroups.isEmpty()) {
             item(key = "schedule_empty", contentType = "empty_card") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tabStaggeredEntrance(5)
-                        .liquidGlassSurface(
-                            shape = MaterialTheme.shapes.large,
-                            style = GlassSurfaceStyle.CARD,
-                            cornerRadiusDp = 22.dp,
-                            elevation = 2.dp
+                val skeletonMode = resolveSkeletonHandoffMode(
+                    isLoading = uiState.isSyncing && uiState.allItems.isEmpty() && uiState.searchQuery.isBlank(),
+                    hasData = false,
+                    hasError = !uiState.syncError.isNullOrBlank() || !uiState.connectError.isNullOrBlank()
+                )
+                SkeletonHandoffHost(
+                    mode = skeletonMode,
+                    modifier = Modifier.tabStaggeredEntrance(5),
+                    skeletonContent = {
+                        DueTodaySkeletonList(
+                            count = 4,
+                            compact = false,
+                            contentDescriptionLabel = stringResource(R.string.today_syncing)
                         )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.EventNote,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.schedule_empty_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = stringResource(R.string.schedule_empty_body),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                    },
+                    emptyContent = {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlassSurface(
+                                    shape = MaterialTheme.shapes.large,
+                                    style = GlassSurfaceStyle.CARD,
+                                    cornerRadiusDp = 22.dp,
+                                    elevation = 2.dp
+                                )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.EventNote,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.schedule_empty_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.schedule_empty_body),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    content = {}
+                )
             }
         } else {
             var staggerSlot = 5

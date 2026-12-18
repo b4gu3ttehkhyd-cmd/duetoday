@@ -77,15 +77,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
 import com.example.ui.theme.DueTodayMotion
+import com.example.ui.theme.DueTodaySkeletonList
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoStatStyle
+import com.example.ui.theme.SkeletonHandoffHost
 import com.example.ui.theme.SoftCrimson
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.resolveSkeletonHandoffMode
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.CourseGradeDisplay
@@ -266,8 +269,8 @@ fun TodayScreen(
                         hasError = !uiState.syncError.isNullOrBlank() || !uiState.connectError.isNullOrBlank()
                     )
                     FilledTonalButton(
-                        onClick = { if (!uiState.isSyncing) onSyncNow() },
-                        enabled = !uiState.isSyncing,
+                        onClick = { if (syncPhase.isInteractive) onSyncNow() },
+                        enabled = syncPhase.isInteractive,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.testTag("today_sync_button")
                     ) {
@@ -673,40 +676,58 @@ fun TodayScreen(
 
         if (uiState.dueTodayPendingItems.isEmpty()) {
             item(key = "all_caught_up_card", contentType = "empty_card") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tabStaggeredEntrance(8)
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(24.dp),
-                            style = GlassSurfaceStyle.SUBTLE_CARD,
-                            cornerRadiusDp = 24.dp,
-                            elevation = 1.dp
+                val skeletonMode = resolveSkeletonHandoffMode(
+                    isLoading = uiState.isSyncing && uiState.allItems.isEmpty(),
+                    hasData = false,
+                    hasError = !uiState.syncError.isNullOrBlank() || !uiState.connectError.isNullOrBlank()
+                )
+                SkeletonHandoffHost(
+                    mode = skeletonMode,
+                    modifier = Modifier.tabStaggeredEntrance(8),
+                    skeletonContent = {
+                        DueTodaySkeletonList(
+                            count = 3,
+                            compact = false,
+                            contentDescriptionLabel = stringResource(R.string.today_syncing)
                         )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 26.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.today_all_caught_up_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (uiState.allItems.isNotEmpty()) {
-                                stringResource(R.string.today_nothing_else_due_connected)
-                            } else {
-                                stringResource(R.string.today_nothing_else_due_unconnected)
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                    },
+                    emptyContent = {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlassSurface(
+                                    shape = RoundedCornerShape(24.dp),
+                                    style = GlassSurfaceStyle.SUBTLE_CARD,
+                                    cornerRadiusDp = 24.dp,
+                                    elevation = 1.dp
+                                )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 26.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.today_all_caught_up_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (uiState.allItems.isNotEmpty()) {
+                                        stringResource(R.string.today_nothing_else_due_connected)
+                                    } else {
+                                        stringResource(R.string.today_nothing_else_due_unconnected)
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    content = {}
+                )
             }
         } else {
             itemsIndexed(

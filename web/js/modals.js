@@ -1,6 +1,6 @@
 import { el, icon, isSafeExternalUrl } from './dom.js?v=86';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=5';
-import { handleTermsLinkClick } from './terms-modal.js?v=2';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=6';
+import { handleTermsLinkClick } from './terms-modal.js?v=3';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -14,10 +14,12 @@ import {
   attachHoldToConfirm,
   createButtonCheckNode,
   createButtonSpinnerNode,
+  createSkeletonList,
   flashButtonCopied,
+  markSkeletonHandoffArrival,
   setButtonAsyncFeedback,
   triggerErrorShake
-} from './motion-effects.js?v=4';
+} from './motion-effects.js?v=5';
 import { resizeImageFileToAttachment } from './ai.js?v=94';
 import {
   buildReminderPayloadFromDraft,
@@ -428,6 +430,7 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
     {
       type: 'button',
       className: 'btn btn-primary btn-sm',
+      dataset: { magnetic: 'primary' },
       onClick: async () => {
         if (busy) return;
         errorBox.style.display = 'none';
@@ -994,6 +997,7 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
     {
       type: 'button',
       className: 'btn btn-primary btn-sm',
+      dataset: { magnetic: 'primary' },
       onClick: async () => {
         if (busy) return;
         errorBox.style.display = 'none';
@@ -1951,6 +1955,12 @@ export function renderEmailAuthModal({
         syncDisabled();
         return;
       }
+      setButtonAsyncFeedback(chooserGoogleBtn, 'success', {
+        successLabel: 'Signed In',
+        spinnerSize: 16,
+        successDurationMs: 0
+      });
+      await new Promise((r) => setTimeout(r, 240));
       onClose();
     } catch (err) {
       if (thisAttempt !== googleAttemptLocal) return;
@@ -2038,6 +2048,8 @@ export function renderEmailAuthModal({
     'button',
     {
       type: 'button',
+      role: 'tab',
+      'aria-selected': 'false',
       className: 'chip',
       onClick: () => setMode('signin')
     },
@@ -2047,6 +2059,8 @@ export function renderEmailAuthModal({
     'button',
     {
       type: 'button',
+      role: 'tab',
+      'aria-selected': 'false',
       className: 'chip',
       onClick: () => setMode('signup')
     },
@@ -2056,10 +2070,24 @@ export function renderEmailAuthModal({
     'button',
     {
       type: 'button',
+      role: 'tab',
+      'aria-selected': 'false',
       className: 'chip',
       onClick: () => setMode('emaillink')
     },
     'One-Time Link'
+  );
+  const authModeTabsRow = el(
+    'div',
+    {
+      className: 'chip-row',
+      role: 'tablist',
+      'aria-label': 'Sign in method',
+      dataset: { tabGlideId: 'auth-mode-tabs' }
+    },
+    signInTabBtn,
+    signUpTabBtn,
+    emailLinkTabBtn
   );
 
   const chooserGoogleBtn = el(
@@ -2067,6 +2095,7 @@ export function renderEmailAuthModal({
     {
       type: 'button',
       className: 'btn btn-primary btn-block auth-chooser-btn',
+      dataset: { magnetic: 'primary' },
       onClick: () => startGoogleFlow()
     },
     icon('globe', 18),
@@ -2129,7 +2158,8 @@ export function renderEmailAuthModal({
     'button',
     {
       type: 'submit',
-      className: 'btn btn-primary btn-sm'
+      className: 'btn btn-primary btn-sm',
+      dataset: { magnetic: 'primary' }
     },
     icon('mail', 16),
     'Sign In'
@@ -2173,7 +2203,7 @@ export function renderEmailAuthModal({
               idleNodes: [document.createTextNode('Forgot Password? Send Reset Email')]
             });
           } else {
-            setButtonAsyncFeedback(resetBtn, 'idle', {
+            setButtonAsyncFeedback(resetBtn, 'error', {
               idleNodes: [document.createTextNode('Forgot Password? Send Reset Email')]
             });
           }
@@ -2267,7 +2297,7 @@ export function renderEmailAuthModal({
       }
     },
     el('div', { className: 'row-between', style: { gap: '8px', flexWrap: 'wrap' } }, backToChooserBtn),
-    el('div', { className: 'chip-row' }, signInTabBtn, signUpTabBtn, emailLinkTabBtn),
+    authModeTabsRow,
     modeHelperText,
     nameField,
     el(
@@ -2334,8 +2364,14 @@ export function renderEmailAuthModal({
     emailFormView.style.display = isChooser ? 'none' : 'flex';
 
     signInTabBtn.classList.toggle('active', mode === 'signin');
+    signInTabBtn.setAttribute('aria-selected', String(mode === 'signin'));
     emailLinkTabBtn.classList.toggle('active', mode === 'emaillink');
+    emailLinkTabBtn.setAttribute('aria-selected', String(mode === 'emaillink'));
     signUpTabBtn.classList.toggle('active', mode === 'signup');
+    signUpTabBtn.setAttribute('aria-selected', String(mode === 'signup'));
+    if (!isChooser) {
+      requestAnimationFrame(() => authModeTabsRow._dtTabGlideSync?.(true));
+    }
     nameField.style.display = mode === 'signup' ? 'flex' : 'none';
     passwordField.style.display = mode === 'emaillink' ? 'none' : 'flex';
     passwordRuleHint.style.display = mode === 'emaillink' ? 'none' : 'block';
@@ -3095,6 +3131,38 @@ export function renderAdminPresenceModal({
       )
     );
   } else if (needsEmailVerification) {
+    let sendingVerification = false;
+    const sendVerifyBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-primary btn-sm',
+        dataset: { magnetic: 'primary' },
+        onClick: async () => {
+          if (sendingVerification) return;
+          sendingVerification = true;
+          setButtonAsyncFeedback(sendVerifyBtn, 'busy', { busyLabel: 'Sending…', spinnerSize: 14 });
+          try {
+            await onSendVerificationEmail?.();
+            setButtonAsyncFeedback(sendVerifyBtn, 'success', {
+              successLabel: 'Email Sent',
+              spinnerSize: 14,
+              successDurationMs: 1400,
+              idleNodes: [document.createTextNode('Send Verification Email')],
+              onReturnIdle: () => {
+                sendingVerification = false;
+              }
+            });
+          } catch {
+            sendingVerification = false;
+            setButtonAsyncFeedback(sendVerifyBtn, 'error', {
+              idleNodes: [document.createTextNode('Send Verification Email')]
+            });
+          }
+        }
+      },
+      'Send Verification Email'
+    );
     presenceHost.appendChild(
       el(
         'div',
@@ -3111,15 +3179,7 @@ export function renderAdminPresenceModal({
         el(
           'div',
           { className: 'row-wrap', style: { gap: '8px' } },
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-primary btn-sm',
-              onClick: () => onSendVerificationEmail?.()
-            },
-            'Send Verification Email'
-          ),
+          sendVerifyBtn,
           el(
             'button',
             {
@@ -3160,13 +3220,9 @@ export function renderAdminPresenceModal({
     );
   };
 
-  if (presenceLoading && !presenceUsers.length) {
+  if (presenceLoading && !presenceUsers.length && !presenceError && !needsEmailVerification) {
     presenceHost.appendChild(
-      el(
-        'div',
-        { className: 'empty-state' },
-        el('strong', { className: 'heading-sm' }, 'Checking active users…')
-      )
+      createSkeletonList({ count: 3, variant: 'presence', label: 'Checking active users…' })
     );
   } else if (!presenceUsers.length) {
     presenceHost.appendChild(
@@ -3178,18 +3234,21 @@ export function renderAdminPresenceModal({
       )
     );
   } else {
+    const arrivalList = el('div', { className: 'stack-sm' });
     if (onlineUsers.length > 0) {
-      presenceHost.appendChild(
+      arrivalList.appendChild(
         el('div', { className: 'admin-presence-section-label' }, `Online Now (${onlineUsers.length})`)
       );
-      onlineUsers.forEach((u) => presenceHost.appendChild(buildPresenceCard(u)));
+      onlineUsers.forEach((u) => arrivalList.appendChild(buildPresenceCard(u)));
     }
     if (offlineUsers.length > 0) {
-      presenceHost.appendChild(
+      arrivalList.appendChild(
         el('div', { className: 'admin-presence-section-label' }, `Recently Offline (${offlineUsers.length})`)
       );
-      offlineUsers.forEach((u) => presenceHost.appendChild(buildPresenceCard(u)));
+      offlineUsers.forEach((u) => arrivalList.appendChild(buildPresenceCard(u)));
     }
+    markSkeletonHandoffArrival(arrivalList);
+    presenceHost.appendChild(arrivalList);
   }
 
   const presenceSection = el('div', { className: 'stack-sm' }, presenceSummaryRow, presenceHost);
@@ -3704,7 +3763,8 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
   const tabsHost = el('div', {
     className: 'segmented',
     role: 'tablist',
-    'aria-label': 'Feedback category'
+    'aria-label': 'Feedback category',
+    dataset: { tabGlideId: 'feedback-category-tabs' }
   });
 
   function getCategoryMeta() {
@@ -3791,7 +3851,9 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
         cat.label
       );
     });
-    tabsHost.replaceChildren(...tabButtons);
+    const existingPill = tabsHost.querySelector(':scope > .dt-tab-glide-pill');
+    tabsHost.replaceChildren(...(existingPill ? [existingPill] : []), ...tabButtons);
+    tabsHost._dtTabGlideSync?.(true);
     if (focusActive) {
       const activeIdx = Math.max(0, categories.findIndex((c) => c.id === activeCategory));
       try {
@@ -3803,14 +3865,19 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
   }
   renderTabs();
 
+  let openingDraft = false;
   const openEmailBtn = el(
     'button',
     {
       type: 'button',
       className: 'btn btn-primary btn-sm',
+      dataset: { magnetic: 'primary' },
       onClick: () => {
+        if (openingDraft) return;
         const draft = validateDraft();
         if (!draft) return;
+        openingDraft = true;
+        setButtonAsyncFeedback(openEmailBtn, 'busy', { busyLabel: 'Opening draft…', spinnerSize: 15 });
         const mailtoHref = `mailto:${draft.to}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(draft.body)}`;
         const link = document.createElement('a');
         link.href = mailtoHref;
@@ -3821,6 +3888,17 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
         showStatus(
           'Opened your default email app with a prefilled draft — review it and press Send there. If no email app opened, use "Copy Email & Message" below.'
         );
+        window.setTimeout(() => {
+          setButtonAsyncFeedback(openEmailBtn, 'success', {
+            successLabel: 'Draft Opened',
+            spinnerSize: 15,
+            successDurationMs: 1400,
+            idleNodes: [icon('mail', 15), document.createTextNode('Open Email Draft')],
+            onReturnIdle: () => {
+              openingDraft = false;
+            }
+          });
+        }, 160);
       }
     },
     icon('mail', 15),

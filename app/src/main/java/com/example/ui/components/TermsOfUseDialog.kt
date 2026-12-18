@@ -39,9 +39,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.GlassSurfaceStyle
-import com.example.ui.theme.dialogSurfaceEntrance
 import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.originAwareDialogEntrance
 
 private data class TermsSection(
     val heading: String,
@@ -94,7 +94,7 @@ fun TermsOfUseDialog(
                 .padding(horizontal = 16.dp, vertical = 20.dp)
                 .widthIn(max = 640.dp)
                 .heightIn(max = 720.dp)
-                .dialogSurfaceEntrance()
+                .originAwareDialogEntrance("terms_of_use_trigger")
                 .liquidGlassSurface(
                     shape = RoundedCornerShape(26.dp),
                     style = GlassSurfaceStyle.SHEET,

@@ -7,12 +7,20 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -28,15 +36,29 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -49,10 +71,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -65,6 +92,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -75,8 +103,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Centralized spring and easing tokens tuned for 60/120Hz fluidity
@@ -1010,4 +1041,375 @@ fun Modifier.dialogSurfaceEntrance(): Modifier = composed {
         alpha = t
     }
 }
+
+/**
+ * Pure Part 3 motion math: area-preserving toggle thumb squash during travel.
+ * Peaks gently mid-travel (progress = 0.5) and settles cleanly to (1, 1) at endpoints or under reduced motion.
+ */
+data class ToggleSquashFactors(
+    val scaleX: Float,
+    val scaleY: Float
+)
+
+fun computeToggleSquashFactors(
+    progress: Float,
+    reducedMotion: Boolean = false
+): ToggleSquashFactors {
+    if (reducedMotion || !progress.isFinite()) {
+        return ToggleSquashFactors(1f, 1f)
+    }
+    val p = progress.coerceIn(0f, 1f)
+    val bell = sin(p * PI).toFloat().coerceIn(0f, 1f)
+    if (bell < 0.001f) return ToggleSquashFactors(1f, 1f)
+    val sx = 1f + 0.16f * bell
+    val sy = 1f / sqrt(sx)
+    return ToggleSquashFactors(scaleX = sx, scaleY = sy)
+}
+
+/**
+ * Pure Part 3 motion math: front-edge-leading tab/segment pill glide geometry.
+ * Biases stretch asymmetrically toward the travel direction (72% leading edge, 28% trailing edge)
+ * while clamping cleanly inside [minTrackPx, maxTrackPx].
+ */
+data class LeadingEdgeBounds(
+    val startPx: Float,
+    val lengthPx: Float,
+    val crossScale: Float
+)
+
+fun computeLeadingEdgeStretchBounds(
+    baseStartPx: Float,
+    baseLengthPx: Float,
+    minTrackPx: Float,
+    maxTrackPx: Float,
+    velocityPxPerSec: Float,
+    maxStretchFraction: Float = 0.24f,
+    reducedMotion: Boolean = false
+): LeadingEdgeBounds {
+    val safeTrackSpan = (maxTrackPx - minTrackPx).coerceAtLeast(1f)
+    val safeBaseLen = baseLengthPx.coerceIn(1f, safeTrackSpan)
+    val clampedBaseStart = baseStartPx.coerceIn(minTrackPx, (maxTrackPx - safeBaseLen).coerceAtLeast(minTrackPx))
+    if (reducedMotion || !velocityPxPerSec.isFinite() || abs(velocityPxPerSec) < 1f) {
+        return LeadingEdgeBounds(
+            startPx = clampedBaseStart,
+            lengthPx = safeBaseLen,
+            crossScale = 1f
+        )
+    }
+    val stretchGain = (abs(velocityPxPerSec) * 0.00028f).coerceIn(0f, maxStretchFraction.coerceIn(0f, 0.35f))
+    val scaleAlong = 1f + stretchGain
+    val crossScale = 1f / sqrt(scaleAlong)
+    val stretchedLen = (safeBaseLen * scaleAlong).coerceAtMost(safeTrackSpan)
+    val extraLen = (stretchedLen - safeBaseLen).coerceAtLeast(0f)
+    // Front edge leads: 72% of stretch extends ahead of motion, 28% trails behind.
+    val rawStart = if (velocityPxPerSec > 0f) {
+        clampedBaseStart - extraLen * 0.28f
+    } else {
+        clampedBaseStart - extraLen * 0.72f
+    }
+    val clampedStart = rawStart.coerceIn(minTrackPx, (maxTrackPx - stretchedLen).coerceAtLeast(minTrackPx))
+    return LeadingEdgeBounds(
+        startPx = clampedStart,
+        lengthPx = stretchedLen,
+        crossScale = crossScale
+    )
+}
+
+/**
+ * Pure Part 3 fail-safe skeleton handoff state resolver.
+ * Never traps the UI on a skeleton when data fails to load or returns empty.
+ */
+enum class SkeletonHandoffMode {
+    SKELETON,
+    CONTENT,
+    EMPTY,
+    ERROR
+}
+
+fun resolveSkeletonHandoffMode(
+    isLoading: Boolean,
+    hasData: Boolean,
+    hasError: Boolean
+): SkeletonHandoffMode = when {
+    hasData -> SkeletonHandoffMode.CONTENT
+    hasError -> SkeletonHandoffMode.ERROR
+    isLoading -> SkeletonHandoffMode.SKELETON
+    else -> SkeletonHandoffMode.EMPTY
+}
+
+/**
+ * In-place skeleton-to-content handoff container.
+ * Cross-morphs loading placeholders cleanly into live content, empty state, or error state
+ * without layout jump, and respects reduced motion.
+ */
+@Composable
+fun SkeletonHandoffHost(
+    mode: SkeletonHandoffMode,
+    modifier: Modifier = Modifier,
+    skeletonContent: @Composable () -> Unit,
+    emptyContent: @Composable () -> Unit,
+    errorContent: @Composable () -> Unit = emptyContent,
+    content: @Composable () -> Unit
+) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    AnimatedContent(
+        targetState = mode,
+        transitionSpec = {
+            if (reducedMotion) {
+                ContentTransform(
+                    targetContentEnter = fadeIn(tween(1)),
+                    initialContentExit = fadeOut(tween(1)),
+                    sizeTransform = SizeTransform(clip = false)
+                )
+            } else {
+                ContentTransform(
+                    targetContentEnter = fadeIn(tween(220, easing = DueTodayMotion.EaseElegant)) +
+                        scaleIn(initialScale = 0.985f, animationSpec = tween(220, easing = DueTodayMotion.EaseElegant)),
+                    initialContentExit = fadeOut(tween(130, easing = DueTodayMotion.EaseInOutStandard)),
+                    sizeTransform = SizeTransform(clip = false)
+                )
+            }
+        },
+        label = "skeleton_handoff_host",
+        modifier = modifier.animateContentSize(
+            animationSpec = if (reducedMotion) snap() else tween(220, easing = DueTodayMotion.EaseElegant)
+        )
+    ) { state ->
+        when (state) {
+            SkeletonHandoffMode.SKELETON -> skeletonContent()
+            SkeletonHandoffMode.CONTENT -> content()
+            SkeletonHandoffMode.EMPTY -> emptyContent()
+            SkeletonHandoffMode.ERROR -> errorContent()
+        }
+    }
+}
+
+/**
+ * Subtle shimmer-capable skeleton placeholder cards matching DueToday's card geometry.
+ * Automatically renders calm static bars when system reduced motion is enabled.
+ */
+@Composable
+fun DueTodaySkeletonList(
+    count: Int = 3,
+    compact: Boolean = false,
+    contentDescriptionLabel: String = "Loading content",
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    val baseColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val highlightColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+
+    val shimmerBrush = if (reducedMotion) {
+        Brush.linearGradient(listOf(baseColor, baseColor))
+    } else {
+        val transition = rememberInfiniteTransition(label = "dt_skeleton_shimmer")
+        val shift by transition.animateFloat(
+            initialValue = -220f,
+            targetValue = 720f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1250, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "dt_skeleton_shift"
+        )
+        Brush.linearGradient(
+            colors = listOf(baseColor, highlightColor, baseColor),
+            start = Offset(shift, 0f),
+            end = Offset(shift + 240f, 80f)
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription = contentDescriptionLabel
+            },
+        verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
+    ) {
+        repeat(count.coerceIn(1, 6)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(if (compact) 16.dp else 20.dp),
+                        style = GlassSurfaceStyle.SUBTLE_CARD,
+                        cornerRadiusDp = if (compact) 16.dp else 20.dp,
+                        elevation = 0.dp
+                    )
+                    .padding(horizontal = 16.dp, vertical = if (compact) 12.dp else 15.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (compact) 28.dp else 24.dp)
+                            .clip(CircleShape)
+                            .background(shimmerBrush)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.72f)
+                                .height(13.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(shimmerBrush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.46f)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(shimmerBrush)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(54.dp)
+                            .height(22.dp)
+                            .clip(CircleShape)
+                            .background(shimmerBrush)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Expandable search field that smoothly expands from a compact pill into a full-width search bar
+ * while keeping the TextField mounted so keyboard focus is preserved continuously across expand,
+ * typing, clearing, and clean collapse on blur when empty.
+ */
+@Composable
+fun ExpandableSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholderText: String,
+    clearContentDescription: String,
+    inputTestTag: String = "schedule_search_input",
+    clearTestTag: String = "schedule_clear_search",
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    val focusRequester = remember { FocusRequester() }
+    var isFocused by remember { mutableStateOf(false) }
+    val isExpanded = isFocused || query.isNotEmpty()
+    val widthFraction by animateFloatAsState(
+        targetValue = if (isExpanded) 1f else 0.56f,
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.84f, stiffness = 420f)
+        },
+        label = "expandable_search_width"
+    )
+
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = {
+                Text(
+                    text = if (isExpanded) placeholderText else "Search…",
+                    maxLines = 1
+                )
+            },
+            leadingIcon = {
+                Icon(imageVector = Icons.Outlined.Search, contentDescription = null)
+            },
+            trailingIcon = {
+                AnimatedVisibility(
+                    visible = query.isNotEmpty(),
+                    enter = if (reducedMotion) fadeIn(tween(1)) else fadeIn(DueTodayMotion.fastFadeTween(140)) + scaleIn(
+                        initialScale = 0.8f,
+                        animationSpec = DueTodayMotion.expressiveSpring()
+                    ),
+                    exit = if (reducedMotion) fadeOut(tween(1)) else fadeOut(DueTodayMotion.fastFadeTween(120)) + scaleOut(targetScale = 0.8f)
+                ) {
+                    IconButton(
+                        onClick = {
+                            onQueryChange("")
+                            runCatching { focusRequester.requestFocus() }
+                        },
+                        modifier = Modifier.testTag(clearTestTag)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = clearContentDescription
+                        )
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(if (isExpanded) 16.dp else 999.dp),
+            modifier = Modifier
+                .fillMaxWidth(widthFraction)
+                .widthIn(min = 180.dp)
+                .focusRequester(focusRequester)
+                .onFocusChanged { focusState ->
+                    isFocused = focusState.isFocused
+                }
+                .testTag(inputTestTag)
+        )
+    }
+}
+
+/**
+ * Origin-aware dialog entrance that grows smoothly out of a registered trigger bounds key
+ * (falling back cleanly to [dialogSurfaceEntrance] when no trigger is registered).
+ */
+fun Modifier.originAwareDialogEntrance(originKey: String? = null): Modifier = composed {
+    val reducedMotion = rememberReducedMotionEnabled()
+    if (reducedMotion) return@composed this
+    val registry = LocalCardOriginRegistry.current
+    val originRect = remember(originKey, registry) {
+        if (originKey.isNullOrBlank()) null else registry?.getOrigin(originKey)
+    }
+    val density = LocalDensity.current
+    val defaultShiftPx = remember(density) { with(density) { 14.dp.toPx() } }
+    val maxOriginOffsetPx = remember(density) { with(density) { 72.dp.toPx() } }
+    var dialogRect by remember { mutableStateOf<Rect?>(null) }
+    val progress = remember { Animatable(0f) }
+
+    LaunchedEffect(originKey) {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 220, easing = DueTodayMotion.EaseElegant)
+        )
+    }
+
+    this
+        .onGloballyPositioned { coords ->
+            if (coords.isAttached && dialogRect == null) {
+                dialogRect = coords.boundsInWindow()
+            }
+        }
+        .graphicsLayer {
+            val t = progress.value.coerceIn(0f, 1f)
+            val s = 0.90f + 0.10f * t
+            val dRect = dialogRect
+            if (originRect != null && dRect != null) {
+                val dx = (originRect.center.x - dRect.center.x).coerceIn(-maxOriginOffsetPx, maxOriginOffsetPx)
+                val dy = (originRect.center.y - dRect.center.y).coerceIn(-maxOriginOffsetPx, maxOriginOffsetPx)
+                translationX = dx * (1f - t)
+                translationY = dy * (1f - t)
+            } else {
+                translationY = (1f - t) * defaultShiftPx
+            }
+            scaleX = s
+            scaleY = s
+            alpha = t
+        }
+}
+
 

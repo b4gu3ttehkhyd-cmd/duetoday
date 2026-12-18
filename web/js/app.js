@@ -14,22 +14,28 @@ import {
   createButtonSpinnerNode,
   createCheckmarkSvg,
   createDueTodayLogoSvg,
+  createExpandableSearchControl,
   createOdometerNode,
+  createSkeletonList,
   createToastStackController,
   createWordmarkLettersNode,
   crossfadeSwapIcon,
+  enhanceTabPillGlides,
   getRecentTriggerElement,
+  installPrimaryMagneticButtons,
+  installToggleSquashEnhancer,
   installTriggerOriginTracker,
   isAsyncActionSuccess,
   markAsyncActionSuccess,
   markCheckCompletedNow,
+  markSkeletonHandoffArrival,
+  resolveSkeletonHandoffState,
   runThemeCircularWipe,
   sortBySavedNoteOrder,
   syncStageFocus,
+  syncToggleSquashStates,
   wrapCardWithSwipeActions
-} from './motion-effects.js?v=4';
-
-installTriggerOriginTracker();
+} from './motion-effects.js?v=5';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -109,7 +115,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=103';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=104';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -126,16 +132,16 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=109';
-import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=5';
-import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=2';
+} from './modals.js?v=110';
+import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=6';
+import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=3';
 import {
   handleAccessibilityLinkClick,
   isAccessibilityModalOpen,
   openAccessibilityModal
-} from './accessibility-modal.js?v=5';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=4';
-import { renderOnboardingWizardModal } from './onboarding.js?v=1';
+} from './accessibility-modal.js?v=6';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=5';
+import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
   extractScheduleLocallyFromScreenshots,
   parseScheduleFromPlainText
@@ -151,7 +157,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=55';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=62';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=63';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -162,13 +168,13 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=59';
+} from './focus-tab.js?v=60';
 import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=120';
+} from './liquid-glass-nav.js?v=121';
 import {
   markScrollReveal,
   observeScrollReveals,
@@ -183,9 +189,9 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=113';
-import { renderNoteDetailScreen } from './note-detail.js?v=6';
-import { renderAssignmentDetailScreen } from './assignment-detail.js?v=5';
+} from './theme-studio.js?v=114';
+import { renderNoteDetailScreen } from './note-detail.js?v=7';
+import { renderAssignmentDetailScreen } from './assignment-detail.js?v=6';
 import {
   formatNoteScheduleSummary,
   isDailyRecurringNote,
@@ -193,7 +199,11 @@ import {
 } from './note-reminder.js?v=2';
 import { PRESENCE_HEARTBEAT_MS } from './presence-utils.js?v=1';
 
-const FALLBACK_WEB_APP_VERSION = 'v135';
+installTriggerOriginTracker();
+installToggleSquashEnhancer();
+installPrimaryMagneticButtons({ onFrameWake: wakeLiquidGlassStage });
+
+const FALLBACK_WEB_APP_VERSION = 'v136';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -3741,6 +3751,8 @@ function render() {
       animDurationMs: 440,
       onReveal: wakeLiquidGlassStage
     });
+    enhanceTabPillGlides(appRoot);
+    syncToggleSquashStates(appRoot);
     notifyLiquidGlassLayout(state.theme);
     return;
   }
@@ -3816,6 +3828,8 @@ function render() {
       });
     }
   }
+  enhanceTabPillGlides(appRoot);
+  syncToggleSquashStates(appRoot);
   notifyLiquidGlassLayout(state.theme);
 }
 
@@ -4464,32 +4478,44 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       'today:due-header'
     )
   );
-  if (dueTodayOpen.length) {
+  const todaySkelState = resolveSkeletonHandoffState({
+    isLoading: Boolean(state.canvasSyncing || state.cloudSyncing),
+    hasData: dueTodayOpen.length > 0 || state.items.length > 0,
+    hasError: Boolean(state.canvasLastError),
+    wasShowingSkeleton: wasTodayShowingSkeleton
+  });
+  wasTodayShowingSkeleton = todaySkelState.mode === 'skeleton';
+
+  if (todaySkelState.mode === 'skeleton') {
     tasksBand.appendChild(
+      createSkeletonList({ count: 3, variant: 'assignment', label: 'Syncing your assignments…' })
+    );
+  } else if (dueTodayOpen.length) {
+    const dueListNode = el(
+      'div',
+      { className: 'stack-sm' },
+      ...dueTodayOpen.map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `today:due:${itemStableKey(it, idx)}`))
+    );
+    markSkeletonHandoffArrival(dueListNode, todaySkelState.animateHandoff);
+    tasksBand.appendChild(dueListNode);
+  } else {
+    const emptyTodayNode = markScrollReveal(
       el(
         'div',
-        { className: 'stack-sm' },
-        ...dueTodayOpen.map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `today:due:${itemStableKey(it, idx)}`))
-      )
-    );
-  } else {
-    tasksBand.appendChild(
-      markScrollReveal(
+        { className: 'empty-state' },
+        el('strong', { className: 'heading-sm' }, 'Nothing else due today'),
         el(
-          'div',
-          { className: 'empty-state' },
-          el('strong', { className: 'heading-sm' }, 'Nothing else due today'),
-          el(
-            'span',
-            { className: 'muted', style: { fontSize: '13.5px' } },
-            state.items.length
-              ? 'Check Up Next below or open Due to plan ahead.'
-              : 'Connect Canvas in Account or Due Dates to automatically sync your assignments here.'
-          )
-        ),
-        'today:due-empty'
-      )
+          'span',
+          { className: 'muted', style: { fontSize: '13.5px' } },
+          state.items.length
+            ? 'Check Up Next below or open Due to plan ahead.'
+            : 'Connect Canvas in Account or Due Dates to automatically sync your assignments here.'
+        )
+      ),
+      'today:due-empty'
     );
+    markSkeletonHandoffArrival(emptyTodayNode, todaySkelState.animateHandoff);
+    tasksBand.appendChild(emptyTodayNode);
   }
 
   // Up Next
@@ -5033,18 +5059,26 @@ function renderClassCard(session, showLiveStatus) {
 
 /* ---------- DUE DATES TAB ---------- */
 
+let dueSearchExpanded = false;
+let wasDueShowingSkeleton = false;
+let wasTodayShowingSkeleton = false;
+
 function renderDueTab(container, { shouldStagger = false } = {}) {
-  const searchInput = el('input', {
-    className: 'input',
-    type: 'search',
-    placeholder: 'Search assignments, quizzes, courses…',
-    'aria-label': 'Search assignments',
+  const searchCtrl = createExpandableSearchControl({
     value: state.dueSearch,
-    onInput: (e) => {
-      state.dueSearch = e.target.value;
+    placeholder: 'Search assignments, quizzes, courses…',
+    ariaLabel: 'Search assignments',
+    collapsedLabel: 'Search',
+    initialExpanded: dueSearchExpanded || Boolean(state.dueSearch),
+    onExpandedChange: (next) => {
+      dueSearchExpanded = next;
+    },
+    onInput: (val) => {
+      state.dueSearch = val;
       updateDueResultsOnly();
     }
   });
+  const searchInput = searchCtrl.root;
 
   const filterChips = el(
     'div',
@@ -5161,6 +5195,7 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
                   {
                     type: 'button',
                     className: 'btn btn-primary btn-sm',
+                    dataset: { magnetic: 'primary' },
                     onClick: () => openModal({ type: 'canvasConnect' })
                   },
                   icon('cloud', 15),
@@ -5371,6 +5406,21 @@ function updateDueResultsOnly() {
     return true;
   });
 
+  const dueSkelState = resolveSkeletonHandoffState({
+    isLoading: Boolean(state.canvasSyncing || state.cloudSyncing),
+    hasData: filtered.length > 0,
+    hasError: Boolean(state.canvasLastError),
+    wasShowingSkeleton: wasDueShowingSkeleton
+  });
+  wasDueShowingSkeleton = dueSkelState.mode === 'skeleton' && !state.items.length;
+
+  if (wasDueShowingSkeleton) {
+    dueResultsHost.appendChild(
+      createSkeletonList({ count: 4, variant: 'assignment', label: 'Syncing Canvas deadlines…' })
+    );
+    return;
+  }
+
   if (!filtered.length) {
     dueResultsHost.appendChild(
       markScrollReveal(
@@ -5391,6 +5441,7 @@ function updateDueResultsOnly() {
                 {
                   type: 'button',
                   className: 'btn btn-primary btn-sm',
+                  dataset: { magnetic: 'primary' },
                   style: { marginTop: '6px' },
                   onClick: () => openModal({ type: 'canvasConnect' })
                 },
@@ -5402,6 +5453,7 @@ function updateDueResultsOnly() {
         'due:empty'
       )
     );
+    markSkeletonHandoffArrival(dueResultsHost, dueSkelState.animateHandoff);
     if (dueResultsHost.isConnected) {
       observeScrollReveals(dueResultsHost, {
         scope: 'due',
@@ -5440,6 +5492,8 @@ function updateDueResultsOnly() {
       )
     );
   }
+
+  markSkeletonHandoffArrival(dueResultsHost, dueSkelState.animateHandoff);
 
   if (dueResultsHost.isConnected) {
     observeScrollReveals(dueResultsHost, {
@@ -5661,7 +5715,12 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
     markScrollReveal(
       el(
         'div',
-        { className: 'chip-scroll', role: 'tablist', 'aria-label': 'Filter notes' },
+        {
+          className: 'chip-scroll',
+          role: 'tablist',
+          'aria-label': 'Filter notes',
+          dataset: { tabGlideId: 'notes-filter-tabs' }
+        },
         ...[
           { id: 'todo', label: 'To Do' },
           { id: 'reminders', label: 'Reminders' },
@@ -6960,6 +7019,8 @@ function renderModal() {
       applyTriggerOriginToElement(activeSheet, lastModalTriggerEl);
     }
     applyRubberBandContainers(modalRoot);
+    enhanceTabPillGlides(modalRoot);
+    syncToggleSquashStates(modalRoot);
     if (!activeSheet.hasAttribute('tabindex')) {
       activeSheet.setAttribute('tabindex', '-1');
     }

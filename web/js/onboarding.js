@@ -1,4 +1,5 @@
 import { el, icon } from './dom.js?v=86';
+import { setButtonAsyncFeedback } from './motion-effects.js?v=5';
 
 /**
  * Guided Onboarding Wizard for first-time (or returning) students.
@@ -95,6 +96,7 @@ export function renderOnboardingWizardModal({
             {
               type: 'button',
               className: 'btn btn-primary btn-sm',
+              dataset: { magnetic: 'primary' },
               onClick: () => {
                 onClose();
                 onOpenCanvasConnect?.();
@@ -136,6 +138,7 @@ export function renderOnboardingWizardModal({
               {
                 type: 'button',
                 className: 'btn btn-primary btn-sm',
+                dataset: { magnetic: 'primary' },
                 onClick: () => {
                   onClose();
                   onOpenScheduleScan?.();
@@ -281,61 +284,78 @@ export function renderOnboardingWizardModal({
       )
     );
 
-    const rightAction =
-      step === 2
-        ? el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-primary btn-sm',
-              disabled: savingReminders,
-              onClick: async () => {
-                savingReminders = true;
-                reminderErrorMsg = '';
-                reminderSavedMsg = '';
-                renderStep();
-                try {
-                  await onSaveReminders?.(prefs);
-                  reminderSavedMsg = 'Preferences saved.';
-                  step = 3;
-                } catch (err) {
-                  reminderErrorMsg = err?.message || 'Could not save reminder preferences right now.';
-                } finally {
-                  savingReminders = false;
-                  renderStep();
-                }
-              }
-            },
-            savingReminders ? 'Saving…' : 'Save & Continue',
-            icon('arrowRight', 15)
-          )
-        : step < 3
-          ? el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-primary btn-sm',
-                onClick: () => {
-                  step += 1;
-                  renderStep();
-                }
-              },
-              'Next',
-              icon('arrowRight', 15)
-            )
-          : el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-primary btn-sm',
-                onClick: () => {
-                  onSkipAll?.();
-                  onClose();
-                }
-              },
-              'Go to Today',
-              icon('arrowRight', 15)
-            );
+    let rightAction;
+    if (step === 2) {
+      const saveRemindersBtn = el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-primary btn-sm',
+          dataset: { magnetic: 'primary' },
+          disabled: savingReminders,
+          onClick: async () => {
+            if (savingReminders) return;
+            savingReminders = true;
+            reminderErrorMsg = '';
+            reminderSavedMsg = '';
+            setButtonAsyncFeedback(saveRemindersBtn, 'busy', { busyLabel: 'Saving…', spinnerSize: 15 });
+            try {
+              await onSaveReminders?.(prefs);
+              reminderSavedMsg = 'Preferences saved.';
+              setButtonAsyncFeedback(saveRemindersBtn, 'success', {
+                successLabel: 'Saved',
+                spinnerSize: 15,
+                successDurationMs: 0
+              });
+              await new Promise((r) => setTimeout(r, 300));
+              savingReminders = false;
+              step = 3;
+              renderStep();
+            } catch (err) {
+              savingReminders = false;
+              reminderErrorMsg = err?.message || 'Could not save reminder preferences right now.';
+              setButtonAsyncFeedback(saveRemindersBtn, 'error', {
+                idleNodes: [document.createTextNode('Save & Continue'), icon('arrowRight', 15)]
+              });
+              renderStep();
+            }
+          }
+        },
+        savingReminders ? 'Saving…' : 'Save & Continue',
+        icon('arrowRight', 15)
+      );
+      rightAction = saveRemindersBtn;
+    } else if (step < 3) {
+      rightAction = el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-primary btn-sm',
+          dataset: { magnetic: 'primary' },
+          onClick: () => {
+            step += 1;
+            renderStep();
+          }
+        },
+        'Next',
+        icon('arrowRight', 15)
+      );
+    } else {
+      rightAction = el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-primary btn-sm',
+          dataset: { magnetic: 'primary' },
+          onClick: () => {
+            onSkipAll?.();
+            onClose();
+          }
+        },
+        'Go to Today',
+        icon('arrowRight', 15)
+      );
+    }
 
     footerHost.replaceChildren(leftActions, rightAction);
   }

@@ -12585,3 +12585,444 @@ body:not(.no-webgl) #app-root .switch.on {
     border-color: var(--outline) !important;
   }
 }
+
+/* ============================================================================
+ * PART 3 HIGH-CRAFT MOTION:
+ * 1. Toggle squash (travel stretch + settle)
+ * 2. Tab pill glide (front-edge-leading sliding pill)
+ * 3. Skeleton handoff (geometry-matched placeholders morphing in place)
+ * 4. Async button morph & error recovery
+ * 5. Expandable search keeping focus
+ * 6. Primary-only magnetic buttons (fine mouse pointer only)
+ * ============================================================================ */
+
+/* 1. Toggle Squash */
+@keyframes dtSwitchSquashOn {
+  0% {
+    transform: translate3d(0, -50%, 0) scaleY(1);
+    width: 22px;
+  }
+  42% {
+    transform: translate3d(8px, -50%, 0) scaleY(0.86);
+    width: 29px;
+  }
+  78% {
+    transform: translate3d(20.5px, -50%, 0) scaleY(1.03);
+    width: 21.5px;
+  }
+  100% {
+    transform: translate3d(20px, -50%, 0) scaleY(1);
+    width: 22px;
+  }
+}
+
+@keyframes dtSwitchSquashOff {
+  0% {
+    transform: translate3d(20px, -50%, 0) scaleY(1);
+    width: 22px;
+  }
+  42% {
+    transform: translate3d(5px, -50%, 0) scaleY(0.86);
+    width: 29px;
+  }
+  78% {
+    transform: translate3d(-0.5px, -50%, 0) scaleY(1.03);
+    width: 21.5px;
+  }
+  100% {
+    transform: translate3d(0, -50%, 0) scaleY(1);
+    width: 22px;
+  }
+}
+
+.switch.dt-switch-squash-on::after {
+  animation: dtSwitchSquashOn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.switch.dt-switch-squash-off::after {
+  animation: dtSwitchSquashOff 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* 2. Tab Pill Glide (non-LG segmented controls & tab bars) */
+.has-tab-glide {
+  position: relative;
+  isolation: isolate;
+}
+
+.has-tab-glide > button {
+  position: relative;
+  z-index: 1;
+}
+
+.dt-tab-glide-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: 15px;
+  background: var(--primary);
+  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--primary) 45%, transparent);
+  opacity: 0;
+  will-change: transform, width;
+}
+
+@media (min-width: 600px) {
+  .segmented.has-tab-glide > .dt-tab-glide-pill {
+    border-radius: 999px;
+  }
+}
+
+.admin-seg-tabs.has-tab-glide > .dt-tab-glide-pill,
+.chip-row.has-tab-glide > .dt-tab-glide-pill,
+.chip-scroll.has-tab-glide > .dt-tab-glide-pill {
+  border-radius: 999px;
+}
+
+.has-tab-glide.segmented .seg-btn.is-active,
+.has-tab-glide.segmented .seg-btn.active,
+.has-tab-glide.segmented .seg-btn.selected,
+.has-tab-glide.segmented .seg-btn[aria-selected="true"],
+.has-tab-glide.admin-seg-tabs button.active,
+.has-tab-glide.admin-seg-tabs button.is-active,
+.has-tab-glide.admin-seg-tabs button[aria-selected="true"],
+.has-tab-glide.chip-row .chip.active,
+.has-tab-glide.chip-row .chip.selected,
+.has-tab-glide.chip-row .chip[aria-selected="true"],
+.has-tab-glide.chip-scroll .chip.active,
+.has-tab-glide.chip-scroll .chip.selected,
+.has-tab-glide.chip-scroll .chip[aria-selected="true"] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  color: var(--on-primary) !important;
+}
+
+/* 3. Skeleton Handoff */
+@keyframes dtSkeletonShimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+@keyframes dtSkeletonHandoffIn {
+  0% {
+    opacity: 0.24;
+    transform: translate3d(0, 5px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.dt-skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.dt-skeleton-list.dt-skeleton-variant-grade {
+  flex-direction: row;
+  overflow: hidden;
+  gap: 10px;
+}
+
+.dt-skeleton-card {
+  border-radius: var(--radius-lg, 18px);
+  padding: 14px 16px;
+  background: color-mix(in srgb, var(--surface) 84%, var(--surface-variant) 16%);
+  border: 1px solid color-mix(in srgb, var(--outline) 65%, transparent);
+}
+
+.dt-skeleton-card.dt-skeleton-grade {
+  min-width: 152px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dt-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dt-skeleton-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dt-skeleton-bar,
+.dt-skeleton-line,
+.dt-skeleton-circle,
+.dt-skeleton-avatar,
+.dt-skeleton-pill {
+  display: block;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ink) 8%, transparent) 25%,
+    color-mix(in srgb, var(--ink) 16%, transparent) 50%,
+    color-mix(in srgb, var(--ink) 8%, transparent) 75%
+  );
+  background-size: 240% 100%;
+  animation: dtSkeletonShimmer 1.35s ease-in-out infinite;
+  animation-delay: calc(var(--skel-i, 0) * 65ms);
+}
+
+.dt-skeleton-bar {
+  width: 4px;
+  height: 38px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.dt-skeleton-line {
+  height: 13px;
+  border-radius: 999px;
+}
+
+.dt-skeleton-line.dt-skel-h-xs { height: 10px; }
+.dt-skeleton-line.dt-skel-h-sm { height: 11px; }
+.dt-skeleton-line.dt-skel-h-lg { height: 22px; }
+
+.dt-skel-w-35 { width: 35%; }
+.dt-skel-w-45 { width: 45%; }
+.dt-skel-w-55 { width: 55%; }
+.dt-skel-w-65 { width: 65%; }
+.dt-skel-w-70 { width: 70%; }
+.dt-skel-w-75 { width: 75%; }
+.dt-skel-w-90 { width: 90%; }
+
+.dt-skeleton-circle {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.dt-skeleton-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.dt-skeleton-pill {
+  width: 58px;
+  height: 22px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.dt-skeleton-handoff-in {
+  animation: dtSkeletonHandoffIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* 4. Async Button Phase Morph */
+@keyframes dtBtnPhaseIn {
+  0% {
+    opacity: 0.2;
+    transform: translate3d(0, 3px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.dt-btn-phase-content {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  animation: dtBtnPhaseIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.btn.dt-btn-error {
+  border-color: color-mix(in srgb, var(--error) 65%, transparent) !important;
+}
+
+/* 5. Expandable Search Keeping Focus */
+.dt-search-expand {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 132px;
+  max-width: 100%;
+  min-height: 44px;
+  border-radius: 999px;
+  transition: width 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dt-search-expand.is-expanded {
+  width: var(--dt-search-full-w, 100%);
+}
+
+.dt-search-trigger {
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  transform: translate3d(0, -50%, 0);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.18s ease, padding 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dt-search-trigger:hover {
+  color: var(--ink);
+}
+
+.dt-search-expand.is-expanded .dt-search-trigger {
+  padding: 0 8px;
+  color: var(--primary);
+}
+
+.dt-search-trigger-label {
+  max-width: 64px;
+  overflow: hidden;
+  opacity: 0.92;
+  transition: max-width 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease;
+}
+
+.dt-search-expand.is-expanded .dt-search-trigger-label {
+  max-width: 0;
+  opacity: 0;
+}
+
+.dt-search-expand .input.dt-search-input {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 999px;
+  padding-left: 42px;
+  padding-right: 40px;
+  transition:
+    padding 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.dt-search-expand:not(.is-expanded) .input.dt-search-input {
+  padding-left: 38px;
+  padding-right: 12px;
+  color: transparent;
+  caret-color: transparent;
+  cursor: pointer;
+}
+
+.dt-search-expand:not(.is-expanded) .input.dt-search-input::placeholder {
+  color: transparent;
+}
+
+.dt-search-clear-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translate3d(0, -50%, 0);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+
+.dt-search-clear-btn:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+
+.dt-search-clear-btn[hidden] {
+  display: none;
+}
+
+/* Hide browser native search cancel glyph so our focus-preserving clear button is the single control */
+.dt-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* 6. Magnetic Buttons (Primary CTAs Only, fine mouse pointer only) */
+@media (hover: hover) and (pointer: fine) {
+  [data-magnetic="primary"] {
+    --mag-x: 0px;
+    --mag-y: 0px;
+    transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0);
+    transition:
+      transform 0.3s cubic-bezier(0.22, 1.25, 0.36, 1),
+      background-color 0.2s ease,
+      border-color 0.2s ease,
+      box-shadow 0.22s ease,
+      opacity 0.18s ease;
+    will-change: transform;
+  }
+
+  [data-magnetic="primary"].is-magnetic-active {
+    transition:
+      transform 0.12s cubic-bezier(0.16, 1, 0.3, 1),
+      background-color 0.2s ease,
+      border-color 0.2s ease,
+      box-shadow 0.22s ease,
+      opacity 0.18s ease;
+  }
+
+  [data-magnetic="primary"]:active {
+    transform: translate3d(0, 0, 0) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch.dt-switch-squash-on::after,
+  .switch.dt-switch-squash-off::after,
+  .dt-skeleton-bar,
+  .dt-skeleton-line,
+  .dt-skeleton-circle,
+  .dt-skeleton-avatar,
+  .dt-skeleton-pill,
+  .dt-skeleton-handoff-in,
+  .dt-btn-phase-content {
+    animation: none !important;
+  }
+
+  .switch::after,
+  .dt-search-expand,
+  .dt-search-trigger,
+  .dt-search-trigger-label,
+  .dt-search-expand .input.dt-search-input {
+    transition: none !important;
+  }
+
+  [data-magnetic="primary"],
+  [data-magnetic="primary"].is-magnetic-active {
+    transform: none !important;
+    transition: none !important;
+    will-change: auto !important;
+  }
+}
+

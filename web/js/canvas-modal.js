@@ -7,7 +7,7 @@ import {
   attachHoldToConfirm,
   setButtonAsyncFeedback,
   triggerErrorShake
-} from './motion-effects.js?v=4';
+} from './motion-effects.js?v=5';
 
 const DEFAULT_CANVAS_HOST = 'hkaa.instructure.com';
 
@@ -124,6 +124,7 @@ export function renderCanvasConnectModal({
     {
       type: 'button',
       className: 'btn btn-primary btn-sm',
+      dataset: { magnetic: 'primary' },
       onClick: async () => {
         if (busy) return;
         clearError();
@@ -161,7 +162,7 @@ export function renderCanvasConnectModal({
           onClose();
         } catch (err) {
           busy = false;
-          setButtonAsyncFeedback(saveBtn, 'idle', {
+          setButtonAsyncFeedback(saveBtn, 'error', {
             idleNodes: [icon('refresh', 16), document.createTextNode('Connect & Auto-Sync')]
           });
           showError(err?.message || 'Canvas sync failed.');

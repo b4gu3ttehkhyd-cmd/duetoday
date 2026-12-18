@@ -459,6 +459,7 @@ export function renderFocusTab(
             {
               type: 'button',
               className: `btn focus-play-btn mode-${focusState.mode}`,
+              dataset: { magnetic: 'primary' },
               onClick: onToggleRun
             },
             icon(focusState.isRunning ? 'pause' : 'play', 20),

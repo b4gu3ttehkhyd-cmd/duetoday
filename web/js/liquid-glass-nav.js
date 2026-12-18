@@ -4,6 +4,7 @@ import {
   normalizeWheelDelta,
   stepCriticallyDamped
 } from './wheel-scroll.js?v=1';
+import { computeLeadingEdgeVelocityBias } from './motion-part3-math.js?v=1';
 
 /**
  * Liquid Optics Fullscreen WebGL Engine + Persistent Floating Bottom Navigation Dock
@@ -1293,11 +1294,18 @@ function createLiquidGlassNavController(tabs) {
     const sg = reduceMotion
       ? 0
       : Math.min(Math.abs(vx) * 0.00038 * CFG.dragStretch, 0.28);
-    const sxF = 1 + sg;
-    const syF = 1 / Math.sqrt(sxF);
-    const cw = Math.min(dockW - 10, w * sxF);
-    const bx = Math.max(5, Math.min(dockW - cw - 5, x + (w - cw) * 0.5));
-    const ch = (dockH - 10) * syF;
+    const biased = computeLeadingEdgeVelocityBias({
+      pos: x,
+      size: w,
+      velocity: vx,
+      stretchGain: sg,
+      minPos: 5,
+      maxPos: dockW - 5,
+      reducedMotion: reduceMotion
+    });
+    const cw = biased.extendedSize;
+    const bx = biased.offsetPos;
+    const ch = (dockH - 10) * biased.crossScale;
     const dy = (dockH - 10 - ch) * 0.5;
 
     bubble.style.width = `${cw.toFixed(1)}px`;
@@ -1982,7 +1990,8 @@ function attachLiquidGlassSlider(track) {
 
   function applyThumbTransform() {
     const bounds = getTrackBounds();
-    const speed = dragging ? Math.abs(dragVelocity) : Math.abs(vx);
+    const signedVelocity = dragging ? dragVelocity : vx;
+    const speed = Math.abs(signedVelocity);
     const stretchGain = reduceMotion
       ? 0
       : Math.min(speed * 0.00028 * CFG.dragStretch, 0.16);
@@ -1995,12 +2004,19 @@ function attachLiquidGlassSlider(track) {
       const padX = cachedCrossPad;
       const baseW = cachedCrossBase;
 
-      const syF = 1 + stretchGain * 0.72;
-      const sxF = 1 / Math.sqrt(1 + stretchGain * 0.34);
+      const biasedY = computeLeadingEdgeVelocityBias({
+        pos: x,
+        size: Math.max(28, w),
+        velocity: signedVelocity,
+        stretchGain: stretchGain * 0.72,
+        minPos,
+        maxPos,
+        reducedMotion: reduceMotion
+      });
 
-      const ch = Math.min(maxSpan, Math.max(28, w * syF));
-      const by = Math.max(minPos, Math.min(maxPos - ch, x + (w - ch) * 0.5));
-      const cw = baseW * sxF;
+      const ch = biasedY.extendedSize;
+      const by = biasedY.offsetPos;
+      const cw = baseW * (1 - (1 - biasedY.crossScale) * 0.55);
       const dx = padX + (baseW - cw) * 0.5;
 
       thumb.style.width = `${cw.toFixed(2)}px`;
@@ -2023,12 +2039,19 @@ function attachLiquidGlassSlider(track) {
     } else {
       const padY = cachedCrossPad;
       const baseH = cachedCrossBase;
-      const sxF = 1 + stretchGain;
-      const syF = 1 / Math.sqrt(sxF);
+      const biasedX = computeLeadingEdgeVelocityBias({
+        pos: x,
+        size: Math.max(24, w),
+        velocity: signedVelocity,
+        stretchGain,
+        minPos,
+        maxPos,
+        reducedMotion: reduceMotion
+      });
 
-      const cw = Math.min(maxSpan, Math.max(24, w * sxF));
-      const bx = Math.max(minPos, Math.min(maxPos - cw, x + (w - cw) * 0.5));
-      const ch = baseH * syF;
+      const cw = biasedX.extendedSize;
+      const bx = biasedX.offsetPos;
+      const ch = baseH * biasedX.crossScale;
       const by = padY + (baseH - ch) * 0.5;
 
       thumb.style.width = `${cw.toFixed(2)}px`;
