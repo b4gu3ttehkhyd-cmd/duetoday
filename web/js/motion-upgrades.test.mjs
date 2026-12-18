@@ -48,13 +48,14 @@ test('3. View Transitions CSS scopes theme-wiping separately and runViewTransiti
   assert.equal(ran, 1);
 });
 
-test('4. Scroll-driven reveal upgrade lives inside @supports (animation-timeline: view()) and resets under reduced motion', () => {
+test('4. Scroll reveal choreographs outer cards, inner content, and count-ups cleanly with reduced-motion safeguards', () => {
   const css = readWebFile('styles.css');
   const scrollRevealJs = readWebFile('js/scroll-reveal.js');
-  assert.match(css, /@supports\s*\(animation-timeline:\s*view\(\)\)/);
-  assert.match(css, /animation-timeline:\s*view\(\)/);
-  assert.match(css, /animation-range:\s*entry 0% entry 55%/);
-  assert.match(scrollRevealJs, /CSS\.supports\('animation-timeline',\s*'view\(\)'\)/);
+  assert.match(css, /\.scroll-reveal\.sr-pending/);
+  assert.match(css, /\[data-sr-inner="1"\]\.sr-inner-pending/);
+  assert.match(css, /\[data-sr-inner="1"\]\.sr-inner-animating/);
+  assert.match(scrollRevealJs, /export function parseAnimatableNumber/);
+  assert.match(scrollRevealJs, /primeInnerTargets\(/);
 });
 
 test('5. FLIP reorder is wired to Due sort, filters, search, and completion toggles in app.js', () => {

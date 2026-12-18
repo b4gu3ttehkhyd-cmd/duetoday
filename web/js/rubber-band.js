@@ -521,6 +521,10 @@ function attachAxisTouchRubberBand(container, axis) {
       }
 
       if (pulling && targetEl instanceof HTMLElement) {
+        // Contain horizontal touch drag past edge so it does not chain into parent/page scroll
+        if (isHorizontal && e.cancelable) {
+          e.preventDefault();
+        }
         const st = getOrCreateSpringState(targetEl, axis, hostEl, maxStretch);
         if (st.raf) {
           cancelAnimationFrame(st.raf);
@@ -532,7 +536,7 @@ function attachAxisTouchRubberBand(container, axis) {
         renderSpringTransform(targetEl, st);
       }
     },
-    { passive: true }
+    { passive: !isHorizontal }
   );
 
   container.addEventListener('touchend', releaseSpring, { passive: true });
@@ -634,6 +638,10 @@ function findWheelOverscrollTarget(startTarget, dx, dy) {
     if (!hoveredHorizontalStripAtEdge && isScrollableOnAxis(node, 'x')) {
       const { pos, maxScroll } = getScrollMetrics(node, 'x');
       if (maxScroll > 1) {
+        const containedAt = Number(node.dataset?.dtHorizContainedAt || 0);
+        if (containedAt && performance.now() - containedAt < 180) {
+          return null;
+        }
         const effectiveDeltaX = horizontalIntent ? dx : dy;
         const atStart = pos <= 1.2 && effectiveDeltaX < 0;
         const atEnd = pos >= maxScroll - 1.2 && effectiveDeltaX > 0;

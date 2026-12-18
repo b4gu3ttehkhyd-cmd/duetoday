@@ -643,4 +643,14 @@
     <string name="cd_drag_reorder_note">Drag to reorder note</string>
     <string name="import_step_scan">1. Scan</string>
     <string name="import_step_review">2. Review</string>
+
+    <!-- Class Card Edit & Collapsible Announcements -->
+    <string name="classes_edit_cta">Edit</string>
+    <string name="cd_edit_class_named">Edit %1$s</string>
+    <string name="today_announcements_unread_badge">%1$d unread</string>
+    <string name="cd_collapse_announcements">Collapse announcements</string>
+    <string name="cd_expand_announcements">Expand announcements</string>
+    <string name="announcements_state_collapsed">Collapsed</string>
+    <string name="announcements_state_expanded">Expanded</string>
+    <string name="announcements_show_cta">Show</string>
 </resources>

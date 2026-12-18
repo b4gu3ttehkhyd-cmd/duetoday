@@ -9,7 +9,7 @@ import {
   inputTimeToMinute,
   minuteToInputTime,
   shortDayLabel
-} from './formatters.js?v=33';
+} from './formatters.js?v=34';
 import {
   attachHoldToConfirm,
   createButtonCheckNode,
@@ -19,7 +19,7 @@ import {
   markSkeletonHandoffArrival,
   setButtonAsyncFeedback,
   triggerErrorShake
-} from './motion-effects.js?v=8';
+} from './motion-effects.js?v=9';
 import { resizeImageFileToAttachment } from './ai.js?v=94';
 import {
   buildReminderPayloadFromDraft,

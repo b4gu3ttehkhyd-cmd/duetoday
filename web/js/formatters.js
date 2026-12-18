@@ -631,4 +631,85 @@ export function resolveGreetingName({
   return fallback;
 }
 
+const COURSE_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'into', 'from', 'class', 'course', 'period', 'section',
+  'semester', 'fall', 'spring', 'winter', 'summer', 'year', 'grade', 'honors', 'ap', 'ib', 'h'
+]);
+
+function normalizeCourseMatchText(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function compactCourseCode(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+function courseMatchTokens(raw) {
+  return normalizeCourseMatchText(raw)
+    .split(' ')
+    .filter((tok) => tok.length >= 2 && !COURSE_STOP_WORDS.has(tok) && !/^\d{4}$/.test(tok));
+}
+
+/**
+ * Matches a scheduled class session against ALL synced Canvas courses (including courses
+ * without a grade yet) using course code, normalized name, substring containment, and token overlap.
+ */
+export function findMatchingCourseForSession(session, courses = []) {
+  if (!session || !Array.isArray(courses) || !courses.length) return null;
+
+  const sessionCode = compactCourseCode(session.courseCode);
+  const sessionNameNorm = normalizeCourseMatchText(session.className);
+  const sessionTokens = courseMatchTokens(`${session.courseCode || ''} ${session.className || ''}`);
+
+  let bestCourse = null;
+  let bestScore = 0;
+
+  for (const course of courses) {
+    if (!course) continue;
+    const cCode = compactCourseCode(course.courseCode);
+    const cNameNorm = normalizeCourseMatchText(course.name);
+    const cNameCompact = compactCourseCode(course.name);
+
+    let score = 0;
+    if (sessionCode && cCode && sessionCode === cCode) {
+      score = 100;
+    } else if (sessionCode && sessionCode.length >= 3 && (cCode.includes(sessionCode) || sessionCode.includes(cCode) || cNameCompact.includes(sessionCode))) {
+      score = 88;
+    } else if (sessionNameNorm && cNameNorm && sessionNameNorm === cNameNorm) {
+      score = 95;
+    } else if (
+      sessionNameNorm &&
+      cNameNorm &&
+      sessionNameNorm.length >= 3 &&
+      (cNameNorm.includes(sessionNameNorm) || sessionNameNorm.includes(cNameNorm))
+    ) {
+      score = 78;
+    } else if (sessionTokens.length) {
+      const cTokens = new Set(courseMatchTokens(`${course.courseCode || ''} ${course.name || ''}`));
+      let shared = 0;
+      for (const tok of sessionTokens) {
+        if (cTokens.has(tok)) shared += 1;
+      }
+      if (shared > 0) {
+        const ratio = shared / Math.max(sessionTokens.length, cTokens.size || 1);
+        score = Math.round(40 + shared * 16 + ratio * 20);
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestCourse = course;
+    }
+  }
+
+  return bestScore >= 52 ? bestCourse : null;
+}
+
+
 

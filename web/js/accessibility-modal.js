@@ -7,8 +7,8 @@ import {
   animateSheetBackToTrigger,
   animateSheetFromTrigger,
   syncStageFocus
-} from './motion-effects.js?v=8';
-import { applyRubberBandContainers } from './rubber-band.js?v=3';
+} from './motion-effects.js?v=9';
+import { applyRubberBandContainers } from './rubber-band.js?v=4';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',

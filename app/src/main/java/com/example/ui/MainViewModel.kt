@@ -318,6 +318,7 @@ private data class UiControlState(
     val isLoadingSubmissionDetail: Boolean = false,
     val selectedAnnouncementIdForDetail: String? = null,
     val showAllAnnouncementsSheet: Boolean = false,
+    val isAnnouncementsCollapsed: Boolean = false,
     val showCourseVisibilitySheet: Boolean = false,
     val courseVisibilityTab: CourseVisibilityTab = CourseVisibilityTab.DUE_DATES,
     val showAddEditClassSheet: Boolean = false,
@@ -341,6 +342,7 @@ data class MainUiState(
     val allItems: List<AcademicItemEntity> = emptyList(),
     val announcements: List<AnnouncementEntity> = emptyList(),
     val unreadAnnouncementsCount: Int = 0,
+    val isAnnouncementsCollapsed: Boolean = false,
     val allClassSessions: List<ClassSessionEntity> = emptyList(),
     val todayClasses: List<ClassSessionEntity> = emptyList(),
     val selectedDayClasses: List<ClassSessionEntity> = emptyList(),
@@ -432,9 +434,27 @@ class MainViewModel(
         }
     }
 
+    private fun announcementsCollapsedPrefKey(): String =
+        "announcements_collapsed_v1_${signedInEmail.lowercase().hashCode()}"
+
+    private fun loadPersistedAnnouncementsCollapsed(): Boolean = runCatching {
+        noteOrderPrefs.getBoolean(announcementsCollapsedPrefKey(), false)
+    }.getOrDefault(false)
+
+    private fun persistAnnouncementsCollapsed(collapsed: Boolean) {
+        runCatching {
+            noteOrderPrefs.edit()
+                .putBoolean(announcementsCollapsedPrefKey(), collapsed)
+                .apply()
+        }
+    }
+
     private val accountIsolated = MutableStateFlow(false)
     private val controls = MutableStateFlow(
-        UiControlState(noteCustomOrder = loadPersistedNoteOrder())
+        UiControlState(
+            noteCustomOrder = loadPersistedNoteOrder(),
+            isAnnouncementsCollapsed = loadPersistedAnnouncementsCollapsed()
+        )
     )
 
     private val _screenshotImportState = MutableStateFlow<ScreenshotImportUiState>(ScreenshotImportUiState.Idle)
@@ -685,6 +705,7 @@ class MainViewModel(
             allItems = items,
             announcements = announcements,
             unreadAnnouncementsCount = unreadAnnouncementsCount,
+            isAnnouncementsCollapsed = ctrl.isAnnouncementsCollapsed,
             allClassSessions = classSessions,
             todayClasses = todayClasses,
             selectedDayClasses = selectedDayClasses,
@@ -1498,10 +1519,41 @@ class MainViewModel(
         controls.update {
             it.copy(
                 selectedCourseId = courseId,
+                searchQuery = "",
                 statusFilter = ScheduleStatusFilter.ALL,
                 selectedTab = AppTab.DUE_DATES
             )
         }
+    }
+
+    fun openClassAssignmentsInDueDates(session: ClassSessionEntity) {
+        val matchedCourse = com.example.ui.util.GradeFormatter.findMatchingCourseForSessionAny(
+            session = session,
+            courses = uiState.value.courses
+        )
+        controls.update {
+            if (matchedCourse != null) {
+                it.copy(
+                    selectedCourseId = matchedCourse.id,
+                    searchQuery = "",
+                    statusFilter = ScheduleStatusFilter.ALL,
+                    selectedTab = AppTab.DUE_DATES
+                )
+            } else {
+                it.copy(
+                    selectedCourseId = null,
+                    searchQuery = session.courseCode.ifBlank { session.className }.trim(),
+                    statusFilter = ScheduleStatusFilter.ALL,
+                    selectedTab = AppTab.DUE_DATES
+                )
+            }
+        }
+    }
+
+    fun toggleAnnouncementsCollapsed() {
+        val next = !controls.value.isAnnouncementsCollapsed
+        persistAnnouncementsCollapsed(next)
+        controls.update { it.copy(isAnnouncementsCollapsed = next) }
     }
 
     fun selectStatusFilter(filter: ScheduleStatusFilter) {

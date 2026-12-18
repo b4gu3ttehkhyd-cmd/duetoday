@@ -15,7 +15,7 @@ import {
   isItemOverdue,
   resolveGreetingName,
   shortDayLabel
-} from './formatters.js?v=33';
+} from './formatters.js?v=34';
 import { formatNoteScheduleSummary } from './note-reminder.js?v=2';
 
 export function buildStudyDigest(state, nowMs = Date.now()) {

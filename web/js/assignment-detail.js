@@ -12,8 +12,8 @@ import {
   isItemMissingOnly,
   isItemOverdue,
   parseTeacherComments
-} from './formatters.js?v=33';
-import { createSkeletonList, flashButtonCopied } from './motion-effects.js?v=8';
+} from './formatters.js?v=34';
+import { createSkeletonList, flashButtonCopied } from './motion-effects.js?v=9';
 
 function formatItemTypeLabel(raw) {
   const map = {

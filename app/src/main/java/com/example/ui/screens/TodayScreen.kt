@@ -1,8 +1,15 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +36,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -50,12 +58,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,6 +124,7 @@ fun TodayScreen(
     onOpenClassesTab: () -> Unit,
     onAddClassClick: () -> Unit,
     onImportScheduleScreenshotClick: () -> Unit,
+    onClassClick: (ClassSessionEntity) -> Unit = {},
     onEditClassClick: (ClassSessionEntity) -> Unit,
     onOpenNotesTab: () -> Unit,
     onAddNoteClick: () -> Unit,
@@ -123,6 +136,7 @@ fun TodayScreen(
     onOpenGemini: () -> Unit,
     onAnnouncementClick: (AnnouncementEntity) -> Unit = {},
     onOpenAllAnnouncements: () -> Unit = {},
+    onToggleAnnouncementsCollapsed: () -> Unit = {},
     onOpenWidgetStudio: () -> Unit = {},
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
@@ -589,7 +603,8 @@ fun TodayScreen(
                     matchedGrade = sessionGrades[session.id],
                     showLiveStatus = true,
                     remindersGloballyOn = uiState.account.classRemindersEnabled,
-                    onClick = { onEditClassClick(session) },
+                    onClick = { onClassClick(session) },
+                    onEditClick = { onEditClassClick(session) },
                     nowMinute = nowMinute,
                     modifier = Modifier
                         .tabStaggeredEntrance(4 + idx)
@@ -598,40 +613,179 @@ fun TodayScreen(
             }
         }
 
-        // 4b. Canvas Announcements (when synced)
+        // 4b. Canvas Announcements (collapsible, persisted per user/device)
         if (uiState.announcements.isNotEmpty()) {
-            item(key = "section_today_announcements_header", contentType = "section_header") {
-                Box(modifier = Modifier.tabStaggeredEntrance(5)) {
-                    IosSectionHeader(
-                        title = if (uiState.unreadAnnouncementsCount > 0) {
-                            stringResource(
-                                R.string.today_section_announcements_unread,
-                                uiState.unreadAnnouncementsCount
-                            )
-                        } else {
-                            stringResource(R.string.today_section_announcements)
-                        },
-                        actionLabel = stringResource(
-                            R.string.today_announcements_see_all,
-                            uiState.announcements.size
-                        ),
-                        onAction = onOpenAllAnnouncements,
-                        actionTestTag = "today_see_all_announcements_button"
-                    )
+            item(key = "section_today_announcements", contentType = "announcements_collapsible") {
+                val isCollapsed = uiState.isAnnouncementsCollapsed
+                val chevronRotation by animateFloatAsState(
+                    targetValue = if (isCollapsed) -90f else 0f,
+                    animationSpec = if (reducedMotion) snap() else DueTodayMotion.softSpring(),
+                    label = "today_announcements_chevron"
+                )
+                val countBadgeText = if (uiState.unreadAnnouncementsCount > 0) {
+                    stringResource(R.string.today_announcements_unread_badge, uiState.unreadAnnouncementsCount)
+                } else {
+                    uiState.announcements.size.toString()
                 }
-            }
+                val latestAnn = uiState.announcements.first()
+                val previewTitle = remember(latestAnn.courseName, latestAnn.title) {
+                    if (latestAnn.courseName.isNotBlank()) "${latestAnn.courseName}: ${latestAnn.title}" else latestAnn.title
+                }
+                val stateDesc = if (isCollapsed) {
+                    stringResource(R.string.announcements_state_collapsed)
+                } else {
+                    stringResource(R.string.announcements_state_expanded)
+                }
 
-            itemsIndexed(
-                items = uiState.announcements.take(3),
-                key = { _, it -> "today_ann_${it.id}" },
-                contentType = { _, _ -> "announcement_card" }
-            ) { idx, announcement ->
-                Box(modifier = Modifier.tabStaggeredEntrance(6 + idx)) {
-                    AnnouncementRowCard(
-                        announcement = announcement,
-                        nowMillis = nowMillis,
-                        onClick = { onAnnouncementClick(announcement) }
-                    )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tabStaggeredEntrance(5),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onToggleAnnouncementsCollapsed)
+                                .semantics { stateDescription = stateDesc }
+                                .padding(horizontal = 4.dp, vertical = 6.dp)
+                                .testTag("today_announcements_toggle"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = if (isCollapsed) {
+                                        stringResource(R.string.cd_expand_announcements)
+                                    } else {
+                                        stringResource(R.string.cd_collapse_announcements)
+                                    },
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .padding(4.dp)
+                                        .size(18.dp)
+                                        .rotate(chevronRotation)
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.today_section_announcements),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (uiState.unreadAnnouncementsCount > 0) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                }
+                            ) {
+                                Text(
+                                    text = countBadgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (uiState.unreadAnnouncementsCount > 0) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        TextButton(
+                            onClick = onOpenAllAnnouncements,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("today_see_all_announcements_button")
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.today_announcements_see_all,
+                                    uiState.announcements.size
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = isCollapsed,
+                        enter = if (reducedMotion) EnterTransition.None else fadeIn(DueTodayMotion.softSpring()) + expandVertically(DueTodayMotion.softSpring()),
+                        exit = if (reducedMotion) ExitTransition.None else fadeOut(DueTodayMotion.softSpring()) + shrinkVertically(DueTodayMotion.softSpring())
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .liquidGlassSurface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    style = GlassSurfaceStyle.SUBTLE_CARD,
+                                    cornerRadiusDp = 18.dp,
+                                    elevation = 1.dp
+                                )
+                                .clickable(onClick = onToggleAnnouncementsCollapsed)
+                                .testTag("today_announcements_collapsed_preview")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = previewTitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = stringResource(R.string.announcements_show_cta),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = !isCollapsed,
+                        enter = if (reducedMotion) EnterTransition.None else fadeIn(DueTodayMotion.softSpring()) + expandVertically(DueTodayMotion.softSpring()),
+                        exit = if (reducedMotion) ExitTransition.None else fadeOut(DueTodayMotion.softSpring()) + shrinkVertically(DueTodayMotion.softSpring())
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            uiState.announcements.take(3).forEach { announcement ->
+                                AnnouncementRowCard(
+                                    announcement = announcement,
+                                    nowMillis = nowMillis,
+                                    onClick = { onAnnouncementClick(announcement) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

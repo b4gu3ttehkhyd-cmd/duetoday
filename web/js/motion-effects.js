@@ -888,15 +888,14 @@ export function createCheckmarkSvg(checked, animateDraw = false) {
 }
 
 /**
- * Toast Stack controller: keeps up to 3 active notifications compressed into a clean pile
- * that expands smoothly on hover/focus/tap, shows an animated shrinking timer bar on
- * Undo/action toasts (pausing cleanly while hovered or keyboard-focused), commits deferred
- * destructive actions cleanly via `onExpire`, and dismisses in ~145ms.
+ * Toast Stack controller: renders up to 3 active notifications in a clean, evenly spaced
+ * vertical stack with independent enter/exit transitions (zero negative-margin overlap or
+ * animation-fill-mode cascade flashing). Action buttons (Refresh, Undo) stay immediately
+ * visible and clickable at all times with independent pause/resume countdown timers.
  */
 export function createToastStackController(toastRoot, elFn) {
   const MAX_STACK = 3;
   const entries = [];
-  let expanded = false;
   let paused = false;
 
   const pauseAllTimers = () => {
@@ -935,35 +934,20 @@ export function createToastStackController(toastRoot, elFn) {
 
   if (toastRoot) {
     toastRoot.classList.add('toast-stack');
+    toastRoot.classList.remove('is-expanded');
     toastRoot.addEventListener('pointerenter', () => {
       pauseAllTimers();
-      if (entries.length > 1) {
-        expanded = true;
-        toastRoot.classList.add('is-expanded');
-        syncPositions();
-      }
     });
     toastRoot.addEventListener('pointerleave', () => {
-      expanded = false;
-      toastRoot.classList.remove('is-expanded');
-      syncPositions();
-      if (!toastRoot.contains(document.activeElement)) {
+      if (typeof document === 'undefined' || !toastRoot.contains(document.activeElement)) {
         resumeAllTimers();
       }
     });
     toastRoot.addEventListener('focusin', () => {
       pauseAllTimers();
-      if (entries.length > 1) {
-        expanded = true;
-        toastRoot.classList.add('is-expanded');
-        syncPositions();
-      }
     });
     toastRoot.addEventListener('focusout', (e) => {
       if (!toastRoot.contains(e.relatedTarget)) {
-        expanded = false;
-        toastRoot.classList.remove('is-expanded');
-        syncPositions();
         resumeAllTimers();
       }
     });
@@ -979,12 +963,8 @@ export function createToastStackController(toastRoot, elFn) {
     if (!toastRoot) return;
     const total = entries.length;
     toastRoot.dataset.stackCount = String(total);
-    if (total <= 1) {
-      expanded = false;
-      toastRoot.classList.remove('is-expanded');
-    }
     entries.forEach((entry, idx) => {
-      const depthFromFront = total - 1 - idx; // 0 = newest (front)
+      const depthFromFront = total - 1 - idx; // 0 = newest (bottom/front)
       entry.node.style.setProperty('--toast-depth', String(depthFromFront));
       entry.node.dataset.depth = String(depthFromFront);
     });
@@ -1017,14 +997,29 @@ export function createToastStackController(toastRoot, elFn) {
       fireExpireOnce(entry);
     }
 
+    const node = entry.node;
+    if (!node) return;
+
     if (isReducedMotion()) {
-      entry.node.remove();
+      node.remove();
       return;
     }
-    entry.node.classList.add('closing');
+
+    // Lock current height before folding so sibling toasts glide smoothly with zero layout jump
+    const rectHeight = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect().height : 0;
+    if (rectHeight > 0) {
+      node.style.maxHeight = `${Math.ceil(rectHeight)}px`;
+    }
+    node.classList.remove('is-entering');
+    if (typeof node.offsetHeight === 'number') {
+      void node.offsetHeight;
+    }
+    node.classList.add('closing');
+    node.style.maxHeight = '0px';
+
     setTimeout(() => {
-      if (entry.node.parentNode) entry.node.remove();
-    }, 145);
+      if (node.parentNode) node.remove();
+    }, 210);
   }
 
   function flushPending() {
@@ -1036,25 +1031,47 @@ export function createToastStackController(toastRoot, elFn) {
     });
   }
 
-  function push(message, { actionLabel = null, onAction = null, onExpire = null, durationMs, actionAriaLabel = null } = {}) {
-    if (!toastRoot || !message) return;
+  function pickEvictionCandidate() {
+    // Prefer evicting the oldest auto-dismissing toast so persistent action toasts
+    // (like "Web update ready — Refresh", durationMs: 0) stay visible and clickable.
+    const timed = entries.find((e) => e.totalMs > 0 && !e.actionLabel);
+    if (timed) return timed;
+    const timedAction = entries.find((e) => e.totalMs > 0);
+    if (timedAction) return timedAction;
+    return entries[0];
+  }
 
-    // Dedupe identical back-to-back plain messages to keep stack calm
-    const last = entries[entries.length - 1];
-    if (last && last.message === message && !actionLabel && !last.actionLabel && !onExpire && !last.onExpire) {
-      if (last.timer) clearTimeout(last.timer);
-      const timeout = durationMs !== undefined ? durationMs : 3000;
-      last.totalMs = timeout;
-      last.remainingMs = timeout;
-      last.startedAt = performance.now();
-      if (timeout > 0 && !paused) {
-        last.timer = setTimeout(() => dismissEntry(last, { reason: 'timeout' }), timeout);
+  function push(message, { actionLabel = null, onAction = null, onExpire = null, durationMs, actionAriaLabel = null } = {}) {
+    if (!toastRoot || !message) return null;
+
+    // Dedupe identical active plain or persistent action toasts (e.g. duplicate web-update banners)
+    const duplicate = entries.find(
+      (item) =>
+        !item.dismissed &&
+        item.message === message &&
+        (item.actionLabel || null) === (actionLabel || null) &&
+        !onExpire &&
+        !item.onExpire
+    );
+    if (duplicate) {
+      if (duplicate.timer) {
+        clearTimeout(duplicate.timer);
+        duplicate.timer = null;
       }
-      return;
+      const timeout = durationMs !== undefined ? durationMs : actionLabel ? 6000 : 3200;
+      duplicate.totalMs = timeout > 0 ? timeout : 0;
+      duplicate.remainingMs = timeout > 0 ? timeout : 0;
+      duplicate.startedAt = performance.now();
+      if (timeout > 0 && !paused) {
+        duplicate.timer = setTimeout(() => dismissEntry(duplicate, { reason: 'timeout' }), timeout);
+      }
+      return duplicate;
     }
 
     while (entries.length >= MAX_STACK) {
-      dismissEntry(entries[0], { reason: 'evict' });
+      const victim = pickEvictionCandidate();
+      if (!victim) break;
+      dismissEntry(victim, { reason: 'evict' });
     }
 
     const timeout = durationMs !== undefined ? durationMs : actionLabel ? 6000 : 3200;
@@ -1081,19 +1098,14 @@ export function createToastStackController(toastRoot, elFn) {
       ? elFn('span', { className: 'toast-timer-bar', 'aria-hidden': 'true' }, timerFill)
       : null;
 
+    const reduced = isReducedMotion();
     const node = elFn(
       'div',
       {
-        className: `toast${actionLabel ? ' toast-with-action' : ''}`,
+        className: `toast${actionLabel ? ' toast-with-action' : ''}${reduced ? '' : ' is-entering'}`,
         role: 'status',
         onClick: (e) => {
-          if (e.target.closest('.toast-action-btn')) return;
-          if (entries.length > 1 && !expanded) {
-            expanded = true;
-            toastRoot.classList.add('is-expanded');
-            syncPositions();
-            return;
-          }
+          if (e.target && typeof e.target.closest === 'function' && e.target.closest('.toast-action-btn')) return;
           dismissEntry(entry, { reason: 'dismiss' });
         }
       },
@@ -1125,17 +1137,33 @@ export function createToastStackController(toastRoot, elFn) {
     toastRoot.appendChild(node);
     syncPositions();
 
+    if (!reduced) {
+      const revealEnter = () => {
+        if (!entry.dismissed && node.isConnected !== false) {
+          node.classList.remove('is-entering');
+        }
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => requestAnimationFrame(revealEnter));
+      } else {
+        revealEnter();
+      }
+    }
+
     if (timerFill) {
       timerFill.style.transform = 'scaleX(1)';
-      if (!isReducedMotion() && !paused) {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            if (!entry.dismissed && !paused && timerFill.isConnected) {
-              timerFill.style.transition = `transform ${Math.round(entry.remainingMs)}ms linear`;
-              timerFill.style.transform = 'scaleX(0)';
-            }
-          });
-        });
+      if (!reduced && !paused) {
+        const startBar = () => {
+          if (!entry.dismissed && !paused && timerFill.isConnected !== false) {
+            timerFill.style.transition = `transform ${Math.round(entry.remainingMs)}ms linear`;
+            timerFill.style.transform = 'scaleX(0)';
+          }
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => requestAnimationFrame(startBar));
+        } else {
+          startBar();
+        }
       }
     }
 
@@ -1143,9 +1171,21 @@ export function createToastStackController(toastRoot, elFn) {
       entry.startedAt = performance.now();
       entry.timer = setTimeout(() => dismissEntry(entry, { reason: 'timeout' }), timeout);
     }
+
+    return entry;
   }
 
-  return { push, flushPending };
+  function dismissAll() {
+    const snapshot = [...entries];
+    snapshot.forEach((entry) => dismissEntry(entry, { reason: 'dismiss' }));
+  }
+
+  return {
+    push,
+    flushPending,
+    dismissAll,
+    getActiveEntries: () => [...entries]
+  };
 }
 
 /**
@@ -3825,4 +3865,235 @@ export function animateProgressRingStroke(circleEl, { key = 'focus-ring', circum
     circleEl.setAttribute('stroke-dashoffset', targetOffset.toFixed(2));
   }
 }
+
+/* ---------- ANIMATED CLICK-TO-JUMP SCROLL + LANDING HIGHLIGHT ---------- */
+
+let activeJumpCancel = null;
+const jumpHighlightTimers = new WeakMap();
+
+/**
+ * Scales smooth jump duration cleanly to travel distance so short jumps feel snappy (~260ms)
+ * and long cross-page jumps glide smoothly without dragging (capped at 680ms).
+ */
+export function computeJumpDurationMs(distancePx) {
+  const abs = Math.abs(Number(distancePx) || 0);
+  if (abs < 2) return 0;
+  return Math.round(Math.max(240, Math.min(680, 210 + Math.sqrt(abs) * 13.5)));
+}
+
+function focusJumpDestination(el) {
+  if (!el || typeof el.focus !== 'function') return;
+  const hadTabIndex = typeof el.hasAttribute === 'function' ? el.hasAttribute('tabindex') : false;
+  const tag = String(el.tagName || '').toUpperCase();
+  const nativelyFocusable =
+    tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+  if (!hadTabIndex && !nativelyFocusable && typeof el.setAttribute === 'function') {
+    el.setAttribute('tabindex', '-1');
+    el.dataset.dtTempTabindex = '1';
+    if (typeof el.addEventListener === 'function') {
+      el.addEventListener(
+        'blur',
+        () => {
+          if (el.dataset && el.dataset.dtTempTabindex === '1') {
+            el.removeAttribute('tabindex');
+            delete el.dataset.dtTempTabindex;
+          }
+        },
+        { once: true }
+      );
+    }
+  }
+  try {
+    el.focus({ preventScroll: true });
+  } catch {
+    try {
+      el.focus();
+    } catch {
+      // Ignore focus failures in detached/synthetic DOM
+    }
+  }
+}
+
+export function triggerJumpHighlight(el, { reducedMotion = isReducedMotion() } = {}) {
+  if (!el || !el.classList) return;
+  const prevTimer = jumpHighlightTimers.get(el);
+  if (prevTimer) {
+    clearTimeout(prevTimer);
+    jumpHighlightTimers.delete(el);
+  }
+  el.classList.remove('dt-jump-highlight', 'dt-jump-highlight-static');
+  if (typeof el.offsetWidth === 'number') {
+    void el.offsetWidth;
+  }
+  const cls = reducedMotion ? 'dt-jump-highlight-static' : 'dt-jump-highlight';
+  el.classList.add(cls);
+  const timer = setTimeout(() => {
+    el.classList.remove('dt-jump-highlight', 'dt-jump-highlight-static');
+    jumpHighlightTimers.delete(el);
+  }, reducedMotion ? 1100 : 1380);
+  jumpHighlightTimers.set(el, timer);
+}
+
+function resolveJumpScrollContainer(targetEl, explicitContainer) {
+  if (explicitContainer) return explicitContainer;
+  if (targetEl && typeof targetEl.closest === 'function') {
+    const ws = targetEl.closest('.workspace-main');
+    if (ws) return ws;
+  }
+  return typeof window !== 'undefined' ? window : null;
+}
+
+function getContainerScrollTop(container) {
+  if (!container) return 0;
+  if (container === window) {
+    return window.scrollY ?? window.pageYOffset ?? document.documentElement?.scrollTop ?? 0;
+  }
+  return container.scrollTop || 0;
+}
+
+function setContainerScrollTop(container, y) {
+  if (!container) return;
+  if (container === window) {
+    if (typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: y, left: window.scrollX || 0, behavior: 'auto' });
+    } else if (document.documentElement) {
+      document.documentElement.scrollTop = y;
+    }
+  } else {
+    container.scrollTop = y;
+  }
+}
+
+function computeTargetScrollTop(targetEl, container, offsetPx) {
+  if (!targetEl || !container || typeof targetEl.getBoundingClientRect !== 'function') return 0;
+  const targetRect = targetEl.getBoundingClientRect();
+  if (container === window) {
+    const currentY = getContainerScrollTop(window);
+    const maxScroll = Math.max(
+      0,
+      (document.documentElement?.scrollHeight || 0) - (window.innerHeight || 0)
+    );
+    return Math.max(0, Math.min(maxScroll, currentY + targetRect.top - offsetPx));
+  }
+  const containerRect = container.getBoundingClientRect();
+  const currentY = container.scrollTop || 0;
+  const maxScroll = Math.max(0, (container.scrollHeight || 0) - (container.clientHeight || 0));
+  return Math.max(0, Math.min(maxScroll, currentY + (targetRect.top - containerRect.top) - offsetPx));
+}
+
+/**
+ * Animates scrolling to a jump target with distance-scaled duration, immediate user
+ * interruption (wheel / touch / pointerdown / scroll keys), accessible focus transfer,
+ * and a brief liquid-glass landing highlight pulse.
+ */
+export function animatedScrollToTarget(
+  targetEl,
+  {
+    scrollContainer = null,
+    offsetPx = 24,
+    highlight = true,
+    focus = true,
+    onComplete = null,
+    onInterrupt = null
+  } = {}
+) {
+  if (activeJumpCancel) {
+    activeJumpCancel({ silent: true });
+    activeJumpCancel = null;
+  }
+  if (!targetEl) return () => {};
+
+  const container = resolveJumpScrollContainer(targetEl, scrollContainer);
+  const reduced = isReducedMotion();
+  const startY = getContainerScrollTop(container);
+  const endY = computeTargetScrollTop(targetEl, container, offsetPx);
+  const distance = endY - startY;
+  const duration = reduced ? 0 : computeJumpDurationMs(distance);
+
+  const finishLanding = () => {
+    if (focus) focusJumpDestination(targetEl);
+    if (highlight) triggerJumpHighlight(targetEl, { reducedMotion: reduced });
+    if (typeof onComplete === 'function') onComplete();
+  };
+
+  if (reduced || duration === 0 || typeof requestAnimationFrame !== 'function') {
+    setContainerScrollTop(container, endY);
+    finishLanding();
+    return () => {};
+  }
+
+  let rafId = 0;
+  let cancelled = false;
+  const startedAt = performance.now();
+  const interruptKeys = new Set([
+    'ArrowUp',
+    'ArrowDown',
+    'PageUp',
+    'PageDown',
+    'Home',
+    'End',
+    ' ',
+    'Spacebar'
+  ]);
+
+  const cleanupListeners = () => {
+    if (typeof window === 'undefined') return;
+    window.removeEventListener('wheel', handleInterrupt, true);
+    window.removeEventListener('touchstart', handleInterrupt, true);
+    window.removeEventListener('pointerdown', handleInterrupt, true);
+    window.removeEventListener('keydown', handleKeyInterrupt, true);
+  };
+
+  const cancel = ({ silent = false } = {}) => {
+    if (cancelled) return;
+    cancelled = true;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    cleanupListeners();
+    if (activeJumpCancel === cancel) activeJumpCancel = null;
+    if (!silent && typeof onInterrupt === 'function') onInterrupt();
+  };
+
+  const handleInterrupt = () => cancel({ silent: false });
+  const handleKeyInterrupt = (e) => {
+    if (e && interruptKeys.has(e.key)) {
+      cancel({ silent: false });
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('wheel', handleInterrupt, { capture: true, passive: true });
+    window.addEventListener('touchstart', handleInterrupt, { capture: true, passive: true });
+    window.addEventListener('pointerdown', handleInterrupt, { capture: true, passive: true });
+    window.addEventListener('keydown', handleKeyInterrupt, { capture: true, passive: true });
+  }
+  activeJumpCancel = cancel;
+
+  // Smooth ease-out-quart curve (mirrors --ease-out-soft deceleration with crisp arrival)
+  const easeOutQuart = (t) => 1 - Math.pow(1 - t, 4);
+
+  const step = (now) => {
+    if (cancelled) return;
+    const elapsed = Math.max(0, now - startedAt);
+    const t = Math.min(1, elapsed / duration);
+    const eased = easeOutQuart(t);
+    setContainerScrollTop(container, startY + distance * eased);
+
+    if (t < 1) {
+      rafId = requestAnimationFrame(step);
+    } else {
+      rafId = 0;
+      setContainerScrollTop(container, endY);
+      cleanupListeners();
+      if (activeJumpCancel === cancel) activeJumpCancel = null;
+      finishLanding();
+    }
+  };
+
+  rafId = requestAnimationFrame(step);
+  return () => cancel({ silent: true });
+}
+
 

@@ -2,17 +2,17 @@
  * Themed Scroll Reveal Engine for DueToday Web/PWA
  *
  * Matches the existing app entrance language in styles.css:
- * - Easing: var(--ease-elegant) = cubic-bezier(0.16, 1, 0.3, 1)
- * - Duration: 0.42s
- * - Motion: opacity 0 -> natural opacity, translate3d(0, 18px, 0) scale(0.97) -> none
- * - Stagger: 34ms per simultaneous card in a row/group (capped for snappy usability)
+ * - Easing: var(--ease-spring) / var(--ease-out-soft) / var(--ease-elegant)
+ * - Outer cards animate smoothly on viewport entry (transform + opacity only)
+ * - Inner card content (title, rows, chips/badges) choreographs in behind the card
+ * - Numeric metrics smoothly count up on reveal (tabular-nums, zero layout shift)
  *
  * Guarantees:
  * - Progressive enhancement: elements are visible by default in CSS; `.sr-pending` is
  *   only added when IntersectionObserver is supported and prefers-reduced-motion is off.
- * - Animate once per key per scope: never replays on scroll up/down or in-place re-renders.
+ * - Animate once per key per scope: never replays on tiny scroll reversal or in-place re-renders.
  * - Compositor-only (transform + opacity), zero layout thrash, auto-releases will-change.
- * - Fail-open safety: any observer error or missed edge intersection reveals cleanly.
+ * - Fail-open safety: any observer error, missed edge intersection, or watchdog timeout reveals cleanly.
  */
 
 const revealedKeysByScope = new Map();
@@ -70,6 +70,196 @@ export function isScrollRevealKeySeen(scope, key) {
   return Boolean(set && set.has(String(key)));
 }
 
+/**
+ * Parses a clean metric readout suitable for a brief viewport count-up animation
+ * (e.g. "94%", "94.5%", "A • 94.2%", "6", "12m", "3/5") while skipping clocks,
+ * times ("10:30 AM"), dates, or long prose.
+ */
+export function parseAnimatableNumber(rawText) {
+  const text = String(rawText ?? '').trim();
+  if (!text || text.length > 24) return null;
+  if (/\d:\d/.test(text)) return null; // Skip wall-clock / countdown timestamps like 25:00 or 10:30 AM
+  if (/(am|pm|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(text)) return null;
+
+  const match = text.match(/^(.*?)(\d+(?:\.\d+)?)(.*)$/);
+  if (!match) return null;
+
+  const prefix = match[1];
+  const numStr = match[2];
+  const suffix = match[3];
+  const target = Number(numStr);
+  if (!Number.isFinite(target) || target <= 0 || target > 100000) return null;
+  // Skip years like 2025/2026 or course code numbers like CS 201
+  if (target >= 1900 && target <= 2100 && !suffix.includes('%')) return null;
+  if (/^[A-Za-z]{2,5}\s*$/.test(prefix) && !suffix.includes('%')) return null;
+
+  const dotIdx = numStr.indexOf('.');
+  const decimals = dotIdx >= 0 ? numStr.length - dotIdx - 1 : 0;
+  return {
+    original: text,
+    prefix,
+    suffix,
+    target,
+    decimals
+  };
+}
+
+const INNER_TARGET_SELECTOR = [
+  'h1',
+  'h2',
+  'h3',
+  '.item-title',
+  '.hero-title',
+  '.eyebrow',
+  '.pulse-metric',
+  '.hero-metric',
+  '.grade-value',
+  '.focus-stat-card',
+  '.item-meta',
+  '.badge',
+  '.chip',
+  '.ann-row-snippet',
+  '[data-sr-inner-item]'
+].join(',');
+
+const COUNT_TARGET_SELECTOR = [
+  '[data-sr-count]',
+  '.pulse-metric-value',
+  '.grade-value',
+  '.focus-stat-value'
+].join(',');
+
+function collectInnerRevealTargets(cardEl) {
+  if (!cardEl || typeof cardEl.querySelectorAll !== 'function') return [];
+  // Skip small headers or single-line rows that don't benefit from nested choreography
+  if (cardEl.classList.contains('section-header')) return [];
+
+  const candidates = cardEl.querySelectorAll(INNER_TARGET_SELECTOR);
+  if (!candidates || !candidates.length) return [];
+
+  const picked = [];
+  const MAX_INNER = 6;
+  for (let i = 0; i < candidates.length && picked.length < MAX_INNER; i++) {
+    const child = candidates[i];
+    if (!child || child === cardEl || !child.classList) continue;
+    // Never nest-animate inside another `.scroll-reveal` card
+    const closestCard = typeof child.closest === 'function' ? child.closest('.scroll-reveal') : null;
+    if (closestCard && closestCard !== cardEl) continue;
+    // Skip if an already-picked ancestor covers this node
+    let covered = false;
+    for (let j = 0; j < picked.length; j++) {
+      if (typeof picked[j].contains === 'function' && picked[j].contains(child)) {
+        covered = true;
+        break;
+      }
+    }
+    if (covered) continue;
+    picked.push(child);
+  }
+  return picked;
+}
+
+function collectCountUpTargets(cardEl) {
+  if (!cardEl || typeof cardEl.querySelectorAll !== 'function') return [];
+  const raw = cardEl.querySelectorAll(COUNT_TARGET_SELECTOR);
+  if (!raw || !raw.length) return [];
+
+  const results = [];
+  for (let i = 0; i < raw.length && results.length < 4; i++) {
+    const node = raw[i];
+    if (!node || node.classList?.contains('focus-clock') || node.classList?.contains('odometer')) continue;
+    const closestCard = typeof node.closest === 'function' ? node.closest('.scroll-reveal') : null;
+    if (closestCard && closestCard !== cardEl) continue;
+    if (node.childElementCount && node.childElementCount > 0) continue;
+    const parsed = parseAnimatableNumber(node.textContent);
+    if (!parsed) continue;
+    results.push({ node, parsed });
+  }
+  return results;
+}
+
+function primeInnerTargets(cardEl, innerMap) {
+  const targets = collectInnerRevealTargets(cardEl);
+  if (!targets.length) return;
+  for (let i = 0; i < targets.length; i++) {
+    const node = targets[i];
+    node.setAttribute('data-sr-inner', '1');
+    node.style.setProperty('--sr-inner-i', String(i));
+    node.classList.remove('sr-inner-animating');
+    node.classList.add('sr-inner-pending');
+  }
+  innerMap.set(cardEl, targets);
+}
+
+function clearInnerTargets(cardEl, innerMap) {
+  const tracked = innerMap ? innerMap.get(cardEl) : null;
+  const targets =
+    tracked ||
+    (cardEl && typeof cardEl.querySelectorAll === 'function'
+      ? Array.from(cardEl.querySelectorAll('[data-sr-inner="1"]'))
+      : []);
+  for (let i = 0; i < targets.length; i++) {
+    const node = targets[i];
+    if (!node || !node.classList) continue;
+    node.classList.remove('sr-inner-pending', 'sr-inner-animating');
+    node.style?.removeProperty('--sr-inner-i');
+    node.removeAttribute?.('data-sr-inner');
+  }
+  if (innerMap) innerMap.delete(cardEl);
+}
+
+function animateCountUpTargets(cardEl, activeCountRafs, { baseDelayMs = 40 } = {}) {
+  if (typeof requestAnimationFrame !== 'function') return;
+  const targets = collectCountUpTargets(cardEl);
+  if (!targets.length) return;
+
+  const durationMs = 420;
+  for (let i = 0; i < targets.length; i++) {
+    const { node, parsed } = targets[i];
+    if (!node || node.dataset?.srCounted === '1') continue;
+    node.dataset.srCounted = '1';
+    node.classList?.add('dt-sr-num');
+
+    const startVal = parsed.target >= 10 ? parsed.target * 0.18 : 0;
+    const startedAt = performance.now() + baseDelayMs + i * 35;
+
+    const formatVal = (v) => {
+      const rounded = parsed.decimals > 0 ? v.toFixed(parsed.decimals) : String(Math.round(v));
+      return `${parsed.prefix}${rounded}${parsed.suffix}`;
+    };
+
+    // Keep exact width stable with tabular-nums; show starting value until ramp finishes
+    node.textContent = formatVal(startVal);
+
+    let rafId = 0;
+    const step = (now) => {
+      activeCountRafs.delete(rafId);
+      if (node.isConnected === false) {
+        node.textContent = parsed.original;
+        return;
+      }
+      if (now < startedAt) {
+        rafId = requestAnimationFrame(step);
+        activeCountRafs.add(rafId);
+        return;
+      }
+      const t = Math.min(1, (now - startedAt) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const current = startVal + (parsed.target - startVal) * eased;
+      if (t < 1) {
+        node.textContent = formatVal(current);
+        rafId = requestAnimationFrame(step);
+        activeCountRafs.add(rafId);
+      } else {
+        node.textContent = parsed.original;
+      }
+    };
+
+    rafId = requestAnimationFrame(step);
+    activeCountRafs.add(rafId);
+  }
+}
+
 function resolveObserverRoot(candidate) {
   if (!candidate || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
     return null;
@@ -107,15 +297,16 @@ function sortVisualReadingOrder(entries) {
   });
 }
 
-function clearRevealClasses(el) {
+function clearRevealClasses(el, innerMap = null) {
   if (!el || !el.classList) return;
   el.classList.remove('sr-pending', 'sr-animating');
   el.style?.removeProperty('--stagger-i');
+  clearInnerTargets(el, innerMap);
 }
 
 /**
  * Observe all `.scroll-reveal` elements inside `rootContainer` and reveal them once
- * as they enter the viewport.
+ * as they enter the viewport (cards + choreographed inner content + metric count-ups).
  */
 export function observeScrollReveals(
   rootContainer,
@@ -124,11 +315,11 @@ export function observeScrollReveals(
     controllerId = scope,
     scrollRoot = null,
     onReveal = null,
-    rootMargin = '0px 0px -20px 0px',
+    rootMargin = '0px 0px -18px 0px',
     threshold = 0.01,
     maxStaggerIndex = 5,
-    staggerStepMs = 28,
-    animDurationMs = 260
+    staggerStepMs = 30,
+    animDurationMs = 300
   } = {}
 ) {
   const prevCleanup = activeControllers.get(controllerId);
@@ -163,12 +354,6 @@ export function observeScrollReveals(
     return () => {};
   }
 
-  const useNativeLandingViewTimeline =
-    scope === 'landing' &&
-    typeof CSS !== 'undefined' &&
-    typeof CSS.supports === 'function' &&
-    CSS.supports('animation-timeline', 'view()');
-
   const obsRoot = resolveObserverRoot(scrollRoot);
   const bounds = getViewportBounds(obsRoot);
 
@@ -183,13 +368,6 @@ export function observeScrollReveals(
     const key = el.dataset?.srKey || `idx:${i}`;
     if (scopeSet.has(key)) {
       alreadyRevealed.push(el);
-      continue;
-    }
-    const isHero = el.classList.contains('hero-card') || key === 'landing:hero';
-    if (useNativeLandingViewTimeline && !isHero) {
-      // Handled progressively by CSS `@supports (animation-timeline: view())` — keep visible by default
-      alreadyRevealed.push(el);
-      scopeSet.add(key);
       continue;
     }
     const rect = el.getBoundingClientRect();
@@ -221,7 +399,9 @@ export function observeScrollReveals(
   }
 
   const pendingMap = new Map(); // Element -> key
+  const innerMap = new Map(); // Element -> inner target Elements[]
   const cleanupTimers = new Set();
+  const activeCountRafs = new Set();
   let disposed = false;
   let observer = null;
   let initRaf1 = 0;
@@ -233,6 +413,7 @@ export function observeScrollReveals(
   const prime = (entry) => {
     entry.el.classList.remove('sr-animating');
     entry.el.classList.add('sr-pending');
+    primeInnerTargets(entry.el, innerMap);
     pendingMap.set(entry.el, entry.key);
   };
 
@@ -252,11 +433,14 @@ export function observeScrollReveals(
       el.removeEventListener('transitionend', onEnd);
       el.classList.remove('sr-animating');
       el.style.removeProperty('--stagger-i');
+      clearInnerTargets(el, innerMap);
     };
     const onEnd = (e) => {
       if (e.target !== el) return;
       if (e.propertyName === 'opacity' || e.propertyName === 'transform') {
-        finish();
+        // Keep inner cleanup until full inner stagger finishes via timerId
+        el.classList.remove('sr-animating');
+        el.style.removeProperty('--stagger-i');
       }
     };
     el.addEventListener('transitionend', onEnd);
@@ -290,7 +474,7 @@ export function observeScrollReveals(
       }
 
       if (immediate) {
-        clearRevealClasses(el);
+        clearRevealClasses(el, innerMap);
         continue;
       }
 
@@ -299,11 +483,26 @@ export function observeScrollReveals(
       el.style.setProperty('--stagger-i', String(staggerIdx));
       el.classList.add('sr-animating');
       el.classList.remove('sr-pending');
-      scheduleCleanup(el, animDurationMs + staggerIdx * staggerStepMs + 160);
+
+      const innerTargets = innerMap.get(el);
+      if (innerTargets && innerTargets.length) {
+        for (let k = 0; k < innerTargets.length; k++) {
+          const inner = innerTargets[k];
+          inner.classList.add('sr-inner-animating');
+          inner.classList.remove('sr-inner-pending');
+        }
+      }
+
+      animateCountUpTargets(el, activeCountRafs, {
+        baseDelayMs: 36 + staggerIdx * staggerStepMs
+      });
+
+      const innerTailMs = innerTargets ? Math.min(6, innerTargets.length) * 34 + 260 : 160;
+      scheduleCleanup(el, animDurationMs + staggerIdx * staggerStepMs + innerTailMs);
     }
 
     if (!immediate && typeof onReveal === 'function') {
-      const wakeMs = animDurationMs + maxIdxUsed * staggerStepMs + 140;
+      const wakeMs = animDurationMs + maxIdxUsed * staggerStepMs + 220;
       try {
         onReveal(wakeMs);
       } catch {
@@ -344,7 +543,7 @@ export function observeScrollReveals(
     const toReveal = [];
     const passedAbove = [];
     pendingMap.forEach((key, el) => {
-      if (!el.isConnected) {
+      if (el.isConnected === false) {
         pendingMap.delete(el);
         return;
       }
@@ -352,7 +551,7 @@ export function observeScrollReveals(
       if (r.width === 0 && r.height === 0) return;
       if (r.bottom <= curBounds.top) {
         passedAbove.push({ el, key, top: r.top, left: r.left });
-      } else if (nearBottom || (r.top <= curBounds.bottom - 18 && r.bottom >= curBounds.top)) {
+      } else if (nearBottom || (r.top <= curBounds.bottom - 12 && r.bottom >= curBounds.top)) {
         toReveal.push({ el, key, top: r.top, left: r.left });
       }
     });
@@ -362,7 +561,11 @@ export function observeScrollReveals(
 
   const scheduleFallbackSweep = () => {
     if (disposed || sweepRaf || !pendingMap.size) return;
-    sweepRaf = requestAnimationFrame(runFallbackSweep);
+    if (typeof requestAnimationFrame === 'function') {
+      sweepRaf = requestAnimationFrame(runFallbackSweep);
+    } else {
+      runFallbackSweep();
+    }
   };
 
   const scrollTarget = obsRoot || (typeof window !== 'undefined' ? window : null);
@@ -391,7 +594,7 @@ export function observeScrollReveals(
       motionQuery = null;
       motionListener = null;
     }
-    if (sweepRaf) {
+    if (sweepRaf && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(sweepRaf);
       sweepRaf = 0;
     }
@@ -399,20 +602,26 @@ export function observeScrollReveals(
 
   const cleanup = () => {
     disposed = true;
-    if (initRaf1) {
+    if (initRaf1 && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(initRaf1);
       initRaf1 = 0;
     }
-    if (initRaf2) {
+    if (initRaf2 && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(initRaf2);
       initRaf2 = 0;
     }
+    if (typeof cancelAnimationFrame === 'function') {
+      activeCountRafs.forEach((id) => cancelAnimationFrame(id));
+    }
+    activeCountRafs.clear();
     teardownListeners();
     cleanupTimers.forEach((id) => clearTimeout(id));
     cleanupTimers.clear();
     // Ensure detached or remaining nodes are never left stuck hidden if reused
-    pendingMap.forEach((_key, el) => clearRevealClasses(el));
+    pendingMap.forEach((_key, el) => clearRevealClasses(el, innerMap));
     pendingMap.clear();
+    innerMap.forEach((_targets, el) => clearInnerTargets(el, innerMap));
+    innerMap.clear();
   };
 
   // Trigger initial visible cards smoothly on the next paint frame (double-rAF commits .sr-pending without reflow)
@@ -479,12 +688,17 @@ export function observeScrollReveals(
           // Optional enhancement
         }
       }
-      // Fail-safe sweep after layout settles (fonts/images) so mid-page refreshes or short viewports never trap cards
-      const settleTimer = setTimeout(() => {
-        cleanupTimers.delete(settleTimer);
+      // Fail-safe sweeps after layout settles (fonts/images) so mid-page refreshes or observer glitches never trap cards
+      const settleTimer1 = setTimeout(() => {
+        cleanupTimers.delete(settleTimer1);
         if (!disposed && pendingMap.size) runFallbackSweep();
       }, 420);
-      cleanupTimers.add(settleTimer);
+      const settleTimer2 = setTimeout(() => {
+        cleanupTimers.delete(settleTimer2);
+        if (!disposed && pendingMap.size) runFallbackSweep();
+      }, 1200);
+      cleanupTimers.add(settleTimer1);
+      cleanupTimers.add(settleTimer2);
     } catch {
       // Fail open: never leave cards invisible if observer initialization throws
       revealAllPendingImmediate();

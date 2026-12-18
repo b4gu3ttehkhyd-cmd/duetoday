@@ -142,6 +142,158 @@ export function stepCriticallyDamped(current, target, dtSeconds, lambda = 13, ma
   return next;
 }
 
+/**
+ * Updates a wheel-driven nav pill target so reversing direction within the same continuous
+ * gesture responds immediately without having to burn through stale forward lead or velocity.
+ */
+export function stepNavWheelTarget({
+  currentPos,
+  targetPos,
+  velocity = 0,
+  stepDelta,
+  minPos,
+  maxPos,
+  maxLead
+}) {
+  if (!Number.isFinite(stepDelta) || Math.abs(stepDelta) < 1e-6) {
+    return {
+      targetPos: Math.max(minPos, Math.min(maxPos, targetPos)),
+      reversed: false,
+      velocity
+    };
+  }
+
+  const lead = targetPos - currentPos;
+  const incomingSign = Math.sign(stepDelta);
+  const opposingLead = Math.abs(lead) > 0.25 && Math.sign(lead) !== incomingSign;
+  const opposingVelocity = Math.abs(velocity) > 1 && Math.sign(velocity) !== incomingSign;
+  const reversed = opposingLead || opposingVelocity;
+
+  // On reversal, re-anchor directly at the pill's live position so the pill turns around on the first tick
+  const basePos = opposingLead ? currentPos : targetPos;
+  const rawNext = basePos + stepDelta;
+  const leadClamped = Math.max(
+    currentPos - maxLead,
+    Math.min(currentPos + maxLead, rawNext)
+  );
+  const clampedTarget = Math.max(minPos, Math.min(maxPos, leadClamped));
+  const nextVelocity = reversed ? 0 : velocity;
+
+  return {
+    targetPos: clampedTarget,
+    reversed,
+    velocity: nextVelocity
+  };
+}
+
+/**
+ * Classifies a wheel event on a horizontal scroll container when it reaches start/end:
+ * - Leftover decaying momentum from a flick/scroll is CONTAINED so it never chains into vertical page scroll.
+ * - Pure horizontal gestures (|dx| > |dy| * 1.15) are always CONTAINED.
+ * - Intentional active scrolling past the edge (fresh vertical gesture already at edge, clear
+ *   re-acceleration, or sustained non-decaying active vertical scrolling after boundary dwell)
+ *   is RELEASED so the page scrolls smoothly.
+ */
+export function evaluateHorizontalBoundaryWheel(
+  streamState,
+  { normPx, absRawDx = 0, absRawDy = 0, atStart = false, atEnd = false, now = 0 }
+) {
+  const dir = normPx > 0 ? 1 : normPx < 0 ? -1 : 0;
+  const absDelta = Math.abs(normPx);
+  const gapMs = streamState.lastTs > 0 ? now - streamState.lastTs : Infinity;
+  const directionChanged = dir !== 0 && streamState.dir !== 0 && dir !== streamState.dir;
+  const isNewStream = gapMs > 170 || directionChanged;
+  const pushingEdge = (dir > 0 && atEnd) || (dir < 0 && atStart);
+  const horizontalDominant = absRawDx > absRawDy * 1.15 && absRawDx >= 1.5;
+
+  if (isNewStream) {
+    streamState.dir = dir;
+    streamState.wasMovingBeforeEdge = false;
+    streamState.peakAbsDelta = absDelta;
+    streamState.prevAbsDelta = absDelta;
+    streamState.decayTicks = 0;
+    streamState.boundarySince = 0;
+    streamState.boundaryTicks = 0;
+    streamState.boundaryReleased = false;
+  }
+
+  const prevDelta = streamState.prevAbsDelta || 0;
+  const isDecayTick = !isNewStream && absDelta <= prevDelta * 0.94 + 0.5;
+  const isStrongReaccel =
+    !isNewStream &&
+    absDelta >= Math.max(14, prevDelta * 1.2) &&
+    absDelta >= streamState.peakAbsDelta * 0.45;
+
+  if (absDelta > streamState.peakAbsDelta) {
+    streamState.peakAbsDelta = absDelta;
+  }
+  streamState.decayTicks = isDecayTick ? (streamState.decayTicks || 0) + 1 : 0;
+  streamState.prevAbsDelta = absDelta;
+  streamState.lastTs = now;
+  streamState.dir = dir;
+
+  if (!pushingEdge) {
+    streamState.wasMovingBeforeEdge = true;
+    streamState.boundarySince = 0;
+    streamState.boundaryTicks = 0;
+    streamState.boundaryReleased = false;
+    return 'scroll';
+  }
+
+  // Pure horizontal swipe/wheel at the horizontal boundary must never scroll the vertical page
+  if (horizontalDominant) {
+    streamState.boundaryReleased = false;
+    return 'contain';
+  }
+
+  // Fresh vertical scroll started when the horizontal bar is already resting at this edge:
+  // let the user scroll the page naturally without getting stuck.
+  if (!streamState.wasMovingBeforeEdge && absRawDy >= absRawDx) {
+    streamState.boundaryReleased = true;
+    return 'release';
+  }
+
+  // Already released to page in this active boundary push: keep letting active vertical scroll pass,
+  // unless it drops back into a tiny trailing tail after a brief gap.
+  if (streamState.boundaryReleased) {
+    return 'release';
+  }
+
+  if (!streamState.boundarySince) {
+    streamState.boundarySince = now;
+    streamState.boundaryTicks = 1;
+    // The very first tick hitting the edge after horizontal movement is always contained
+    return 'contain';
+  }
+
+  streamState.boundaryTicks += 1;
+  const dwellMs = now - streamState.boundarySince;
+
+  // Classic trackpad momentum after a fast flick decays monotonically (or stays a tiny tail)
+  const isDecayingMomentum =
+    streamState.decayTicks >= 2 ||
+    (streamState.peakAbsDelta >= 16 && absDelta < streamState.peakAbsDelta * 0.55) ||
+    absDelta < 9;
+
+  if (isDecayingMomentum && !isStrongReaccel) {
+    return 'contain';
+  }
+
+  // Intentional sustained active vertical scroll past the end:
+  // either user re-accelerated after reaching the edge, or kept actively scrolling steadily past dwell.
+  const sustainedActiveScroll =
+    (isStrongReaccel && dwellMs >= 110) ||
+    (dwellMs >= 210 && streamState.boundaryTicks >= 4 && !isDecayingMomentum) ||
+    (gapMs >= 120 && absDelta >= 12);
+
+  if (sustainedActiveScroll && absRawDy >= absRawDx) {
+    streamState.boundaryReleased = true;
+    return 'release';
+  }
+
+  return 'contain';
+}
+
 function quantizeToStep(value, min, max, step) {
   const clamped = Math.max(min, Math.min(max, value));
   if (!Number.isFinite(step) || step <= 0) return clamped;
@@ -163,6 +315,7 @@ let globalHoverWheelBound = false;
 const scrollAnimMap = new WeakMap();
 const rangeAnimMap = new WeakMap();
 const segWheelStateMap = new WeakMap();
+const horizStreamStateMap = new WeakMap();
 
 function cancelScrollAnim(node) {
   const state = scrollAnimMap.get(node);
@@ -363,11 +516,16 @@ function handlePlainSegmentedWheel(container, e) {
   const now = performance.now();
   let st = segWheelStateMap.get(container);
   if (!st) {
-    st = { accum: 0, lastStepAt: 0, resetTimer: 0 };
+    st = { accum: 0, lastStepAt: 0, lastDir: 0, resetTimer: 0 };
     segWheelStateMap.set(container, st);
   }
+  const incomingDir = compressed > 0 ? 1 : -1;
   if ((st.accum > 0 && compressed < 0) || (st.accum < 0 && compressed > 0)) {
     st.accum = 0;
+  }
+  if (st.lastDir && incomingDir !== st.lastDir) {
+    // Allow immediate reversal without waiting out the forward cooldown
+    st.lastStepAt = 0;
   }
   st.accum += compressed;
   if (st.resetTimer) clearTimeout(st.resetTimer);
@@ -376,8 +534,8 @@ function handlePlainSegmentedWheel(container, e) {
     st.resetTimer = 0;
   }, 220);
 
-  const THRESHOLD = 40;
-  const COOLDOWN_MS = 260;
+  const THRESHOLD = 36;
+  const COOLDOWN_MS = 220;
   if (Math.abs(st.accum) < THRESHOLD) return true;
   if (now - st.lastStepAt < COOLDOWN_MS) {
     st.accum = 0;
@@ -387,6 +545,7 @@ function handlePlainSegmentedWheel(container, e) {
   const dir = st.accum > 0 ? 1 : -1;
   st.accum = 0;
   st.lastStepAt = now;
+  st.lastDir = dir;
 
   const nextIdx = Math.max(0, Math.min(buttons.length - 1, activeIdx + dir));
   if (nextIdx !== activeIdx && buttons[nextIdx]) {
@@ -423,15 +582,51 @@ function handleHorizontalScrollContainerWheel(container, e) {
   const existing = scrollAnimMap.get(container);
   const currentPos = container.scrollLeft;
   const currentTarget = existing ? existing.target : currentPos;
+  const atEnd = currentPos >= maxScroll - 0.75 && currentTarget >= maxScroll - 0.75;
+  const atStart = currentPos <= 0.75 && currentTarget <= 0.75;
 
-  // Release wheel at start/end so the page scrolls normally instead of trapping the wheel
-  if (normPx > 0 && currentPos >= maxScroll - 0.75 && currentTarget >= maxScroll - 0.75) {
+  let stream = horizStreamStateMap.get(container);
+  if (!stream) {
+    stream = {
+      dir: 0,
+      lastTs: 0,
+      wasMovingBeforeEdge: false,
+      peakAbsDelta: 0,
+      prevAbsDelta: 0,
+      decayTicks: 0,
+      boundarySince: 0,
+      boundaryTicks: 0,
+      boundaryReleased: false
+    };
+    horizStreamStateMap.set(container, stream);
+  }
+
+  const now = performance.now();
+  const mode = Number(e.deltaMode) || 0;
+  const scale = mode === 1 ? LINE_DELTA_PX : mode === 2 ? PAGE_DELTA_PX : 1;
+  const absRawDx = Math.abs((Number(e.deltaX) || 0) * scale);
+  const absRawDy = Math.abs((Number(e.deltaY) || 0) * scale);
+
+  const decision = evaluateHorizontalBoundaryWheel(stream, {
+    normPx,
+    absRawDx,
+    absRawDy,
+    atStart,
+    atEnd,
+    now
+  });
+
+  if (decision === 'release') {
     cancelScrollAnim(container);
     return false;
   }
-  if (normPx < 0 && currentPos <= 0.75 && currentTarget <= 0.75) {
-    cancelScrollAnim(container);
-    return false;
+
+  if (decision === 'contain') {
+    // Contain leftover flick momentum at horizontal edge so the page never drifts after letting go
+    e.preventDefault();
+    e.stopPropagation();
+    container.dataset.dtHorizContainedAt = String(Math.round(now));
+    return true;
   }
 
   e.preventDefault();

@@ -3,7 +3,7 @@
  * Produces course & academic item payloads matching Android's CloudModels.kt & firestore.rules.
  */
 
-import { dedupeAcademicItems, extractParenthesizedPreferredName, startOfDayMillis } from './formatters.js?v=33';
+import { dedupeAcademicItems, extractParenthesizedPreferredName, startOfDayMillis } from './formatters.js?v=34';
 import { safeJsonParse } from './security-utils.js?v=2';
 
 const LEGACY_STORAGE_KEY = 'duetoday_canvas_conn_v1';

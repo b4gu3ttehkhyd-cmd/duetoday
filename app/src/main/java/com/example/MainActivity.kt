@@ -1346,6 +1346,7 @@ private fun MainTabContent(
                     viewModel.openAddClassSheet()
                 },
                 onImportScheduleScreenshotClick = onLaunchScheduleImport,
+                onClassClick = { viewModel.openClassAssignmentsInDueDates(it) },
                 onEditClassClick = { viewModel.openEditClassSheet(it) },
                 onOpenNotesTab = { viewModel.selectTab(AppTab.NOTES) },
                 onAddNoteClick = { viewModel.openAddNoteSheet() },
@@ -1357,6 +1358,7 @@ private fun MainTabContent(
                 onOpenGemini = { viewModel.openGeminiHelper() },
                 onAnnouncementClick = { viewModel.openAnnouncementDetail(it) },
                 onOpenAllAnnouncements = { viewModel.openAllAnnouncementsSheet() },
+                onToggleAnnouncementsCollapsed = { viewModel.toggleAnnouncementsCollapsed() },
                 onOpenWidgetStudio = onOpenWidgetStudio,
                 listState = todayListState
             )
@@ -1367,6 +1369,7 @@ private fun MainTabContent(
                 onSelectSortOrder = { viewModel.setClassesSortOrder(it) },
                 onAddClassClick = { viewModel.openAddClassSheet() },
                 onImportFromScreenshotClick = onLaunchScheduleImport,
+                onClassClick = { viewModel.openClassAssignmentsInDueDates(it) },
                 onEditClassClick = { viewModel.openEditClassSheet(it) },
                 onToggleReminders = { viewModel.setClassRemindersEnabled(it) },
                 onUpdateMorningSummary = { enabled, hour, minute ->

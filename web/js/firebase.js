@@ -1,4 +1,4 @@
-import { canonicalAcademicKeys } from './formatters.js?v=33';
+import { canonicalAcademicKeys } from './formatters.js?v=34';
 import {
   combineDateAndMinute,
   computeNextTriggerMillis,

@@ -2,9 +2,20 @@ import { el, icon } from './dom.js?v=86';
 import {
   computeSliderWheelStepFraction,
   normalizeWheelDelta,
-  stepCriticallyDamped
-} from './wheel-scroll.js?v=1';
+  stepCriticallyDamped,
+  stepNavWheelTarget
+} from './wheel-scroll.js?v=2';
 import { computeLeadingEdgeVelocityBias } from './motion-part3-math.js?v=2';
+
+let navWheelScrubUntil = 0;
+
+function markNavWheelScrub(windowMs = 260) {
+  navWheelScrubUntil = Math.max(navWheelScrubUntil, performance.now() + windowMs);
+}
+
+export function isNavWheelScrubbing() {
+  return performance.now() < navWheelScrubUntil;
+}
 
 /**
  * Liquid Optics Fullscreen WebGL Engine + Persistent Floating Bottom Navigation Dock
@@ -1259,6 +1270,7 @@ function createLiquidGlassNavController(tabs) {
           btn.setAttribute('aria-selected', i === activeIdx ? 'true' : 'false');
           btn.classList.toggle('is-active', i === activeIdx);
         });
+        markNavWheelScrub(260);
         if (typeof onSelectCb === 'function') {
           onSelectCb(tabs[nearest].id);
         }
@@ -1470,19 +1482,9 @@ function createLiquidGlassNavController(tabs) {
       const normPx = normalizeWheelDelta(e, 'x');
       if (!normPx) return;
 
-      const atEnd =
-        activeIdx >= tabs.length - 1 &&
-        x >= bounds.maxX - 1.2 &&
-        (!dockWheelActive || dockWheelTargetX >= bounds.maxX - 0.5);
-      const atStart =
-        activeIdx <= 0 &&
-        x <= bounds.minX + 1.2 &&
-        (!dockWheelActive || dockWheelTargetX <= bounds.minX + 0.5);
-      if ((normPx > 0 && atEnd) || (normPx < 0 && atStart)) {
-        cancelDockWheel();
-        return;
-      }
-
+      // Always keep wheel gestures on the navigation dock captured — releasing at the first/last
+      // tab lets macOS/Windows trackpads scroll-latch the active gesture onto the page so reversing
+      // without lifting fingers stops reaching the dock.
       e.preventDefault();
       e.stopPropagation();
 
@@ -1493,16 +1495,18 @@ function createLiquidGlassNavController(tabs) {
         const now = performance.now();
         if ((dockWheelReducedAccum > 0 && stepFrac < 0) || (dockWheelReducedAccum < 0 && stepFrac > 0)) {
           dockWheelReducedAccum = 0;
+          dockWheelLastReducedAt = 0;
         }
         dockWheelReducedAccum += stepFrac;
         if (Math.abs(dockWheelReducedAccum) < 0.45) return;
-        if (now - dockWheelLastReducedAt < 240) {
+        if (now - dockWheelLastReducedAt < 220) {
           dockWheelReducedAccum = 0;
           return;
         }
         const dir = dockWheelReducedAccum > 0 ? 1 : -1;
         dockWheelReducedAccum = 0;
         dockWheelLastReducedAt = now;
+        markNavWheelScrub(260);
         selectByIndex(activeIdx + dir, true);
         return;
       }
@@ -1513,10 +1517,21 @@ function createLiquidGlassNavController(tabs) {
       dockWheelSettling = false;
       dockWheelActive = true;
       const maxLead = bounds.avgStep * 0.72;
-      const rawNext = dockWheelTargetX + stepFrac * bounds.avgStep;
-      const leadClamped = Math.max(x - maxLead, Math.min(x + maxLead, rawNext));
-      dockWheelTargetX = Math.max(bounds.minX, Math.min(bounds.maxX, leadClamped));
-      dockWheelSettleAt = performance.now() + 150;
+      const stepped = stepNavWheelTarget({
+        currentPos: x,
+        targetPos: dockWheelTargetX,
+        velocity: vx,
+        stepDelta: stepFrac * bounds.avgStep,
+        minPos: bounds.minX,
+        maxPos: bounds.maxX,
+        maxLead
+      });
+      dockWheelTargetX = stepped.targetPos;
+      if (stepped.reversed) {
+        vx = stepped.velocity;
+      }
+      dockWheelSettleAt = performance.now() + 140;
+      markNavWheelScrub(260);
       wake();
     },
     { passive: false }
@@ -2183,6 +2198,7 @@ function attachLiquidGlassSlider(track) {
             tx = nearestGeom ? nearestGeom.start : tx;
             tw = nearestGeom ? nearestGeom.size : tw;
             saveState(nearest);
+            markNavWheelScrub(260);
             targetBtn.click();
           }
         }
@@ -2202,6 +2218,7 @@ function attachLiquidGlassSlider(track) {
           if (settleIdx !== activeIdx && snappedBtn && !isLocked) {
             activeIdx = settleIdx;
             saveState(settleIdx);
+            markNavWheelScrub(260);
             snappedBtn.click();
           }
         }
@@ -2287,6 +2304,9 @@ function attachLiquidGlassSlider(track) {
     if (!normPx) return false;
 
     const existing = sliderWheelMemory.get(sliderId);
+    const isPrimaryNavBar =
+      sliderId === 'desktop-rail-nav' || track.classList.contains('desktop-rail-nav');
+
     const atEnd =
       activeIdx >= range.lastIdx &&
       x >= range.maxPos - 1.2 &&
@@ -2296,8 +2316,10 @@ function attachLiquidGlassSlider(track) {
       x <= range.minPos + 1.2 &&
       (!existing?.active || existing.targetPos <= range.minPos + 0.5);
 
-    // Release wheel at start/end so the page or container scrolls normally instead of trapping the wheel
-    if ((normPx > 0 && atEnd) || (normPx < 0 && atStart)) {
+    // For inline segmented controls inside scrollable content, release wheel when starting at boundary.
+    // For primary navigation bars (desktop rail), keep capturing so trackpad gestures never scroll-latch
+    // onto the page and reversing direction within one gesture always responds immediately.
+    if (!isPrimaryNavBar && ((normPx > 0 && atEnd) || (normPx < 0 && atStart))) {
       clearWheelState();
       return false;
     }
@@ -2312,10 +2334,11 @@ function attachLiquidGlassSlider(track) {
       const now = performance.now();
       if ((reducedWheelAccum > 0 && stepFrac < 0) || (reducedWheelAccum < 0 && stepFrac > 0)) {
         reducedWheelAccum = 0;
+        reducedWheelLastStepAt = 0;
       }
       reducedWheelAccum += stepFrac;
       if (Math.abs(reducedWheelAccum) < 0.45) return true;
-      if (now - reducedWheelLastStepAt < 240) {
+      if (now - reducedWheelLastStepAt < 220) {
         reducedWheelAccum = 0;
         return true;
       }
@@ -2329,6 +2352,7 @@ function attachLiquidGlassSlider(track) {
       }
       if (nextIdx >= range.firstIdx && nextIdx <= range.lastIdx && nextIdx !== activeIdx) {
         saveState(activeIdx);
+        markNavWheelScrub(260);
         buttons[nextIdx].click();
       }
       return true;
@@ -2348,12 +2372,26 @@ function attachLiquidGlassSlider(track) {
     wheelSettling = false;
     track.classList.remove('is-inactive');
 
-    // Proportional capped glide with bounded lead so one scroll never jumps to start/end
+    // Proportional capped glide with immediate reversal re-anchoring so reversing within one
+    // continuous trackpad/wheel gesture responds smoothly on the very first reverse tick.
     const maxLead = range.avgStep * 0.72;
-    const rawNext = mem.targetPos + stepFrac * range.avgStep;
-    const leadClamped = Math.max(x - maxLead, Math.min(x + maxLead, rawNext));
-    mem.targetPos = Math.max(range.minPos, Math.min(range.maxPos, leadClamped));
-    mem.settleAt = performance.now() + 150;
+    const stepped = stepNavWheelTarget({
+      currentPos: x,
+      targetPos: mem.targetPos,
+      velocity: vx,
+      stepDelta: stepFrac * range.avgStep,
+      minPos: range.minPos,
+      maxPos: range.maxPos,
+      maxLead
+    });
+    mem.targetPos = stepped.targetPos;
+    if (stepped.reversed) {
+      vx = stepped.velocity;
+    }
+    mem.settleAt = performance.now() + 140;
+    if (isPrimaryNavBar) {
+      markNavWheelScrub(260);
+    }
 
     startLoop();
     return true;
@@ -2606,7 +2644,13 @@ function attachLiquidGlassSlider(track) {
   if (typeof MutationObserver !== 'undefined') {
     attrObserver = new MutationObserver(() => {
       if (!track.isConnected) {
-        attrObserver.disconnect();
+        // Persistent nav tracks can be transiently detached while appRoot re-renders;
+        // verify on the next animation frame before disconnecting observers permanently.
+        requestAnimationFrame(() => {
+          if (!track.isConnected && attrObserver) {
+            attrObserver.disconnect();
+          }
+        });
         return;
       }
       syncActiveFromDom();
@@ -2623,8 +2667,12 @@ function attachLiquidGlassSlider(track) {
   if (typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver(() => {
       if (!track.isConnected) {
-        ro.disconnect();
-        if (attrObserver) attrObserver.disconnect();
+        requestAnimationFrame(() => {
+          if (!track.isConnected) {
+            ro.disconnect();
+            if (attrObserver) attrObserver.disconnect();
+          }
+        });
         return;
       }
       if (!dragging && !sliderWheelMemory.get(sliderId)?.active && !wheelSettling) {

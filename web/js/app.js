@@ -5,6 +5,7 @@ import {
   animateSheetBackToTrigger,
   animateSheetFromTrigger,
   animateTabPanelInterruptible,
+  animatedScrollToTarget,
   applyTriggerOriginToElement,
   attachNoteDragLift,
   captureCardTransitionOrigin,
@@ -46,7 +47,7 @@ import {
   syncToggleSquashStates,
   triggerCompletionConfetti,
   wrapCardWithSwipeActions
-} from './motion-effects.js?v=8';
+} from './motion-effects.js?v=9';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -58,6 +59,7 @@ import {
   dedupeAcademicItems,
   evaluateClassStatusToday,
   extractGreetingName,
+  findMatchingCourseForSession,
   formatAssignmentGrade,
   formatCountdownBadge,
   formatCourseGrade,
@@ -77,7 +79,7 @@ import {
   resolveGreetingName,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=33';
+} from './formatters.js?v=34';
 import {
   clearPendingEmailLinkUrl,
   clearPresenceSessionCache,
@@ -126,7 +128,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=107';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=108';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -183,16 +185,17 @@ import {
 import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
+  isNavWheelScrubbing,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=122';
+} from './liquid-glass-nav.js?v=123';
 import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
-} from './scroll-reveal.js?v=3';
-import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=1';
-import { applyRubberBandContainers, initRubberBandScrolling } from './rubber-band.js?v=3';
+} from './scroll-reveal.js?v=4';
+import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=2';
+import { applyRubberBandContainers, initRubberBandScrolling } from './rubber-band.js?v=4';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -216,7 +219,7 @@ installPrimaryMagneticButtons({ onFrameWake: wakeLiquidGlassStage });
 installCardMouseSpotlight();
 installBorderBeamLifecycleController();
 
-const FALLBACK_WEB_APP_VERSION = 'v140';
+const FALLBACK_WEB_APP_VERSION = 'v141';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -366,6 +369,7 @@ const state = {
   canvasSyncing: false,
   canvasSyncError: null,
   showOlderAnnouncements: false,
+  announcementsCollapsed: false,
   dismissedAnnouncementIds: new Set(),
   reminderSavedAtMs: 0,
   reminderTestStatus: '',
@@ -593,6 +597,32 @@ function includeAllCoursesInGrades() {
   saveExcludedGradeCourseIds(state.user?.uid, new Set());
   render();
 }
+
+function announcementsCollapsedStorageKey(uid) {
+  const clean = String(uid || '').trim();
+  return `duetoday_announcements_collapsed_v1_${clean || 'device'}`;
+}
+
+function loadAnnouncementsCollapsed(uid) {
+  try {
+    return localStorage.getItem(announcementsCollapsedStorageKey(uid)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveAnnouncementsCollapsed(uid, collapsed) {
+  const next = Boolean(collapsed);
+  state.announcementsCollapsed = next;
+  try {
+    localStorage.setItem(announcementsCollapsedStorageKey(uid), next ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
+state.announcementsCollapsed = loadAnnouncementsCollapsed('');
 
 function getCourseVisibilityOptions() {
   const counts = new Map();
@@ -1385,7 +1415,9 @@ function closeModal() {
   }
 }
 
-function navigateToTab(tabId) {
+let pendingJumpTarget = null;
+
+function navigateToTab(tabId, { skipViewTransition = false, jumpTarget = null } = {}) {
   if (pendingGeminiCloseTimer) {
     clearTimeout(pendingGeminiCloseTimer);
     pendingGeminiCloseTimer = null;
@@ -1415,8 +1447,11 @@ function navigateToTab(tabId) {
     pendingNavAnim = null;
   }
   state.activeTab = tabId;
+  pendingJumpTarget = jumpTarget || null;
   const shouldUseViewTransition =
-    prevTab !== tabId || wasGemini || wasNoteDetail || wasItemDetail;
+    !skipViewTransition &&
+    !isNavWheelScrubbing() &&
+    (prevTab !== tabId || wasGemini || wasNoteDetail || wasItemDetail);
   if (shouldUseViewTransition) {
     const vtKind = pendingNavAnim === 'tab-next' || pendingNavAnim === 'tab-prev' ? 'slide' : 'fade';
     runViewTransitionUpdate(() => {
@@ -1425,6 +1460,37 @@ function navigateToTab(tabId) {
   } else {
     render();
   }
+}
+
+function jumpToCourseAssignments(courseId) {
+  state.dueCourseId = courseId ?? null;
+  state.dueSearch = '';
+  navigateToTab('due', {
+    jumpTarget: {
+      selector: '#due-results-host .item-card, #due-results-host .empty-state',
+      fallbackSelector: '#due-results-host',
+      offsetPx: 20
+    }
+  });
+}
+
+function jumpToClassAssignments(session) {
+  if (!session) return;
+  const matchedCourse = findMatchingCourseForSession(session, state.courses);
+  if (matchedCourse) {
+    state.dueCourseId = matchedCourse.courseId ?? matchedCourse.docId ?? null;
+    state.dueSearch = '';
+  } else {
+    state.dueCourseId = null;
+    state.dueSearch = String(session.courseCode || session.className || '').trim();
+  }
+  navigateToTab('due', {
+    jumpTarget: {
+      selector: '#due-results-host .item-card, #due-results-host .empty-state',
+      fallbackSelector: '#due-results-host',
+      offsetPx: 20
+    }
+  });
 }
 
 function selectClassDay(dayIso) {
@@ -1894,6 +1960,7 @@ function resetWorkspaceStateForAccountSwitch() {
   state.canvasSyncing = false;
   state.canvasSyncError = null;
   state.showOlderAnnouncements = false;
+  state.announcementsCollapsed = loadAnnouncementsCollapsed('');
   state.dismissedAnnouncementIds = new Set();
   state.reminderSavedAtMs = 0;
   state.reminderTestStatus = '';
@@ -3930,6 +3997,26 @@ function render() {
       scrollRoot: newMain,
       onReveal: wakeLiquidGlassStage
     });
+    if (pendingJumpTarget) {
+      const jumpSpec = pendingJumpTarget;
+      pendingJumpTarget = null;
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (!newMain.isConnected) return;
+          const dest =
+            (jumpSpec.selector && newMain.querySelector(jumpSpec.selector)) ||
+            (jumpSpec.fallbackSelector && newMain.querySelector(jumpSpec.fallbackSelector));
+          if (dest instanceof HTMLElement) {
+            animatedScrollToTarget(dest, {
+              scrollContainer: newMain,
+              offsetPx: jumpSpec.offsetPx ?? 20,
+              highlight: true,
+              focus: true
+            });
+          }
+        });
+      });
+    }
   }
   const newRail = appRoot.querySelector('.desktop-rail');
   if (newRail) {
@@ -4549,7 +4636,12 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
     markScrollReveal(
       sectionHeader(`Today's Classes (${fullDayLabel(todayIso)})`, 'Manage', () => {
         state.selectedClassDay = todayIso;
-        navigateToTab('classes');
+        navigateToTab('classes', {
+          jumpTarget: {
+            selector: '.workspace-stack .item-card, .workspace-stack .empty-state',
+            offsetPx: 20
+          }
+        });
       }),
       'today:classes-header'
     )
@@ -4592,7 +4684,13 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       markScrollReveal(
         sectionHeader(`Needs Attention (${overdueItems.length})`, 'See All', () => {
           state.dueFilter = 'todo';
-          navigateToTab('due');
+          navigateToTab('due', {
+            jumpTarget: {
+              selector: '#due-results-host .item-card, #due-results-host .empty-state',
+              fallbackSelector: '#due-results-host',
+              offsetPx: 20
+            }
+          });
         }),
         'today:overdue-header'
       )
@@ -4610,7 +4708,13 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   tasksBand.appendChild(
     markScrollReveal(
       sectionHeader('Due Today', 'All Deadlines', () => {
-        navigateToTab('due');
+        navigateToTab('due', {
+          jumpTarget: {
+            selector: '#due-results-host .item-card, #due-results-host .empty-state',
+            fallbackSelector: '#due-results-host',
+            offsetPx: 20
+          }
+        });
       }),
       'today:due-header'
     )
@@ -4682,7 +4786,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   todayGrid.appendChild(tasksBand);
   todayGrid.appendChild(classesBand);
 
-  // Canvas Course Announcements (full-width responsive band so cards never squish)
+  // Canvas Course Announcements (collapsible, full-width responsive band so cards never squish)
   if (state.announcements.length) {
     const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
     const nonDismissedAnns = state.announcements.filter((a) => !state.dismissedAnnouncementIds.has(announcementStableKey(a)));
@@ -4691,18 +4795,126 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       ? nonDismissedAnns
       : nonDismissedAnns.filter((a) => !a.postedAtMillis || nowMs - Number(a.postedAtMillis) <= THIRTY_DAYS_MS);
     const unreadAnnCount = visibleAnns.filter((a) => !a.read).length;
-    const annHeading = unreadAnnCount > 0 ? `Announcements (${unreadAnnCount} unread)` : 'Announcements';
+    const totalAnnCount = visibleAnns.length || state.announcements.length;
+    const annCountText = unreadAnnCount > 0 ? `${unreadAnnCount} unread` : `${totalAnnCount}`;
+    const latestAnn = visibleAnns[0] || nonDismissedAnns[0] || state.announcements[0] || null;
+    const latestPreviewText = latestAnn
+      ? `${latestAnn.courseName ? `${latestAnn.courseName}: ` : ''}${latestAnn.title || latestAnn.messagePlain || 'New announcement'}`
+      : 'No recent announcements';
+    const isCollapsed = Boolean(state.announcementsCollapsed);
+    const panelId = 'today-announcements-panel';
 
     const announcementsBand = el('section', {
-      className: 'today-band today-band-announcements today-band-full stack-md',
-      'aria-label': 'Course announcements'
+      className: `today-band today-band-announcements today-band-full stack-md${isCollapsed ? ' is-collapsed' : ''}`,
+      'aria-label': 'Course announcements',
+      dataset: { collapsed: String(isCollapsed) }
     });
+
+    const bodyContent = visibleAnns.length
+      ? el(
+          'div',
+          { className: 'announcements-grid' },
+          ...visibleAnns.slice(0, 3).map((ann) => markScrollReveal(renderAnnouncementRowCard(ann), `today:ann:${announcementStableKey(ann)}`))
+        )
+      : markScrollReveal(
+          el(
+            'div',
+            { className: 'card-subtle row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+            el(
+              'span',
+              { className: 'muted', style: { fontSize: '13.5px' } },
+              olderAnns.length > 0
+                ? `No announcements from the last 30 days (${olderAnns.length} older hidden).`
+                : 'All recent announcements dismissed.'
+            ),
+            olderAnns.length > 0
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-outline btn-sm',
+                    onClick: () => {
+                      state.showOlderAnnouncements = true;
+                      render();
+                    }
+                  },
+                  `Show older (${olderAnns.length})`
+                )
+              : null
+          ),
+          'today:ann-empty'
+        );
+
+    const collapsibleBody = el(
+      'div',
+      {
+        id: panelId,
+        className: `ann-collapsible-body${isCollapsed ? ' is-collapsed' : ''}`,
+        'aria-hidden': String(isCollapsed)
+      },
+      el('div', { className: 'ann-collapsible-inner' }, bodyContent)
+    );
+    if (isCollapsed) {
+      collapsibleBody.inert = true;
+    }
+
+    const collapsedPreviewBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: `ann-collapsed-preview card-subtle${isCollapsed ? '' : ' is-hidden'}`,
+        'aria-label': `Expand announcements (${annCountText}). Latest: ${latestPreviewText}`,
+        onClick: () => setCollapsed(false)
+      },
+      el('span', { className: 'badge badge-primary ann-preview-count' }, annCountText),
+      el('span', { className: 'ann-preview-text' }, latestPreviewText),
+      el('span', { className: 'muted ann-preview-hint' }, 'Show')
+    );
+
+    const chevronEl = el(
+      'span',
+      { className: 'ann-chevron', 'aria-hidden': 'true' },
+      icon('chevronDown', 16)
+    );
+
+    const collapseToggleBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'ann-collapse-toggle',
+        'aria-expanded': String(!isCollapsed),
+        'aria-controls': panelId,
+        onClick: () => setCollapsed(!state.announcementsCollapsed)
+      },
+      chevronEl,
+      el('h2', { className: 'heading-md' }, 'Announcements'),
+      el(
+        'span',
+        { className: `badge ${unreadAnnCount > 0 ? 'badge-primary' : 'badge-neutral'} ann-count-badge` },
+        annCountText
+      )
+    );
+
+    function setCollapsed(nextCollapsed) {
+      const next = Boolean(nextCollapsed);
+      saveAnnouncementsCollapsed(state.user?.uid, next);
+      announcementsBand.classList.toggle('is-collapsed', next);
+      announcementsBand.dataset.collapsed = String(next);
+      collapseToggleBtn.setAttribute('aria-expanded', String(!next));
+      collapsibleBody.classList.toggle('is-collapsed', next);
+      collapsibleBody.setAttribute('aria-hidden', String(next));
+      collapsibleBody.inert = next;
+      collapsedPreviewBtn.classList.toggle('is-hidden', !next);
+      wakeLiquidGlassStage(420);
+      announceStatus(next ? 'Announcements collapsed' : 'Announcements expanded');
+    }
+
     announcementsBand.appendChild(
       markScrollReveal(
         el(
           'div',
-          { className: 'section-header' },
-          el('h2', { className: 'heading-md' }, annHeading),
+          { className: 'section-header ann-header-row' },
+          collapseToggleBtn,
           el(
             'div',
             { className: 'row-gap', style: { gap: '4px' } },
@@ -4734,46 +4946,8 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
         'today:ann-header'
       )
     );
-    if (visibleAnns.length) {
-      announcementsBand.appendChild(
-        el(
-          'div',
-          { className: 'announcements-grid' },
-          ...visibleAnns.slice(0, 3).map((ann) => markScrollReveal(renderAnnouncementRowCard(ann), `today:ann:${announcementStableKey(ann)}`))
-        )
-      );
-    } else {
-      announcementsBand.appendChild(
-        markScrollReveal(
-          el(
-            'div',
-            { className: 'card-subtle row-between', style: { flexWrap: 'wrap', gap: '8px' } },
-            el(
-              'span',
-              { className: 'muted', style: { fontSize: '13.5px' } },
-              olderAnns.length > 0
-                ? `No announcements from the last 30 days (${olderAnns.length} older hidden).`
-                : 'All recent announcements dismissed.'
-            ),
-            olderAnns.length > 0
-              ? el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'btn btn-outline btn-sm',
-                    onClick: () => {
-                      state.showOlderAnnouncements = true;
-                      render();
-                    }
-                  },
-                  `Show older (${olderAnns.length})`
-                )
-              : null
-          ),
-          'today:ann-empty'
-        )
-      );
-    }
+    announcementsBand.appendChild(collapsedPreviewBtn);
+    announcementsBand.appendChild(collapsibleBody);
     todayGrid.appendChild(announcementsBand);
   }
 
@@ -4807,8 +4981,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
                 type: 'button',
                 className: 'grade-card',
                 onClick: () => {
-                  state.dueCourseId = c.courseId ?? c.docId;
-                  navigateToTab('due');
+                  jumpToCourseAssignments(c.courseId ?? c.docId);
                 }
               },
               el(
@@ -5222,11 +5395,26 @@ function renderClassCard(session, showLiveStatus) {
   return el(
     'div',
     {
-      className: 'item-card',
+      className: 'item-card class-card-clickable',
+      role: 'button',
+      tabIndex: 0,
+      'aria-label': `View assignments for ${session.className}`,
       'data-card-key': classKey ? `class:${classKey}` : undefined,
       'data-flip-scope': 'classes',
       'data-flip-id': classKey ? `class:${classKey}` : undefined,
-      onClick: (e) => openModal({ type: 'class', session }, e.currentTarget)
+      onClick: (e) => {
+        if (e.target && typeof e.target.closest === 'function' && e.target.closest('.class-card-edit-btn')) {
+          return;
+        }
+        jumpToClassAssignments(session);
+      },
+      onKeydown: (e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          jumpToClassAssignments(session);
+        }
+      }
     },
     el('div', { className: 'accent-bar', style: { backgroundColor: courseColor(session.colorIndex) } }),
     el(
@@ -5234,9 +5422,28 @@ function renderClassCard(session, showLiveStatus) {
       { className: 'item-body' },
       el(
         'div',
-        { className: 'row-between', style: { alignItems: 'flex-start' } },
+        { className: 'row-between', style: { alignItems: 'flex-start', gap: '8px' } },
         el('h3', { className: 'item-title' }, session.className),
-        statusInfo ? el('span', { className: `badge ${badgeClass}` }, statusInfo.label) : null
+        el(
+          'div',
+          { className: 'class-card-header-actions' },
+          statusInfo ? el('span', { className: `badge ${badgeClass}` }, statusInfo.label) : null,
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-ghost btn-sm class-card-edit-btn',
+              'aria-label': `Edit ${session.className}`,
+              title: `Edit ${session.className}`,
+              onClick: (e) => {
+                e.stopPropagation();
+                openModal({ type: 'class', session }, e.currentTarget);
+              }
+            },
+            icon('edit', 14),
+            el('span', {}, 'Edit')
+          )
+        )
       ),
       session.courseCode ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, session.courseCode) : null,
       el('div', { className: 'item-meta' }, metaParts.join(' • '))
@@ -5272,6 +5479,22 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
     }
   });
   const searchInput = searchCtrl.root;
+  if (searchCtrl.input) {
+    searchCtrl.input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && dueResultsHost) {
+        const firstCard = dueResultsHost.querySelector('.item-card, .empty-state');
+        if (firstCard instanceof HTMLElement) {
+          e.preventDefault();
+          animatedScrollToTarget(firstCard, {
+            scrollContainer: dueResultsHost.closest('.workspace-main'),
+            offsetPx: 20,
+            highlight: true,
+            focus: true
+          });
+        }
+      }
+    });
+  }
 
   const filterChips = el(
     'div',
@@ -5344,7 +5567,7 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
     'aria-label': 'Filter by Missing, Graded Missing, or Late'
   });
 
-  dueResultsHost = el('div', { className: 'stack-md' });
+  dueResultsHost = el('div', { id: 'due-results-host', className: 'stack-md' });
 
   const canvasState = getCanvasConnectionState();
 
@@ -6561,8 +6784,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
                     className: 'item-card',
                     style: { width: '100%', textAlign: 'left', alignItems: 'center' },
                     onClick: () => {
-                      state.dueCourseId = c.courseId ?? c.docId;
-                      navigateToTab('due');
+                      jumpToCourseAssignments(c.courseId ?? c.docId);
                     }
                   },
                   el('span', { className: 'course-dot', style: { backgroundColor: courseColor(c.colorIndex), width: '12px', height: '12px' } }),
@@ -7852,6 +8074,7 @@ async function bootstrap() {
           state.canvasConn = loadSavedCanvasConnection(user.uid);
           state.hiddenDueCourseIds = loadHiddenDueCourseIds(user.uid);
           state.excludedGradeCourseIds = loadExcludedGradeCourseIds(user.uid);
+          state.announcementsCollapsed = loadAnnouncementsCollapsed(user.uid);
           const cachedData = loadCachedCanvasData(user.uid);
           if (cachedData) {
             if (cachedData.courses.length) state.courses = cachedData.courses;

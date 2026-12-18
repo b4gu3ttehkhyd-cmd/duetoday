@@ -3588,11 +3588,7 @@ a:hover {
   display: flex;
   flex-direction: column-reverse;
   align-items: stretch;
-  gap: 0;
-}
-
-.toast-root.toast-stack.is-expanded {
-  gap: 8px;
+  gap: 10px;
 }
 
 @media (min-width: 860px) {
@@ -3613,29 +3609,38 @@ a:hover {
   pointer-events: auto;
   border: 1px solid rgba(255, 255, 255, 0.12);
   transform-origin: bottom center;
-  transition:
-    transform 0.24s var(--ease-expo),
-    opacity 0.22s var(--ease-expo),
-    margin-bottom 0.24s var(--ease-expo);
-  animation: toastIn 0.24s var(--ease-expo) both;
-}
-
-.toast-root.toast-stack:not(.is-expanded) .toast:not([data-depth="0"]) {
-  margin-bottom: -42px;
-  transform: translate3d(0, calc(var(--toast-depth, 0) * -6px), 0) scale(calc(1 - var(--toast-depth, 0) * 0.045));
-  opacity: calc(1 - var(--toast-depth, 0) * 0.18);
-  filter: saturate(0.92);
-}
-
-.toast-root.toast-stack.is-expanded .toast {
-  margin-bottom: 0;
-  transform: translate3d(0, 0, 0) scale(1);
   opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    transform 0.28s var(--ease-spring),
+    opacity 0.22s var(--ease-out-soft),
+    max-height 0.2s var(--ease-out-soft),
+    padding 0.2s var(--ease-out-soft),
+    border-width 0.2s var(--ease-out-soft);
+}
+
+.toast.is-entering {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0) scale(0.96);
 }
 
 .toast.closing {
-  animation: toastOut 0.14s var(--ease-standard) forwards;
+  opacity: 0;
+  transform: translate3d(0, 8px, 0) scale(0.96);
+  padding-top: 0;
+  padding-bottom: 0;
+  border-width: 0;
+  overflow: hidden;
   pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast,
+  .toast.is-entering,
+  .toast.closing {
+    transition: none !important;
+    transform: none !important;
+  }
 }
 
 .toast-with-action {
@@ -4526,15 +4531,34 @@ a:hover {
  * IntersectionObserver is supported and prefers-reduced-motion is off. */
 .scroll-reveal.sr-pending {
   opacity: 0;
-  transform: translate3d(0, 14px, 0) scale(0.98);
+  transform: translate3d(0, 18px, 0) scale(0.978);
   will-change: transform, opacity;
 }
 
 .scroll-reveal.sr-animating {
   transition:
-    opacity 0.24s var(--ease-out-soft) calc(var(--stagger-i, 0) * 28ms),
-    transform 0.3s var(--ease-spring) calc(var(--stagger-i, 0) * 28ms);
+    opacity 0.28s var(--ease-out-soft) calc(var(--stagger-i, 0) * 30ms),
+    transform 0.36s var(--ease-spring) calc(var(--stagger-i, 0) * 30ms);
   will-change: transform, opacity;
+}
+
+/* Choreographed inner content stagger inside revealed cards (compositor-only, zero layout shift) */
+[data-sr-inner="1"].sr-inner-pending {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0);
+  will-change: transform, opacity;
+}
+
+[data-sr-inner="1"].sr-inner-animating {
+  transition:
+    opacity 0.26s var(--ease-out-soft) calc(40ms + var(--sr-inner-i, 0) * 34ms),
+    transform 0.34s var(--ease-spring) calc(40ms + var(--sr-inner-i, 0) * 34ms);
+  will-change: transform, opacity;
+}
+
+.dt-sr-num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
 .landing-inner.anim-landing-enter > * {
@@ -12562,7 +12586,10 @@ html.dt-view-transition[data-vt-kind="slide"]::view-transition-new(root) {
 .chip-scroll,
 .grade-strip,
 .day-strip,
-.theme-preset-strip {
+.theme-preset-strip,
+.focus-preset-row,
+.dt-sort-bar,
+[data-rb-axis="x"] {
   overscroll-behavior-x: contain;
 }
 
@@ -12610,45 +12637,25 @@ html.dt-view-transition[data-vt-kind="slide"]::view-transition-new(root) {
   gap: 10px;
 }
 
-/* --- Landing Scroll-In (Visible, Themed, Staggered; Higher Precedence Than Card Hover Transitions) --- */
+/* --- Landing & Workspace Scroll-In (Visible, Themed, Staggered; Higher Precedence Than Card Hover) --- */
 .landing-shell .scroll-reveal.sr-pending {
   opacity: 0;
-  transform: translate3d(0, 26px, 0) scale(0.975);
+  transform: translate3d(0, 24px, 0) scale(0.975);
   will-change: transform, opacity;
 }
 
 .landing-shell .scroll-reveal.sr-animating {
   transition:
-    opacity 0.44s var(--ease-elegant) calc(var(--stagger-i, 0) * 55ms),
-    transform 0.44s var(--ease-elegant) calc(var(--stagger-i, 0) * 55ms) !important;
+    opacity 0.4s var(--ease-out-soft) calc(var(--stagger-i, 0) * 48ms),
+    transform 0.46s var(--ease-spring) calc(var(--stagger-i, 0) * 48ms) !important;
   will-change: transform, opacity;
 }
 
 .workspace-main .scroll-reveal.sr-animating {
   transition:
-    opacity 0.24s var(--ease-out-soft) calc(var(--stagger-i, 0) * 32ms),
-    transform 0.3s var(--ease-spring) calc(var(--stagger-i, 0) * 32ms) !important;
+    opacity 0.28s var(--ease-out-soft) calc(var(--stagger-i, 0) * 30ms),
+    transform 0.36s var(--ease-spring) calc(var(--stagger-i, 0) * 30ms) !important;
   will-change: transform, opacity;
-}
-
-/* Scroll-driven landing reveals (progressive enhancement; content stays visible if unsupported) */
-@supports (animation-timeline: view()) {
-  @keyframes dt-landing-scroll-reveal {
-    from {
-      opacity: 0.35;
-      transform: translate3d(0, 14px, 0);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-
-  .landing-shell .scroll-reveal:not(.hero-card):not([data-sr-key="landing:hero"]):not(.sr-pending) {
-    animation: dt-landing-scroll-reveal linear both;
-    animation-timeline: view();
-    animation-range: entry 0% entry 55%;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -12656,7 +12663,9 @@ html.dt-view-transition[data-vt-kind="slide"]::view-transition-new(root) {
   .landing-shell .scroll-reveal.sr-pending,
   .landing-shell .scroll-reveal.sr-animating,
   .workspace-main .scroll-reveal.sr-pending,
-  .workspace-main .scroll-reveal.sr-animating {
+  .workspace-main .scroll-reveal.sr-animating,
+  [data-sr-inner="1"].sr-inner-pending,
+  [data-sr-inner="1"].sr-inner-animating {
     opacity: 1 !important;
     transform: none !important;
     transition: none !important;
@@ -13656,3 +13665,226 @@ html.dt-page-hidden .dt-beam-ring::before,
     animation: none !important;
   }
 }
+
+/* ============================================================================
+ * CLASS CARD EDIT BUTTON, JUMP DESTINATION HIGHLIGHT & COLLAPSIBLE ANNOUNCEMENTS
+ * ============================================================================ */
+
+.class-card-clickable {
+  cursor: pointer;
+}
+
+.class-card-clickable:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.class-card-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.class-card-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  border: 1px solid color-mix(in srgb, var(--outline) 70%, transparent);
+  background: color-mix(in srgb, var(--surface-variant) 55%, transparent);
+  transition:
+    background-color 0.18s var(--ease-out-soft),
+    border-color 0.18s var(--ease-out-soft),
+    color 0.18s var(--ease-out-soft),
+    transform 0.18s var(--ease-spring);
+}
+
+.class-card-edit-btn:hover {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 42%, transparent);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+
+.class-card-edit-btn:active {
+  transform: scale(0.96);
+}
+
+/* Click-to-jump destination highlight (liquid-glass compatible gentle scale + accent ring pulse) */
+@keyframes dtJumpLandingPulse {
+  0% {
+    transform: scale(1);
+    box-shadow:
+      0 0 0 0 color-mix(in srgb, var(--primary) 0%, transparent),
+      var(--shadow-sm, 0 2px 10px rgba(0, 0, 0, 0.08));
+  }
+  22% {
+    transform: scale(1.014);
+    box-shadow:
+      0 0 0 2.5px color-mix(in srgb, var(--primary) 68%, transparent),
+      0 0 24px 2px color-mix(in srgb, var(--primary) 28%, transparent);
+  }
+  60% {
+    transform: scale(1.004);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--primary) 40%, transparent),
+      0 0 18px 0 color-mix(in srgb, var(--primary) 16%, transparent);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow:
+      0 0 0 0 color-mix(in srgb, var(--primary) 0%, transparent);
+  }
+}
+
+.dt-jump-highlight {
+  position: relative;
+  z-index: 2;
+  animation: dtJumpLandingPulse 1.32s var(--ease-out-soft) both;
+}
+
+.dt-jump-highlight-static {
+  outline: 2px solid color-mix(in srgb, var(--primary) 72%, transparent);
+  outline-offset: 2px;
+}
+
+/* Collapsible Announcements (smooth interruptible height + opacity with spring tokens) */
+.ann-header-row {
+  gap: 10px;
+}
+
+.ann-collapse-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  min-height: 40px;
+  text-align: left;
+  transition: background-color 0.18s var(--ease-out-soft);
+}
+
+.ann-collapse-toggle:hover {
+  background: color-mix(in srgb, var(--primary) 9%, transparent);
+}
+
+.ann-collapse-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.ann-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  color: var(--ink-muted);
+  background: color-mix(in srgb, var(--surface-variant) 65%, transparent);
+  transform: rotate(0deg);
+  transition: transform 0.34s var(--ease-spring), color 0.18s var(--ease-out-soft);
+}
+
+.today-band-announcements.is-collapsed .ann-chevron {
+  transform: rotate(-90deg);
+}
+
+.ann-count-badge {
+  font-variant-numeric: tabular-nums;
+}
+
+.ann-collapsed-preview {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--outline) 65%, transparent);
+  background: var(--lg-card-bg, var(--surface-variant));
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    opacity 0.24s var(--ease-out-soft),
+    transform 0.3s var(--ease-spring),
+    border-color 0.18s var(--ease-out-soft);
+}
+
+.ann-collapsed-preview:hover {
+  border-color: color-mix(in srgb, var(--primary) 42%, transparent);
+}
+
+.ann-collapsed-preview.is-hidden {
+  display: none;
+}
+
+.ann-preview-count {
+  flex-shrink: 0;
+}
+
+.ann-preview-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ann-preview-hint {
+  flex-shrink: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ann-collapsible-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    grid-template-rows 0.38s var(--ease-spring),
+    opacity 0.26s var(--ease-out-soft),
+    transform 0.34s var(--ease-spring);
+}
+
+.ann-collapsible-body.is-collapsed {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+  pointer-events: none;
+}
+
+.ann-collapsible-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dt-jump-highlight {
+    animation: none !important;
+    outline: 2px solid color-mix(in srgb, var(--primary) 72%, transparent);
+    outline-offset: 2px;
+  }
+
+  .ann-chevron,
+  .ann-collapsed-preview,
+  .ann-collapsible-body,
+  .class-card-edit-btn {
+    transition: none !important;
+  }
+}
+

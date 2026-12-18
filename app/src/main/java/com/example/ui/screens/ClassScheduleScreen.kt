@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.SwapVert
@@ -113,6 +114,7 @@ fun ClassScheduleScreen(
     onSelectSortOrder: (ClassesSortOrder) -> Unit = {},
     onAddClassClick: () -> Unit,
     onImportFromScreenshotClick: () -> Unit,
+    onClassClick: (ClassSessionEntity) -> Unit = {},
     onEditClassClick: (ClassSessionEntity) -> Unit,
     onToggleReminders: (Boolean) -> Unit,
     onUpdateMorningSummary: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
@@ -472,7 +474,8 @@ fun ClassScheduleScreen(
                     matchedGrade = sessionGrades[session.id],
                     showLiveStatus = selectedDayIsToday,
                     remindersGloballyOn = uiState.account.classRemindersEnabled,
-                    onClick = { onEditClassClick(session) },
+                    onClick = { onClassClick(session) },
+                    onEditClick = { onEditClassClick(session) },
                     nowMinute = nowMinute,
                     modifier = Modifier
                         .animateItem(
@@ -763,6 +766,7 @@ fun IosStyleClassCard(
     showLiveStatus: Boolean,
     remindersGloballyOn: Boolean,
     onClick: () -> Unit,
+    onEditClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     nowMinute: Int = -1
 ) {
@@ -893,29 +897,55 @@ fun IosStyleClassCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = metaParts,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                if (remindersGloballyOn && session.reminderEnabled) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = metaParts,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (remindersGloballyOn && session.reminderEnabled) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = stringResource(R.string.classes_reminder_before_chip, session.reminderMinutesBefore),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+                if (onEditClick != null) {
+                    TextButton(
+                        onClick = onEditClick,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("edit_class_button_${session.id}")
+                    ) {
                         Icon(
-                            imageVector = Icons.Outlined.NotificationsActive,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(13.dp)
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = stringResource(R.string.cd_edit_class_named, session.className),
+                            modifier = Modifier.size(15.dp)
                         )
-                        Spacer(modifier = Modifier.width(3.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = stringResource(R.string.classes_reminder_before_chip, session.reminderMinutesBefore),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary,
+                            text = stringResource(R.string.classes_edit_cta),
+                            style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             softWrap = false
                         )

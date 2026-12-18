@@ -1,6 +1,6 @@
 package com.example.ui.theme
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -8,8 +8,11 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
@@ -24,6 +27,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -37,7 +41,7 @@ import kotlin.math.sign
 /**
  * Pure physics and resistance curves for Android rubber-band overscroll so unit tests
  * can verify progressive resistance, exact inverse recovery on mid-flight interrupts,
- * and soft spring return parameters.
+ * coordinate-shift unwind guarding at top/bottom edges, and soft spring return parameters.
  */
 object RubberBandMath {
     /** Soft, continuous spring return with a tiny gentle settle — no snap, no stomp, no slam. */
@@ -69,23 +73,55 @@ object RubberBandMath {
         }
         return (leftoverVelocityPxPerSec * 0.011f).coerceIn(-maxStretchPx * 0.38f, maxStretchPx * 0.38f)
     }
+
+    /**
+     * Guards [NestedScrollConnection.onPreScroll] against phantom opposite-sign deltas caused
+     * by `graphicsLayer { translationY = offset }` shifting the child LazyColumn's local pointer
+     * coordinates on top pull. Only unwinds when the real untranslated pointer step in parent
+     * coordinates is genuinely moving back toward rest (opposite to [virtualPull]).
+     */
+    fun shouldAllowPreScrollUnwind(
+        virtualPullPx: Float,
+        preScrollDeltaPx: Float,
+        trueFingerStepPx: Float,
+        hasTrueFingerSample: Boolean
+    ): Boolean {
+        if (abs(virtualPullPx) < 0.5f || preScrollDeltaPx == 0f) return false
+        if (sign(preScrollDeltaPx) == sign(virtualPullPx)) return false
+        if (!hasTrueFingerSample) return true
+        // Reject phantom coordinate-shift reversals while the finger is still pulling outward or steady
+        return abs(trueFingerStepPx) >= 0.35f && sign(trueFingerStepPx) != sign(virtualPullPx)
+    }
+
+    /**
+     * Ensures initial spring velocity on release never injects opposing outward impulse that
+     * fights or stalls the return, while keeping both top (+offset) and bottom (-offset) returns
+     * completely symmetric.
+     */
+    fun computeReleaseSpringVelocity(currentOffsetPx: Float, axisVelocityPxPerSec: Float): Float {
+        if (!currentOffsetPx.isFinite() || !axisVelocityPxPerSec.isFinite() || abs(currentOffsetPx) < 0.25f) {
+            return 0f
+        }
+        val scaled = axisVelocityPxPerSec * 0.12f
+        return scaled.coerceIn(-420f, 420f)
+    }
 }
 
 /**
- * Smooth, soft, zero-hang rubber-band overscroll for DueToday Android lists, tabs,
+ * Smooth, soft, symmetric, zero-hang rubber-band overscroll for DueToday Android lists, tabs,
  * detail screens, sheets, and horizontal strips.
  *
  * Root-cause fixes:
- * - Implements [NestedScrollConnection.onPreFling] to consume edge-ward fling velocity when
- *   stretched so Compose's DefaultFlingBehavior never stalls for 2-3s decaying against the edge.
- * - Observes pointer lift on [PointerEventPass.Final] so releasing (even after pull-and-hold
- *   with zero velocity, or on short non-scrollable content) begins the gentle spring return
- *   immediately (0ms delay).
- * - Interruptible: touching down mid-return cancels the spring cleanly and picks up from the
- *   exact current visual offset via [RubberBandMath.inverseDampedPull].
- * - Soft progressive resistance + soft spring (dampingRatio=0.86, stiffness=135) with subtle
- *   settle — no snap, no stomp, no layout jump.
- * - Works on both top and bottom edges even when tab content is too short to scroll.
+ * - Updates live visual offset synchronously via `mutableFloatStateOf` during drag (never queuing
+ *   async `Animatable.snapTo` coroutines that race `MutatorMutex` or lag behind `graphicsLayer`).
+ * - Tracks true untranslated finger step in parent coordinates (`PointerEventPass.Initial`, placed
+ *   BEFORE `graphicsLayer`) so `graphicsLayer` translation never produces phantom opposite-sign
+ *   `onPreScroll` deltas that made top pull flash and instantly bounce back.
+ * - Uses platform `viewConfiguration.touchSlop` for short-content fallback so it never fights
+ *   `LazyColumn`'s drag detector at scroll offset 0.
+ * - Deduplicates pointer-lift return vs `onPreFling` so top and bottom edges share the exact same
+ *   immediate, soft spring return (`dampingRatio=0.86`, `stiffness=135`, zero hang, zero flash).
+ * - Interruptible mid-flight: touching down catches the exact live visual offset seamlessly.
  * - Respects system reduced motion (disabled / instant settle).
  */
 fun Modifier.dueTodayRubberBandOverscroll(
@@ -98,19 +134,22 @@ fun Modifier.dueTodayRubberBandOverscroll(
 
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val viewConfig = LocalViewConfiguration.current
     val maxStretchPx = with(density) { maxStretch.toPx() }
     val dampingPx = with(density) { (if (orientation == Orientation.Vertical) 148.dp else 118.dp).toPx() }
     val glowDepthPx = with(density) { 26.dp.toPx() }
-    val touchSlopPx = with(density) { 8.dp.toPx() }
+    val shortFallbackSlopPx = (viewConfig.touchSlop * 1.15f).coerceAtLeast(with(density) { 12.dp.toPx() })
     val primaryTint = MaterialTheme.colorScheme.primary
-
-    val overscrollAnim = remember(orientation) { Animatable(0f) }
 
     val controller = remember(orientation, maxStretchPx, dampingPx) {
         object {
+            var visualOffset by mutableFloatStateOf(0f)
             var virtualPull = 0f
             var isPointerDown = false
             var lastNestedPostScrollEventMs = 0L
+            var lastTrueFingerStep = 0f
+            var hasTrueFingerSample = false
+            var returnStartedForGesture = false
             var returnJob: Job? = null
 
             fun cancelReturn() {
@@ -120,7 +159,8 @@ fun Modifier.dueTodayRubberBandOverscroll(
 
             fun catchFromCurrentOffset() {
                 cancelReturn()
-                val current = overscrollAnim.value
+                returnStartedForGesture = false
+                val current = visualOffset
                 virtualPull = if (abs(current) > 0.25f) {
                     RubberBandMath.inverseDampedPull(current, maxStretchPx, dampingPx)
                 } else {
@@ -130,14 +170,13 @@ fun Modifier.dueTodayRubberBandOverscroll(
 
             fun applyVirtualDelta(delta: Float) {
                 cancelReturn()
+                returnStartedForGesture = false
                 virtualPull = (virtualPull + delta).coerceIn(-dampingPx * 4.2f, dampingPx * 4.2f)
-                val damped = RubberBandMath.dampedOffset(virtualPull, maxStretchPx, dampingPx)
-                scope.launch {
-                    overscrollAnim.snapTo(damped)
-                }
+                visualOffset = RubberBandMath.dampedOffset(virtualPull, maxStretchPx, dampingPx)
             }
 
             fun unwindOppositeDelta(delta: Float): Float {
+                cancelReturn()
                 val prev = virtualPull
                 val next = prev + delta
                 val consumedAxis = if (sign(next) != sign(prev) || abs(next) < 0.5f) {
@@ -147,34 +186,44 @@ fun Modifier.dueTodayRubberBandOverscroll(
                     virtualPull = next
                     delta
                 }
-                val damped = RubberBandMath.dampedOffset(virtualPull, maxStretchPx, dampingPx)
-                scope.launch {
-                    overscrollAnim.snapTo(damped)
-                }
+                visualOffset = RubberBandMath.dampedOffset(virtualPull, maxStretchPx, dampingPx)
                 return consumedAxis
             }
 
             fun startGentleReturn(initialVelocityPxPerSec: Float = 0f) {
                 virtualPull = 0f
-                val current = overscrollAnim.value
-                if (abs(current) <= 0.25f) {
-                    if (current != 0f) {
-                        scope.launch { overscrollAnim.snapTo(0f) }
-                    }
+                if (returnStartedForGesture && returnJob?.isActive == true) {
+                    return
+                }
+                val startOffset = visualOffset
+                if (abs(startOffset) <= 0.25f) {
+                    visualOffset = 0f
+                    returnStartedForGesture = true
                     return
                 }
                 cancelReturn()
-                // Soft, continuous spring return — immediate start, gentle settle, zero stomp.
-                val clampedVel = initialVelocityPxPerSec.coerceIn(-420f, 420f)
+                returnStartedForGesture = true
+                // Soft, continuous spring return — exact same physics at both top and bottom edges.
+                val clampedVel = RubberBandMath.computeReleaseSpringVelocity(startOffset, initialVelocityPxPerSec)
                 returnJob = scope.launch {
-                    overscrollAnim.animateTo(
-                        targetValue = 0f,
-                        initialVelocity = clampedVel,
-                        animationSpec = spring(
-                            dampingRatio = RubberBandMath.SOFT_SPRING_DAMPING_RATIO,
-                            stiffness = RubberBandMath.SOFT_SPRING_STIFFNESS
-                        )
-                    )
+                    try {
+                        animate(
+                            initialValue = startOffset,
+                            targetValue = 0f,
+                            initialVelocity = clampedVel,
+                            animationSpec = spring(
+                                dampingRatio = RubberBandMath.SOFT_SPRING_DAMPING_RATIO,
+                                stiffness = RubberBandMath.SOFT_SPRING_STIFFNESS
+                            )
+                        ) { value, _ ->
+                            visualOffset = value
+                        }
+                        visualOffset = 0f
+                    } finally {
+                        if (!isPointerDown && abs(visualOffset) <= 0.25f) {
+                            visualOffset = 0f
+                        }
+                    }
                 }
             }
 
@@ -182,21 +231,30 @@ fun Modifier.dueTodayRubberBandOverscroll(
                 val bump = RubberBandMath.computeFlingEdgeBump(leftoverVelocity, maxStretchPx)
                 if (abs(bump) < 1f) return
                 cancelReturn()
+                returnStartedForGesture = true
+                val startOffset = visualOffset
                 returnJob = scope.launch {
-                    overscrollAnim.animateTo(
+                    animate(
+                        initialValue = startOffset,
                         targetValue = bump,
                         animationSpec = spring(
                             dampingRatio = 0.96f,
                             stiffness = 320f
                         )
-                    )
-                    overscrollAnim.animateTo(
+                    ) { value, _ ->
+                        visualOffset = value
+                    }
+                    animate(
+                        initialValue = visualOffset,
                         targetValue = 0f,
                         animationSpec = spring(
                             dampingRatio = RubberBandMath.SOFT_SPRING_DAMPING_RATIO,
                             stiffness = RubberBandMath.SOFT_SPRING_STIFFNESS
                         )
-                    )
+                    ) { value, _ ->
+                        visualOffset = value
+                    }
+                    visualOffset = 0f
                 }
             }
         }
@@ -215,8 +273,24 @@ fun Modifier.dueTodayRubberBandOverscroll(
                 val delta = if (orientation == Orientation.Vertical) available.y else available.x
                 if (delta == 0f || abs(controller.virtualPull) < 0.5f) return Offset.Zero
 
-                // Reversing pull direction unwinds smoothly back to 0 without trapping normal scroll.
+                // Guard against phantom opposite-sign deltas caused by graphicsLayer shifting
+                // child LazyColumn coordinates when pulling down at the top edge.
                 if (sign(delta) != sign(controller.virtualPull)) {
+                    if (!RubberBandMath.shouldAllowPreScrollUnwind(
+                            virtualPullPx = controller.virtualPull,
+                            preScrollDeltaPx = delta,
+                            trueFingerStepPx = controller.lastTrueFingerStep,
+                            hasTrueFingerSample = controller.hasTrueFingerSample
+                        )
+                    ) {
+                        // Consume phantom coordinate-shift rebound so LazyColumn neither scrolls
+                        // nor flashes back to 0 while the user is still pulling at the top.
+                        return if (orientation == Orientation.Vertical) {
+                            Offset(0f, delta)
+                        } else {
+                            Offset(delta, 0f)
+                        }
+                    }
                     controller.lastNestedPostScrollEventMs = android.os.SystemClock.uptimeMillis()
                     val consumedAxis = controller.unwindOppositeDelta(delta)
                     return if (orientation == Orientation.Vertical) {
@@ -238,7 +312,18 @@ fun Modifier.dueTodayRubberBandOverscroll(
                 if (abs(remaining) < 0.25f) return Offset.Zero
 
                 controller.lastNestedPostScrollEventMs = android.os.SystemClock.uptimeMillis()
-                controller.applyVirtualDelta(remaining)
+                // Use the true untranslated finger step when pulling further into an active edge
+                // so graphicsLayer translation never attenuates or distorts top vs bottom pull gain.
+                val effectiveStep = if (
+                    controller.hasTrueFingerSample &&
+                    abs(controller.lastTrueFingerStep) >= 0.25f &&
+                    sign(controller.lastTrueFingerStep) == sign(remaining)
+                ) {
+                    controller.lastTrueFingerStep
+                } else {
+                    remaining
+                }
+                controller.applyVirtualDelta(effectiveStep)
                 return if (orientation == Orientation.Vertical) {
                     Offset(0f, remaining)
                 } else {
@@ -247,16 +332,18 @@ fun Modifier.dueTodayRubberBandOverscroll(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                // CRITICAL ROOT-CAUSE FIX:
-                // When already stretched at an edge, consume the edge-ward fling velocity right away
-                // and launch the gentle return spring immediately. Without this, LazyColumn's
-                // DefaultFlingBehavior runs a 2-3s decay animation before calling onPostFling,
-                // freezing the pulled surface in place for 2-3 seconds and then popping back.
-                val hasStretch = abs(controller.virtualPull) > 0.25f || abs(overscrollAnim.value) > 0.25f
+                // Consume edge-ward fling velocity right away when stretched or already returning
+                // so Compose's DefaultFlingBehavior never stalls or fights the gentle return spring.
+                val hasStretch =
+                    abs(controller.virtualPull) > 0.25f ||
+                        abs(controller.visualOffset) > 0.25f ||
+                        controller.returnJob?.isActive == true
                 if (!hasStretch) return Velocity.Zero
 
                 val axisVel = if (orientation == Orientation.Vertical) available.y else available.x
-                controller.startGentleReturn(initialVelocityPxPerSec = axisVel * 0.12f)
+                if (!controller.returnStartedForGesture) {
+                    controller.startGentleReturn(initialVelocityPxPerSec = axisVel)
+                }
                 return if (orientation == Orientation.Vertical) {
                     Velocity(0f, available.y)
                 } else {
@@ -266,49 +353,69 @@ fun Modifier.dueTodayRubberBandOverscroll(
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 val leftoverVel = if (orientation == Orientation.Vertical) available.y else available.x
-                val alreadyReturning = controller.returnJob?.isActive == true
-                if (!alreadyReturning && abs(controller.virtualPull) < 0.5f && abs(overscrollAnim.value) < 0.5f) {
+                val alreadyReturning = controller.returnJob?.isActive == true || controller.returnStartedForGesture
+                if (!alreadyReturning && abs(controller.virtualPull) < 0.5f && abs(controller.visualOffset) < 0.5f) {
                     if (abs(leftoverVel) >= 520f) {
                         controller.applySoftFlingBumpAndReturn(leftoverVel)
                     }
-                } else if (!alreadyReturning && (abs(controller.virtualPull) > 0.25f || abs(overscrollAnim.value) > 0.25f)) {
-                    controller.startGentleReturn(initialVelocityPxPerSec = leftoverVel * 0.1f)
+                } else if (!alreadyReturning && (abs(controller.virtualPull) > 0.25f || abs(controller.visualOffset) > 0.25f)) {
+                    controller.startGentleReturn(initialVelocityPxPerSec = leftoverVel)
                 }
                 return Velocity.Zero
             }
         }
     }
 
-    // Non-consuming Final-pass pointer observer:
-    // 1. Immediately catches mid-flight rebounds on pointer down (zero jump on rapid pulls).
-    // 2. Provides short-content overscroll fallback when a LazyColumn/Column has nothing to scroll
-    //    so both top and bottom edges still stretch gently.
-    // 3. Immediately launches the gentle return spring on finger lift (0ms delay), even after
-    //    pull-and-hold with zero fling velocity.
-    val releaseAndShortContentModifier = Modifier.pointerInput(controller, orientation, touchSlopPx) {
+    // Untranslated parent-space pointer observer (placed BEFORE graphicsLayer):
+    // 1. Records true finger axis steps on PointerEventPass.Initial before graphicsLayer shifts child coords.
+    // 2. Immediately catches mid-flight rebounds on pointer down (zero jump on rapid pulls).
+    // 3. Provides short-content overscroll fallback (using platform touchSlop) when content cannot scroll.
+    // 4. Immediately launches the single gentle return spring on finger lift (0ms delay) symmetrically
+    //    for both top and bottom pulls.
+    val releaseAndShortContentModifier = Modifier.pointerInput(controller, orientation, shortFallbackSlopPx) {
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             controller.isPointerDown = true
+            controller.lastTrueFingerStep = 0f
+            controller.hasTrueFingerSample = false
             controller.catchFromCurrentOffset()
 
             val pointerId = down.id
             val startPos = down.position
-            var prevPos = startPos
+            var prevInitialPos = startPos
+            var prevFinalPos = startPos
             var fallbackAxisLocked = false
             var fallbackCancelled = false
 
             while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Final)
-                val tracked = event.changes.firstOrNull { it.id == pointerId }
-                val anyPressed = event.changes.any { it.pressed }
+                val initialEvent = awaitPointerEvent(PointerEventPass.Initial)
+                val trackedInit = initialEvent.changes.firstOrNull { it.id == pointerId }
+                if (trackedInit != null && trackedInit.pressed) {
+                    val curInit = trackedInit.position
+                    val initStep = if (orientation == Orientation.Vertical) {
+                        curInit.y - prevInitialPos.y
+                    } else {
+                        curInit.x - prevInitialPos.x
+                    }
+                    prevInitialPos = curInit
+                    if (abs(initStep) >= 0.05f) {
+                        controller.lastTrueFingerStep = initStep
+                        controller.hasTrueFingerSample = true
+                    }
+                }
+
+                val finalEvent = awaitPointerEvent(PointerEventPass.Final)
+                val tracked = finalEvent.changes.firstOrNull { it.id == pointerId }
+                val anyPressed = finalEvent.changes.any { it.pressed }
 
                 if (tracked != null && tracked.pressed) {
                     val cur = tracked.position
-                    val stepX = cur.x - prevPos.x
-                    val stepY = cur.y - prevPos.y
-                    prevPos = cur
+                    val stepX = cur.x - prevFinalPos.x
+                    val stepY = cur.y - prevFinalPos.y
+                    prevFinalPos = cur
 
-                    val nestedActive = (android.os.SystemClock.uptimeMillis() - controller.lastNestedPostScrollEventMs) < 40L
+                    val nestedActive =
+                        (android.os.SystemClock.uptimeMillis() - controller.lastNestedPostScrollEventMs) < 90L
                     if (!nestedActive && !tracked.isConsumed && !fallbackCancelled) {
                         val totalDx = cur.x - startPos.x
                         val totalDy = cur.y - startPos.y
@@ -316,9 +423,9 @@ fun Modifier.dueTodayRubberBandOverscroll(
                         val crossTotal = if (orientation == Orientation.Vertical) abs(totalDx) else abs(totalDy)
 
                         if (!fallbackAxisLocked) {
-                            if (crossTotal > touchSlopPx && crossTotal > primaryTotal * 1.15f) {
+                            if (crossTotal > shortFallbackSlopPx && crossTotal > primaryTotal * 1.15f) {
                                 fallbackCancelled = true
-                            } else if (primaryTotal > touchSlopPx && primaryTotal > crossTotal * 1.25f) {
+                            } else if (primaryTotal > shortFallbackSlopPx && primaryTotal > crossTotal * 1.25f) {
                                 fallbackAxisLocked = true
                             }
                         }
@@ -337,7 +444,9 @@ fun Modifier.dueTodayRubberBandOverscroll(
 
                 if (!anyPressed) {
                     controller.isPointerDown = false
-                    if (abs(controller.virtualPull) > 0.25f || abs(overscrollAnim.value) > 0.25f) {
+                    controller.hasTrueFingerSample = false
+                    controller.lastTrueFingerStep = 0f
+                    if (abs(controller.virtualPull) > 0.25f || abs(controller.visualOffset) > 0.25f) {
                         controller.startGentleReturn()
                     }
                     break
@@ -350,7 +459,7 @@ fun Modifier.dueTodayRubberBandOverscroll(
         .then(releaseAndShortContentModifier)
         .nestedScroll(connection)
         .graphicsLayer {
-            val offset = overscrollAnim.value
+            val offset = controller.visualOffset
             if (orientation == Orientation.Vertical) {
                 translationY = offset
             } else {
@@ -359,7 +468,7 @@ fun Modifier.dueTodayRubberBandOverscroll(
         }
         .drawWithContent {
             drawContent()
-            val offset = overscrollAnim.value
+            val offset = controller.visualOffset
             val intensity = (abs(offset) / maxStretchPx).coerceIn(0f, 1f)
             if (intensity > 0.03f) {
                 val glowColor = primaryTint.copy(alpha = 0.20f * intensity)
