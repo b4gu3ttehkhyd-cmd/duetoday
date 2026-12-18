@@ -1005,28 +1005,38 @@ fun DueTodayApp(
 
     // Full-screen Assignment Detail Screen (opened when tapping an assignment)
     val detailItem = uiState.selectedDetailItem
+    val reducedMotionDetail = com.example.ui.theme.rememberReducedMotionEnabled()
+    val detailTransitionState = remember { androidx.compose.animation.core.MutableTransitionState(false) }
     var renderedDetailItem by remember { mutableStateOf(detailItem) }
     if (detailItem != null) {
         renderedDetailItem = detailItem
     }
+    detailTransitionState.targetState = detailItem != null
+    LaunchedEffect(detailTransitionState.isIdle, detailTransitionState.currentState, detailItem) {
+        if (detailTransitionState.isIdle && !detailTransitionState.currentState && detailItem == null) {
+            renderedDetailItem = null
+        }
+    }
     AnimatedVisibility(
-        visible = detailItem != null,
-        enter = fadeIn(tween(240, easing = DueTodayMotion.EaseElegant)) +
-            scaleIn(
-                initialScale = 0.94f,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
-            ) +
-            slideInVertically(
-                animationSpec = spring(dampingRatio = 0.74f, stiffness = 350f)
-            ) { it / 8 },
-        exit = fadeOut(tween(220, easing = DueTodayMotion.EaseInOutStandard)) +
-            scaleOut(
-                targetScale = 0.92f,
-                animationSpec = tween(260, easing = DueTodayMotion.EaseElegant)
-            ) +
-            slideOutVertically(
-                animationSpec = tween(260, easing = DueTodayMotion.EaseElegant)
-            ) { it / 6 }
+        visibleState = detailTransitionState,
+        enter = if (reducedMotionDetail) {
+            androidx.compose.animation.EnterTransition.None
+        } else {
+            fadeIn(tween(190, easing = DueTodayMotion.EaseElegant)) +
+                scaleIn(
+                    initialScale = 0.97f,
+                    animationSpec = tween(210, easing = DueTodayMotion.EaseElegant)
+                )
+        },
+        exit = if (reducedMotionDetail) {
+            androidx.compose.animation.ExitTransition.None
+        } else {
+            fadeOut(tween(150, easing = DueTodayMotion.EaseInOutStandard)) +
+                scaleOut(
+                    targetScale = 0.97f,
+                    animationSpec = tween(160, easing = DueTodayMotion.EaseInOutStandard)
+                )
+        }
     ) {
         val activeDetailItem = detailItem ?: renderedDetailItem
         if (activeDetailItem != null) {

@@ -102,8 +102,8 @@ import {
   updateShowCompletedPref,
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
-} from './firebase.js?v=94';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=100';
+} from './firebase.js?v=95';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=101';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -120,14 +120,15 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=108';
-import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=3';
+} from './modals.js?v=109';
+import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=4';
+import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=1';
 import {
   handleAccessibilityLinkClick,
   isAccessibilityModalOpen,
   openAccessibilityModal
-} from './accessibility-modal.js?v=3';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=3';
+} from './accessibility-modal.js?v=4';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=4';
 import { renderOnboardingWizardModal } from './onboarding.js?v=1';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -161,14 +162,14 @@ import {
   initLiquidGlassStage,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=118';
+} from './liquid-glass-nav.js?v=119';
 import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
 } from './scroll-reveal.js?v=1';
 import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=1';
-import { applyRubberBandContainers, initRubberBandScrolling } from './rubber-band.js?v=1';
+import { applyRubberBandContainers, initRubberBandScrolling } from './rubber-band.js?v=2';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -176,7 +177,7 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=112';
+} from './theme-studio.js?v=113';
 import { renderNoteDetailScreen } from './note-detail.js?v=6';
 import { renderAssignmentDetailScreen } from './assignment-detail.js?v=5';
 import {
@@ -184,8 +185,9 @@ import {
   isDailyRecurringNote,
   isNoteReminderPast
 } from './note-reminder.js?v=2';
+import { PRESENCE_HEARTBEAT_MS } from './presence-utils.js?v=1';
 
-const FALLBACK_WEB_APP_VERSION = 'v127';
+const FALLBACK_WEB_APP_VERSION = 'v128';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -241,10 +243,25 @@ function announceAlert(message) {
   announceLiveRegion(liveAlertRegion, message);
 }
 
+function openPrivacyModalWithLinks(options = {}) {
+  openPrivacyModal({
+    ...options,
+    onOpenTerms: openTermsModalWithLinks
+  });
+}
+
+function openTermsModalWithLinks(options = {}) {
+  openTermsModal({
+    ...options,
+    onOpenPrivacy: openPrivacyModalWithLinks
+  });
+}
+
 function openAccessibilityModalWithLinks(options = {}) {
   openAccessibilityModal({
     ...options,
-    onOpenPrivacy: openPrivacyModal,
+    onOpenPrivacy: openPrivacyModalWithLinks,
+    onOpenTerms: openTermsModalWithLinks,
     onOpenFeedback: ({ category = 'accessibility' } = {}) =>
       openModal({ type: 'feedback', initialCategory: category })
   });
@@ -367,10 +384,31 @@ let unsubAuthState = null;
 let startupAuthWatchdogTimer = null;
 let onboardingCheckedUid = '';
 let pendingOnboardingTimer = null;
+let presenceHeartbeatTimer = null;
 
 const STARTUP_INIT_FIREBASE_TIMEOUT_MS = 8500;
 const STARTUP_EMAIL_LINK_TIMEOUT_MS = 8000;
 const STARTUP_AUTH_WATCHDOG_TIMEOUT_MS = 6500;
+
+function stopPresenceHeartbeat() {
+  if (presenceHeartbeatTimer) {
+    clearInterval(presenceHeartbeatTimer);
+    presenceHeartbeatTimer = null;
+  }
+}
+
+function startPresenceHeartbeat() {
+  stopPresenceHeartbeat();
+  if (!state.user || document.visibilityState !== 'visible') return;
+  presenceHeartbeatTimer = setInterval(() => {
+    if (!state.user || document.visibilityState !== 'visible') {
+      stopPresenceHeartbeat();
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    setUserPresenceCloud(state.user, true, { forceRefresh: true }).catch(() => {});
+  }, PRESENCE_HEARTBEAT_MS);
+}
 
 try {
   window.__dueTodayBoot?.markStarted?.();
@@ -387,6 +425,9 @@ let pendingNoteDetailCloseTimer = null;
 let pendingItemDetailCloseTimer = null;
 let pendingItemDetailPostAnimTimer = null;
 let lastItemDetailOpenedAtMs = 0;
+let detailItemSessionSeq = 0;
+let isClosingAssignmentDetail = false;
+let lastDetailItemTriggerEl = null;
 let lastProgressPct = null;
 let landingAnimDone = false;
 
@@ -937,11 +978,16 @@ function canRefreshCanvasSubmission(item) {
 }
 
 function clearDetailItemState() {
+  if (pendingItemDetailCloseTimer) {
+    clearTimeout(pendingItemDetailCloseTimer);
+    pendingItemDetailCloseTimer = null;
+  }
   if (pendingItemDetailPostAnimTimer) {
     clearTimeout(pendingItemDetailPostAnimTimer);
     pendingItemDetailPostAnimTimer = null;
   }
   lastItemDetailOpenedAtMs = 0;
+  isClosingAssignmentDetail = false;
   state.detailItemKey = null;
   state.detailItemFallback = null;
   state.detailItemCourse = null;
@@ -950,9 +996,64 @@ function clearDetailItemState() {
   state.detailItemProxyNeedsCommentsUpdate = false;
 }
 
+function restoreDetailItemFocus() {
+  const trigger = lastDetailItemTriggerEl;
+  lastDetailItemTriggerEl = null;
+  if (trigger && typeof trigger.focus === 'function' && document.contains(trigger)) {
+    try {
+      trigger.focus({ preventScroll: true });
+    } catch {
+      trigger.focus();
+    }
+  }
+}
+
+function patchOpenAssignmentDetailOverlay() {
+  if (!state.detailItemKey || isClosingAssignmentDetail || !appRoot) return false;
+  const overlay = appRoot.querySelector('.assignment-detail-overlay:not(.closing)');
+  if (!overlay) return false;
+
+  const detailItem =
+    state.items.find(
+      (it) =>
+        (it.docId && it.docId === state.detailItemKey) ||
+        (it.itemId && it.itemId === state.detailItemKey)
+    ) || state.detailItemFallback;
+  if (!detailItem) return false;
+
+  const detailCourse =
+    state.courses.find(
+      (c) => c.docId === detailItem.courseId || c.courseId === detailItem.courseId
+    ) || state.detailItemCourse || null;
+
+  const prevScrollTop = overlay.querySelector('.note-detail-scroll')?.scrollTop || 0;
+  const inner = renderAssignmentDetailScreen({
+    item: detailItem,
+    course: detailCourse,
+    isRefreshingSubmission: Boolean(state.detailItemRefreshing),
+    canRefreshSubmission: Boolean(state.detailItemCanRefresh),
+    proxyNeedsCommentsUpdate: Boolean(state.detailItemProxyNeedsCommentsUpdate),
+    onRefreshSubmission: (targetItem) => refreshAssignmentSubmissionWeb(targetItem, { silent: false }),
+    onBack: closeAssignmentDetailScreen,
+    onToggleComplete: requestToggleItem,
+    onStartFocus: handleStartFocusForItem,
+    onCopy: (text) => copyText(text, 'Assignment details copied to clipboard')
+  });
+  overlay.classList.remove('is-entering');
+  overlay.replaceChildren(inner);
+  const nextScroll = overlay.querySelector('.note-detail-scroll');
+  if (nextScroll && prevScrollTop > 0) {
+    nextScroll.scrollTop = prevScrollTop;
+  }
+  applyRubberBandContainers(overlay);
+  return true;
+}
+
 function openAssignmentDetailScreen(item, course) {
   const key = item?.docId || item?.itemId;
   if (!key) return;
+  detailItemSessionSeq += 1;
+  const wasClosedOrClosing = !state.detailItemKey || isClosingAssignmentDetail;
   if (pendingItemDetailCloseTimer) {
     clearTimeout(pendingItemDetailCloseTimer);
     pendingItemDetailCloseTimer = null;
@@ -965,9 +1066,20 @@ function openAssignmentDetailScreen(item, course) {
     clearTimeout(pendingNoteDetailCloseTimer);
     pendingNoteDetailCloseTimer = null;
   }
+  isClosingAssignmentDetail = false;
   state.detailNoteDocId = null;
+
+  const activeEl = document.activeElement;
+  if (
+    wasClosedOrClosing &&
+    activeEl instanceof HTMLElement &&
+    !activeEl.closest('.assignment-detail-overlay')
+  ) {
+    lastDetailItemTriggerEl = activeEl;
+  }
+
   const canRefresh = canRefreshCanvasSubmission(item);
-  if (state.detailItemKey !== key) {
+  if (wasClosedOrClosing || state.detailItemKey !== key) {
     pendingNavAnim = 'item-detail-in';
     lastItemDetailOpenedAtMs = Date.now();
   }
@@ -978,13 +1090,25 @@ function openAssignmentDetailScreen(item, course) {
   state.detailItemRefreshing = canRefresh;
   state.detailItemProxyNeedsCommentsUpdate = false;
   render();
+
+  const backBtn = appRoot?.querySelector('.assignment-detail-overlay .note-detail-header .icon-btn');
+  if (backBtn instanceof HTMLElement) {
+    try {
+      backBtn.focus({ preventScroll: true });
+    } catch {
+      backBtn.focus();
+    }
+  }
+
   if (canRefresh) {
-    refreshAssignmentSubmissionWeb(item, { silent: true });
+    refreshAssignmentSubmissionWeb(item, { silent: true, sessionSeq: detailItemSessionSeq });
   }
 }
 
 function closeAssignmentDetailScreen() {
-  if (!state.detailItemKey) return;
+  if (!state.detailItemKey || isClosingAssignmentDetail) return;
+  detailItemSessionSeq += 1;
+  isClosingAssignmentDetail = true;
   if (pendingItemDetailCloseTimer) {
     clearTimeout(pendingItemDetailCloseTimer);
     pendingItemDetailCloseTimer = null;
@@ -993,22 +1117,31 @@ function closeAssignmentDetailScreen() {
     clearTimeout(pendingItemDetailPostAnimTimer);
     pendingItemDetailPostAnimTimer = null;
   }
+  const reducedMotion = Boolean(
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
   const overlay = appRoot?.querySelector('.assignment-detail-overlay');
-  if (overlay) {
+  if (overlay && !reducedMotion) {
     overlay.classList.remove('is-entering');
     overlay.classList.add('closing');
+    const closeSeq = detailItemSessionSeq;
     pendingItemDetailCloseTimer = setTimeout(() => {
       pendingItemDetailCloseTimer = null;
+      if (closeSeq !== detailItemSessionSeq) return;
       clearDetailItemState();
       render();
-    }, 155);
+      restoreDetailItemFocus();
+    }, 150);
   } else {
     clearDetailItemState();
     render();
+    restoreDetailItemFocus();
   }
 }
 
-async function refreshAssignmentSubmissionWeb(item, { silent = false } = {}) {
+async function refreshAssignmentSubmissionWeb(item, { silent = false, sessionSeq = detailItemSessionSeq } = {}) {
   if (!item || !canRefreshCanvasSubmission(item)) return;
   const itemId = String(item.itemId || '');
   const assignmentId = itemId.slice('asgn_'.length);
@@ -1017,33 +1150,24 @@ async function refreshAssignmentSubmissionWeb(item, { silent = false } = {}) {
   const proxyUrl = getCanvasProxyUrl();
 
   const matchesActiveDetail = () => Boolean(
+    !isClosingAssignmentDetail &&
+    sessionSeq === detailItemSessionSeq &&
     state.detailItemKey &&
     (state.detailItemKey === item.docId ||
       state.detailItemKey === itemId ||
       state.detailItemFallback?.itemId === itemId)
   );
 
-  const scheduleOrRenderDetail = () => {
+  const updateDetailQuietly = () => {
     if (!matchesActiveDetail()) return;
-    const elapsed = Date.now() - lastItemDetailOpenedAtMs;
-    if (silent && lastItemDetailOpenedAtMs > 0 && elapsed < 580) {
-      if (pendingItemDetailPostAnimTimer) {
-        clearTimeout(pendingItemDetailPostAnimTimer);
-      }
-      pendingItemDetailPostAnimTimer = setTimeout(() => {
-        pendingItemDetailPostAnimTimer = null;
-        if (matchesActiveDetail()) {
-          render();
-        }
-      }, 580 - elapsed);
-    } else {
+    if (!patchOpenAssignmentDetailOverlay()) {
       render();
     }
   };
 
   if (matchesActiveDetail() && !state.detailItemRefreshing) {
     state.detailItemRefreshing = true;
-    render();
+    updateDetailQuietly();
   }
 
   try {
@@ -1082,19 +1206,17 @@ async function refreshAssignmentSubmissionWeb(item, { silent = false } = {}) {
       state.detailItemFallback = latestItem;
       state.detailItemRefreshing = false;
       state.detailItemProxyNeedsCommentsUpdate = Boolean(proxyNeedsCommentsUpdate);
-      scheduleOrRenderDetail();
-    } else if (submission) {
-      render();
+      updateDetailQuietly();
     }
-    if (!silent) {
+    if (!silent && !isClosingAssignmentDetail) {
       showToast(submission ? 'Grade & comments updated' : 'No new submission updates yet');
     }
   } catch (err) {
     if (matchesActiveDetail()) {
       state.detailItemRefreshing = false;
-      scheduleOrRenderDetail();
+      updateDetailQuietly();
     }
-    if (!silent) {
+    if (!silent && !isClosingAssignmentDetail) {
       showToast(err?.message || 'Could not refresh grade from Canvas');
     }
   }
@@ -1277,7 +1399,7 @@ function closeNoteDetailScreen() {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (isPrivacyModalOpen() || isAccessibilityModalOpen()) {
+    if (isPrivacyModalOpen() || isTermsModalOpen() || isAccessibilityModalOpen()) {
       return;
     }
     if (state.modal) {
@@ -1606,8 +1728,9 @@ async function handleSignOut() {
   clearCanvasConnection(leavingUser?.uid, { purgeAll: true });
   render();
   try {
+    stopPresenceHeartbeat();
     if (leavingUser) {
-      await setUserPresenceCloud(leavingUser, false).catch(() => {});
+      await setUserPresenceCloud(leavingUser, false, { forceRefresh: true }).catch(() => {});
     }
     // Always wipe device-stored Canvas tokens & cached coursework on sign-out (protects shared school computers).
     clearCanvasConnection(leavingUser?.uid, { purgeAll: true });
@@ -3454,7 +3577,8 @@ function render() {
         },
         onOpenIosGuide: () => openModal({ type: 'ios' }),
         onOpenFeedback: ({ category = 'bug' } = {}) => openModal({ type: 'feedback', initialCategory: category }),
-        onOpenPrivacy: openPrivacyModal,
+        onOpenPrivacy: openPrivacyModalWithLinks,
+        onOpenTerms: openTermsModalWithLinks,
         onOpenAccessibility: openAccessibilityModalWithLinks
       })
     );
@@ -3794,7 +3918,7 @@ function renderWorkspaceShell(navAnim = null, isFirstTabVisit = false) {
   }
 
   let assignmentDetailOverlay = null;
-  if (state.detailItemKey && !state.geminiOpen && !state.detailNoteDocId) {
+  if (state.detailItemKey && !isClosingAssignmentDetail && !state.geminiOpen && !state.detailNoteDocId) {
     const detailItem =
       state.items.find(
         (it) =>
@@ -3825,7 +3949,13 @@ function renderWorkspaceShell(navAnim = null, isFirstTabVisit = false) {
         {
           className: `note-detail-overlay assignment-detail-overlay${navAnim === 'item-detail-in' ? ' is-entering' : ''}`,
           role: 'dialog',
-          'aria-label': detailItem.title ? `Assignment Details: ${detailItem.title}` : 'Assignment Details'
+          'aria-modal': 'true',
+          'aria-label': detailItem.title ? `Assignment Details: ${detailItem.title}` : 'Assignment Details',
+          onClick: (e) => {
+            if (e.target === assignmentDetailOverlay) {
+              closeAssignmentDetailScreen();
+            }
+          }
         },
         inner
       );
@@ -6216,11 +6346,19 @@ function renderDataAndPrivacyAccountCard() {
           {
             href: './privacy.html',
             className: 'site-footer-link',
-            onClick: (e) => handlePrivacyLinkClick(e, openPrivacyModal)
+            onClick: (e) => handlePrivacyLinkClick(e, openPrivacyModalWithLinks)
           },
           'Privacy & Security Policy'
         ),
-        el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use'),
+        el(
+          'a',
+          {
+            href: './terms.html',
+            className: 'site-footer-link',
+            onClick: (e) => handleTermsLinkClick(e, openTermsModalWithLinks)
+          },
+          'Terms of Use'
+        ),
         el(
           'a',
           {
@@ -6584,7 +6722,8 @@ function renderModal() {
           state.demoMode = true;
           render();
         },
-        onOpenPrivacy: openPrivacyModal
+        onOpenPrivacy: openPrivacyModalWithLinks,
+        onOpenTerms: openTermsModalWithLinks
       })
     );
   } else if (state.modal.type === 'completeEmailLink') {
@@ -6920,7 +7059,8 @@ async function bootstrap() {
         reconcileFocusTimer();
         checkForAppUpdate({ silent: true, forceReload: false });
         if (state.user) {
-          setUserPresenceCloud(state.user, true).catch(() => {});
+          setUserPresenceCloud(state.user, true, { forceRefresh: true }).catch(() => {});
+          startPresenceHeartbeat();
         }
         if (state.user && isCanvasConnected() && !state.canvasSyncing) {
           const last = state.canvasConn?.lastSyncMillis || 0;
@@ -6929,12 +7069,20 @@ async function bootstrap() {
           }
         }
       } else if (document.visibilityState === 'hidden') {
+        stopPresenceHeartbeat();
         if (state.user) {
           setUserPresenceCloud(state.user, false, { keepalive: true }).catch(() => {});
         }
       }
     });
     window.addEventListener('pagehide', () => {
+      stopPresenceHeartbeat();
+      if (state.user) {
+        setUserPresenceCloud(state.user, false, { keepalive: true }).catch(() => {});
+      }
+    });
+    window.addEventListener('beforeunload', () => {
+      stopPresenceHeartbeat();
       if (state.user) {
         setUserPresenceCloud(state.user, false, { keepalive: true }).catch(() => {});
       }
@@ -6946,7 +7094,8 @@ async function bootstrap() {
       }
       if (state.user) {
         if (document.visibilityState === 'visible') {
-          setUserPresenceCloud(state.user, true).catch(() => {});
+          setUserPresenceCloud(state.user, true, { forceRefresh: true }).catch(() => {});
+          startPresenceHeartbeat();
         }
         reconnectCloudSync(state.user.uid).then((res) => {
           if (!state.user) return;
@@ -6976,7 +7125,8 @@ async function bootstrap() {
         reconcileFocusTimer();
         checkForAppUpdate({ silent: true, forceReload: false });
         if (state.user && document.visibilityState === 'visible') {
-          setUserPresenceCloud(state.user, true).catch(() => {});
+          setUserPresenceCloud(state.user, true, { forceRefresh: true }).catch(() => {});
+          startPresenceHeartbeat();
         }
       }
     });
@@ -7030,7 +7180,9 @@ async function bootstrap() {
       const hash = String(window.location.hash || '').toLowerCase();
       const params = new URLSearchParams(window.location.search || '');
       if (hash === '#privacy' || params.get('privacy') === '1') {
-        openPrivacyModal();
+        openPrivacyModalWithLinks();
+      } else if (hash === '#terms' || params.get('terms') === '1') {
+        openTermsModalWithLinks();
       } else if (hash === '#accessibility' || params.get('accessibility') === '1') {
         openAccessibilityModalWithLinks();
       }
@@ -7063,6 +7215,7 @@ async function bootstrap() {
       const nextUid = user?.uid || '';
       if (!user || nextUid !== activeAuthUid) {
         authSessionGeneration += 1;
+        stopPresenceHeartbeat();
         clearPresenceSessionCache();
         resetWorkspaceStateForAccountSwitch();
       } else {
@@ -7087,7 +7240,8 @@ async function bootstrap() {
         state.authError = null;
         try {
           if (document.visibilityState === 'visible') {
-            setUserPresenceCloud(user, true).catch(() => {});
+            setUserPresenceCloud(user, true, { forceRefresh: true }).catch(() => {});
+            startPresenceHeartbeat();
           }
           state.canvasConn = loadSavedCanvasConnection(user.uid);
           state.hiddenDueCourseIds = loadHiddenDueCourseIds(user.uid);
@@ -7164,6 +7318,7 @@ function initMainTabSwipeGesture() {
         state.detailItemKey ||
         state.modal ||
         isPrivacyModalOpen() ||
+        isTermsModalOpen() ||
         isAccessibilityModalOpen() ||
         (modalRoot && modalRoot.children.length > 0)
       ) {

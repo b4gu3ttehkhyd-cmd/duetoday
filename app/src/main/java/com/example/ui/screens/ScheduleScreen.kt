@@ -7,6 +7,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,6 +75,7 @@ import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueBucket
@@ -99,7 +101,9 @@ fun ScheduleScreen(
     }
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .dueTodayRubberBandOverscroll(Orientation.Vertical),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -297,6 +301,7 @@ fun ScheduleScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .tabStaggeredEntrance(3)
+                    .dueTodayRubberBandOverscroll(Orientation.Horizontal)
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -444,6 +449,7 @@ fun ScheduleScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .dueTodayRubberBandOverscroll(Orientation.Horizontal)
                         .horizontalScroll(rememberScrollState())
                         .tabStaggeredEntrance(4),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

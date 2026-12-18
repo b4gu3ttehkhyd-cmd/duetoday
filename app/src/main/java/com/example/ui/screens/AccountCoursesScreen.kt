@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -112,6 +113,7 @@ import com.example.ui.WorkspaceSyncStatus
 import com.example.ui.components.AsyncButtonContent
 import com.example.ui.components.GradeBadge
 import com.example.ui.components.HoldToConfirmDestructiveButton
+import com.example.ui.components.TermsOfUseDialog
 import com.example.ui.components.errorShake
 import com.example.ui.components.rememberAsyncButtonPhase
 import androidx.compose.foundation.clickable
@@ -122,6 +124,7 @@ import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassToggle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.tabStaggeredEntrance
@@ -159,6 +162,7 @@ fun AccountCoursesScreen(
     var showDisconnectDialog by remember { mutableStateOf(false) }
     var showSignOutDialog by remember { mutableStateOf(false) }
     var showLinkPasswordDialog by remember { mutableStateOf(false) }
+    var showTermsDialog by remember { mutableStateOf(false) }
     var hasPasswordLogin by remember(uiState.signedInEmail) { mutableStateOf(currentUserHasPasswordLogin()) }
     var passwordLinkNotice by remember { mutableStateOf<String?>(null) }
     var notifPermissionDenied by remember { mutableStateOf(false) }
@@ -191,7 +195,9 @@ fun AccountCoursesScreen(
 
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .dueTodayRubberBandOverscroll(Orientation.Vertical),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -1316,6 +1322,7 @@ fun AccountCoursesScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .dueTodayRubberBandOverscroll(Orientation.Horizontal)
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -1661,7 +1668,7 @@ fun AccountCoursesScreen(
                             )
                         }
                         OutlinedButton(
-                            onClick = { openExternalDoc("https://duetodays.com/terms.html") },
+                            onClick = { showTermsDialog = true },
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
@@ -1715,6 +1722,16 @@ fun AccountCoursesScreen(
         item(key = "courses_bottom_spacer") {
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showTermsDialog) {
+        TermsOfUseDialog(
+            onDismiss = { showTermsDialog = false },
+            onOpenInBrowser = {
+                showTermsDialog = false
+                openExternalDoc("https://duetodays.com/terms.html")
+            }
+        )
     }
 
     if (showDisconnectDialog) {

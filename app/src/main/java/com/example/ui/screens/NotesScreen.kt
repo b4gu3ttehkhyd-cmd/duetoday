@@ -65,6 +65,7 @@ import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import androidx.compose.foundation.lazy.itemsIndexed
+import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.tabStaggeredEntrance
@@ -87,7 +88,9 @@ fun NotesScreen(
 
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .dueTodayRubberBandOverscroll(androidx.compose.foundation.gestures.Orientation.Vertical),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -120,6 +123,7 @@ fun NotesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .tabStaggeredEntrance(1)
+                    .dueTodayRubberBandOverscroll(androidx.compose.foundation.gestures.Orientation.Horizontal)
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {

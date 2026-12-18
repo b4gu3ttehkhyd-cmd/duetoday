@@ -503,22 +503,14 @@ function createLiquidGlassStageController() {
       return info;
     };
 
-    const hasDetailOverlay = Boolean(appRoot.querySelector('.note-detail-overlay:not(.closing)'));
-
     for (let i = 0; i < found.length; i++) {
       const node = found[i];
       if (
         node.closest('.mobile-bottom-nav-wrap') ||
         node.closest('.gemini-overlay') ||
-        node.closest('.note-detail-overlay.closing') ||
+        node.closest('.note-detail-overlay') ||
         node.closest('.pulse-card') ||
         node.closest('.hero-card')
-      ) {
-        continue;
-      }
-      if (
-        hasDetailOverlay &&
-        (node.closest('.workspace-main') || node.closest('.fab-extended'))
       ) {
         continue;
       }

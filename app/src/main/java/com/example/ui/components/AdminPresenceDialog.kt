@@ -36,7 +36,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +55,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.cloud.CloudUserPresence
+import com.example.data.cloud.PresencePolicy
+import com.example.ui.theme.dueTodayRubberBandOverscroll
+import androidx.compose.foundation.gestures.Orientation
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -65,8 +73,18 @@ fun AdminPresenceDialog(
     onRefresh: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val onlineUsers = remember(presenceUsers) { presenceUsers.filter { it.online } }
-    val offlineUsers = remember(presenceUsers) { presenceUsers.filter { !it.online } }
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowMillis = System.currentTimeMillis()
+        }
+    }
+    val partitioned = remember(presenceUsers, nowMillis) {
+        PresencePolicy.partitionAndSort(presenceUsers, nowMillis = nowMillis)
+    }
+    val onlineUsers = partitioned.onlineUsers
+    val offlineUsers = partitioned.offlineUsers
     val refreshPhase = rememberAsyncButtonPhase(
         isBusy = isPresenceLoading,
         hasError = !presenceErrorMessage.isNullOrBlank()
@@ -275,6 +293,7 @@ fun AdminPresenceDialog(
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .fillMaxWidth()
+                            .dueTodayRubberBandOverscroll(Orientation.Vertical)
                             .testTag("admin_presence_list"),
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -301,7 +320,7 @@ fun AdminPresenceDialog(
                                 items = onlineUsers,
                                 key = { "on_${it.userId.ifBlank { it.id }}" }
                             ) { user ->
-                                AdminPresenceUserCard(user = user)
+                                AdminPresenceUserCard(user = user, nowMillis = nowMillis)
                             }
                         }
                         if (offlineUsers.isNotEmpty()) {
@@ -318,7 +337,7 @@ fun AdminPresenceDialog(
                                 items = offlineUsers,
                                 key = { "off_${it.userId.ifBlank { it.id }}" }
                             ) { user ->
-                                AdminPresenceUserCard(user = user)
+                                AdminPresenceUserCard(user = user, nowMillis = nowMillis)
                             }
                         }
                     }
@@ -347,28 +366,32 @@ fun AdminPresenceDialog(
 @Composable
 private fun AdminPresenceUserCard(
     user: CloudUserPresence,
+    nowMillis: Long,
     modifier: Modifier = Modifier
 ) {
+    val isEffectivelyOnline = remember(user.online, user.lastChangedAtMillis, nowMillis) {
+        PresencePolicy.isEffectivelyOnline(user, nowMillis = nowMillis)
+    }
     val platformLabel = when (user.platform.uppercase()) {
         "ANDROID" -> "Android"
         "IOS_PWA" -> "iPhone PWA"
         "WEB" -> "Web"
         else -> user.platform
     }
-    val statusText = remember(user.online, user.lastChangedAtMillis) {
-        formatPresenceStatus(user.online, user.lastChangedAtMillis)
+    val statusText = remember(user.online, user.lastChangedAtMillis, nowMillis) {
+        PresencePolicy.formatStatusLabel(user, nowMillis = nowMillis)
     }
-    val dotColor = if (user.online) Color(0xFF10B981) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+    val dotColor = if (isEffectivelyOnline) Color(0xFF10B981) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
     Surface(
         shape = MaterialTheme.shapes.large,
-        color = if (user.online) {
+        color = if (isEffectivelyOnline) {
             Color(0xFF10B981).copy(alpha = 0.06f)
         } else {
             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
         },
         border = BorderStroke(
             width = 1.dp,
-            color = if (user.online) {
+            color = if (isEffectivelyOnline) {
                 Color(0xFF10B981).copy(alpha = 0.32f)
             } else {
                 MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
@@ -412,7 +435,7 @@ private fun AdminPresenceUserCard(
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (user.online) Color(0xFF059669) else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isEffectivelyOnline) Color(0xFF059669) else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Surface(
@@ -429,18 +452,4 @@ private fun AdminPresenceUserCard(
             }
         }
     }
-}
-
-private fun formatPresenceStatus(online: Boolean, lastChangedAtMillis: Long): String {
-    if (lastChangedAtMillis <= 0L) {
-        return if (online) "Online now" else "Offline"
-    }
-    val diffSec = ((System.currentTimeMillis() - lastChangedAtMillis) / 1000L).coerceAtLeast(0L)
-    val rel = when {
-        diffSec < 60L -> "just now"
-        diffSec < 3600L -> "${diffSec / 60L}m ago"
-        diffSec < 86400L -> "${diffSec / 3600L}h ago"
-        else -> "${diffSec / 86400L}d ago"
-    }
-    return if (online) "Online · active $rel" else "Offline · left $rel"
 }

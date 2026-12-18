@@ -1828,7 +1828,7 @@ class CloudSyncRepository(
     }
 
     /**
-     * Admin-only on-demand fetch of all user presence records (no constant live syncing).
+     * Admin-only on-demand fetch of all user presence records, ordered by effective online freshness.
      */
     suspend fun fetchAllUserPresenceAdmin(): Result<List<CloudUserPresence>> {
         val path = "user_presence"
@@ -1836,13 +1836,11 @@ class CloudSyncRepository(
             withTimeout(20_000L) {
                 withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
                     val snap = userPresenceCollection().get(Source.SERVER).await()
-                    snap.toObjects(
+                    val docs = snap.toObjects(
                         CloudUserPresence::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedWith(
-                        compareByDescending<CloudUserPresence> { it.online }
-                            .thenByDescending { it.lastChangedAtMillis }
                     )
+                    PresencePolicy.partitionAndSort(docs).sortedUsers
                 }
             }
         }

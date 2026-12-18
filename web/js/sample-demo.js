@@ -4,7 +4,7 @@ import {
   getLiquidGlassBottomNav,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=118';
+} from './liquid-glass-nav.js?v=119';
 import {
   markScrollReveal,
   observeScrollReveals,

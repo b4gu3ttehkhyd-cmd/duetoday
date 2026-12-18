@@ -102,7 +102,9 @@ import com.example.ui.theme.DueTodayLogoMark
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
+import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
+import androidx.compose.foundation.gestures.Orientation
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.staggeredEntrance
 import com.example.ui.theme.tickerContentTransform
@@ -251,6 +253,7 @@ fun AuthScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 560.dp)
+                    .dueTodayRubberBandOverscroll(Orientation.Vertical)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)

@@ -13,6 +13,11 @@ import {
   sanitizeSafeRelativePath,
   validatePasswordBounds
 } from './security-utils.js?v=2';
+import {
+  PRESENCE_HEARTBEAT_MS,
+  isPresenceEffectivelyOnline,
+  isPresenceStaleSession
+} from './presence-utils.js?v=1';
 
 const FIREBASE_SDK_VERSION = '13.4.0';
 const DEFAULT_CANVAS_PROXY_URL = 'https://duetoday-canvas-proxy.jeffreythepie.workers.dev';
@@ -793,9 +798,9 @@ export async function sendAdminVerificationEmailCloud() {
   await withAuthTimeout(authMod.sendEmailVerification(user), 15_000, 'Send verification email');
 }
 
-/* ---------- EVENT-ONLY USER PRESENCE (ONLINE / OFFLINE TRANSITIONS ONLY) ---------- */
+/* ---------- USER PRESENCE WITH FOREGROUND HEARTBEAT & EXPIRY ---------- */
 
-let lastPublishedPresence = { uid: '', online: null };
+let lastPublishedPresence = { uid: '', online: null, atMs: 0 };
 let presenceDocExistsUid = '';
 let cachedPresenceAuth = { uid: '', headers: null };
 
@@ -816,27 +821,38 @@ function detectPresencePlatform() {
 }
 
 export function clearPresenceSessionCache() {
-  lastPublishedPresence = { uid: '', online: null };
+  lastPublishedPresence = { uid: '', online: null, atMs: 0 };
   presenceDocExistsUid = '';
   cachedPresenceAuth = { uid: '', headers: null };
 }
 
 /**
- * Writes the signed-in user's online/offline status ONLY when state actually changes.
- * Zero heartbeats, zero polling — fires strictly on sign-in, visibilitychange, pagehide, or sign-out.
+ * Writes the signed-in user's online/offline presence status.
+ * Deduplicates rapid identical transitions while allowing foreground heartbeat refreshes
+ * and guaranteed offline writes on sign-out / hide / tab close.
  */
-export async function setUserPresenceCloud(user, online, { keepalive = false } = {}) {
+export async function setUserPresenceCloud(
+  user,
+  online,
+  { keepalive = false, forceRefresh = false } = {}
+) {
   const uid = String(user?.uid || '').trim();
   if (!uid || !loadedProjectId) return;
   const targetOnline = Boolean(online);
+  const nowMs = Date.now();
 
-  // Deduplicate identical transitions so redundant lifecycle callbacks never write to Firestore.
-  if (lastPublishedPresence.uid === uid && lastPublishedPresence.online === targetOnline) {
+  const sameState = lastPublishedPresence.uid === uid && lastPublishedPresence.online === targetOnline;
+  const heartbeatDue =
+    targetOnline &&
+    lastPublishedPresence.atMs > 0 &&
+    nowMs - lastPublishedPresence.atMs >= Math.max(30_000, PRESENCE_HEARTBEAT_MS - 10_000);
+
+  // Deduplicate rapid identical transitions unless explicitly forced or due for a foreground heartbeat.
+  if (sameState && !forceRefresh && !heartbeatDue) {
     return;
   }
-  lastPublishedPresence = { uid, online: targetOnline };
+  lastPublishedPresence = { uid, online: targetOnline, atMs: nowMs };
 
-  const nowMs = Date.now();
   const cleanEmail = String(user?.email || '').trim().slice(0, 200);
   const cleanDisplayName = String(user?.displayName || cleanEmail.split('@')[0] || 'Student')
     .trim()
@@ -847,7 +863,7 @@ export async function setUserPresenceCloud(user, online, { keepalive = false } =
   // Fast keepalive path for tab hide / browser close so the browser finishes the offline commit
   // synchronously without waiting on async getIdToken() during teardown.
   if (keepalive && !targetOnline) {
-    if (cachedPresenceAuth.uid === uid && cachedPresenceAuth.headers && presenceDocExistsUid === uid) {
+    if (cachedPresenceAuth.uid === uid && cachedPresenceAuth.headers) {
       const updateWrite = buildRestWrite({
         relPath,
         fields: {
@@ -930,7 +946,7 @@ export async function setUserPresenceCloud(user, online, { keepalive = false } =
   } catch (err) {
     // Allow a future transition to retry if the write failed (e.g. briefly offline).
     if (lastPublishedPresence.uid === uid && lastPublishedPresence.online === targetOnline) {
-      lastPublishedPresence = { uid, online: null };
+      lastPublishedPresence = { uid, online: null, atMs: 0 };
     }
     throw err;
   }
@@ -967,15 +983,25 @@ export async function fetchAllUserPresenceAdmin() {
     }
   }
 
+  const nowMs = Date.now();
   return (docs || [])
-    .map((d) => ({
-      userId: String(d.userId || d.docId || d.id || ''),
-      email: String(d.email || ''),
-      displayName: String(d.displayName || ''),
-      online: Boolean(d.online),
-      platform: String(d.platform || 'WEB').toUpperCase(),
-      lastChangedAtMillis: Number(d.lastChangedAtMillis) || 0
-    }))
+    .map((d) => {
+      const rawOnline = Boolean(d.online);
+      const lastChangedAtMillis = Number(d.lastChangedAtMillis) || 0;
+      const base = { online: rawOnline, lastChangedAtMillis };
+      const effectiveOnline = isPresenceEffectivelyOnline(base, nowMs);
+      const stale = isPresenceStaleSession(base, nowMs);
+      return {
+        userId: String(d.userId || d.docId || d.id || ''),
+        email: String(d.email || ''),
+        displayName: String(d.displayName || ''),
+        rawOnline,
+        online: effectiveOnline,
+        stale,
+        platform: String(d.platform || 'WEB').toUpperCase(),
+        lastChangedAtMillis
+      };
+    })
     .sort((a, b) => {
       if (a.online !== b.online) return a.online ? -1 : 1;
       return (b.lastChangedAtMillis || 0) - (a.lastChangedAtMillis || 0);

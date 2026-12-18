@@ -171,6 +171,7 @@ export function buildAccessibilityContentNodes({
   headingId = 'accessibility-title',
   subtitleId = 'accessibility-subtitle',
   onOpenPrivacy = null,
+  onOpenTerms = null,
   onOpenFeedback = null
 }) {
   const c = ACCESSIBILITY_STATEMENT_CONTENT;
@@ -287,7 +288,21 @@ export function buildAccessibilityContentNodes({
   } else {
     actions.push(el('a', { href: './privacy.html', className: 'btn btn-outline btn-sm' }, 'Read Privacy Policy'));
   }
-  actions.push(el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Read Terms of Use'));
+  if (typeof onOpenTerms === 'function') {
+    actions.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-outline btn-sm',
+          onClick: onOpenTerms
+        },
+        'Read Terms of Use'
+      )
+    );
+  } else {
+    actions.push(el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Read Terms of Use'));
+  }
 
   nodes.push(
     el(

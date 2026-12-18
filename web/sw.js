@@ -1,27 +1,30 @@
-const CACHE_NAME = 'duetoday-shell-v132';
+const CACHE_NAME = 'duetoday-shell-v133';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './privacy.html',
   './terms.html',
   './accessibility.html',
-  './styles.css?v=140',
+  './styles.css?v=141',
   './js/canonical-redirect.js?v=2',
   './js/boot-watchdog.js?v=1',
-  './js/app.js?v=165',
+  './js/app.js?v=166',
   './js/privacy-theme.js?v=1',
   './js/privacy-content.js?v=3',
-  './js/privacy-modal.js?v=3',
+  './js/privacy-modal.js?v=4',
   './js/privacy-page.js?v=3',
-  './js/accessibility-content.js?v=2',
-  './js/accessibility-modal.js?v=3',
-  './js/accessibility-page.js?v=2',
+  './js/terms-content.js?v=1',
+  './js/terms-modal.js?v=1',
+  './js/terms-page.js?v=1',
+  './js/accessibility-content.js?v=3',
+  './js/accessibility-modal.js?v=4',
+  './js/accessibility-page.js?v=3',
   './js/schedule-scanner.js?v=2',
   './js/scroll-reveal.js?v=1',
   './js/wheel-scroll.js?v=1',
-  './js/rubber-band.js?v=1',
-  './js/liquid-glass-nav.js?v=118',
-  './js/theme-studio.js?v=112',
+  './js/rubber-band.js?v=2',
+  './js/liquid-glass-nav.js?v=119',
+  './js/theme-studio.js?v=113',
   './js/ai.js?v=94',
   './js/canvas.js?v=55',
   './js/canvas-modal.js?v=62',
@@ -29,11 +32,12 @@ const APP_SHELL_ASSETS = [
   './js/assignment-detail.js?v=5',
   './js/note-detail.js?v=6',
   './js/note-reminder.js?v=2',
-  './js/landing.js?v=100',
-  './js/sample-demo.js?v=3',
+  './js/landing.js?v=101',
+  './js/sample-demo.js?v=4',
   './js/onboarding.js?v=1',
-  './js/modals.js?v=108',
-  './js/firebase.js?v=94',
+  './js/modals.js?v=109',
+  './js/firebase.js?v=95',
+  './js/presence-utils.js?v=1',
   './js/formatters.js?v=33',
   './js/dom.js?v=86',
   './js/security-utils.js?v=2',
@@ -108,6 +112,7 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('build-info.json') ||
     url.pathname.endsWith('web-version.json') ||
     url.pathname.endsWith('firebase-config.json') ||
+    url.pathname.endsWith('llms.txt') ||
     url.pathname.endsWith('robots.txt') ||
     url.pathname.endsWith('sitemap.xml')
   ) {

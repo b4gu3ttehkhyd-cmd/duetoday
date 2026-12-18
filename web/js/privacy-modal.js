@@ -1,7 +1,7 @@
 import { el, icon } from './dom.js?v=86';
 import { PRIVACY_POLICY_CONTENT, buildPrivacyContentNodes } from './privacy-content.js?v=3';
 import { applyTriggerOriginToElement, syncStageFocus } from './motion-effects.js?v=3';
-import { applyRubberBandContainers } from './rubber-band.js?v=1';
+import { applyRubberBandContainers } from './rubber-band.js?v=2';
 
 /**
  * Instant in-page Privacy & Security dialog mounted on a dedicated top-layer root
@@ -121,7 +121,7 @@ export function isPrivacyModalOpen() {
   return Boolean(overlayBackdrop && overlayBackdrop.isConnected && !overlayBackdrop.classList.contains('closing'));
 }
 
-export function openPrivacyModal({ triggerEl = null } = {}) {
+export function openPrivacyModal({ triggerEl = null, onOpenTerms = null } = {}) {
   ensureGlobalListeners();
 
   if (closingTimer) {
@@ -193,6 +193,15 @@ export function openPrivacyModal({ triggerEl = null } = {}) {
     ...bodyNodes
   );
 
+  const handleSwitchToTerms =
+    typeof onOpenTerms === 'function'
+      ? () => {
+          const restoreEl = previousActiveElement;
+          closePrivacyModal({ immediate: true, restoreFocus: false });
+          onOpenTerms({ triggerEl: restoreEl });
+        }
+      : null;
+
   const footer = el(
     'div',
     { className: 'privacy-modal-footer' },
@@ -210,6 +219,24 @@ export function openPrivacyModal({ triggerEl = null } = {}) {
         icon('external', 14),
         'Open standalone page'
       ),
+      handleSwitchToTerms
+        ? el(
+            'a',
+            {
+              href: './terms.html',
+              className: 'privacy-standalone-link',
+              onClick: (e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.button === 'number' && e.button !== 0)) {
+                  return;
+                }
+                e.preventDefault();
+                handleSwitchToTerms();
+              }
+            },
+            icon('notes', 14),
+            'Terms of Use'
+          )
+        : null,
       el(
         'a',
         {
@@ -293,11 +320,11 @@ export function openPrivacyModal({ triggerEl = null } = {}) {
   });
 }
 
-export function closePrivacyModal({ fromPopState = false } = {}) {
+export function closePrivacyModal({ fromPopState = false, immediate = false, restoreFocus = true } = {}) {
   const backdrop = overlayBackdrop;
   if (!backdrop) return;
 
-  const restoreTarget = previousActiveElement;
+  const restoreTarget = restoreFocus ? previousActiveElement : null;
   previousActiveElement = null;
 
   const shouldPopHistory = !fromPopState && historyPushed;
@@ -342,7 +369,7 @@ export function closePrivacyModal({ fromPopState = false } = {}) {
   const prefersReducedMotion =
     typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  if (prefersReducedMotion) {
+  if (immediate || prefersReducedMotion) {
     finishClose();
     return;
   }

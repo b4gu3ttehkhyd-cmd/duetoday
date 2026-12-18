@@ -320,7 +320,10 @@ class MainViewModel(
 
     @Volatile
     private var lastPublishedPresenceOnline: Boolean? = null
+    @Volatile
+    private var lastPresenceWriteAtMillis: Long = 0L
     private var presenceWriteJob: Job? = null
+    private var presenceHeartbeatJob: Job? = null
 
     private val focusTimerStore = FocusTimerStore(appContext)
     private val _focusState = MutableStateFlow(FocusTimerUiState())
@@ -621,12 +624,27 @@ class MainViewModel(
     }
 
     /**
-     * Event-driven presence update called strictly on ON_START (online=true) and ON_STOP (online=false).
-     * Deduplicated in memory so there is never constant syncing or polling.
+     * Updates signed-in user presence on foreground/background transitions and maintains a
+     * lightweight foreground-only heartbeat so genuinely active sessions stay fresh while
+     * stale/killed sessions expire cleanly.
      */
-    fun setPresenceOnline(online: Boolean) {
-        if (lastPublishedPresenceOnline == online) return
+    fun setPresenceOnline(online: Boolean, forceRefresh: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val sameState = lastPublishedPresenceOnline == online
+        val heartbeatDue = online &&
+            lastPresenceWriteAtMillis > 0L &&
+            (now - lastPresenceWriteAtMillis) >= (com.example.data.cloud.PresencePolicy.HEARTBEAT_INTERVAL_MS - 10_000L)
+
+        if (!online) {
+            presenceHeartbeatJob?.cancel()
+            presenceHeartbeatJob = null
+        } else {
+            ensurePresenceHeartbeatRunning()
+        }
+
+        if (sameState && !forceRefresh && !heartbeatDue) return
         lastPublishedPresenceOnline = online
+        lastPresenceWriteAtMillis = now
         presenceWriteJob?.cancel()
         presenceWriteJob = viewModelScope.launch(Dispatchers.IO) {
             val result = withContext(NonCancellable) {
@@ -634,12 +652,27 @@ class MainViewModel(
             }
             if (result.isFailure && lastPublishedPresenceOnline == online) {
                 lastPublishedPresenceOnline = null
+                lastPresenceWriteAtMillis = 0L
+            }
+        }
+    }
+
+    private fun ensurePresenceHeartbeatRunning() {
+        if (presenceHeartbeatJob?.isActive == true) return
+        presenceHeartbeatJob = viewModelScope.launch(Dispatchers.IO) {
+            while (true) {
+                delay(com.example.data.cloud.PresencePolicy.HEARTBEAT_INTERVAL_MS)
+                if (lastPublishedPresenceOnline != true) break
+                val result = repository.updateUserPresence(online = true)
+                if (result.isSuccess) {
+                    lastPresenceWriteAtMillis = System.currentTimeMillis()
+                }
             }
         }
     }
 
     fun onAppResumed() {
-        setPresenceOnline(true)
+        setPresenceOnline(online = true, forceRefresh = true)
         if (!accountIsolated.value) return
         reconcileFocusTimer()
         DueTodayWidgetUpdater.refreshAllAsync(appContext)
@@ -921,6 +954,9 @@ class MainViewModel(
     suspend fun prepareForSignOut() {
         accountIsolated.value = false
         lastPublishedPresenceOnline = false
+        lastPresenceWriteAtMillis = 0L
+        presenceHeartbeatJob?.cancel()
+        presenceHeartbeatJob = null
         presenceWriteJob?.cancel()
         workspaceAutoSyncJob?.cancel()
         focusTickerJob?.cancel()
@@ -929,6 +965,7 @@ class MainViewModel(
     }
 
     override fun onCleared() {
+        presenceHeartbeatJob?.cancel()
         presenceWriteJob?.cancel()
         workspaceAutoSyncJob?.cancel()
         focusTickerJob?.cancel()

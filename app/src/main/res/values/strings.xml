@@ -522,7 +522,7 @@
     <string name="ai_admin_dialog_subtitle">See who is currently online across Web, iPhone PWA, and Android.</string>
     <string name="ai_admin_refresh">Refresh</string>
     <string name="ai_admin_tab_presence">Active Users</string>
-    <string name="ai_admin_presence_note">Updates only when users open, background, close, or sign out — no constant syncing.</string>
+    <string name="ai_admin_presence_note">Online Now only includes users active within the last 5 minutes. Stale or abruptly closed sessions automatically move to Recently Offline.</string>
     <string name="ai_admin_presence_online_section">Online Now</string>
     <string name="ai_admin_presence_offline_section">Recently Offline</string>
     <string name="ai_admin_presence_empty">No signed-in user activity recorded yet.</string>

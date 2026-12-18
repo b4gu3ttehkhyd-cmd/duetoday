@@ -1,8 +1,9 @@
 import { el, icon } from './dom.js?v=86';
 import { formatFileSize } from './formatters.js?v=33';
 import { markScrollReveal } from './scroll-reveal.js?v=1';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=3';
-import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=3';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=4';
+import { handleTermsLinkClick } from './terms-modal.js?v=1';
+import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=4';
 import { createDueTodayLogoSvg } from './motion-effects.js?v=3';
 
 function resolveApkDownload(buildInfo) {
@@ -39,6 +40,7 @@ export function renderLandingHub({
   onOpenIosGuide,
   onOpenFeedback,
   onOpenPrivacy,
+  onOpenTerms,
   onOpenAccessibility,
   animateEnter = false
 }) {
@@ -397,7 +399,7 @@ export function renderLandingHub({
       renderCommunityAndChangelogSection({ buildInfo, appVersion, onOpenFeedback }),
       renderFaqSection(),
       renderAboutSection(),
-      renderTrustBanner({ onOpenPrivacy, onOpenAccessibility }),
+      renderTrustBanner({ onOpenPrivacy, onOpenTerms, onOpenAccessibility }),
       renderClosingCtaSection({
         user,
         firebaseReady,
@@ -405,7 +407,7 @@ export function renderLandingHub({
         onOpenDemo,
         onOpenWorkspace
       }),
-      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy, onOpenAccessibility })
+      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy, onOpenTerms, onOpenAccessibility })
     ),
     !user
       ? el(
@@ -443,7 +445,7 @@ function renderHeroTrustStrip() {
     { iconName: 'shield', label: 'Read-only Canvas access' },
     { iconName: 'lock', label: 'Token stays on your device' },
     { iconName: 'screen', label: 'Session-only mode for shared computers' },
-    { iconName: 'today', label: 'No-token calendar-feed option' }
+    { iconName: 'check', label: 'Free & zero ads — export or delete anytime' }
   ];
 
   return el(
@@ -1107,7 +1109,7 @@ function renderCommunityAndChangelogSection({ buildInfo, appVersion = '', onOpen
             el(
               'p',
               { className: 'muted', style: { margin: '0', fontSize: '13px', lineHeight: '1.5' } },
-              'Found a bug, want a feature for exam week, or willing to share a short quote for this section? Send feedback directly to Jeffrey.'
+              'Found a bug, want a feature for exam week, or willing to share a short quote for this section? Send feedback directly to DueToday.'
             ),
             el(
               'button',
@@ -1231,7 +1233,7 @@ function renderAboutSection() {
   );
 }
 
-function renderTrustBanner({ onOpenPrivacy, onOpenAccessibility } = {}) {
+function renderTrustBanner({ onOpenPrivacy, onOpenTerms, onOpenAccessibility } = {}) {
   return markScrollReveal(
     el(
       'section',
@@ -1273,7 +1275,15 @@ function renderTrustBanner({ onOpenPrivacy, onOpenAccessibility } = {}) {
             },
             'Read Privacy Policy'
           ),
-          el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Terms of Use'),
+          el(
+            'a',
+            {
+              href: './terms.html',
+              className: 'btn btn-outline btn-sm',
+              onClick: (e) => handleTermsLinkClick(e, onOpenTerms)
+            },
+            'Terms of Use'
+          ),
           el(
             'a',
             {
@@ -1317,7 +1327,7 @@ function renderClosingCtaSection({
         el('span', { className: 'hero-highlight-item' }, icon('shield', 15), 'Read-only Canvas access'),
         el('span', { className: 'hero-highlight-item' }, icon('lock', 15), 'Token stays on your device'),
         el('span', { className: 'hero-highlight-item' }, icon('screen', 15), 'Session-only mode for shared computers'),
-        el('span', { className: 'hero-highlight-item' }, icon('today', 15), 'No-token calendar-feed option')
+        el('span', { className: 'hero-highlight-item' }, icon('check', 15), 'Free & zero ads — export or delete anytime')
       )
     ),
     el(
@@ -1361,7 +1371,7 @@ function renderClosingCtaSection({
   );
 }
 
-function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onOpenFeedback, onOpenPrivacy, onOpenAccessibility }) {
+function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onOpenFeedback, onOpenPrivacy, onOpenTerms, onOpenAccessibility }) {
   const versionParts = [];
   if (appVersion) versionParts.push(`Web ${appVersion}`);
   if (buildInfo?.versionName) {
@@ -1417,7 +1427,15 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
           },
           'Privacy Policy'
         ),
-        el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use'),
+        el(
+          'a',
+          {
+            href: './terms.html',
+            className: 'site-footer-link',
+            onClick: (e) => handleTermsLinkClick(e, onOpenTerms)
+          },
+          'Terms of Use'
+        ),
         el(
           'a',
           {
@@ -1454,18 +1472,13 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
   );
 }
 
-const GITHUB_RELEASES_URL = 'https://github.com/b4gu3ttehkhyd-cmd/duetoday/releases';
-
 function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo }) {
-  const releasesUrl = buildInfo?.releasesUrl || GITHUB_RELEASES_URL;
-  const sha256 = typeof buildInfo?.sha256 === 'string' && buildInfo.sha256.trim() ? buildInfo.sha256.trim() : '';
-  const hasReleaseMeta = Boolean(versionLabel || sizeLabel || builtDate || sha256);
+  const hasReleaseMeta = Boolean(versionLabel || sizeLabel || builtDate);
 
   const metaItems = [];
   if (versionLabel) metaItems.push(versionLabel);
   if (builtDate) metaItems.push(`Released ${builtDate}`);
   if (sizeLabel) metaItems.push(sizeLabel);
-  if (sha256) metaItems.push(`SHA-256 ${sha256.slice(0, 10)}…`);
 
   return el(
     'article',
@@ -1491,13 +1504,7 @@ function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLa
       : el(
           'div',
           { className: 'apk-fallback-note' },
-          el('span', { className: 'muted' }, 'Latest APK version, size, and SHA-256 publish automatically whenever Android updates. You can also check builds directly on '),
-          el(
-            'a',
-            { href: releasesUrl, target: '_blank', rel: 'noopener noreferrer', className: 'site-footer-link', style: { fontWeight: '600', textDecoration: 'underline' } },
-            'GitHub Releases'
-          ),
-          '.'
+          el('span', { className: 'muted' }, 'Latest APK version, release date, and file size appear automatically whenever Android updates.')
         ),
     el(
       'ol',
@@ -1523,15 +1530,8 @@ function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLa
         ' before downloading. ',
         buildInfo?.commitSha
           ? `Published build tag: ${String(buildInfo.commitSha).slice(0, 7)}.`
-          : 'Version, release date, file size, and SHA-256 appear automatically above once deployed.'
-      ),
-      sha256
-        ? el(
-            'p',
-            { className: 'apk-trust-text mono', style: { fontSize: '11px', wordBreak: 'break-all' } },
-            `SHA-256: ${sha256}`
-          )
-        : null
+          : 'Version, release date, and file size appear automatically above once deployed.'
+      )
     ),
     el(
       'div',
@@ -1541,12 +1541,6 @@ function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLa
         { href: apkUrl, download: apkFilename, className: 'btn btn-primary btn-block' },
         icon('download', 18),
         `Download ${apkFilename}`
-      ),
-      el(
-        'a',
-        { href: releasesUrl, target: '_blank', rel: 'noopener noreferrer', className: 'btn btn-outline btn-sm btn-block' },
-        icon('external', 15),
-        'View GitHub Releases'
       )
     )
   );

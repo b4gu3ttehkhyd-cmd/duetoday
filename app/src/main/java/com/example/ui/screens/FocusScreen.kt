@@ -91,6 +91,7 @@ import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoStatStyle
 import com.example.ui.theme.courseAccentColor
+import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.util.DueDateFormatter
 import java.util.Locale
@@ -138,6 +139,7 @@ fun FocusScreen(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
+            .dueTodayRubberBandOverscroll(androidx.compose.foundation.gestures.Orientation.Vertical)
             .testTag("focus_screen"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -647,6 +649,7 @@ private fun FocusTaskLinkerCard(
 
             if (openTasks.isNotEmpty() || activeNotes.isNotEmpty()) {
                 LazyRow(
+                    modifier = Modifier.dueTodayRubberBandOverscroll(androidx.compose.foundation.gestures.Orientation.Horizontal),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(

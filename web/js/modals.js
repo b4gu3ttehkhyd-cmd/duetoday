@@ -1,5 +1,6 @@
 import { el, icon, isSafeExternalUrl } from './dom.js?v=86';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=3';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=4';
+import { handleTermsLinkClick } from './terms-modal.js?v=1';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -28,6 +29,10 @@ import {
   toTimeInputValue,
   validateNoteReminderDraft
 } from './note-reminder.js?v=2';
+import {
+  formatPresenceStatusLabel,
+  partitionAndSortPresenceUsers
+} from './presence-utils.js?v=1';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -1794,6 +1799,7 @@ export function renderEmailAuthModal({
   onCancelGoogle,
   onOpenDemo,
   onOpenPrivacy,
+  onOpenTerms,
   initialMode = 'chooser',
   intent = 'signin',
   initialError = '',
@@ -2310,7 +2316,15 @@ export function renderEmailAuthModal({
       'Privacy Policy'
     ),
     el('span', { className: 'muted' }, ' and '),
-    el('a', { href: './terms.html', className: 'auth-modal-privacy-link' }, 'Terms of Use'),
+    el(
+      'a',
+      {
+        href: './terms.html',
+        className: 'auth-modal-privacy-link',
+        onClick: (e) => handleTermsLinkClick(e, onOpenTerms)
+      },
+      'Terms of Use'
+    ),
     el('span', { className: 'muted' }, '.')
   );
 
@@ -3026,21 +3040,8 @@ export function renderAdminPresenceModal({
   onRefresh,
   onClose
 }) {
-  const onlineUsers = (presenceUsers || []).filter((u) => Boolean(u.online));
-  const offlineUsers = (presenceUsers || []).filter((u) => !u.online);
-
-  const formatPresenceAgo = (ms) => {
-    const n = Number(ms) || 0;
-    if (!n) return 'recently';
-    const diffSec = Math.max(0, Math.floor((Date.now() - n) / 1000));
-    if (diffSec < 60) return 'just now';
-    const diffMin = Math.floor(diffSec / 60);
-    if (diffMin < 60) return `${diffMin}m ago`;
-    const diffHr = Math.floor(diffMin / 60);
-    if (diffHr < 24) return `${diffHr}h ago`;
-    const diffDay = Math.floor(diffHr / 24);
-    return `${diffDay}d ago`;
-  };
+  const nowMs = Date.now();
+  const { onlineUsers, offlineUsers } = partitionAndSortPresenceUsers(presenceUsers, nowMs);
 
   const formatPlatformLabel = (plat) => {
     const p = String(plat || '').toUpperCase();
@@ -3081,7 +3082,7 @@ export function renderAdminPresenceModal({
     el(
       'p',
       { className: 'muted', style: { margin: '0 0 4px 0', fontSize: '12.5px', lineHeight: '1.45' } },
-      'Updates only when users sign in, return, hide the tab, close, or sign out — no constant syncing.'
+      'Online Now only includes users active within the last 5 minutes. Stale or abruptly closed sessions automatically move to Recently Offline.'
     )
   );
 
@@ -3137,7 +3138,10 @@ export function renderAdminPresenceModal({
   const buildPresenceCard = (u) => {
     const isOn = Boolean(u.online);
     const name = u.displayName || (u.email ? u.email.split('@')[0] : 'Student');
-    const ago = formatPresenceAgo(u.lastChangedAtMillis);
+    const statusLabel = formatPresenceStatusLabel(
+      { online: u.rawOnline ?? u.online, lastChangedAtMillis: u.lastChangedAtMillis },
+      nowMs
+    );
     return el(
       'div',
       { className: `admin-presence-card ${isOn ? 'is-online' : 'is-offline'}` },
@@ -3150,11 +3154,7 @@ export function renderAdminPresenceModal({
         { className: 'admin-presence-meta' },
         el('div', { className: 'admin-presence-name' }, name),
         u.email ? el('div', { className: 'admin-presence-email' }, u.email) : null,
-        el(
-          'div',
-          { className: 'admin-presence-sub' },
-          isOn ? `Online · active ${ago}` : `Offline · left ${ago}`
-        )
+        el('div', { className: 'admin-presence-sub' }, statusLabel)
       ),
       el('span', { className: 'badge badge-neutral' }, formatPlatformLabel(u.platform))
     );
@@ -3697,7 +3697,7 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
     el(
       'span',
       { style: { fontSize: '13px', lineHeight: '1.45', color: 'var(--ink)' } },
-      'Yes, Jeffrey has my permission to publish this quote (with the name/initials I wrote above, or anonymously if left blank) in the Student Feedback section of DueToday.'
+      'Yes, DueToday has my permission to publish this quote (with the name/initials I wrote above, or anonymously if left blank) in the Student Feedback section of DueToday.'
     )
   );
 
@@ -3882,7 +3882,7 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
   );
 
   const shell = createModalShell(
-    'Share Feedback with Jeffrey',
+    'Share Feedback with DueToday',
     onClose,
     [
       el(

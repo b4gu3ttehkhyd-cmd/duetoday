@@ -85,7 +85,9 @@ import com.example.ui.theme.LiquidGlassIconButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.detailSectionEntrance
+import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
+import androidx.compose.foundation.gestures.Orientation
 import com.example.ui.util.DueDateFormatter
 import kotlinx.coroutines.delay
 
@@ -277,6 +279,7 @@ fun NoteDetailScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .dueTodayRubberBandOverscroll(Orientation.Vertical)
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp)
                             .padding(top = 4.dp, bottom = 28.dp)

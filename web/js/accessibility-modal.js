@@ -2,9 +2,9 @@ import { el, icon } from './dom.js?v=86';
 import {
   ACCESSIBILITY_STATEMENT_CONTENT,
   buildAccessibilityContentNodes
-} from './accessibility-content.js?v=2';
+} from './accessibility-content.js?v=3';
 import { applyTriggerOriginToElement, syncStageFocus } from './motion-effects.js?v=3';
-import { applyRubberBandContainers } from './rubber-band.js?v=1';
+import { applyRubberBandContainers } from './rubber-band.js?v=2';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -83,6 +83,7 @@ export function openAccessibilityModal({
   triggerEl = null,
   onClose = null,
   onOpenPrivacy = null,
+  onOpenTerms = null,
   onOpenFeedback = null
 } = {}) {
   const root = getAccessibilityModalRoot();
@@ -136,6 +137,13 @@ export function openAccessibilityModal({
           ? () => {
               closeAccessibilityModal({ immediate: true, restoreFocus: false });
               onOpenPrivacy();
+            }
+          : null,
+      onOpenTerms:
+        typeof onOpenTerms === 'function'
+          ? () => {
+              closeAccessibilityModal({ immediate: true, restoreFocus: false });
+              onOpenTerms();
             }
           : null,
       onOpenFeedback:
