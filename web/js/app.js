@@ -153,7 +153,7 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=7';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=8';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=9';
 import { renderOnboardingWizardModal } from './onboarding.js?v=4';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -188,13 +188,13 @@ import {
   isNavWheelScrubbing,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=124';
+} from './liquid-glass-nav.js?v=125';
 import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
 } from './scroll-reveal.js?v=6';
-import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=3';
+import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=4';
 import { applyRubberBandContainers, initRubberBandScrolling } from './rubber-band.js?v=5';
 import {
   DEFAULT_THEME_PALETTE,
@@ -203,7 +203,7 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=115';
+} from './theme-studio.js?v=116';
 import { renderNoteDetailScreen } from './note-detail.js?v=8';
 import { renderAssignmentDetailScreen } from './assignment-detail.js?v=7';
 import {
@@ -219,7 +219,7 @@ installPrimaryMagneticButtons({ onFrameWake: wakeLiquidGlassStage });
 installCardMouseSpotlight();
 installBorderBeamLifecycleController();
 
-const FALLBACK_WEB_APP_VERSION = 'v144';
+const FALLBACK_WEB_APP_VERSION = 'v145';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -7773,6 +7773,10 @@ function bindViewportMetrics() {
     return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   })();
 
+  let cachedRawSafeBottom = null;
+  let syncRaf = 0;
+  let lastMetricsKey = '';
+
   const sync = () => {
     const root = document.documentElement;
     const rootStyle = root.style;
@@ -7780,6 +7784,9 @@ function bindViewportMetrics() {
     const innerH = window.innerHeight || root.clientHeight || 0;
     const vvH = vv ? vv.height : innerH;
     const vvTop = vv ? vv.offsetTop : 0;
+    const metricsKey = `${innerW}|${innerH}|${Math.round(vvH)}|${Math.round(vvTop)}`;
+    if (metricsKey === lastMetricsKey) return;
+    lastMetricsKey = metricsKey;
     const keyboardOpen = innerH - vvH > 100;
 
     if (keyboardOpen) {
@@ -7809,8 +7816,10 @@ function bindViewportMetrics() {
         rootStyle.setProperty('--app-height', `${Math.round(fullH)}px`);
         rootStyle.setProperty('--icb-gap', `${icbGap}px`);
 
-        const rawSafeBottom = parseFloat(getComputedStyle(root).getPropertyValue('--env-safe-bottom')) || 0;
-        if (icbGap > 0 && rawSafeBottom < 1 && screenLong >= 812) {
+        if (cachedRawSafeBottom === null) {
+          cachedRawSafeBottom = parseFloat(getComputedStyle(root).getPropertyValue('--env-safe-bottom')) || 0;
+        }
+        if (icbGap > 0 && cachedRawSafeBottom < 1 && screenLong >= 812) {
           rootStyle.setProperty('--safe-bottom', `${isPortrait ? 34 : 21}px`);
         } else {
           rootStyle.removeProperty('--safe-bottom');
@@ -7828,15 +7837,32 @@ function bindViewportMetrics() {
     rootStyle.removeProperty('--safe-bottom');
   };
 
+  const scheduleSync = () => {
+    if (syncRaf) return;
+    syncRaf = requestAnimationFrame(() => {
+      syncRaf = 0;
+      sync();
+    });
+  };
+
   sync();
   if (vv) {
-    vv.addEventListener('resize', sync);
-    vv.addEventListener('scroll', sync);
+    vv.addEventListener('resize', scheduleSync, { passive: true });
+    vv.addEventListener('scroll', scheduleSync, { passive: true });
   }
-  window.addEventListener('resize', sync);
+  window.addEventListener('resize', () => {
+    cachedRawSafeBottom = null;
+    lastMetricsKey = '';
+    scheduleSync();
+  }, { passive: true });
   window.addEventListener('orientationchange', () => {
-    sync();
-    setTimeout(sync, 120);
+    cachedRawSafeBottom = null;
+    lastMetricsKey = '';
+    scheduleSync();
+    setTimeout(() => {
+      lastMetricsKey = '';
+      scheduleSync();
+    }, 120);
   });
   window.addEventListener('pageshow', sync);
   window.addEventListener('focusout', () => {

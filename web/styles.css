@@ -795,7 +795,6 @@ a:hover {
   transition:
     transform 0.28s var(--ease-spring),
     filter 0.28s var(--ease-standard);
-  will-change: transform;
 }
 
 .brand-lockup:hover .brand-icon {
@@ -2256,7 +2255,6 @@ a:hover {
   cursor: pointer;
   transition: transform 0.18s var(--ease-spring), filter 0.15s ease, box-shadow 0.2s ease;
   animation: fabPopIn 0.34s var(--ease-elegant) both;
-  will-change: transform, opacity;
 }
 
 .fab-extended:active {
@@ -2754,7 +2752,6 @@ a:hover {
   border-radius: 999px;
   background: linear-gradient(90deg, #7AD1B8, #A8E5D4);
   transition: width 0.55s var(--ease-expo);
-  will-change: width;
 }
 
 .section-header {
@@ -3756,10 +3753,10 @@ a:hover {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  will-change: transform, opacity;
 }
 
 .gemini-overlay.is-entering {
+  will-change: transform, opacity;
   animation: geminiSlideIn 0.26s var(--ease-expo) both;
 }
 
@@ -7841,14 +7838,18 @@ html.cts-capturing-clean .ai-screen-dock {
   -webkit-user-select: none;
   pointer-events: auto;
   isolation: isolate;
-  background: rgba(242, 242, 246, 0.58);
-  backdrop-filter: blur(18px) saturate(180%);
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  background: rgba(242, 242, 246, 0.72);
   box-shadow:
     0 14px 36px -6px rgba(14, 14, 18, 0.16),
     0 4px 12px -2px rgba(14, 14, 18, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.78),
     inset 0 0 0 1px rgba(14, 14, 18, 0.12);
+}
+
+.mobile-bottom-nav-wrap.no-webgl .lg-dock {
+  background: rgba(242, 242, 246, 0.62);
+  backdrop-filter: blur(14px) saturate(160%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
 }
 
 .mobile-bottom-nav-wrap.is-dark .lg-dock {
@@ -7908,6 +7909,7 @@ html.cts-capturing-clean .ai-screen-dock {
   font-weight: 600;
   cursor: pointer;
   outline: none;
+  transition: opacity 0.14s ease;
 }
 
 .lg-dock-tab:focus-visible {
@@ -7948,7 +7950,7 @@ html.cts-capturing-clean .ai-screen-dock {
 }
 
 .lg-dock.is-moving .lg-dock-tab {
-  opacity: 0.72;
+  opacity: 0.94;
 }
 
 .lg-dock-bubble {
@@ -7976,8 +7978,8 @@ html.cts-capturing-clean .ai-screen-dock {
   will-change: transform;
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.90) 0%,
-    rgba(252, 230, 236, 0.78) 100%
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(252, 228, 235, 0.72) 100%
   );
 }
 
@@ -7997,9 +7999,9 @@ html.cts-capturing-clean .ai-screen-dock {
 .mobile-bottom-nav-wrap.is-dark .lg-dock.is-moving .lg-dock-bubble {
   background: linear-gradient(
     180deg,
-    rgba(50, 50, 62, 0.88) 0%,
-    rgba(32, 32, 42, 0.84) 72%,
-    rgba(58, 58, 72, 0.92) 100%
+    rgba(72, 72, 86, 0.90) 0%,
+    rgba(56, 56, 68, 0.86) 72%,
+    rgba(84, 84, 98, 0.92) 100%
   );
 }
 
@@ -8182,6 +8184,14 @@ html.cts-capturing-clean .ai-screen-dock {
 /* --- Ambient Atmospheric Glass Backdrop (Liquid Optics Stage) --- */
 body {
   background-color: var(--bg);
+}
+
+body.no-webgl::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
   background-image:
     radial-gradient(56vmin 56vmin at 35% 45%, var(--lg-orb-primary), transparent 68%),
     radial-gradient(52vmin 52vmin at 82% 14%, var(--lg-orb-secondary), transparent 64%),
@@ -8189,7 +8199,6 @@ body {
     linear-gradient(var(--lg-grid-line) 1px, transparent 1px),
     linear-gradient(90deg, var(--lg-grid-line) 1px, transparent 1px);
   background-size: 100% 100%, 100% 100%, 100% 100%, 48px 48px, 48px 48px;
-  background-attachment: fixed;
 }
 
 .workspace-shell,
@@ -8584,8 +8593,6 @@ body {
   overflow: hidden;
   opacity: 0;
   transform-origin: 0 0;
-  backdrop-filter: blur(12px) saturate(180%);
-  -webkit-backdrop-filter: blur(12px) saturate(180%);
   background: linear-gradient(
     180deg,
     color-mix(in srgb, var(--primary) 18%, rgba(255, 255, 255, 0.22)) 0%,
@@ -8604,6 +8611,10 @@ body {
   opacity: 1;
 }
 
+.lg-slider-ready.is-dragging > .lg-seg-thumb {
+  transition: none;
+}
+
 .lg-slider-ready.is-dragging > .lg-seg-thumb,
 .lg-slider-ready.is-animating > .lg-seg-thumb {
   will-change: transform;
@@ -8611,19 +8622,21 @@ body {
   -webkit-backdrop-filter: none;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--primary) 24%, rgba(36, 36, 46, 0.88)) 0%,
-    color-mix(in srgb, var(--primary) 16%, rgba(28, 28, 38, 0.86)) 54%,
-    color-mix(in srgb, var(--primary) 22%, rgba(38, 38, 50, 0.90)) 100%
+    color-mix(in srgb, var(--primary) 20%, rgba(76, 76, 90, 0.90)) 0%,
+    color-mix(in srgb, var(--primary) 12%, rgba(56, 56, 68, 0.88)) 54%,
+    color-mix(in srgb, var(--primary) 18%, rgba(68, 68, 82, 0.92)) 100%
   );
-  border-color: color-mix(in srgb, var(--primary) 54%, rgba(255, 255, 255, 0.68));
+  border-color: color-mix(in srgb, var(--primary) 42%, rgba(255, 255, 255, 0.56));
   box-shadow:
-    0 10px 26px -6px rgba(0, 0, 0, 0.6),
-    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.72),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.22);
+    0 8px 22px -7px rgba(0, 0, 0, 0.54),
+    inset 0 1.25px 1px rgba(255, 255, 255, 0.64),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.20);
 }
 
 .lg-slider-ready.is-dragging.has-lens > button,
-.lg-slider-ready.is-animating.has-lens > button {
+.lg-slider-ready.is-animating.has-lens > button,
+.lg-slider-ready.is-vertical.is-dragging.has-lens:not(.is-inactive) > button,
+.lg-slider-ready.is-vertical.is-animating.has-lens:not(.is-inactive) > button {
   -webkit-mask-image: none;
   mask-image: none;
 }
@@ -9632,14 +9645,15 @@ body.no-webgl #app-root :is(
   flex-direction: column;
   overflow: hidden;
   transform-origin: var(--origin-x, 50%) var(--origin-y, 50%);
-  will-change: transform, opacity;
 }
 
 .note-detail-overlay.is-entering {
+  will-change: transform, opacity;
   animation: detailOverlayIn 0.2s var(--ease-expo) both;
 }
 
 .note-detail-overlay.closing {
+  will-change: transform, opacity;
   animation: detailOverlayOut 0.14s var(--ease-standard) forwards;
   pointer-events: none;
 }
@@ -12214,10 +12228,10 @@ html.dt-view-transition[data-vt-kind="slide"]::view-transition-new(root) {
 .odometer-track {
   display: flex;
   flex-direction: column;
-  will-change: transform;
 }
 
 .odometer-track.is-rolling {
+  will-change: transform;
   transition: transform 0.26s var(--ease-expo);
 }
 
@@ -12648,8 +12662,13 @@ html.dt-view-transition[data-vt-kind="slide"]::view-transition-new(root) {
 .theme-preset-strip,
 .focus-preset-row,
 .dt-sort-bar,
+.segmented-control,
+.admin-seg-tabs,
+.lg-dock,
+.lg-slider-ready:not(.is-vertical),
 [data-rb-axis="x"] {
   overscroll-behavior-x: contain;
+  overscroll-behavior-y: contain;
 }
 
 .dt-rubber-band-target.is-rb-pulling,
@@ -13405,7 +13424,7 @@ html.dt-view-transition[data-vt-kind="slide"]::view-transition-new(root) {
 }
 
 .onboarding-step-stage {
-  will-change: transform, opacity;
+  transform: translateZ(0);
 }
 
 /* 6. ~300ms Morphing Icons */
@@ -13593,6 +13612,10 @@ html.dt-view-transition[data-vt-kind="slide"]::view-transition-new(root) {
   html.dt-is-scrolling .is-spotlight-active::before {
     opacity: 0 !important;
     transition: none !important;
+  }
+
+  html.dt-is-scrolling :is(.item-card, .grade-card, .feature-card, .platform-card, .workflow-step, .faq-item):hover {
+    transform: none;
   }
 }
 

@@ -3464,6 +3464,7 @@ export function createMorphIconSvg(kind, active = false, size = 18) {
 
 let spotlightInstalled = false;
 let activeSpotlightCard = null;
+let activeSpotRect = null;
 let spotlightRaf = 0;
 let pendingSpotEvent = null;
 
@@ -3507,7 +3508,15 @@ export function installCardMouseSpotlight() {
       activeSpotlightCard.classList.remove('is-spotlight-active');
       activeSpotlightCard = null;
     }
+    activeSpotRect = null;
   };
+
+  window.addEventListener('resize', () => {
+    activeSpotRect = null;
+  }, { passive: true });
+  document.addEventListener('scroll', () => {
+    activeSpotRect = null;
+  }, { capture: true, passive: true });
 
   const flushSpotlight = () => {
     spotlightRaf = 0;
@@ -3521,9 +3530,13 @@ export function installCardMouseSpotlight() {
     if (activeSpotlightCard && activeSpotlightCard !== card) {
       activeSpotlightCard.classList.remove('is-spotlight-active');
       activeSpotlightCard = null;
+      activeSpotRect = null;
     }
     if (!(card instanceof HTMLElement)) return;
-    const rect = card.getBoundingClientRect();
+    if (!activeSpotRect || activeSpotlightCard !== card) {
+      activeSpotRect = card.getBoundingClientRect();
+    }
+    const rect = activeSpotRect;
     if (rect.width <= 0 || rect.height <= 0) return;
     const x = evt.clientX - rect.left;
     const y = evt.clientY - rect.top;
@@ -3858,9 +3871,27 @@ export function installBorderBeamLifecycleController() {
   scan();
 
   let scanRaf = 0;
+  const nodeHasBeam = (node) => {
+    if (!node || node.nodeType !== 1) return false;
+    if (node.classList && node.classList.contains('dt-border-beam')) return true;
+    return node.childElementCount > 0 && typeof node.querySelector === 'function'
+      ? Boolean(node.querySelector('.dt-border-beam'))
+      : false;
+  };
   if (typeof MutationObserver === 'function' && document.body) {
-    const mo = new MutationObserver(() => {
-      if (scanRaf) return;
+    const mo = new MutationObserver((mutations) => {
+      let hasBeamCandidate = false;
+      for (let i = 0; i < mutations.length; i++) {
+        const added = mutations[i].addedNodes;
+        for (let j = 0; j < added.length; j++) {
+          if (nodeHasBeam(added[j])) {
+            hasBeamCandidate = true;
+            break;
+          }
+        }
+        if (hasBeamCandidate) break;
+      }
+      if (!hasBeamCandidate || scanRaf) return;
       scanRaf = requestAnimationFrame(() => {
         scanRaf = 0;
         scan();

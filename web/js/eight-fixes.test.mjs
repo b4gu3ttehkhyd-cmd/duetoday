@@ -466,7 +466,7 @@ test('Item 3: fast flick + decaying momentum hitting horizontal end is CONTAINED
   }
 });
 
-test('Item 3: slow scroll to end followed by intentional sustained active vertical scroll RELEASES to page', () => {
+test('Item 3: sustained active vertical scroll past horizontal end is CONTAINED (never chains to page scroll)', () => {
   const stream = { lastTs: 0 };
   // Scroll gently until reaching end
   assert.equal(
@@ -481,22 +481,8 @@ test('Item 3: slow scroll to end followed by intentional sustained active vertic
     'scroll'
   );
 
-  // First tick at edge is always contained
-  assert.equal(
-    evaluateHorizontalBoundaryWheel(stream, {
-      normPx: 18,
-      absRawDx: 0,
-      absRawDy: 18,
-      atStart: false,
-      atEnd: true,
-      now: 140
-    }),
-    'contain'
-  );
-
-  // User keeps actively scrolling steadily past the end (non-decaying, >= 210ms dwell, >= 4 ticks)
-  let released = false;
-  for (let i = 1; i <= 6; i++) {
+  // Every tick pushing past the end must stay contained even after prolonged dwell
+  for (let i = 0; i <= 6; i++) {
     const res = evaluateHorizontalBoundaryWheel(stream, {
       normPx: 20,
       absRawDx: 0,
@@ -505,15 +491,11 @@ test('Item 3: slow scroll to end followed by intentional sustained active vertic
       atEnd: true,
       now: 140 + i * 55
     });
-    if (res === 'release') {
-      released = true;
-      break;
-    }
+    assert.equal(res, 'contain', `Continued wheel past horizontal end (tick ${i}) must never chain to page scroll`);
   }
-  assert.equal(released, true, 'Sustained active vertical scroll past end must release to page');
 });
 
-test('Item 3: fresh vertical scroll when already resting at horizontal end releases immediately, while pure horizontal wheel stays contained', () => {
+test('Item 3: fresh vertical scroll and pure horizontal wheel at horizontal ends are both CONTAINED', () => {
   const freshStream = { lastTs: 0 };
   assert.equal(
     evaluateHorizontalBoundaryWheel(freshStream, {
@@ -524,8 +506,22 @@ test('Item 3: fresh vertical scroll when already resting at horizontal end relea
       atEnd: true,
       now: 500
     }),
-    'release',
-    'Fresh vertical scroll when strip is already at end should scroll page immediately'
+    'contain',
+    'Vertical wheel when resting at horizontal end must stay contained (no page scroll chaining)'
+  );
+
+  const startStream = { lastTs: 0 };
+  assert.equal(
+    evaluateHorizontalBoundaryWheel(startStream, {
+      normPx: -24,
+      absRawDx: 0,
+      absRawDy: 24,
+      atStart: true,
+      atEnd: false,
+      now: 500
+    }),
+    'contain',
+    'Vertical wheel when resting at horizontal start must stay contained (no page scroll chaining)'
   );
 
   const horizOnlyStream = { lastTs: 0 };
@@ -820,18 +816,18 @@ test('Item 8: collapsible announcements wire per-user/device persistence, aria-e
 /* ============================================================================
  * CACHE / VERSION CONSISTENCY CHECK
  * ============================================================================ */
-test('Version sync: web-version.json, index.html, sw.js, and app.js all agree on v144 and asset ?v= tags', () => {
+test('Version sync: web-version.json, index.html, sw.js, and app.js all agree on v145 and asset ?v= tags', () => {
   const webVersion = JSON.parse(readWebFile('web-version.json'));
   const swJs = readWebFile('sw.js');
   const indexHtml = readWebFile('index.html');
   const appJs = readWebFile('js/app.js');
 
-  assert.equal(webVersion.version, 'v144');
-  assert.equal(webVersion.versionNumber, 144);
-  assert.equal(webVersion.swCacheName, 'duetoday-shell-v144');
-  assert.match(swJs, /const CACHE_NAME = 'duetoday-shell-v144'/);
-  assert.match(indexHtml, /name="duetoday-web-version" content="v144"/);
-  assert.match(appJs, /const FALLBACK_WEB_APP_VERSION = 'v144'/);
+  assert.equal(webVersion.version, 'v145');
+  assert.equal(webVersion.versionNumber, 145);
+  assert.equal(webVersion.swCacheName, 'duetoday-shell-v145');
+  assert.match(swJs, /const CACHE_NAME = 'duetoday-shell-v145'/);
+  assert.match(indexHtml, /name="duetoday-web-version" content="v145"/);
+  assert.match(appJs, /const FALLBACK_WEB_APP_VERSION = 'v145'/);
 
   // Every versioned JS/CSS asset imported across web/js/*.js must match the exact ?v= entry in sw.js
   const swMatches = [...swJs.matchAll(/'\.\/((?:js\/)?[^']+\.(?:js|css)\?v=\d+)'/g)].map((m) => m[1]);

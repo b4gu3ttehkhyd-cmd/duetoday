@@ -37,10 +37,19 @@ let wheelListenerBound = false;
 let windowTouchBound = false;
 let rescanRaf = 0;
 let overflowCacheEpoch = 1;
+let cachedHasLandingShell = false;
+let cachedHasOpenModal = false;
 const pendingAddedRoots = new Set();
 
 const TARGET_SPRINGS = new WeakMap();
 const OVERFLOW_CACHE = new WeakMap();
+const ANIM_CONFLICT_CACHE = new WeakMap();
+
+function refreshRootModalFlags() {
+  if (typeof document === 'undefined') return;
+  cachedHasLandingShell = Boolean(document.querySelector('.landing-shell'));
+  cachedHasOpenModal = Boolean(document.querySelector('.modal-backdrop, .privacy-modal-backdrop'));
+}
 
 function getCachedOverflow(node) {
   const hit = OVERFLOW_CACHE.get(node);
@@ -160,12 +169,21 @@ function isAnimationConflict(elNode) {
   if (elNode.classList.contains('is-reordering')) return true;
   // Only defer while an external entrance animation is actively running — never block on stale classes
   if (typeof elNode.getAnimations === 'function') {
+    const now = performance.now();
+    const cached = ANIM_CONFLICT_CACHE.get(elNode);
+    if (cached && now - cached.ts < 120) {
+      return cached.conflict;
+    }
+    let conflict = false;
     const anims = elNode.getAnimations();
     for (let i = 0; i < anims.length; i++) {
       if (anims[i].playState === 'running') {
-        return true;
+        conflict = true;
+        break;
       }
     }
+    ANIM_CONFLICT_CACHE.set(elNode, { ts: now, conflict });
+    return conflict;
   }
   return false;
 }
@@ -696,7 +714,7 @@ function findWheelOverscrollTarget(startTarget, dx, dy) {
     }
 
     // Check landing page / window scroll at top or bottom edge (including short viewports)
-    if (document.querySelector('.landing-shell') && !document.querySelector('.modal-backdrop, .privacy-modal-backdrop')) {
+    if (cachedHasLandingShell && !cachedHasOpenModal) {
       const { pos, maxScroll } = getScrollMetrics(window, 'y');
       const atTop = pos <= 1.2 && dy < 0;
       const atBottom = (maxScroll <= 1 || pos >= maxScroll - 1.2) && dy > 0;
@@ -748,6 +766,7 @@ export function applyRubberBandContainers(root = document) {
 export function initRubberBandScrolling() {
   if (typeof document === 'undefined') return;
   applyRubberBandContainers(document);
+  refreshRootModalFlags();
   bindGlobalWheelRubberBand();
 
   if (!windowTouchBound && typeof window !== 'undefined') {
@@ -767,19 +786,26 @@ export function initRubberBandScrolling() {
 
   const observer = new MutationObserver((mutations) => {
     let found = false;
+    let structuralChange = false;
     for (let i = 0; i < mutations.length; i++) {
-      const added = mutations[i].addedNodes;
+      const m = mutations[i];
+      if (m.removedNodes && m.removedNodes.length) {
+        structuralChange = true;
+      }
+      const added = m.addedNodes;
       for (let j = 0; j < added.length; j++) {
         const node = added[j];
         if (node && node.nodeType === 1) {
           pendingAddedRoots.add(node);
           found = true;
+          structuralChange = true;
         }
       }
     }
-    if (!found || rescanRaf) return;
+    if ((!found && !structuralChange) || rescanRaf) return;
     rescanRaf = requestAnimationFrame(() => {
       rescanRaf = 0;
+      refreshRootModalFlags();
       const batch = Array.from(pendingAddedRoots);
       pendingAddedRoots.clear();
       for (let i = 0; i < batch.length; i++) {
