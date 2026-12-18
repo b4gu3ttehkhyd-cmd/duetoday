@@ -13,7 +13,7 @@ import {
   isItemOverdue,
   parseTeacherComments
 } from './formatters.js?v=33';
-import { createSkeletonList, flashButtonCopied } from './motion-effects.js?v=6';
+import { createSkeletonList, flashButtonCopied } from './motion-effects.js?v=7';
 
 function formatItemTypeLabel(raw) {
   const map = {
@@ -439,6 +439,7 @@ export function renderAssignmentDetailScreen({
       {
         type: 'button',
         className: done ? 'btn btn-tonal' : 'btn btn-primary',
+        ...(!done ? { dataset: { magnetic: 'primary' } } : {}),
         onClick: () => onToggleComplete?.(item)
       },
       done ? icon('refresh', 17) : icon('check', 17),

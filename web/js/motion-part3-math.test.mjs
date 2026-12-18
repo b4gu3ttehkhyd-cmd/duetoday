@@ -7,7 +7,9 @@ import {
   resolveSkeletonHandoffState,
   transitionAsyncButtonState,
   computeSearchExpandState,
-  computeMagneticOffset
+  computeMagneticOffset,
+  stepMagneticSpring,
+  MAGNETIC_MAX_OFFSET_PX
 } from './motion-part3-math.js';
 
 test('1. Toggle squash stretches on state change and respects reduced motion', () => {
@@ -180,20 +182,69 @@ test('6. Search expand keeps focus while typing/clearing and collapses cleanly w
   );
 });
 
-test('7. Magnetic button offset is subtle, mouse-only, and disabled on touch/reduced-motion', () => {
+test('7. Magnetic button offset is proportional (~10px cap), spring-damped, mouse-only, and disabled on touch/reduced-motion', () => {
   const rect = { left: 100, top: 200, width: 180, height: 46 };
-  const lean = computeMagneticOffset({
-    clientX: 260,
-    clientY: 240,
+  // Center produces exact zero
+  const center = computeMagneticOffset({
+    clientX: 190,
+    clientY: 223,
     rect,
     pointerType: 'mouse',
-    isFinePointer: true,
-    reducedMotion: false,
-    disabled: false
+    isFinePointer: true
   });
-  assert.equal(lean.active, true);
-  assert.ok(lean.x > 0 && lean.x <= 5.5);
-  assert.ok(lean.y > 0 && lean.y <= 3.5);
+  assert.deepEqual(center, { x: 0, y: 0, active: true });
+
+  // Halfway toward right edge leans ~5px; edge leans up to ~10px
+  const mid = computeMagneticOffset({
+    clientX: 235,
+    clientY: 223,
+    rect,
+    pointerType: 'mouse',
+    isFinePointer: true
+  });
+  const edge = computeMagneticOffset({
+    clientX: 280,
+    clientY: 223,
+    rect,
+    pointerType: 'mouse',
+    isFinePointer: true
+  });
+  assert.equal(mid.active, true);
+  assert.ok(mid.x > 4 && mid.x < 6, `expected ~5px mid lean, got ${mid.x}`);
+  assert.ok(edge.x > mid.x && edge.x <= MAGNETIC_MAX_OFFSET_PX, `expected edge lean <= 10px, got ${edge.x}`);
+
+  // Diagonal corner is radially capped at 10px total distance
+  const corner = computeMagneticOffset({
+    clientX: 280,
+    clientY: 246,
+    rect,
+    pointerType: 'mouse',
+    isFinePointer: true
+  });
+  assert.ok(Math.hypot(corner.x, corner.y) <= MAGNETIC_MAX_OFFSET_PX + 0.05);
+
+  // Critically damped spring smoothly approaches target and returns to exact 0 without overshoot slam
+  let sp = { x: 0, y: 0, vx: 0, vy: 0, targetX: edge.x, targetY: 4 };
+  let maxObservedX = 0;
+  for (let i = 0; i < 60; i += 1) {
+    sp = stepMagneticSpring(sp, { dtSec: 1 / 60 });
+    maxObservedX = Math.max(maxObservedX, sp.x);
+  }
+  assert.ok(Math.abs(sp.x - edge.x) < 0.05, `expected spring to reach targetX, got ${sp.x}`);
+  assert.ok(maxObservedX <= edge.x + 0.2, `expected no overshoot wobble, max=${maxObservedX}`);
+
+  // Return to exact 0 on mouse leave
+  sp.targetX = 0;
+  sp.targetY = 0;
+  let minObservedX = sp.x;
+  for (let i = 0; i < 80; i += 1) {
+    sp = stepMagneticSpring(sp, { dtSec: 1 / 60 });
+    minObservedX = Math.min(minObservedX, sp.x);
+  }
+  assert.equal(sp.x, 0);
+  assert.equal(sp.y, 0);
+  assert.equal(sp.settled, true);
+  assert.ok(minObservedX >= -0.2, `expected wobble-free return to 0, min=${minObservedX}`);
 
   // Never shifts tap targets on touch or coarse pointers
   const touch = computeMagneticOffset({ clientX: 260, clientY: 240, rect, pointerType: 'touch', isFinePointer: false });

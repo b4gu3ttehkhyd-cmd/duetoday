@@ -4,7 +4,7 @@ import {
   getLiquidGlassBottomNav,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=121';
+} from './liquid-glass-nav.js?v=122';
 import {
   markScrollReveal,
   observeScrollReveals,
@@ -19,7 +19,7 @@ import {
   enhanceTabPillGlides,
   getRecentTriggerElement,
   syncToggleSquashStates
-} from './motion-effects.js?v=6';
+} from './motion-effects.js?v=7';
 import { applyRubberBandContainers } from './rubber-band.js?v=3';
 
 /**
@@ -1436,6 +1436,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
               {
                 type: 'button',
                 className: 'btn btn-primary',
+                dataset: { magnetic: 'primary' },
                 onClick: () => {
                   demo.focus.isRunning = !demo.focus.isRunning;
                   if (demo.focus.isRunning) {
@@ -1577,7 +1578,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         'div',
         { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
         el('div', { style: { flex: '1', minWidth: '180px' } }, bodyInput),
-        el('button', { type: 'submit', className: 'btn btn-primary btn-sm' }, icon('plus', 15), 'Add Note')
+        el('button', { type: 'submit', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' } }, icon('plus', 15), 'Add Note')
       )
     );
 
@@ -1676,6 +1677,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
               {
                 type: 'button',
                 className: 'btn btn-primary btn-sm',
+                dataset: { magnetic: 'primary' },
                 onClick: () => exitDemoSafely(onCreateAccount)
               },
               'Create Real Account',
@@ -1879,6 +1881,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
               {
                 type: 'button',
                 className: 'btn btn-primary btn-sm',
+                ...(!selectedItem.done ? { dataset: { magnetic: 'primary' } } : {}),
                 onClick: () =>
                   closeDemoOverlayAnimated(backdrop, () => {
                     selectedItem.done = !selectedItem.done;

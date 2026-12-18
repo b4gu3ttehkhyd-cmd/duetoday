@@ -41,7 +41,7 @@ import {
   syncStageFocus,
   syncToggleSquashStates,
   wrapCardWithSwipeActions
-} from './motion-effects.js?v=6';
+} from './motion-effects.js?v=7';
 import {
   BUCKET_LABELS,
   BUCKET_ORDER,
@@ -121,7 +121,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=105';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=106';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -138,16 +138,16 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=110';
-import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=6';
-import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=3';
+} from './modals.js?v=111';
+import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=7';
+import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=4';
 import {
   handleAccessibilityLinkClick,
   isAccessibilityModalOpen,
   openAccessibilityModal
-} from './accessibility-modal.js?v=6';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=6';
-import { renderOnboardingWizardModal } from './onboarding.js?v=3';
+} from './accessibility-modal.js?v=7';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=7';
+import { renderOnboardingWizardModal } from './onboarding.js?v=4';
 import {
   extractScheduleLocallyFromScreenshots,
   parseScheduleFromPlainText
@@ -163,7 +163,7 @@ import {
   saveCachedCanvasData,
   saveCanvasConnection
 } from './canvas.js?v=55';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=63';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=64';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -174,13 +174,13 @@ import {
   renderFocusTab,
   saveFocusState,
   updateFocusClockDom
-} from './focus-tab.js?v=61';
+} from './focus-tab.js?v=62';
 import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=121';
+} from './liquid-glass-nav.js?v=122';
 import {
   markScrollReveal,
   observeScrollReveals,
@@ -195,9 +195,9 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=114';
-import { renderNoteDetailScreen } from './note-detail.js?v=7';
-import { renderAssignmentDetailScreen } from './assignment-detail.js?v=6';
+} from './theme-studio.js?v=115';
+import { renderNoteDetailScreen } from './note-detail.js?v=8';
+import { renderAssignmentDetailScreen } from './assignment-detail.js?v=7';
 import {
   formatNoteScheduleSummary,
   isDailyRecurringNote,
@@ -210,7 +210,7 @@ installToggleSquashEnhancer();
 installPrimaryMagneticButtons({ onFrameWake: wakeLiquidGlassStage });
 installCardMouseSpotlight();
 
-const FALLBACK_WEB_APP_VERSION = 'v137';
+const FALLBACK_WEB_APP_VERSION = 'v139';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -2124,6 +2124,7 @@ function renderStaleCanvasBanner(canvasState) {
             {
               type: 'button',
               className: 'btn btn-tonal btn-sm',
+              dataset: { magnetic: 'primary' },
               disabled: state.canvasSyncing,
               onClick: () => runCanvasSync({ silent: false })
             },
@@ -2136,6 +2137,7 @@ function renderStaleCanvasBanner(canvasState) {
         {
           type: 'button',
           className: isToken ? 'btn btn-outline btn-sm' : 'btn btn-tonal btn-sm',
+          ...(!isToken ? { dataset: { magnetic: 'primary' } } : {}),
           onClick: () => openModal({ type: 'canvasConnect' })
         },
         icon('refresh', 14),
@@ -4067,6 +4069,7 @@ function renderWorkspaceShell(navAnim = null, switchedTab = false) {
           {
             type: 'button',
             className: `btn btn-tonal btn-sm${state.cloudSyncing ? ' dt-btn-busy' : isAsyncActionSuccess('cloud_sync') ? ' dt-btn-success' : ''}`,
+            dataset: { magnetic: 'primary' },
             disabled: state.cloudSyncing,
             'aria-busy': String(state.cloudSyncing),
             onClick: handleRetryCloudSync
@@ -4320,6 +4323,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
               {
                 type: 'button',
                 className: `btn btn-tonal btn-sm${state.canvasSyncing ? ' is-syncing dt-btn-busy' : canvasSyncedOk ? ' dt-btn-success' : ''}`,
+                dataset: { magnetic: 'primary' },
                 disabled: state.canvasSyncing,
                 'aria-busy': String(state.canvasSyncing),
                 onClick: () => runCanvasSync({ silent: false })
@@ -4333,6 +4337,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
                 {
                   type: 'button',
                   className: 'btn btn-tonal btn-sm',
+                  dataset: { magnetic: 'primary' },
                   onClick: () => openModal({ type: 'canvasConnect' })
                 },
                 icon('refresh', 16),
@@ -4343,6 +4348,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
                 {
                   type: 'button',
                   className: 'btn btn-primary btn-sm',
+                  dataset: { magnetic: 'primary' },
                   onClick: () => openModal({ type: 'canvasConnect' })
                 },
                 icon('cloud', 16),
@@ -4499,6 +4505,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
             {
               type: 'button',
               className: 'btn btn-tonal btn-sm',
+              dataset: { magnetic: 'primary' },
               onClick: () => openModal({ type: 'class', defaultDay: todayIso })
             },
             icon('plus', 16),
@@ -4786,6 +4793,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
             {
               type: 'button',
               className: 'btn btn-tonal btn-sm',
+              dataset: { magnetic: 'primary' },
               onClick: () => openModal({ type: 'note' })
             },
             icon('plus', 16),
@@ -4970,6 +4978,7 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
             {
               type: 'button',
               className: 'btn btn-primary btn-sm desktop-only dt-expand-btn',
+              dataset: { magnetic: 'primary' },
               'aria-label': 'Add Class',
               onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
             },
@@ -5102,6 +5111,7 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
           {
             type: 'button',
             className: 'btn btn-primary btn-sm',
+            dataset: { magnetic: 'primary' },
             onClick: () => openModal({ type: 'scanSchedule' })
           },
           icon('scan', 16),
@@ -5319,6 +5329,7 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
                   {
                     type: 'button',
                     className: `btn btn-tonal btn-sm${state.canvasSyncing ? ' is-syncing dt-btn-busy' : syncedOk ? ' dt-btn-success' : ''}`,
+                    dataset: { magnetic: 'primary' },
                     disabled: state.canvasSyncing,
                     'aria-busy': String(state.canvasSyncing),
                     onClick: () => runCanvasSync({ silent: false })
@@ -5333,6 +5344,7 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
                   {
                     type: 'button',
                     className: 'btn btn-tonal btn-sm',
+                    dataset: { magnetic: 'primary' },
                     onClick: () => openModal({ type: 'canvasConnect' })
                   },
                   icon('refresh', 15),
@@ -5888,6 +5900,7 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
           {
             type: 'button',
             className: 'btn btn-primary btn-sm desktop-only dt-expand-btn',
+            dataset: { magnetic: 'primary' },
             'aria-label': 'Add Note',
             onClick: () => openModal({ type: 'note' })
           },
@@ -6195,6 +6208,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
               {
                 type: 'button',
                 className: `btn btn-tonal btn-sm${state.cloudSyncing ? ' dt-btn-busy' : cloudSyncedOk ? ' dt-btn-success' : ''}`,
+                dataset: { magnetic: 'primary' },
                 disabled: state.cloudSyncing,
                 'aria-busy': String(state.cloudSyncing),
                 onClick: handleRetryCloudSync
@@ -6219,6 +6233,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
               {
                 type: 'button',
                 className: 'btn btn-outline btn-sm',
+                dataset: { magnetic: 'primary' },
                 onClick: () => checkForAppUpdate({ silent: false, forceReload: true })
               },
               icon('refresh', 16),
@@ -6282,6 +6297,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
                   {
                     type: 'button',
                     className: 'btn btn-primary btn-sm',
+                    dataset: { magnetic: 'primary' },
                     onClick: openAdminPresenceModal
                   },
                   icon('shield', 16),
@@ -6946,6 +6962,7 @@ function renderCanvasAccountCard() {
               {
                 type: 'button',
                 className: `btn btn-primary btn-sm${state.canvasSyncing ? ' is-syncing dt-btn-busy' : canvasSyncedOk ? ' dt-btn-success' : ''}`,
+                dataset: { magnetic: 'primary' },
                 disabled: state.canvasSyncing,
                 'aria-busy': String(state.canvasSyncing),
                 onClick: () => runCanvasSync({ silent: false })
@@ -6960,6 +6977,7 @@ function renderCanvasAccountCard() {
         {
           type: 'button',
           className: connected ? 'btn btn-outline btn-sm' : 'btn btn-primary btn-sm',
+          ...(!connected ? { dataset: { magnetic: 'primary' } } : {}),
           onClick: () => openModal({ type: 'canvasConnect' })
         },
         icon(syncedNoLocalToken ? 'refresh' : 'cloud', 16),

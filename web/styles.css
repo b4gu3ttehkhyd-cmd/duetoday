@@ -12964,32 +12964,39 @@ body:not(.no-webgl) #app-root .switch.on {
   appearance: none;
 }
 
-/* 6. Magnetic Buttons (Primary CTAs Only, fine mouse pointer only) */
+/* 6. Magnetic Buttons (Primary CTAs Only, fine mouse pointer + hover capable only) */
 @media (hover: hover) and (pointer: fine) {
-  [data-magnetic="primary"] {
+  [data-magnetic="primary"],
+  .btn[data-magnetic="primary"]:not(:disabled),
+  .btn[data-magnetic="primary"]:hover:not(:disabled),
+  .btn[data-magnetic="primary"].is-magnetic-active:not(:disabled),
+  .focus-play-btn[data-magnetic="primary"]:not(:disabled),
+  .focus-play-btn[data-magnetic="primary"]:hover:not(:disabled),
+  .focus-play-btn[data-magnetic="primary"].is-magnetic-active:not(:disabled) {
     --mag-x: 0px;
     --mag-y: 0px;
     transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0);
     transition:
-      transform 0.3s cubic-bezier(0.22, 1.25, 0.36, 1),
       background-color 0.2s ease,
+      background 0.2s var(--ease-standard),
       border-color 0.2s ease,
       box-shadow 0.22s ease,
-      opacity 0.18s ease;
+      opacity 0.18s ease,
+      filter 0.18s ease;
     will-change: transform;
   }
 
-  [data-magnetic="primary"].is-magnetic-active {
-    transition:
-      transform 0.12s cubic-bezier(0.16, 1, 0.3, 1),
-      background-color 0.2s ease,
-      border-color 0.2s ease,
-      box-shadow 0.22s ease,
-      opacity 0.18s ease;
+  [data-magnetic="primary"]:active:not(:disabled),
+  .btn[data-magnetic="primary"]:active:not(:disabled),
+  .focus-play-btn[data-magnetic="primary"]:active:not(:disabled) {
+    transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0) scale(0.975);
   }
 
-  [data-magnetic="primary"]:active {
-    transform: translate3d(0, 0, 0) scale(0.98);
+  [data-magnetic="primary"]:disabled,
+  .btn[data-magnetic="primary"]:disabled,
+  .focus-play-btn[data-magnetic="primary"]:disabled {
+    transform: none;
+    will-change: auto;
   }
 }
 
@@ -13015,7 +13022,14 @@ body:not(.no-webgl) #app-root .switch.on {
   }
 
   [data-magnetic="primary"],
-  [data-magnetic="primary"].is-magnetic-active {
+  .btn[data-magnetic="primary"]:not(:disabled),
+  .btn[data-magnetic="primary"]:hover:not(:disabled),
+  .btn[data-magnetic="primary"]:active:not(:disabled),
+  .btn[data-magnetic="primary"].is-magnetic-active:not(:disabled),
+  .focus-play-btn[data-magnetic="primary"]:not(:disabled),
+  .focus-play-btn[data-magnetic="primary"]:hover:not(:disabled),
+  .focus-play-btn[data-magnetic="primary"]:active:not(:disabled),
+  .focus-play-btn[data-magnetic="primary"].is-magnetic-active:not(:disabled) {
     transform: none !important;
     transition: none !important;
     will-change: auto !important;
@@ -13286,6 +13300,14 @@ body:not(.no-webgl) #app-root .switch.on {
       gap 0.24s var(--ease-expo),
       padding 0.24s var(--ease-expo),
       transform 0.18s var(--ease-spring),
+      background-color 0.18s ease,
+      box-shadow 0.2s ease;
+  }
+
+  .dt-expand-btn[data-magnetic="primary"] {
+    transition:
+      gap 0.24s var(--ease-expo),
+      padding 0.24s var(--ease-expo),
       background-color 0.18s ease,
       box-shadow 0.2s ease;
   }

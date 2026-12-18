@@ -4,7 +4,7 @@ import {
   normalizeWheelDelta,
   stepCriticallyDamped
 } from './wheel-scroll.js?v=1';
-import { computeLeadingEdgeVelocityBias } from './motion-part3-math.js?v=1';
+import { computeLeadingEdgeVelocityBias } from './motion-part3-math.js?v=2';
 
 /**
  * Liquid Optics Fullscreen WebGL Engine + Persistent Floating Bottom Navigation Dock

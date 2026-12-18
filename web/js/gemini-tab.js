@@ -4,7 +4,7 @@ import {
   buildSuggestedPrompts,
   buildWorkspaceSnapshot
 } from './ai.js?v=94';
-import { flashButtonCopied, triggerErrorShake } from './motion-effects.js?v=6';
+import { flashButtonCopied, triggerErrorShake } from './motion-effects.js?v=7';
 
 export const GEMINI_WEB_URL = 'https://gemini.google.com/app';
 
@@ -126,6 +126,7 @@ export function renderGeminiTab(
       target: '_blank',
       rel: 'noopener noreferrer',
       className: 'btn btn-primary btn-sm',
+      dataset: { magnetic: 'primary' },
       onClick: () => {
         const text = buildFinalPrompt();
         if (text) {
@@ -217,7 +218,8 @@ export function renderGeminiTab(
         href: GEMINI_WEB_URL,
         target: '_blank',
         rel: 'noopener noreferrer',
-        className: 'btn btn-primary btn-sm'
+        className: 'btn btn-primary btn-sm',
+        dataset: { magnetic: 'primary' }
       },
       icon('external', 15),
       'Open Gemini'
@@ -259,7 +261,8 @@ export function renderGeminiTab(
           href: GEMINI_WEB_URL,
           target: '_blank',
           rel: 'noopener noreferrer',
-          className: 'btn btn-primary'
+          className: 'btn btn-primary',
+          dataset: { magnetic: 'primary' }
         },
         icon('external', 16),
         'Open gemini.google.com'

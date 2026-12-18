@@ -19,8 +19,9 @@ import {
   resolveSkeletonHandoffState,
   transitionAsyncButtonState,
   computeSearchExpandState,
-  computeMagneticOffset
-} from './motion-part3-math.js?v=1';
+  computeMagneticOffset,
+  stepMagneticSpring
+} from './motion-part3-math.js?v=2';
 
 export { resolveSkeletonHandoffState, transitionAsyncButtonState };
 
@@ -2740,22 +2741,401 @@ export function createExpandableSearchControl({
 /* ---------- 5. MAGNETIC BUTTONS (PRIMARY CTAs ONLY) ---------- */
 
 let magneticInstalled = false;
-let activeMagneticEl = null;
 
-function isFineMousePointer() {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+function isFineMousePointer(win = typeof window !== 'undefined' ? window : null) {
+  if (!win || typeof win.matchMedia !== 'function') return false;
   try {
-    return window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    return win.matchMedia('(hover: hover) and (pointer: fine)').matches;
   } catch {
     return false;
   }
 }
 
-function resetMagneticEl(el) {
-  if (!(el instanceof HTMLElement)) return;
-  el.style.setProperty('--mag-x', '0px');
-  el.style.setProperty('--mag-y', '0px');
-  el.classList.remove('is-magnetic-active');
+function isMagneticElementDisabled(btn) {
+  if (!btn) return true;
+  return Boolean(
+    btn.disabled ||
+      (typeof btn.getAttribute === 'function' && btn.getAttribute('aria-disabled') === 'true') ||
+      btn.classList?.contains('dt-btn-busy') ||
+      btn.classList?.contains('dt-btn-success')
+  );
+}
+
+function applyMagneticCssVars(btn, x, y, active) {
+  if (!btn || !btn.style) return;
+  const sx = x === 0 ? '0px' : `${Number(x).toFixed(2)}px`;
+  const sy = y === 0 ? '0px' : `${Number(y).toFixed(2)}px`;
+  btn.style.setProperty('--mag-x', sx);
+  btn.style.setProperty('--mag-y', sy);
+  if (btn.classList) {
+    if (active) {
+      btn.classList.add('is-magnetic-active');
+    } else {
+      btn.classList.remove('is-magnetic-active');
+    }
+  }
+}
+
+/**
+ * Creates a delegated, performance-safe magnetic cursor controller for primary CTAs
+ * explicitly marked with `data-magnetic="primary"`.
+ * - Fine desktop pointer + hover capable only (zero activation on touch/coarse)
+ * - Strictly off under prefers-reduced-motion
+ * - Never shifts on keyboard focus
+ * - Subtracts current translation from getBoundingClientRect() to avoid feedback jitter
+ * - Critically damped rAF spring follow & exact (0, 0) return on leave
+ * - Preserves leaned position through pointerdown/click so clicks never miss
+ */
+export function createPrimaryMagneticController({
+  doc = typeof document !== 'undefined' ? document : null,
+  win = typeof window !== 'undefined' ? window : null,
+  reducedMotionFn = isReducedMotion,
+  onFrameWake = null
+} = {}) {
+  if (!doc || !win) {
+    return { destroy: () => {}, getStateFor: () => null, stepFrame: () => {} };
+  }
+
+  const states = new WeakMap();
+  const activeEls = new Set();
+  let hoveredEl = null;
+  let pressedEl = null;
+  let rafId = 0;
+  let lastFrameMs = 0;
+
+  const nowMs = () =>
+    typeof win.performance?.now === 'function' ? win.performance.now() : Date.now();
+  const requestFrame =
+    typeof win.requestAnimationFrame === 'function'
+      ? (cb) => win.requestAnimationFrame(cb)
+      : (cb) => win.setTimeout(() => cb(nowMs()), 16);
+  const cancelFrame =
+    typeof win.cancelAnimationFrame === 'function'
+      ? (id) => win.cancelAnimationFrame(id)
+      : (id) => win.clearTimeout(id);
+
+  const getOrCreateState = (btn) => {
+    let st = states.get(btn);
+    if (!st) {
+      st = { x: 0, y: 0, vx: 0, vy: 0, targetX: 0, targetY: 0, settled: true };
+      states.set(btn, st);
+    }
+    return st;
+  };
+
+  const findPrimaryMagnetic = (target) => {
+    if (!target || typeof target.closest !== 'function') return null;
+    const btn = target.closest('[data-magnetic="primary"]');
+    if (!btn || !btn.style) return null;
+    return btn;
+  };
+
+  const stopLoopIfIdle = () => {
+    if (activeEls.size === 0 && rafId) {
+      cancelFrame(rafId);
+      rafId = 0;
+      lastFrameMs = 0;
+    }
+  };
+
+  const snapZeroElement = (btn) => {
+    const st = states.get(btn);
+    if (st) {
+      st.x = 0;
+      st.y = 0;
+      st.vx = 0;
+      st.vy = 0;
+      st.targetX = 0;
+      st.targetY = 0;
+      st.settled = true;
+    }
+    applyMagneticCssVars(btn, 0, 0, false);
+    activeEls.delete(btn);
+    if (hoveredEl === btn) hoveredEl = null;
+    if (pressedEl === btn) pressedEl = null;
+  };
+
+  const snapZeroAll = () => {
+    for (const btn of Array.from(activeEls)) {
+      snapZeroElement(btn);
+    }
+    if (hoveredEl) snapZeroElement(hoveredEl);
+    if (pressedEl) snapZeroElement(pressedEl);
+    stopLoopIfIdle();
+  };
+
+  const stepFrame = (timestampMs = nowMs()) => {
+    rafId = 0;
+    const reduced = Boolean(reducedMotionFn());
+    const fine = isFineMousePointer(win);
+    if (reduced || !fine) {
+      snapZeroAll();
+      return;
+    }
+
+    const dtSec = lastFrameMs > 0 ? Math.min(0.05, Math.max(0.001, (timestampMs - lastFrameMs) / 1000)) : 1 / 60;
+    lastFrameMs = timestampMs;
+
+    for (const btn of Array.from(activeEls)) {
+      if (btn.isConnected === false) {
+        activeEls.delete(btn);
+        if (hoveredEl === btn) hoveredEl = null;
+        if (pressedEl === btn) pressedEl = null;
+        continue;
+      }
+
+      const st = getOrCreateState(btn);
+      if (isMagneticElementDisabled(btn)) {
+        st.targetX = 0;
+        st.targetY = 0;
+        if (hoveredEl === btn) hoveredEl = null;
+        if (pressedEl === btn) pressedEl = null;
+      }
+      const next = stepMagneticSpring(st, { dtSec });
+      st.x = next.x;
+      st.y = next.y;
+      st.vx = next.vx;
+      st.vy = next.vy;
+      st.settled = next.settled;
+
+      const atRest = st.settled && st.targetX === 0 && st.targetY === 0;
+      applyMagneticCssVars(btn, atRest ? 0 : st.x, atRest ? 0 : st.y, !atRest);
+
+      if (atRest) {
+        activeEls.delete(btn);
+      }
+    }
+
+    if (activeEls.size > 0) {
+      rafId = requestFrame(stepFrame);
+    } else {
+      lastFrameMs = 0;
+    }
+  };
+
+  const ensureLoop = () => {
+    if (rafId || activeEls.size === 0) return;
+    lastFrameMs = nowMs();
+    rafId = requestFrame(stepFrame);
+  };
+
+  const releaseElement = (btn, { immediate = false } = {}) => {
+    if (!btn) return;
+    if (immediate) {
+      snapZeroElement(btn);
+      stopLoopIfIdle();
+      return;
+    }
+    const st = getOrCreateState(btn);
+    st.targetX = 0;
+    st.targetY = 0;
+    if (st.x === 0 && st.y === 0 && st.vx === 0 && st.vy === 0) {
+      st.settled = true;
+      applyMagneticCssVars(btn, 0, 0, false);
+      activeEls.delete(btn);
+      stopLoopIfIdle();
+      return;
+    }
+    st.settled = false;
+    activeEls.add(btn);
+    ensureLoop();
+    if (typeof onFrameWake === 'function') onFrameWake(260);
+  };
+
+  const releaseAll = ({ immediate = false } = {}) => {
+    pressedEl = null;
+    if (immediate) {
+      snapZeroAll();
+      return;
+    }
+    if (hoveredEl) {
+      const prev = hoveredEl;
+      hoveredEl = null;
+      releaseElement(prev, { immediate: false });
+    }
+    for (const btn of Array.from(activeEls)) {
+      releaseElement(btn, { immediate: false });
+    }
+  };
+
+  const onPointerMove = (e) => {
+    const pointerType = e.pointerType || 'mouse';
+    if (pointerType !== 'mouse') {
+      snapZeroAll();
+      return;
+    }
+    if (reducedMotionFn() || !isFineMousePointer(win)) {
+      snapZeroAll();
+      return;
+    }
+
+    const btn = findPrimaryMagnetic(e.target);
+
+    // While mouse button is held on a magnetic button, keep its leaned target stable
+    // so clicks never miss if the cursor drifts slightly during press.
+    if (pressedEl) {
+      if (btn !== pressedEl) {
+        return;
+      }
+      return;
+    }
+
+    if (hoveredEl && hoveredEl !== btn) {
+      releaseElement(hoveredEl, { immediate: false });
+      hoveredEl = null;
+    }
+
+    if (!btn) return;
+
+    if (isMagneticElementDisabled(btn)) {
+      releaseElement(btn, { immediate: false });
+      return;
+    }
+
+    const st = getOrCreateState(btn);
+    const liveRect = typeof btn.getBoundingClientRect === 'function' ? btn.getBoundingClientRect() : null;
+    if (!liveRect) return;
+
+    // Compensate for the button's active magnetic translation so we always measure
+    // against its true untransformed rest position (prevents feedback attenuation/jitter).
+    const restRect = {
+      left: liveRect.left - st.x,
+      top: liveRect.top - st.y,
+      width: liveRect.width,
+      height: liveRect.height
+    };
+
+    const offset = computeMagneticOffset({
+      clientX: e.clientX,
+      clientY: e.clientY,
+      rect: restRect,
+      pointerType,
+      isFinePointer: true,
+      reducedMotion: false,
+      disabled: false
+    });
+
+    if (!offset.active) {
+      releaseElement(btn, { immediate: false });
+      return;
+    }
+
+    hoveredEl = btn;
+    st.targetX = offset.x;
+    st.targetY = offset.y;
+    st.settled = false;
+    activeEls.add(btn);
+    btn.classList?.add('is-magnetic-active');
+    ensureLoop();
+    if (typeof onFrameWake === 'function') onFrameWake(140);
+  };
+
+  const onPointerDown = (e) => {
+    const pointerType = e.pointerType || 'mouse';
+    if (pointerType !== 'mouse') {
+      snapZeroAll();
+      return;
+    }
+    const btn = findPrimaryMagnetic(e.target);
+    if (!btn || isMagneticElementDisabled(btn)) {
+      pressedEl = null;
+      return;
+    }
+    // Hold the current leaned position steady during the click press so pointerup/click
+    // lands reliably inside the button instead of jumping away on pointerdown.
+    pressedEl = btn;
+    const st = getOrCreateState(btn);
+    st.targetX = st.x;
+    st.targetY = st.y;
+    st.vx = 0;
+    st.vy = 0;
+  };
+
+  const onPointerUp = (e) => {
+    const prevPressed = pressedEl;
+    pressedEl = null;
+    if (!prevPressed) return;
+    const btnUnderPointer = findPrimaryMagnetic(e.target);
+    if (btnUnderPointer !== prevPressed) {
+      if (hoveredEl === prevPressed) hoveredEl = null;
+      releaseElement(prevPressed, { immediate: false });
+    }
+  };
+
+  const onPointerOut = (e) => {
+    if (!hoveredEl) return;
+    if (pressedEl === hoveredEl) return;
+    const related = e.relatedTarget;
+    if (!related || typeof hoveredEl.contains !== 'function' || !hoveredEl.contains(related)) {
+      const prev = hoveredEl;
+      hoveredEl = null;
+      releaseElement(prev, { immediate: false });
+    }
+  };
+
+  const onPointerCancel = () => {
+    releaseAll({ immediate: false });
+  };
+
+  const onKeyDown = (e) => {
+    // Keyboard navigation/focus must never trigger or retain a magnetic shift.
+    if (
+      e.key === 'Tab' ||
+      e.key === 'ArrowUp' ||
+      e.key === 'ArrowDown' ||
+      e.key === 'ArrowLeft' ||
+      e.key === 'ArrowRight'
+    ) {
+      if (!hoveredEl && !pressedEl) return;
+      releaseAll({ immediate: false });
+    }
+  };
+
+  const onFocusIn = (e) => {
+    const btn = findPrimaryMagnetic(e.target);
+    if (btn && btn !== hoveredEl && btn !== pressedEl) {
+      snapZeroElement(btn);
+    }
+  };
+
+  const onWindowBlur = () => {
+    releaseAll({ immediate: false });
+  };
+
+  const onVisibilityChange = () => {
+    if (doc.visibilityState === 'hidden') {
+      snapZeroAll();
+    }
+  };
+
+  doc.addEventListener('pointermove', onPointerMove, { passive: true });
+  doc.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
+  doc.addEventListener('pointerup', onPointerUp, { capture: true, passive: true });
+  doc.addEventListener('pointerout', onPointerOut, { passive: true });
+  doc.addEventListener('pointercancel', onPointerCancel, { passive: true });
+  doc.addEventListener('keydown', onKeyDown, { passive: true });
+  doc.addEventListener('focusin', onFocusIn, { passive: true });
+  doc.addEventListener('visibilitychange', onVisibilityChange);
+  win.addEventListener('blur', onWindowBlur);
+
+  return {
+    destroy() {
+      snapZeroAll();
+      doc.removeEventListener('pointermove', onPointerMove);
+      doc.removeEventListener('pointerdown', onPointerDown, { capture: true });
+      doc.removeEventListener('pointerup', onPointerUp, { capture: true });
+      doc.removeEventListener('pointerout', onPointerOut);
+      doc.removeEventListener('pointercancel', onPointerCancel);
+      doc.removeEventListener('keydown', onKeyDown);
+      doc.removeEventListener('focusin', onFocusIn);
+      doc.removeEventListener('visibilitychange', onVisibilityChange);
+      win.removeEventListener('blur', onWindowBlur);
+    },
+    getStateFor(btn) {
+      return states.get(btn) || null;
+    },
+    stepFrame
+  };
 }
 
 /**
@@ -2766,76 +3146,7 @@ function resetMagneticEl(el) {
 export function installPrimaryMagneticButtons({ onFrameWake = null } = {}) {
   if (magneticInstalled || typeof document === 'undefined') return;
   magneticInstalled = true;
-
-  const findPrimaryMagnetic = (target) => {
-    if (!(target instanceof Element)) return null;
-    const btn = target.closest('[data-magnetic="primary"]');
-    if (!(btn instanceof HTMLElement)) return null;
-    return btn;
-  };
-
-  document.addEventListener(
-    'pointermove',
-    (e) => {
-      const btn = findPrimaryMagnetic(e.target);
-      if (activeMagneticEl && activeMagneticEl !== btn) {
-        resetMagneticEl(activeMagneticEl);
-        activeMagneticEl = null;
-      }
-      if (!btn) return;
-      const fine = isFineMousePointer();
-      const disabled = Boolean(
-        btn.disabled ||
-          btn.getAttribute('aria-disabled') === 'true' ||
-          btn.classList.contains('dt-btn-busy') ||
-          btn.classList.contains('dt-btn-success')
-      );
-      const offset = computeMagneticOffset({
-        clientX: e.clientX,
-        clientY: e.clientY,
-        rect: btn.getBoundingClientRect(),
-        pointerType: e.pointerType || 'mouse',
-        isFinePointer: fine,
-        reducedMotion: isReducedMotion(),
-        disabled
-      });
-
-      if (!offset.active) {
-        resetMagneticEl(btn);
-        activeMagneticEl = null;
-        return;
-      }
-
-      activeMagneticEl = btn;
-      btn.classList.add('is-magnetic-active');
-      btn.style.setProperty('--mag-x', `${offset.x}px`);
-      btn.style.setProperty('--mag-y', `${offset.y}px`);
-      if (typeof onFrameWake === 'function') onFrameWake(120);
-    },
-    { passive: true }
-  );
-
-  const releaseActive = () => {
-    if (!activeMagneticEl) return;
-    resetMagneticEl(activeMagneticEl);
-    activeMagneticEl = null;
-    if (typeof onFrameWake === 'function') onFrameWake(260);
-  };
-
-  document.addEventListener(
-    'pointerout',
-    (e) => {
-      if (!activeMagneticEl) return;
-      const related = e.relatedTarget;
-      if (!(related instanceof Node) || !activeMagneticEl.contains(related)) {
-        releaseActive();
-      }
-    },
-    { passive: true }
-  );
-
-  document.addEventListener('pointerdown', releaseActive, { capture: true, passive: true });
-  window.addEventListener('blur', releaseActive);
+  createPrimaryMagneticController({ onFrameWake });
 }
 
 /* ============================================================================

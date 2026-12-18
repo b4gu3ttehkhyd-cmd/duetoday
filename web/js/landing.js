@@ -1,10 +1,10 @@
 import { el, icon } from './dom.js?v=86';
 import { formatFileSize } from './formatters.js?v=33';
 import { markScrollReveal } from './scroll-reveal.js?v=2';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=6';
-import { handleTermsLinkClick } from './terms-modal.js?v=3';
-import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=6';
-import { createButtonSpinnerNode, createDueTodayLogoSvg, createMorphIconSvg } from './motion-effects.js?v=6';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=7';
+import { handleTermsLinkClick } from './terms-modal.js?v=4';
+import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=7';
+import { createButtonSpinnerNode, createDueTodayLogoSvg, createMorphIconSvg } from './motion-effects.js?v=7';
 
 function resolveApkDownload(buildInfo) {
   const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';
@@ -239,7 +239,7 @@ export function renderLandingHub({
           'div',
           { className: 'row-wrap', style: { gap: '8px', marginTop: '4px' } },
           onRetrySignIn
-            ? el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onRetrySignIn }, 'Try Again')
+            ? el('button', { type: 'button', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' }, onClick: onRetrySignIn }, 'Try Again')
             : null,
           onSignInEmail
             ? el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onSignInEmail }, 'Sign in with Email')
@@ -258,7 +258,7 @@ export function renderLandingHub({
           'div',
           { className: 'row-wrap', style: { gap: '8px', marginTop: '4px' } },
           onRetryBoot
-            ? el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onRetryBoot }, 'Retry Connection')
+            ? el('button', { type: 'button', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' }, onClick: onRetryBoot }, 'Retry Connection')
             : null,
           firebaseReady && handleSignInChooser
             ? el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: handleSignInChooser }, 'Sign In')
@@ -454,7 +454,7 @@ export function renderLandingHub({
               : null,
             el(
               'button',
-              { type: 'button', className: 'btn btn-primary btn-sm', disabled: !firebaseReady, onClick: handleGetStarted },
+              { type: 'button', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' }, disabled: !firebaseReady, onClick: handleGetStarted },
               'Get started'
             )
           )
@@ -757,7 +757,7 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
                   { style: { marginTop: '6px' } },
                   el(
                     'button',
-                    { type: 'button', className: 'btn btn-primary btn-sm', onClick: onOpenDemo },
+                    { type: 'button', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' }, onClick: onOpenDemo },
                     icon('play', 15),
                     'Try Interactive Demo Workspace'
                   )
@@ -804,7 +804,7 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
                   { style: { marginTop: '6px' } },
                   el(
                     'button',
-                    { type: 'button', className: 'btn btn-primary btn-sm', onClick: onOpenDemo },
+                    { type: 'button', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' }, onClick: onOpenDemo },
                     icon('play', 15),
                     'Try Timetable Scan in Demo'
                   )
@@ -1152,6 +1152,7 @@ function renderCommunityAndChangelogSection({ buildInfo, appVersion = '', onOpen
               {
                 type: 'button',
                 className: 'btn btn-outline btn-sm',
+                dataset: { magnetic: 'primary' },
                 onClick: () => {
                   if (typeof onOpenFeedback === 'function') {
                     onOpenFeedback({ category: 'feature' });
@@ -1614,7 +1615,7 @@ function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLa
       { className: 'platform-card-cta stack-sm', style: { gap: '8px' } },
       el(
         'a',
-        { href: apkUrl, download: apkFilename, className: 'btn btn-primary btn-block' },
+        { href: apkUrl, download: apkFilename, className: 'btn btn-primary btn-block', dataset: { magnetic: 'primary' } },
         icon('download', 18),
         `Download ${apkFilename}`
       )
@@ -1708,7 +1709,7 @@ function renderWebCard({ platform, user, firebaseReady, onOpenSignIn, onOpenWork
       user
         ? el(
             'button',
-            { type: 'button', className: 'btn btn-primary btn-block', onClick: onOpenWorkspace },
+            { type: 'button', className: 'btn btn-primary btn-block', dataset: { magnetic: 'primary' }, onClick: onOpenWorkspace },
             icon('today', 18),
             'Open My Workspace'
           )
@@ -1769,7 +1770,7 @@ export function renderEmbeddedGetAppCard({ buildInfo, onOpenIosGuide }) {
       { className: 'row-wrap' },
       el(
         'a',
-        { href: apkUrl, download: apkFilename, className: 'btn btn-primary btn-sm' },
+        { href: apkUrl, download: apkFilename, className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' } },
         icon('download', 16),
         `Download ${apkFilename}`
       ),

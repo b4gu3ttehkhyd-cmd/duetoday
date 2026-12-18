@@ -266,8 +266,15 @@ export function computeSearchExpandState({
 
 /**
  * 7. Magnetic buttons (primary CTAs only): subtle mouse-only pull toward cursor,
- *    strictly disabled for touch/coarse pointers, disabled buttons, and reduced motion.
+ *    proportional to cursor offset from button center, capped at ~10px, with
+ *    critically damped rAF spring follow/return. Strictly disabled for touch/coarse
+ *    pointers, disabled buttons, and reduced motion.
  */
+export const MAGNETIC_MAX_OFFSET_PX = 10;
+export const MAGNETIC_MAX_Y_PX = 8;
+export const MAGNETIC_SPRING_STIFFNESS = 280;
+export const MAGNETIC_SPRING_DAMPING = 33.6;
+
 export function computeMagneticOffset({
   clientX = 0,
   clientY = 0,
@@ -276,9 +283,10 @@ export function computeMagneticOffset({
   isFinePointer = true,
   reducedMotion = false,
   disabled = false,
-  maxX = 5.5,
-  maxY = 3.5,
-  strength = 0.22
+  maxX = MAGNETIC_MAX_OFFSET_PX,
+  maxY = MAGNETIC_MAX_Y_PX,
+  maxRadius = MAGNETIC_MAX_OFFSET_PX,
+  strength = 1
 } = {}) {
   if (
     reducedMotion ||
@@ -287,26 +295,97 @@ export function computeMagneticOffset({
     pointerType !== 'mouse' ||
     !rect ||
     !(rect.width > 0) ||
-    !(rect.height > 0)
+    !(rect.height > 0) ||
+    !Number.isFinite(clientX) ||
+    !Number.isFinite(clientY)
   ) {
     return { x: 0, y: 0, active: false };
   }
 
+  const safeMaxX = Math.max(0, Number(maxX) || 0);
+  const safeMaxY = Math.max(0, Number(maxY) || 0);
+  const safeMaxRadius = Math.max(0, Number(maxRadius) || 0);
+  const safeStrength = clamp(Number(strength) || 0, 0, 2);
+
   const cx = rect.left + rect.width * 0.5;
   const cy = rect.top + rect.height * 0.5;
-  const nx = clamp((clientX - cx) / Math.max(1, rect.width * 0.5), -1.25, 1.25);
-  const ny = clamp((clientY - cy) / Math.max(1, rect.height * 0.5), -1.25, 1.25);
+  const nx = clamp((clientX - cx) / Math.max(1, rect.width * 0.5), -1, 1);
+  const ny = clamp((clientY - cy) / Math.max(1, rect.height * 0.5), -1, 1);
 
-  // Soft cubic damping near edges so lean feels calm and never jumpy
-  const shapedX = Math.sign(nx) * Math.pow(Math.min(1, Math.abs(nx)), 0.85);
-  const shapedY = Math.sign(ny) * Math.pow(Math.min(1, Math.abs(ny)), 0.85);
+  let rawX = clamp(nx * safeMaxX * safeStrength, -safeMaxX, safeMaxX);
+  let rawY = clamp(ny * safeMaxY * safeStrength, -safeMaxY, safeMaxY);
 
-  const rawX = shapedX * Math.min(maxX, rect.width * strength * 0.12);
-  const rawY = shapedY * Math.min(maxY, rect.height * strength * 0.35);
+  if (safeMaxRadius > 0) {
+    const dist = Math.hypot(rawX, rawY);
+    if (dist > safeMaxRadius) {
+      const ratio = safeMaxRadius / dist;
+      rawX *= ratio;
+      rawY *= ratio;
+    }
+  }
 
   return {
-    x: Number(clamp(rawX, -maxX, maxX).toFixed(2)),
-    y: Number(clamp(rawY, -maxY, maxY).toFixed(2)),
+    x: Number(rawX.toFixed(2)),
+    y: Number(rawY.toFixed(2)),
     active: true
+  };
+}
+
+/**
+ * Critically damped spring step for smooth magnetic cursor tracking and
+ * wobble-free return to exact (0, 0) on mouse leave.
+ */
+export function stepMagneticSpring(
+  state = {},
+  {
+    dtSec = 1 / 60,
+    stiffness = MAGNETIC_SPRING_STIFFNESS,
+    damping = MAGNETIC_SPRING_DAMPING,
+    snapEpsilon = 0.04,
+    velocityEpsilon = 0.4
+  } = {}
+) {
+  let x = Number(state.x) || 0;
+  let y = Number(state.y) || 0;
+  let vx = Number(state.vx) || 0;
+  let vy = Number(state.vy) || 0;
+  const targetX = Number(state.targetX) || 0;
+  const targetY = Number(state.targetY) || 0;
+
+  const dt = clamp(Number(dtSec) || 1 / 60, 0.001, 0.05);
+  const subSteps = dt > 0.02 ? 2 : 1;
+  const h = dt / subSteps;
+
+  for (let i = 0; i < subSteps; i += 1) {
+    const ax = stiffness * (targetX - x) - damping * vx;
+    const ay = stiffness * (targetY - y) - damping * vy;
+    vx += ax * h;
+    vy += ay * h;
+    x += vx * h;
+    y += vy * h;
+  }
+
+  const dist = Math.hypot(targetX - x, targetY - y);
+  const speed = Math.hypot(vx, vy);
+  if (dist <= snapEpsilon && speed <= velocityEpsilon) {
+    return {
+      x: targetX === 0 ? 0 : Number(targetX.toFixed(2)),
+      y: targetY === 0 ? 0 : Number(targetY.toFixed(2)),
+      vx: 0,
+      vy: 0,
+      targetX,
+      targetY,
+      settled: true
+    };
+  }
+
+  return {
+    x,
+    y,
+    vx,
+    vy,
+    targetX,
+    targetY,
+    settled: false
   };
 }

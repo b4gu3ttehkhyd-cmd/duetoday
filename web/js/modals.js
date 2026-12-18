@@ -1,6 +1,6 @@
 import { el, icon, isSafeExternalUrl } from './dom.js?v=86';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=6';
-import { handleTermsLinkClick } from './terms-modal.js?v=3';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=7';
+import { handleTermsLinkClick } from './terms-modal.js?v=4';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -19,7 +19,7 @@ import {
   markSkeletonHandoffArrival,
   setButtonAsyncFeedback,
   triggerErrorShake
-} from './motion-effects.js?v=6';
+} from './motion-effects.js?v=7';
 import { resizeImageFileToAttachment } from './ai.js?v=94';
 import {
   buildReminderPayloadFromDraft,
@@ -1350,6 +1350,7 @@ export function renderScheduleScanModal({
     {
       type: 'button',
       className: 'btn btn-primary btn-sm',
+      dataset: { magnetic: 'primary' },
       disabled: true,
       title: 'Select at least 1 detected class to import',
       'aria-describedby': 'import-disabled-reason',
@@ -1719,6 +1720,7 @@ export function renderConfirmDialogModal({
     {
       type: 'button',
       className: destructive ? 'btn btn-danger-outline btn-sm' : 'btn btn-primary btn-sm',
+      ...(!destructive ? { dataset: { magnetic: 'primary' } } : {}),
       ...(holdToConfirm ? { 'aria-describedby': 'confirm-hold-hint' } : {}),
       onClick: holdToConfirm
         ? undefined
@@ -1842,6 +1844,7 @@ export function renderEmailAuthModal({
             {
               type: 'button',
               className: 'btn btn-primary btn-sm',
+              dataset: { magnetic: 'primary' },
               onClick: () => startGoogleFlow()
             },
             'Retry Google'
@@ -2503,7 +2506,7 @@ export function renderCompleteEmailLinkModal({ onClose, onComplete }) {
 
   const confirmBtn = el(
     'button',
-    { type: 'submit', className: 'btn btn-primary btn-sm' },
+    { type: 'submit', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' } },
     icon('mail', 16),
     'Finish Sign-In'
   );
@@ -2591,7 +2594,7 @@ export function renderLinkPasswordModal({ email, onClose, onLinkPassword }) {
 
   const saveBtn = el(
     'button',
-    { type: 'submit', className: 'btn btn-primary btn-sm' },
+    { type: 'submit', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' } },
     icon('lock', 16),
     'Save Password'
   );
@@ -2761,6 +2764,7 @@ export function renderAnnouncementDetailModal({
         {
           type: 'button',
           className: isRead ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
+          ...(!isRead ? { dataset: { magnetic: 'primary' } } : {}),
           onClick: async () => {
             onClose();
             await onToggleRead(announcement);
