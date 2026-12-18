@@ -9,7 +9,7 @@ import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
-} from './scroll-reveal.js?v=4';
+} from './scroll-reveal.js?v=5';
 import {
   animateSheetBackToTrigger,
   animateSheetFromTrigger,

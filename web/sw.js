@@ -1,4 +1,4 @@
-const CACHE_NAME = 'duetoday-shell-v141';
+const CACHE_NAME = 'duetoday-shell-v143';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -7,8 +7,8 @@ const APP_SHELL_ASSETS = [
   './accessibility.html',
   './styles.css?v=147',
   './js/canonical-redirect.js?v=2',
-  './js/boot-watchdog.js?v=1',
-  './js/app.js?v=173',
+  './js/boot-watchdog.js?v=2',
+  './js/app.js?v=174',
   './js/privacy-theme.js?v=1',
   './js/privacy-content.js?v=3',
   './js/privacy-modal.js?v=7',
@@ -20,7 +20,7 @@ const APP_SHELL_ASSETS = [
   './js/accessibility-modal.js?v=7',
   './js/accessibility-page.js?v=3',
   './js/schedule-scanner.js?v=2',
-  './js/scroll-reveal.js?v=4',
+  './js/scroll-reveal.js?v=5',
   './js/wheel-scroll.js?v=2',
   './js/rubber-band.js?v=4',
   './js/liquid-glass-nav.js?v=123',
@@ -32,7 +32,7 @@ const APP_SHELL_ASSETS = [
   './js/assignment-detail.js?v=7',
   './js/note-detail.js?v=8',
   './js/note-reminder.js?v=2',
-  './js/landing.js?v=108',
+  './js/landing.js?v=109',
   './js/sample-demo.js?v=8',
   './js/onboarding.js?v=4',
   './js/modals.js?v=111',

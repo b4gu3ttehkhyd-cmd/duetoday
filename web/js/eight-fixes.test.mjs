@@ -69,6 +69,17 @@ function createMockElement(tag = 'div', props = {}, ...children) {
   const node = {
     tagName: String(tag).toUpperCase(),
     classList: createMockClassList(),
+    get className() {
+      return this.classList.toArray().join(' ');
+    },
+    set className(val) {
+      const next = createMockClassList();
+      String(val || '')
+        .split(/\s+/)
+        .filter(Boolean)
+        .forEach((c) => next.add(c));
+      this.classList = next;
+    },
     dataset: {},
     children: [],
     parentNode: null,
@@ -111,6 +122,28 @@ function createMockElement(tag = 'div', props = {}, ...children) {
       child.parentNode = this;
       this.children.push(child);
       return child;
+    },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) {
+        this.children.splice(idx, 1);
+        child.parentNode = null;
+      }
+      return child;
+    },
+    replaceChildren(...kids) {
+      for (const c of this.children) {
+        c.parentNode = null;
+      }
+      this.children = [];
+      for (const k of kids.flat()) {
+        if (!k) continue;
+        if (typeof k === 'string' || typeof k === 'number') {
+          this.textContent += String(k);
+        } else {
+          this.appendChild(k);
+        }
+      }
     },
     remove() {
       if (this.parentNode) {
@@ -162,14 +195,19 @@ function createMockElement(tag = 'div', props = {}, ...children) {
       const selectors = selector.split(',').map((s) => s.trim()).filter(Boolean);
       const out = [];
       const matches = (el) =>
-        selectors.some((s) => {
-          if (s.startsWith('.')) return el.classList.contains(s.slice(1));
-          if (s === '[data-sr-inner="1"]') return el.getAttribute('data-sr-inner') === '1';
-          if (s === '[data-sr-count]') return el.hasAttribute('data-sr-count');
-          if (s === '[data-sr-inner-item]') return el.hasAttribute('data-sr-inner-item');
-          return el.tagName.toLowerCase() === s.toLowerCase();
-        });
+        Boolean(
+          el &&
+            el.classList &&
+            selectors.some((s) => {
+              if (s.startsWith('.')) return el.classList.contains(s.slice(1));
+              if (s === '[data-sr-inner="1"]') return el.getAttribute('data-sr-inner') === '1';
+              if (s === '[data-sr-count]') return el.hasAttribute('data-sr-count');
+              if (s === '[data-sr-inner-item]') return el.hasAttribute('data-sr-inner-item');
+              return el.tagName?.toLowerCase() === s.toLowerCase();
+            })
+        );
       const walk = (parent) => {
+        if (!parent || !Array.isArray(parent.children)) return;
         for (const c of parent.children) {
           if (matches(c)) out.push(c);
           walk(c);
@@ -217,7 +255,7 @@ test('Item 1: simultaneous signed-in + web-update toasts stack cleanly without o
 
   let refreshClicked = 0;
   controller.push('Signed in as Alex', { durationMs: 3200 });
-  controller.push('Web update ready (v141) — refresh to load.', {
+  controller.push('Web update ready (v143) — refresh to load.', {
     actionLabel: 'Refresh',
     durationMs: 0,
     onAction: () => {
@@ -782,18 +820,18 @@ test('Item 8: collapsible announcements wire per-user/device persistence, aria-e
 /* ============================================================================
  * CACHE / VERSION CONSISTENCY CHECK
  * ============================================================================ */
-test('Version sync: web-version.json, index.html, sw.js, and app.js all agree on v141 and asset ?v= tags', () => {
+test('Version sync: web-version.json, index.html, sw.js, and app.js all agree on v143 and asset ?v= tags', () => {
   const webVersion = JSON.parse(readWebFile('web-version.json'));
   const swJs = readWebFile('sw.js');
   const indexHtml = readWebFile('index.html');
   const appJs = readWebFile('js/app.js');
 
-  assert.equal(webVersion.version, 'v141');
-  assert.equal(webVersion.versionNumber, 141);
-  assert.equal(webVersion.swCacheName, 'duetoday-shell-v141');
-  assert.match(swJs, /const CACHE_NAME = 'duetoday-shell-v141'/);
-  assert.match(indexHtml, /name="duetoday-web-version" content="v141"/);
-  assert.match(appJs, /const FALLBACK_WEB_APP_VERSION = 'v141'/);
+  assert.equal(webVersion.version, 'v143');
+  assert.equal(webVersion.versionNumber, 143);
+  assert.equal(webVersion.swCacheName, 'duetoday-shell-v143');
+  assert.match(swJs, /const CACHE_NAME = 'duetoday-shell-v143'/);
+  assert.match(indexHtml, /name="duetoday-web-version" content="v143"/);
+  assert.match(appJs, /const FALLBACK_WEB_APP_VERSION = 'v143'/);
 
   // Every versioned JS/CSS asset imported across web/js/*.js must match the exact ?v= entry in sw.js
   const swMatches = [...swJs.matchAll(/'\.\/((?:js\/)?[^']+\.(?:js|css)\?v=\d+)'/g)].map((m) => m[1]);
@@ -819,4 +857,263 @@ test('Version sync: web-version.json, index.html, sw.js, and app.js all agree on
       }
     }
   }
+});
+
+/* ============================================================================
+ * REGRESSION TESTS: v143 Signed-Out Landing Blank Page, Scroll-Reveal Fallbacks & Watchdog
+ * ============================================================================ */
+function installFullMockDom({ width = 1280, height = 800, reducedMotion = false } = {}) {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevNode = globalThis.Node;
+  const prevElem = globalThis.Element;
+  const prevHtmlElem = globalThis.HTMLElement;
+
+  class MockNode {
+    constructor(tag = 'div') {
+      const elNode = createMockElement(tag);
+      Object.assign(this, elNode);
+      this.tagName = elNode.tagName;
+      this.nodeType = 1;
+      this.textContent = '';
+      this.value = '';
+      this.checked = false;
+      this.disabled = false;
+      this.href = '';
+    }
+    set className(val) {
+      this._className = String(val || '');
+      this.classList = createMockClassList();
+      this._className.split(/\s+/).filter(Boolean).forEach((c) => this.classList.add(c));
+    }
+    get className() {
+      return this.classList.toArray().join(' ');
+    }
+  }
+
+  class MockTextNode {
+    constructor(text) {
+      this.nodeType = 3;
+      this.textContent = String(text);
+      this.parentNode = null;
+    }
+  }
+  Object.setPrototypeOf(MockTextNode.prototype, MockNode.prototype);
+
+  globalThis.Node = MockNode;
+  globalThis.Element = MockNode;
+  globalThis.HTMLElement = MockNode;
+  globalThis.document = {
+    createElement: (tag) => new MockNode(tag),
+    createElementNS: (_ns, tag) => new MockNode(tag),
+    createTextNode: (txt) => new MockTextNode(txt),
+    getElementById: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+    visibilityState: 'visible'
+  };
+  globalThis.window = {
+    innerWidth: width,
+    innerHeight: height,
+    location: { href: 'https://duetodays.com/', hostname: 'duetodays.com' },
+    matchMedia: () => ({ matches: reducedMotion, addEventListener() {}, removeEventListener() {} }),
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({ overflowY: 'visible' })
+  };
+
+  return () => {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.Node = prevNode;
+    globalThis.Element = prevElem;
+    globalThis.HTMLElement = prevHtmlElem;
+  };
+}
+
+test('v143 regression: renderLandingHub returns valid non-empty landing-shell across signed-out/dark/light/mobile/error', async () => {
+  const restore = installFullMockDom({ width: 390, height: 844 });
+  try {
+    const { renderLandingHub } = await import('./landing.js');
+
+    for (const variant of [
+      { theme: 'dark', user: null, isDesktop: false, bootError: null },
+      { theme: 'light', user: null, isDesktop: true, bootError: null },
+      { theme: 'dark', user: { uid: 'u1', displayName: 'Jeffrey' }, isDesktop: true, bootError: null },
+      { theme: 'dark', user: null, isDesktop: false, bootError: { code: 'startup/timeout', message: 'Timed out' } }
+    ]) {
+      const shell = renderLandingHub({
+        platform: { isDesktop: variant.isDesktop, isIos: !variant.isDesktop, isAndroid: false, isStandalone: false },
+        user: variant.user,
+        firebaseReady: true,
+        bootError: variant.bootError,
+        authBusy: false,
+        authError: null,
+        buildInfo: null,
+        appVersion: 'v143',
+        theme: variant.theme,
+        onToggleTheme: () => {},
+        onRetryBoot: () => {},
+        onOpenSignIn: () => {},
+        onGetStarted: () => {},
+        onOpenDemo: () => {},
+        onCancelSignIn: () => {},
+        onRetrySignIn: () => {},
+        onSignInEmail: () => {},
+        onOpenWorkspace: () => {},
+        onOpenIosGuide: () => {},
+        onOpenFeedback: () => {},
+        onOpenPrivacy: () => {},
+        onOpenTerms: () => {},
+        onOpenAccessibility: () => {},
+        onLayoutMotion: () => {}
+      });
+
+      assert.ok(shell instanceof globalThis.Node, `renderLandingHub must return a Node (${variant.theme})`);
+      assert.equal(shell.classList.contains('landing-shell'), true);
+      assert.ok(shell.querySelectorAll('.landing-topbar').length >= 1, 'Header topbar must render');
+      assert.ok(shell.querySelectorAll('.hero-card').length >= 1, 'Hero card must render');
+      assert.ok(shell.querySelectorAll('.platform-grid').length >= 1, 'Platforms grid must render');
+      assert.ok(shell.querySelectorAll('.site-footer').length >= 1, 'Site footer must render');
+    }
+  } finally {
+    restore();
+  }
+});
+
+test('v143 regression: observeScrollReveals reveals initial viewport via timer fallback even if rAF pauses, and force-reveals all nodes after maxWaitMs', async () => {
+  const prevIO = globalThis.IntersectionObserver;
+  const prevWin = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+  try {
+    resetScrollRevealScope('fallback-test');
+    globalThis.window = {
+      innerHeight: 800,
+      innerWidth: 390,
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      addEventListener() {},
+      removeEventListener() {},
+      getComputedStyle: () => ({ overflowY: 'visible' })
+    };
+    // Simulate stalled/throttled requestAnimationFrame that never fires
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+    // Simulate IntersectionObserver that never fires any intersection entries
+    globalThis.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+
+    const root = createMockElement('div');
+    const aboveFoldCard = createMockElement('section', { className: 'hero-card' }, createMockElement('h1', {}, 'DueToday'));
+    aboveFoldCard._rect = { top: 80, bottom: 520, left: 0, right: 360, width: 360, height: 440 };
+    markScrollReveal(aboveFoldCard, 'landing:hero');
+
+    const belowFoldCard = createMockElement('article', { className: 'feature-card' }, createMockElement('h3', {}, 'Canvas Sync'));
+    belowFoldCard._rect = { top: 1800, bottom: 2040, left: 0, right: 360, width: 360, height: 240 };
+    markScrollReveal(belowFoldCard, 'landing:feature:0');
+
+    root.appendChild(aboveFoldCard);
+    root.appendChild(belowFoldCard);
+
+    const cleanup = observeScrollReveals(root, {
+      scope: 'fallback-test',
+      initialFallbackMs: 40,
+      maxWaitMs: 90
+    });
+
+    assert.equal(aboveFoldCard.classList.contains('sr-pending'), true);
+    assert.equal(belowFoldCard.classList.contains('sr-pending'), true);
+
+    // Wait past initialFallbackMs + maxWaitMs without scrolling or rAF firing
+    await new Promise((r) => setTimeout(r, 140));
+
+    assert.equal(aboveFoldCard.classList.contains('sr-pending'), false, 'Above-fold card must never remain pending');
+    assert.equal(aboveFoldCard.children[0].classList.contains('sr-inner-pending'), false);
+    assert.equal(belowFoldCard.classList.contains('sr-pending'), false, 'Below-fold card must force-reveal after maxWaitMs');
+    assert.equal(belowFoldCard.children[0].classList.contains('sr-inner-pending'), false);
+
+    cleanup();
+
+    // Reduced motion reveals everything synchronously
+    resetScrollRevealScope('reduced-test');
+    globalThis.window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+    const reducedCard = createMockElement('section', { className: 'hero-card' }, createMockElement('h1', {}, 'Visible'));
+    reducedCard._rect = { top: 1400, bottom: 1600, left: 0, right: 360, width: 360, height: 200 };
+    markScrollReveal(reducedCard, 'landing:reduced');
+    const rootReduced = createMockElement('div', {}, reducedCard);
+    const cleanupReduced = observeScrollReveals(rootReduced, { scope: 'reduced-test' });
+    assert.equal(reducedCard.classList.contains('sr-pending'), false);
+    assert.equal(reducedCard.children[0].classList.contains('sr-inner-pending'), false);
+    cleanupReduced();
+  } finally {
+    globalThis.IntersectionObserver = prevIO;
+    globalThis.window = prevWin;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+  }
+});
+
+test('v143 regression: boot-watchdog triggers recovery when error happens after markStarted while boot-screen or empty root remains', async () => {
+  await import('./boot-watchdog.js');
+  const createBootWatchdog = globalThis.__dueTodayBoot?.createBootWatchdog;
+  assert.equal(typeof createBootWatchdog, 'function');
+
+  const winListeners = new Map();
+  const appRoot = createMockElement('div', { id: 'app-root' });
+  const bootScreen = createMockElement('div', { className: 'boot-screen' }, createMockElement('p', { className: 'boot-label' }, 'Preparing your workspace…'));
+  appRoot.appendChild(bootScreen);
+  appRoot.querySelector = (sel) => (sel === '.boot-screen' ? appRoot.children.find((c) => c.classList.contains('boot-screen')) || null : null);
+  bootScreen.querySelector = (sel) => {
+    if (sel === '.boot-label') return bootScreen.children.find((c) => c.classList.contains('boot-label')) || null;
+    if (sel === '.boot-recovery-card') return bootScreen.children.find((c) => c.classList.contains('boot-recovery-card')) || null;
+    return null;
+  };
+
+  const fakeDoc = {
+    getElementById: (id) => (id === 'app-root' ? appRoot : null),
+    querySelector: () => null,
+    createElement: (tag) => createMockElement(tag)
+  };
+  const fakeWin = {
+    location: { href: 'https://duetodays.com/', replace() {}, reload() {} },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    }
+  };
+
+  const wd = createBootWatchdog({
+    window: fakeWin,
+    document: fakeDoc,
+    timeoutMs: 5000,
+    fastErrorMs: 25
+  });
+  wd.arm();
+  wd.markStarted();
+
+  // Simulate TypeError occurring after module graph evaluated while boot screen is still up
+  for (const fn of [...(winListeners.get('error') || [])]) {
+    fn({ message: "Failed to execute 'appendChild' on 'Node'", filename: 'https://duetodays.com/js/app.js' });
+  }
+
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(wd.isFallbackRendered(), true, 'Watchdog must render recovery UI when boot-screen stays up after error');
+  assert.ok(bootScreen.querySelector('.boot-recovery-card'), 'Recovery card must be mounted');
+  wd.destroy();
+});
+
+test('v143 regression: app.js render validates Node before clearing #app-root, exposes error recovery, and configures resilient landing reveal', () => {
+  const appJs = readWebFile('js/app.js');
+  assert.match(appJs, /if \(!\(landingNode instanceof Node\)\) \{\s*throw new Error/);
+  assert.match(appJs, /if \(!\(workspaceNode instanceof Node\)\) \{\s*throw new Error/);
+  assert.match(appJs, /function buildRenderRecoveryFallbackNode\(/);
+  assert.match(appJs, /rootMargin:\s*'0px 0px 16px 0px'/);
+  assert.match(appJs, /resetScrollRevealScope\('landing'\)/);
 });

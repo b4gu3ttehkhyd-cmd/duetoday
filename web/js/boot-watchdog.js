@@ -265,21 +265,29 @@
       }, fastErrorMs);
     }
 
+    function isBootScreenOrEmpty() {
+      if (!doc || typeof doc.getElementById !== 'function') return true;
+      var appRoot = doc.getElementById('app-root');
+      if (!appRoot) return true;
+      if (!appRoot.children || appRoot.children.length === 0) return true;
+      return Boolean(typeof appRoot.querySelector === 'function' && appRoot.querySelector('.boot-screen'));
+    }
+
     function handleWindowError(event) {
-      if (settled || started) return;
+      if (settled || (started && !isBootScreenOrEmpty())) return;
       var msg = String((event && (event.message || (event.error && event.error.message))) || '');
       var src = String((event && event.filename) || '');
       if (
         !src ||
         src.indexOf('/js/') !== -1 ||
-        /export|import|module|syntaxerror|failed to fetch|load/i.test(msg)
+        /export|import|module|syntaxerror|typeerror|failed to fetch|load/i.test(msg)
       ) {
         scheduleFastFallback('module_error');
       }
     }
 
     function handleUnhandledRejection() {
-      if (settled || started) return;
+      if (settled || (started && !isBootScreenOrEmpty())) return;
       scheduleFastFallback('module_error');
     }
 

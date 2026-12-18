@@ -128,7 +128,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=108';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=109';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -193,7 +193,7 @@ import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
-} from './scroll-reveal.js?v=4';
+} from './scroll-reveal.js?v=5';
 import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=2';
 import { applyRubberBandContainers, initRubberBandScrolling } from './rubber-band.js?v=4';
 import {
@@ -219,7 +219,7 @@ installPrimaryMagneticButtons({ onFrameWake: wakeLiquidGlassStage });
 installCardMouseSpotlight();
 installBorderBeamLifecycleController();
 
-const FALLBACK_WEB_APP_VERSION = 'v141';
+const FALLBACK_WEB_APP_VERSION = 'v143';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -2008,6 +2008,7 @@ async function handleSignOut() {
     await purgeStaleFirestoreIndexedDb().catch(() => {});
     state.user = null;
     state.showLanding = true;
+    resetScrollRevealScope('landing');
     showToast('Signed out · Canvas token cleared from this device');
     render();
   } catch (err) {
@@ -3818,6 +3819,89 @@ function createBootScreenNode(labelText = 'Loading DueToday…', { mode = 'boot'
   );
 }
 
+function buildRenderRecoveryFallbackNode(err) {
+  const screen = document.createElement('div');
+  screen.className = 'boot-screen';
+
+  const card = document.createElement('section');
+  card.className = 'boot-recovery-card';
+  card.setAttribute('role', 'alert');
+  card.setAttribute('aria-live', 'assertive');
+
+  const heading = document.createElement('h1');
+  heading.className = 'boot-recovery-title';
+  heading.textContent = 'Unable to display DueToday';
+
+  const desc = document.createElement('p');
+  desc.className = 'boot-recovery-desc';
+  const msg = String(err?.message || '').trim();
+  desc.textContent = msg
+    ? `Something went wrong while loading this view (${msg}). Retry below or reset cached app files — your cloud data stays safe.`
+    : 'Something went wrong while loading this view. Retry below or reset cached app files — your cloud data stays safe.';
+
+  const actions = document.createElement('div');
+  actions.className = 'boot-recovery-actions';
+
+  const retryBtn = document.createElement('button');
+  retryBtn.type = 'button';
+  retryBtn.className = 'btn btn-primary btn-sm';
+  retryBtn.textContent = 'Retry';
+  retryBtn.addEventListener('click', () => {
+    state.bootError = null;
+    render();
+  });
+  actions.appendChild(retryBtn);
+
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.className = 'btn btn-outline btn-sm';
+  resetBtn.textContent = 'Reset App Cache & Reload';
+  resetBtn.addEventListener('click', () => {
+    resetBtn.disabled = true;
+    resetBtn.textContent = 'Clearing cache…';
+    if (window.__dueTodayBoot && typeof window.__dueTodayBoot.resetAppCacheAndReload === 'function') {
+      window.__dueTodayBoot.resetAppCacheAndReload();
+    } else {
+      window.location.reload();
+    }
+  });
+  actions.appendChild(resetBtn);
+
+  if (state.user) {
+    const signOutBtn = document.createElement('button');
+    signOutBtn.type = 'button';
+    signOutBtn.className = 'btn btn-outline btn-sm';
+    signOutBtn.textContent = 'Sign Out';
+    signOutBtn.addEventListener('click', () => {
+      handleSignOut();
+    });
+    actions.appendChild(signOutBtn);
+  }
+
+  const links = document.createElement('nav');
+  links.className = 'boot-recovery-links';
+  links.setAttribute('aria-label', 'Help and policy links');
+  const privacyLink = document.createElement('a');
+  privacyLink.href = './privacy.html';
+  privacyLink.textContent = 'Privacy & Security';
+  const sep = document.createElement('span');
+  sep.setAttribute('aria-hidden', 'true');
+  sep.textContent = ' · ';
+  const a11yLink = document.createElement('a');
+  a11yLink.href = './accessibility.html';
+  a11yLink.textContent = 'Accessibility';
+  links.appendChild(privacyLink);
+  links.appendChild(sep);
+  links.appendChild(a11yLink);
+
+  card.appendChild(heading);
+  card.appendChild(desc);
+  card.appendChild(actions);
+  card.appendChild(links);
+  screen.appendChild(card);
+  return screen;
+}
+
 function render() {
   if (!appRoot) return;
   const prevMain = appRoot.querySelector('.workspace-main');
@@ -3858,17 +3942,9 @@ function render() {
     return;
   }
 
-  hasCompletedInitialBoot = true;
   try {
-    window.__dueTodayBoot?.markSettled?.();
-  } catch {
-    // Ignore watchdog handoff errors
-  }
-  appRoot.replaceChildren();
-
-  if (state.demoMode) {
-    appRoot.appendChild(
-      renderInteractiveDemoShell({
+    if (state.demoMode) {
+      const demoNode = renderInteractiveDemoShell({
         theme: state.theme,
         onToggleTheme: (e) => toggleTheme(e, { rerender: false }),
         onExitDemo: () => {
@@ -3881,17 +3957,21 @@ function render() {
           openModal({ type: 'emailAuth', initialMode: 'chooser', intent: 'getstarted' });
           render();
         }
-      })
-    );
-    notifyLiquidGlassLayout(state.theme);
-    return;
-  }
+      });
+      if (!(demoNode instanceof Node)) {
+        throw new Error('Demo view returned an empty node');
+      }
+      appRoot.replaceChildren(demoNode);
+      hasCompletedInitialBoot = true;
+      window.__dueTodayBoot?.markSettled?.();
+      notifyLiquidGlassLayout(state.theme);
+      return;
+    }
 
-  if (state.showLanding || !state.user) {
-    const animateEnter = !landingAnimDone;
-    landingAnimDone = true;
-    appRoot.appendChild(
-      renderLandingHub({
+    if (state.showLanding || !state.user) {
+      const animateEnter = !landingAnimDone;
+      landingAnimDone = true;
+      const landingNode = renderLandingHub({
         platform,
         user: state.user,
         firebaseReady: state.firebaseReady,
@@ -3935,126 +4015,148 @@ function render() {
         onOpenTerms: openTermsModalWithLinks,
         onOpenAccessibility: openAccessibilityModalWithLinks,
         onLayoutMotion: wakeLiquidGlassStage
-      })
-    );
-    observeScrollReveals(appRoot, {
-      scope: 'landing',
-      controllerId: 'landing-main',
-      scrollRoot: null,
-      rootMargin: '0px 0px -64px 0px',
-      threshold: 0.06,
-      maxStaggerIndex: 6,
-      staggerStepMs: 55,
-      animDurationMs: 440,
-      onReveal: wakeLiquidGlassStage
-    });
-    enhanceTabPillGlides(appRoot);
-    syncToggleSquashStates(appRoot);
-    notifyLiquidGlassLayout(state.theme);
-    return;
-  }
-
-  const switchedTab = navAnim === 'tab-next' || navAnim === 'tab-prev' || navAnim === 'tab-fade';
-  if (switchedTab) {
-    resetScrollRevealScope(state.activeTab);
-  }
-
-  appRoot.appendChild(renderWorkspaceShell(navAnim, switchedTab));
-  visitedTabScopes.add(state.activeTab);
-
-  if (switchedTab) {
-    const newStack = appRoot.querySelector('.workspace-stack');
-    if (newStack instanceof HTMLElement) {
-      animateTabPanelInterruptible(newStack, navAnim);
-    }
-  }
-
-  if (navAnim === 'item-detail-in') {
-    const enteringOverlay = appRoot.querySelector('.assignment-detail-overlay.is-entering');
-    if (enteringOverlay instanceof HTMLElement) {
-      const animated = animateCardToDetail(enteringOverlay, activeDetailItemOrigin, {
-        onFrameWake: wakeLiquidGlassStage
       });
-      if (!animated) applyTriggerOriginToElement(enteringOverlay);
-    }
-  } else if (navAnim === 'note-detail-in') {
-    const enteringOverlay = appRoot.querySelector('.note-detail-overlay:not(.assignment-detail-overlay).is-entering');
-    if (enteringOverlay instanceof HTMLElement) {
-      const animated = animateCardToDetail(enteringOverlay, activeDetailNoteOrigin, {
-        onFrameWake: wakeLiquidGlassStage
+      if (!(landingNode instanceof Node)) {
+        throw new Error('Landing view returned an empty node');
+      }
+      appRoot.replaceChildren(landingNode);
+      observeScrollReveals(appRoot, {
+        scope: 'landing',
+        controllerId: 'landing-main',
+        scrollRoot: null,
+        rootMargin: '0px 0px 16px 0px',
+        threshold: 0.01,
+        maxStaggerIndex: 6,
+        staggerStepMs: 48,
+        animDurationMs: 400,
+        onReveal: wakeLiquidGlassStage
       });
-      if (!animated) applyTriggerOriginToElement(enteringOverlay);
+      enhanceTabPillGlides(appRoot);
+      syncToggleSquashStates(appRoot);
+      hasCompletedInitialBoot = true;
+      window.__dueTodayBoot?.markSettled?.();
+      notifyLiquidGlassLayout(state.theme);
+      return;
     }
-  }
-  applyRubberBandContainers(appRoot);
 
-  const newMain = appRoot.querySelector('.workspace-main');
-  if (newMain) {
-    newMain.scrollTop = switchedTab ? 0 : prevMainScrollTop;
-    observeScrollReveals(newMain, {
-      scope: state.activeTab,
-      controllerId: 'workspace-main',
-      scrollRoot: newMain,
-      onReveal: wakeLiquidGlassStage
-    });
-    if (pendingJumpTarget) {
-      const jumpSpec = pendingJumpTarget;
-      pendingJumpTarget = null;
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          if (!newMain.isConnected) return;
-          const dest =
-            (jumpSpec.selector && newMain.querySelector(jumpSpec.selector)) ||
-            (jumpSpec.fallbackSelector && newMain.querySelector(jumpSpec.fallbackSelector));
-          if (dest instanceof HTMLElement) {
-            animatedScrollToTarget(dest, {
-              scrollContainer: newMain,
-              offsetPx: jumpSpec.offsetPx ?? 20,
-              highlight: true,
-              focus: true
-            });
-          }
-        });
-      });
+    const switchedTab = navAnim === 'tab-next' || navAnim === 'tab-prev' || navAnim === 'tab-fade';
+    if (switchedTab) {
+      resetScrollRevealScope(state.activeTab);
     }
-  }
-  const newRail = appRoot.querySelector('.desktop-rail');
-  if (newRail) {
-    newRail.scrollTop = prevRailScrollTop;
-  }
 
-  const shouldFocusGeminiComposer = pendingFocusGeminiInput && state.geminiOpen && !state.modal;
-  pendingFocusGeminiInput = false;
+    const workspaceNode = renderWorkspaceShell(navAnim, switchedTab);
+    if (!(workspaceNode instanceof Node)) {
+      throw new Error('Workspace view returned an empty node');
+    }
+    appRoot.replaceChildren(workspaceNode);
+    visitedTabScopes.add(state.activeTab);
 
-  const restoreTarget = restoreDueSearch
-    ? appRoot.querySelector('input[type="search"]')
-    : restoreGeminiInput
-      ? appRoot.querySelector('textarea.ai-composer-input')
-      : null;
-  if (restoreTarget && !restoreTarget.disabled) {
-    restoreTarget.focus();
-    if (selStart != null && selEnd != null) {
-      try {
-        restoreTarget.setSelectionRange(selStart, selEnd);
-      } catch {
-        // Ignore unsupported selection APIs
+    if (switchedTab) {
+      const newStack = appRoot.querySelector('.workspace-stack');
+      if (newStack instanceof HTMLElement) {
+        animateTabPanelInterruptible(newStack, navAnim);
       }
     }
-  } else if (shouldFocusGeminiComposer) {
-    const geminiTextarea = appRoot.querySelector('textarea.ai-composer-input');
-    if (geminiTextarea && !geminiTextarea.disabled) {
-      requestAnimationFrame(() => {
-        try {
-          geminiTextarea.focus({ preventScroll: true });
-        } catch {
-          geminiTextarea.focus();
-        }
+
+    if (navAnim === 'item-detail-in') {
+      const enteringOverlay = appRoot.querySelector('.assignment-detail-overlay.is-entering');
+      if (enteringOverlay instanceof HTMLElement) {
+        const animated = animateCardToDetail(enteringOverlay, activeDetailItemOrigin, {
+          onFrameWake: wakeLiquidGlassStage
+        });
+        if (!animated) applyTriggerOriginToElement(enteringOverlay);
+      }
+    } else if (navAnim === 'note-detail-in') {
+      const enteringOverlay = appRoot.querySelector('.note-detail-overlay:not(.assignment-detail-overlay).is-entering');
+      if (enteringOverlay instanceof HTMLElement) {
+        const animated = animateCardToDetail(enteringOverlay, activeDetailNoteOrigin, {
+          onFrameWake: wakeLiquidGlassStage
+        });
+        if (!animated) applyTriggerOriginToElement(enteringOverlay);
+      }
+    }
+    applyRubberBandContainers(appRoot);
+
+    const newMain = appRoot.querySelector('.workspace-main');
+    if (newMain) {
+      newMain.scrollTop = switchedTab ? 0 : prevMainScrollTop;
+      observeScrollReveals(newMain, {
+        scope: state.activeTab,
+        controllerId: 'workspace-main',
+        scrollRoot: newMain,
+        onReveal: wakeLiquidGlassStage
       });
+      if (pendingJumpTarget) {
+        const jumpSpec = pendingJumpTarget;
+        pendingJumpTarget = null;
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (!newMain.isConnected) return;
+            const dest =
+              (jumpSpec.selector && newMain.querySelector(jumpSpec.selector)) ||
+              (jumpSpec.fallbackSelector && newMain.querySelector(jumpSpec.fallbackSelector));
+            if (dest instanceof HTMLElement) {
+              animatedScrollToTarget(dest, {
+                scrollContainer: newMain,
+                offsetPx: jumpSpec.offsetPx ?? 20,
+                highlight: true,
+                focus: true
+              });
+            }
+          });
+        });
+      }
+    }
+    const newRail = appRoot.querySelector('.desktop-rail');
+    if (newRail) {
+      newRail.scrollTop = prevRailScrollTop;
+    }
+
+    const shouldFocusGeminiComposer = pendingFocusGeminiInput && state.geminiOpen && !state.modal;
+    pendingFocusGeminiInput = false;
+
+    const restoreTarget = restoreDueSearch
+      ? appRoot.querySelector('input[type="search"]')
+      : restoreGeminiInput
+        ? appRoot.querySelector('textarea.ai-composer-input')
+        : null;
+    if (restoreTarget && !restoreTarget.disabled) {
+      restoreTarget.focus();
+      if (selStart != null && selEnd != null) {
+        try {
+          restoreTarget.setSelectionRange(selStart, selEnd);
+        } catch {
+          // Ignore unsupported selection APIs
+        }
+      }
+    } else if (shouldFocusGeminiComposer) {
+      const geminiTextarea = appRoot.querySelector('textarea.ai-composer-input');
+      if (geminiTextarea && !geminiTextarea.disabled) {
+        requestAnimationFrame(() => {
+          try {
+            geminiTextarea.focus({ preventScroll: true });
+          } catch {
+            geminiTextarea.focus();
+          }
+        });
+      }
+    }
+    enhanceTabPillGlides(appRoot);
+    syncToggleSquashStates(appRoot);
+    hasCompletedInitialBoot = true;
+    window.__dueTodayBoot?.markSettled?.();
+    notifyLiquidGlassLayout(state.theme);
+  } catch (renderErr) {
+    console.error('DueToday render error:', renderErr);
+    try {
+      const recoveryNode = buildRenderRecoveryFallbackNode(renderErr);
+      appRoot.replaceChildren(recoveryNode);
+      hasCompletedInitialBoot = true;
+      window.__dueTodayBoot?.markSettled?.();
+    } catch {
+      // Leave watchdog active if even fallback DOM insertion failed
     }
   }
-  enhanceTabPillGlides(appRoot);
-  syncToggleSquashStates(appRoot);
-  notifyLiquidGlassLayout(state.theme);
 }
 
 function staggerNode(node, idx, enabled) {
@@ -8224,10 +8326,14 @@ function initMainTabSwipeGesture() {
   );
 }
 
-initLiquidGlassStage();
-initGlobalHoverWheelScrolling();
-initRubberBandScrolling();
-initMainTabSwipeGesture();
+try {
+  initLiquidGlassStage();
+  initGlobalHoverWheelScrolling();
+  initRubberBandScrolling();
+  initMainTabSwipeGesture();
+} catch (initErr) {
+  console.warn('Non-fatal UI enhancer init warning:', initErr?.message || initErr);
+}
 bootstrap().catch((err) => {
   console.warn('Unexpected bootstrap failure:', err?.message || err);
   failStartupSafely(

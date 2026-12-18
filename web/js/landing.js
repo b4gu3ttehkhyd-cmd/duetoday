@@ -1,6 +1,6 @@
 import { el, icon } from './dom.js?v=86';
 import { formatFileSize } from './formatters.js?v=34';
-import { markScrollReveal } from './scroll-reveal.js?v=4';
+import { markScrollReveal } from './scroll-reveal.js?v=5';
 import { handlePrivacyLinkClick } from './privacy-modal.js?v=7';
 import { handleTermsLinkClick } from './terms-modal.js?v=4';
 import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=7';
@@ -469,6 +469,33 @@ export function renderLandingHub({
         )
       : null
   );
+
+  // Smooth, distance-scaled, interruptible click-to-jump for landing anchor links (#features, #faq, etc.)
+  shell.addEventListener('click', (e) => {
+    const anchor = e.target && typeof e.target.closest === 'function' ? e.target.closest('a[href^="#"]') : null;
+    if (!anchor) return;
+    const href = anchor.getAttribute('href') || '';
+    if (href.length < 2) return;
+    const targetId = href.slice(1);
+    const targetEl = document.getElementById(targetId);
+    if (!targetEl) return;
+    e.preventDefault();
+    animatedScrollToTarget(targetEl, {
+      scrollContainer: window,
+      offsetPx: 76,
+      highlight: targetId !== 'top',
+      focus: true
+    });
+    if (typeof history !== 'undefined' && typeof history.replaceState === 'function') {
+      try {
+        history.replaceState(null, '', href);
+      } catch {
+        // Ignore history restriction in sandboxed frames
+      }
+    }
+  });
+
+  return shell;
 }
 
 function renderHeroTrustStrip() {
@@ -1751,33 +1778,6 @@ function renderWebCard({ platform, user, firebaseReady, onOpenSignIn, onOpenWork
           )
     )
   );
-
-  // Smooth, distance-scaled, interruptible click-to-jump for landing anchor links (#features, #faq, etc.)
-  shell.addEventListener('click', (e) => {
-    const anchor = e.target && typeof e.target.closest === 'function' ? e.target.closest('a[href^="#"]') : null;
-    if (!anchor) return;
-    const href = anchor.getAttribute('href') || '';
-    if (href.length < 2) return;
-    const targetId = href.slice(1);
-    const targetEl = document.getElementById(targetId);
-    if (!targetEl) return;
-    e.preventDefault();
-    animatedScrollToTarget(targetEl, {
-      scrollContainer: window,
-      offsetPx: 76,
-      highlight: targetId !== 'top',
-      focus: true
-    });
-    if (typeof history !== 'undefined' && typeof history.replaceState === 'function') {
-      try {
-        history.replaceState(null, '', href);
-      } catch {
-        // Ignore history restriction in sandboxed frames
-      }
-    }
-  });
-
-  return shell;
 }
 
 export function renderEmbeddedGetAppCard({ buildInfo, onOpenIosGuide }) {

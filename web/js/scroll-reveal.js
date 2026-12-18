@@ -319,7 +319,9 @@ export function observeScrollReveals(
     threshold = 0.01,
     maxStaggerIndex = 5,
     staggerStepMs = 30,
-    animDurationMs = 300
+    animDurationMs = 300,
+    initialFallbackMs = 140,
+    maxWaitMs = 1800
   } = {}
 ) {
   const prevCleanup = activeControllers.get(controllerId);
@@ -343,55 +345,66 @@ export function observeScrollReveals(
 
   const scopeSet = getScopeSet(scope);
 
-  // Fail open when reduced motion is enabled or IntersectionObserver is unsupported
-  if (prefersReducedMotion() || typeof IntersectionObserver !== 'function') {
+  const forceRevealAllNodes = () => {
     for (let i = 0; i < nodes.length; i++) {
       const el = nodes[i];
       clearRevealClasses(el);
       const key = el.dataset?.srKey;
       if (key) scopeSet.add(key);
     }
+  };
+
+  // Fail open when reduced motion is enabled or IntersectionObserver is unsupported
+  if (prefersReducedMotion() || typeof IntersectionObserver !== 'function') {
+    forceRevealAllNodes();
     return () => {};
   }
 
-  const obsRoot = resolveObserverRoot(scrollRoot);
-  const bounds = getViewportBounds(obsRoot);
-
-  // Pass 1 (READ ONLY): measure all unrevealed elements in a single batch (zero layout thrash)
+  let obsRoot = null;
+  let bounds = null;
   const alreadyRevealed = [];
   const aboveViewport = [];
   const initialVisible = [];
   const belowFold = [];
 
-  for (let i = 0; i < nodes.length; i++) {
-    const el = nodes[i];
-    const key = el.dataset?.srKey || `idx:${i}`;
-    if (scopeSet.has(key)) {
-      alreadyRevealed.push(el);
-      continue;
-    }
-    const rect = el.getBoundingClientRect();
-    // Skip hidden (display: none) elements so we never trap them invisible
-    if (rect.width === 0 && rect.height === 0) {
-      alreadyRevealed.push(el);
-      continue;
-    }
-    if (rect.bottom <= bounds.top) {
-      aboveViewport.push({ el, key });
-    } else if (rect.top < bounds.bottom + 12 && rect.bottom > bounds.top) {
-      initialVisible.push({ el, key, top: rect.top, left: rect.left });
-    } else {
-      belowFold.push({ el, key, top: rect.top, left: rect.left });
-    }
-  }
+  try {
+    obsRoot = resolveObserverRoot(scrollRoot);
+    bounds = getViewportBounds(obsRoot);
 
-  // Pass 2 (WRITE ONLY): apply classes without reading layout again
-  for (let i = 0; i < alreadyRevealed.length; i++) {
-    clearRevealClasses(alreadyRevealed[i]);
-  }
-  for (let i = 0; i < aboveViewport.length; i++) {
-    clearRevealClasses(aboveViewport[i].el);
-    scopeSet.add(aboveViewport[i].key);
+    // Pass 1 (READ ONLY): measure all unrevealed elements in a single batch (zero layout thrash)
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      const key = el.dataset?.srKey || `idx:${i}`;
+      if (scopeSet.has(key)) {
+        alreadyRevealed.push(el);
+        continue;
+      }
+      const rect = el.getBoundingClientRect();
+      // Skip hidden (display: none) elements so we never trap them invisible
+      if (rect.width === 0 && rect.height === 0) {
+        alreadyRevealed.push(el);
+        continue;
+      }
+      if (rect.bottom <= bounds.top) {
+        aboveViewport.push({ el, key });
+      } else if (rect.top < bounds.bottom + 16 && rect.bottom > bounds.top) {
+        initialVisible.push({ el, key, top: rect.top, left: rect.left });
+      } else {
+        belowFold.push({ el, key, top: rect.top, left: rect.left });
+      }
+    }
+
+    // Pass 2 (WRITE ONLY): apply classes without reading layout again
+    for (let i = 0; i < alreadyRevealed.length; i++) {
+      clearRevealClasses(alreadyRevealed[i]);
+    }
+    for (let i = 0; i < aboveViewport.length; i++) {
+      clearRevealClasses(aboveViewport[i].el);
+      scopeSet.add(aboveViewport[i].key);
+    }
+  } catch {
+    forceRevealAllNodes();
+    return () => {};
   }
 
   if (!initialVisible.length && !belowFold.length) {
@@ -401,6 +414,7 @@ export function observeScrollReveals(
   const pendingMap = new Map(); // Element -> key
   const innerMap = new Map(); // Element -> inner target Elements[]
   const cleanupTimers = new Set();
+  const fallbackTimers = new Set();
   const activeCountRafs = new Set();
   let disposed = false;
   let observer = null;
@@ -409,16 +423,32 @@ export function observeScrollReveals(
   let sweepRaf = 0;
   let motionQuery = null;
   let motionListener = null;
+  let visibilityListener = null;
 
-  const prime = (entry) => {
-    entry.el.classList.remove('sr-animating');
-    entry.el.classList.add('sr-pending');
-    primeInnerTargets(entry.el, innerMap);
-    pendingMap.set(entry.el, entry.key);
+  const scheduleFallbackTimer = (fn, ms) => {
+    const id = setTimeout(() => {
+      fallbackTimers.delete(id);
+      fn();
+    }, ms);
+    if (id && typeof id.unref === 'function') id.unref();
+    fallbackTimers.add(id);
+    return id;
   };
 
-  for (let i = 0; i < initialVisible.length; i++) prime(initialVisible[i]);
-  for (let i = 0; i < belowFold.length; i++) prime(belowFold[i]);
+  try {
+    const prime = (entry) => {
+      entry.el.classList.remove('sr-animating');
+      entry.el.classList.add('sr-pending');
+      primeInnerTargets(entry.el, innerMap);
+      pendingMap.set(entry.el, entry.key);
+    };
+
+    for (let i = 0; i < initialVisible.length; i++) prime(initialVisible[i]);
+    for (let i = 0; i < belowFold.length; i++) prime(belowFold[i]);
+  } catch {
+    forceRevealAllNodes();
+    return () => {};
+  }
 
   const scheduleCleanup = (el, delayMs) => {
     let finished = false;
@@ -445,11 +475,17 @@ export function observeScrollReveals(
     };
     el.addEventListener('transitionend', onEnd);
     timerId = setTimeout(finish, delayMs);
+    if (timerId && typeof timerId.unref === 'function') timerId.unref();
     cleanupTimers.add(timerId);
   };
 
+  const scrollTarget = obsRoot || (typeof window !== 'undefined' ? window : null);
+
+  let teardownListeners = () => {};
+
   const revealBatch = (items, { immediate = false } = {}) => {
     if (disposed || !items.length) return;
+    const forceImmediate = immediate || prefersReducedMotion();
     const valid = [];
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
@@ -473,7 +509,7 @@ export function observeScrollReveals(
         }
       }
 
-      if (immediate) {
+      if (forceImmediate) {
         clearRevealClasses(el, innerMap);
         continue;
       }
@@ -501,7 +537,7 @@ export function observeScrollReveals(
       scheduleCleanup(el, animDurationMs + staggerIdx * staggerStepMs + innerTailMs);
     }
 
-    if (!immediate && typeof onReveal === 'function') {
+    if (!forceImmediate && typeof onReveal === 'function') {
       const wakeMs = animDurationMs + maxIdxUsed * staggerStepMs + 220;
       try {
         onReveal(wakeMs);
@@ -516,12 +552,22 @@ export function observeScrollReveals(
   };
 
   const revealAllPendingImmediate = () => {
-    if (!pendingMap.size) return;
-    const all = [];
-    pendingMap.forEach((key, el) => {
-      all.push({ el, key, top: 0, left: 0 });
-    });
-    revealBatch(all, { immediate: true });
+    if (disposed) return;
+    if (pendingMap.size) {
+      const all = [];
+      pendingMap.forEach((key, el) => {
+        all.push({ el, key, top: 0, left: 0 });
+      });
+      revealBatch(all, { immediate: true });
+    }
+    // Belt-and-suspenders sweep in case any node retained a pending class
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      if (el.classList?.contains('sr-pending') || el.querySelector?.('.sr-inner-pending')) {
+        clearRevealClasses(el, innerMap);
+      }
+    }
+    teardownListeners();
   };
 
   const isNearDocumentBottom = () => {
@@ -548,10 +594,13 @@ export function observeScrollReveals(
         return;
       }
       const r = el.getBoundingClientRect();
-      if (r.width === 0 && r.height === 0) return;
+      if (r.width === 0 && r.height === 0) {
+        passedAbove.push({ el, key, top: r.top, left: r.left });
+        return;
+      }
       if (r.bottom <= curBounds.top) {
         passedAbove.push({ el, key, top: r.top, left: r.left });
-      } else if (nearBottom || (r.top <= curBounds.bottom - 12 && r.bottom >= curBounds.top)) {
+      } else if (nearBottom || (r.top <= curBounds.bottom + 12 && r.bottom >= curBounds.top - 12)) {
         toReveal.push({ el, key, top: r.top, left: r.left });
       }
     });
@@ -568,9 +617,9 @@ export function observeScrollReveals(
     }
   };
 
-  const scrollTarget = obsRoot || (typeof window !== 'undefined' ? window : null);
-
-  const teardownListeners = () => {
+  teardownListeners = () => {
+    fallbackTimers.forEach((id) => clearTimeout(id));
+    fallbackTimers.clear();
     if (observer) {
       try {
         observer.disconnect();
@@ -584,6 +633,10 @@ export function observeScrollReveals(
     }
     if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
       window.removeEventListener('resize', scheduleFallbackSweep);
+    }
+    if (visibilityListener && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', visibilityListener);
+      visibilityListener = null;
     }
     if (motionQuery && motionListener) {
       try {
@@ -636,6 +689,21 @@ export function observeScrollReveals(
         revealBatch(initialVisible);
       });
     });
+
+    // Fallback if rAF is paused (e.g. background tab or View Transition frame skip)
+    scheduleFallbackTimer(() => {
+      if (disposed) return;
+      revealBatch(initialVisible);
+    }, Math.max(40, initialFallbackMs));
+
+    // Hard guarantee: initial-viewport elements can NEVER stay pending past 650ms
+    scheduleFallbackTimer(() => {
+      if (disposed) return;
+      const stillPending = initialVisible.filter((entry) => pendingMap.has(entry.el));
+      if (stillPending.length) {
+        revealBatch(stillPending, { immediate: true });
+      }
+    }, 650);
   }
 
   // Observe below-the-fold cards with IntersectionObserver + lightweight scroll fallback
@@ -675,33 +743,49 @@ export function observeScrollReveals(
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
         window.addEventListener('resize', scheduleFallbackSweep, { passive: true });
       }
-      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-        try {
-          motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-          motionListener = (evt) => {
-            if (evt.matches) revealAllPendingImmediate();
-          };
-          if (typeof motionQuery.addEventListener === 'function') {
-            motionQuery.addEventListener('change', motionListener);
-          }
-        } catch {
-          // Optional enhancement
-        }
-      }
-      // Fail-safe sweeps after layout settles (fonts/images) so mid-page refreshes or observer glitches never trap cards
-      const settleTimer1 = setTimeout(() => {
-        cleanupTimers.delete(settleTimer1);
-        if (!disposed && pendingMap.size) runFallbackSweep();
-      }, 420);
-      const settleTimer2 = setTimeout(() => {
-        cleanupTimers.delete(settleTimer2);
-        if (!disposed && pendingMap.size) runFallbackSweep();
-      }, 1200);
-      cleanupTimers.add(settleTimer1);
-      cleanupTimers.add(settleTimer2);
     } catch {
       // Fail open: never leave cards invisible if observer initialization throws
       revealAllPendingImmediate();
+      activeControllers.set(controllerId, cleanup);
+      return cleanup;
+    }
+  }
+
+  // Shared listeners & fail-safe timers whenever any reveal is pending
+  if (pendingMap.size > 0) {
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      visibilityListener = () => {
+        if (disposed || document.visibilityState !== 'visible') return;
+        if (initialVisible.length) revealBatch(initialVisible);
+        runFallbackSweep();
+      };
+      document.addEventListener('visibilitychange', visibilityListener, { passive: true });
+    }
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      try {
+        motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+        motionListener = (evt) => {
+          if (evt.matches) revealAllPendingImmediate();
+        };
+        if (typeof motionQuery.addEventListener === 'function') {
+          motionQuery.addEventListener('change', motionListener);
+        }
+      } catch {
+        // Optional enhancement
+      }
+    }
+    // Fail-safe sweeps after layout settles (fonts/images/View Transitions)
+    scheduleFallbackTimer(() => {
+      if (!disposed && pendingMap.size) runFallbackSweep();
+    }, 380);
+    scheduleFallbackTimer(() => {
+      if (!disposed && pendingMap.size) runFallbackSweep();
+    }, 950);
+    // Hard guaranteed fallback: if any element has not revealed within maxWaitMs, force-show everything
+    if (Number.isFinite(maxWaitMs) && maxWaitMs > 0) {
+      scheduleFallbackTimer(() => {
+        if (!disposed) revealAllPendingImmediate();
+      }, maxWaitMs);
     }
   }
 
