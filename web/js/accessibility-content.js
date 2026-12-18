@@ -10,7 +10,7 @@
  */
 
 export const ACCESSIBILITY_STATEMENT_CONTENT = {
-  revision: '2026-12-17-v3',
+  revision: '2026-12-17-v1',
   kicker: 'ACCESSIBILITY STATEMENT',
   title: 'Accessibility at DueToday',
   subtitle:
@@ -39,7 +39,7 @@ export const ACCESSIBILITY_STATEMENT_CONTENT = {
     {
       icon: 'mail',
       title: 'Report a Barrier',
-      body: 'Hit something hard to read, tap, or navigate? Email duetodaysupport@gmail.com or use Feedback → Accessibility Issue.'
+      body: 'Hit something hard to read, tap, or navigate? Email b4gu3ttehkhyd@gmail.com or use Feedback → Accessibility Issue.'
     }
   ],
   sections: [
@@ -108,7 +108,7 @@ export const ACCESSIBILITY_STATEMENT_CONTENT = {
       bullets: [
         {
           lead: 'Timetable Screenshot Scanning:',
-          text: 'Browser-side OCR works best on crisp, high-contrast timetable screenshots and may misread stylized or low-resolution images. Every user can paste plain schedule text or add classes manually instead.'
+          text: 'Browser-side OCR works best on crisp, high-contrast timetable screenshots and may misread stylized or low-resolution images. Every user can paste plain schedule text, import a .ics file, or add classes manually instead.'
         },
         {
           lead: 'Third-Party Pages & Sign-In Flows:',
@@ -133,7 +133,7 @@ export const ACCESSIBILITY_STATEMENT_CONTENT = {
       bullets: [
         {
           lead: 'Email:',
-          text: 'Send a message to duetodaysupport@gmail.com with the subject "DueToday Accessibility Feedback".'
+          text: 'Send a message to b4gu3ttehkhyd@gmail.com with the subject "DueToday Accessibility Feedback".'
         },
         {
           lead: 'In-App Feedback:',
@@ -146,9 +146,9 @@ export const ACCESSIBILITY_STATEMENT_CONTENT = {
       ]
     }
   ],
-  contactEmail: 'duetodaysupport@gmail.com',
+  contactEmail: 'b4gu3ttehkhyd@gmail.com',
   contactNote:
-    'Related pages: read our Privacy & Security Policy or Terms of Use, or email duetodaysupport@gmail.com anytime.'
+    'Related pages: read our Privacy & Security Policy or Terms of Use, or email b4gu3ttehkhyd@gmail.com anytime.'
 };
 
 function escapeHtml(value) {
@@ -171,7 +171,6 @@ export function buildAccessibilityContentNodes({
   headingId = 'accessibility-title',
   subtitleId = 'accessibility-subtitle',
   onOpenPrivacy = null,
-  onOpenTerms = null,
   onOpenFeedback = null
 }) {
   const c = ACCESSIBILITY_STATEMENT_CONTENT;
@@ -288,21 +287,7 @@ export function buildAccessibilityContentNodes({
   } else {
     actions.push(el('a', { href: './privacy.html', className: 'btn btn-outline btn-sm' }, 'Read Privacy Policy'));
   }
-  if (typeof onOpenTerms === 'function') {
-    actions.push(
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-outline btn-sm',
-          onClick: onOpenTerms
-        },
-        'Read Terms of Use'
-      )
-    );
-  } else {
-    actions.push(el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Read Terms of Use'));
-  }
+  actions.push(el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Read Terms of Use'));
 
   nodes.push(
     el(

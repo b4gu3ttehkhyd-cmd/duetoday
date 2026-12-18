@@ -1,16 +1,12 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,7 +36,6 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -67,26 +62,17 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.AcademicItemEntity
 import com.example.ui.DueAttentionFilter
-import com.example.ui.DueSortOrder
 import com.example.ui.MainUiState
 import com.example.ui.ScheduleStatusFilter
 import com.example.ui.components.AssignmentCard
-import com.example.ui.components.AsyncButtonContent
 import com.example.ui.components.LiquidGlassSegmentedSlider
-import com.example.ui.components.rememberAsyncButtonPhase
 import com.example.ui.theme.DueTodayMotion
-import com.example.ui.theme.DueTodaySkeletonList
-import com.example.ui.theme.ExpandableSearchField
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.MonoBadgeStyle
-import com.example.ui.theme.SkeletonHandoffHost
 import com.example.ui.theme.courseAccentColor
-import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
-import com.example.ui.theme.rememberReducedMotionEnabled
-import com.example.ui.theme.resolveSkeletonHandoffMode
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueBucket
 
@@ -97,7 +83,6 @@ fun ScheduleScreen(
     onSelectCourse: (String?) -> Unit,
     onSelectStatus: (ScheduleStatusFilter) -> Unit,
     onSelectAttention: (DueAttentionFilter) -> Unit,
-    onSelectSortOrder: (DueSortOrder) -> Unit = {},
     onOpenCourseVisibility: () -> Unit = {},
     onToggleCourseVisibleInAll: (String) -> Unit = {},
     onItemClick: (AcademicItemEntity) -> Unit,
@@ -107,15 +92,12 @@ fun ScheduleScreen(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
 ) {
-    val reducedMotion = rememberReducedMotionEnabled()
     val nowMillis = remember(uiState.account.lastSyncEpochMillis, uiState.allItems.size) {
         System.currentTimeMillis()
     }
     LazyColumn(
         state = listState,
-        modifier = modifier
-            .fillMaxSize()
-            .dueTodayRubberBandOverscroll(Orientation.Vertical),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -140,25 +122,36 @@ fun ScheduleScreen(
                 Spacer(modifier = Modifier.width(10.dp))
 
                 if (uiState.account.isConnected) {
-                    val syncPhase = rememberAsyncButtonPhase(
-                        isBusy = uiState.isSyncing,
-                        hasError = !uiState.syncError.isNullOrBlank() || !uiState.connectError.isNullOrBlank()
-                    )
                     FilledTonalButton(
-                        onClick = { if (syncPhase.isInteractive) onSyncNow() },
-                        enabled = syncPhase.isInteractive,
+                        onClick = onSyncNow,
+                        enabled = !uiState.isSyncing,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.testTag("schedule_sync_button")
                     ) {
-                        AsyncButtonContent(
-                            phase = syncPhase,
-                            idleLabel = stringResource(R.string.due_sync_short),
-                            busyLabel = stringResource(R.string.today_syncing),
-                            successLabel = "Synced",
-                            idleIcon = Icons.Outlined.Refresh,
-                            idleIconDescription = stringResource(R.string.cd_sync_button),
-                            iconSize = 16.dp
-                        )
+                        if (uiState.isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.today_syncing),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = stringResource(R.string.cd_sync_button),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.due_sync_short),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 } else {
                     Button(
@@ -235,16 +228,41 @@ fun ScheduleScreen(
             return@LazyColumn
         }
 
-        // Expandable search input preserving focus across expand/clear/collapse
+        // Search input
         item(key = "schedule_search", contentType = "search") {
-            ExpandableSearchField(
-                query = uiState.searchQuery,
-                onQueryChange = onSearchChange,
-                placeholderText = stringResource(R.string.schedule_search_placeholder),
-                clearContentDescription = stringResource(R.string.cd_clear_search),
-                inputTestTag = "schedule_search_input",
-                clearTestTag = "schedule_clear_search",
-                modifier = Modifier.tabStaggeredEntrance(1)
+            OutlinedTextField(
+                value = uiState.searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text(stringResource(R.string.schedule_search_placeholder)) },
+                leadingIcon = {
+                    Icon(imageVector = Icons.Outlined.Search, contentDescription = null)
+                },
+                trailingIcon = {
+                    AnimatedVisibility(
+                        visible = uiState.searchQuery.isNotEmpty(),
+                        enter = fadeIn(DueTodayMotion.fastFadeTween(140)) + scaleIn(
+                            initialScale = 0.8f,
+                            animationSpec = DueTodayMotion.expressiveSpring()
+                        ),
+                        exit = fadeOut(DueTodayMotion.fastFadeTween(120)) + scaleOut(targetScale = 0.8f)
+                    ) {
+                        IconButton(
+                            onClick = { onSearchChange("") },
+                            modifier = Modifier.testTag("schedule_clear_search")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = stringResource(R.string.cd_clear_search)
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tabStaggeredEntrance(1)
+                    .testTag("schedule_search_input")
             )
         }
 
@@ -288,7 +306,6 @@ fun ScheduleScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .tabStaggeredEntrance(3)
-                    .dueTodayRubberBandOverscroll(Orientation.Horizontal)
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -436,7 +453,6 @@ fun ScheduleScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .dueTodayRubberBandOverscroll(Orientation.Horizontal)
                         .horizontalScroll(rememberScrollState())
                         .tabStaggeredEntrance(4),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -503,16 +519,12 @@ fun ScheduleScreen(
                     it.courseCode.ifBlank { it.name }
                 }
                 item(key = "schedule_hidden_classes_banner", contentType = "hidden_classes_banner") {
-                    Box(
+                    Surface(
+                        onClick = onOpenCourseVisibility,
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .liquidGlassSurface(
-                                shape = MaterialTheme.shapes.medium,
-                                style = GlassSurfaceStyle.SUBTLE_CARD,
-                                cornerRadiusDp = 16.dp,
-                                elevation = 0.dp
-                            )
-                            .clickable(onClick = onOpenCourseVisibility)
                             .testTag("due_hidden_classes_banner")
                     ) {
                         Row(
@@ -547,16 +559,12 @@ fun ScheduleScreen(
             } else if (uiState.selectedCourseId != null && hiddenIds.contains(uiState.selectedCourseId)) {
                 val selectedId = uiState.selectedCourseId
                 item(key = "schedule_single_hidden_banner", contentType = "hidden_classes_banner") {
-                    Box(
+                    Surface(
+                        onClick = { onToggleCourseVisibleInAll(selectedId) },
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .liquidGlassSurface(
-                                shape = MaterialTheme.shapes.medium,
-                                style = GlassSurfaceStyle.SUBTLE_CARD,
-                                cornerRadiusDp = 16.dp,
-                                elevation = 0.dp
-                            )
-                            .clickable(onClick = { onToggleCourseVisibleInAll(selectedId) })
                             .testTag("due_single_hidden_banner")
                     ) {
                         Row(
@@ -589,112 +597,41 @@ fun ScheduleScreen(
             }
         }
 
-        // Sort order controls (smooth animated glide via LazyColumn animateItem)
-        if (uiState.filteredDueGroups.isNotEmpty()) {
-            item(key = "schedule_sort_chips", contentType = "sort_chips") {
-                Row(
+        // Grouped Deadline Buckets
+        if (uiState.filteredDueGroups.isEmpty()) {
+            item(key = "schedule_empty", contentType = "empty_card") {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .dueTodayRubberBandOverscroll(Orientation.Horizontal)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .tabStaggeredEntrance(5)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.SwapVert,
+                            imageVector = Icons.Outlined.EventNote,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(36.dp)
                         )
                         Text(
-                            text = stringResource(R.string.sort_label),
-                            style = MaterialTheme.typography.labelMedium,
+                            text = stringResource(R.string.schedule_empty_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.schedule_empty_body),
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    FilterChip(
-                        selected = uiState.dueSortOrder == DueSortOrder.DUE_DATE,
-                        onClick = { onSelectSortOrder(DueSortOrder.DUE_DATE) },
-                        label = { Text(stringResource(R.string.sort_due_date), maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("due_sort_due_date")
-                    )
-                    FilterChip(
-                        selected = uiState.dueSortOrder == DueSortOrder.NAME,
-                        onClick = { onSelectSortOrder(DueSortOrder.NAME) },
-                        label = { Text(stringResource(R.string.sort_name), maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("due_sort_name")
-                    )
-                    FilterChip(
-                        selected = uiState.dueSortOrder == DueSortOrder.STATUS,
-                        onClick = { onSelectSortOrder(DueSortOrder.STATUS) },
-                        label = { Text(stringResource(R.string.sort_status), maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("due_sort_status")
-                    )
                 }
-            }
-        }
-
-        // Grouped Deadline Buckets (in-place skeleton handoff while syncing with no loaded items yet)
-        if (uiState.filteredDueGroups.isEmpty()) {
-            item(key = "schedule_empty", contentType = "empty_card") {
-                val skeletonMode = resolveSkeletonHandoffMode(
-                    isLoading = uiState.isSyncing && uiState.allItems.isEmpty() && uiState.searchQuery.isBlank(),
-                    hasData = false,
-                    hasError = !uiState.syncError.isNullOrBlank() || !uiState.connectError.isNullOrBlank()
-                )
-                SkeletonHandoffHost(
-                    mode = skeletonMode,
-                    modifier = Modifier.tabStaggeredEntrance(5),
-                    skeletonContent = {
-                        DueTodaySkeletonList(
-                            count = 4,
-                            compact = false,
-                            contentDescriptionLabel = stringResource(R.string.today_syncing)
-                        )
-                    },
-                    emptyContent = {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .liquidGlassSurface(
-                                    shape = MaterialTheme.shapes.large,
-                                    style = GlassSurfaceStyle.CARD,
-                                    cornerRadiusDp = 22.dp,
-                                    elevation = 2.dp
-                                )
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.EventNote,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.schedule_empty_title),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = stringResource(R.string.schedule_empty_body),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    },
-                    content = {}
-                )
             }
         } else {
             var staggerSlot = 5
@@ -748,15 +685,7 @@ fun ScheduleScreen(
                     key = { _, it -> "due_${group.bucket.name}_${it.id}" },
                     contentType = { _, _ -> "assignment_card" }
                 ) { idx, item ->
-                    Box(
-                        modifier = Modifier
-                            .animateItem(
-                                placementSpec = if (reducedMotion) null else DueTodayMotion.softSpring(
-                                    visibilityThreshold = IntOffset(1, 1)
-                                )
-                            )
-                            .tabStaggeredEntrance(groupStartSlot + idx)
-                    ) {
+                    Box(modifier = Modifier.tabStaggeredEntrance(groupStartSlot + idx)) {
                         AssignmentCard(
                             item = item,
                             onClick = { onItemClick(item) },

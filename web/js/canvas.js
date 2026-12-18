@@ -1,16 +1,23 @@
 /**
- * Canvas LMS automatic sync engine for DueToday Web & iOS PWA.
+ * Canvas LMS automatic sync engine & client-side .ics importer for DueToday Web & iOS PWA.
  * Produces course & academic item payloads matching Android's CloudModels.kt & firestore.rules.
  */
 
-import { dedupeAcademicItems, extractParenthesizedPreferredName, startOfDayMillis } from './formatters.js?v=34';
-import { safeJsonParse } from './security-utils.js?v=2';
+import { dedupeAcademicItems, startOfDayMillis } from './formatters.js?v=32';
+import {
+  safeJsonParse,
+  sanitizeImportedText,
+  splitCanvasBracketSummary
+} from './security-utils.js?v=2';
 
 const LEGACY_STORAGE_KEY = 'duetoday_canvas_conn_v1';
 const STORAGE_KEY_PREFIX = 'duetoday_canvas_conn_v2_';
 const DATA_CACHE_KEY_PREFIX = 'duetoday_canvas_data_v1_';
 const CANVAS_FETCH_TIMEOUT_MS = 12000;
 const MAX_HTML_STRIP_CHARS = 120_000;
+const MAX_ICS_TEXT_CHARS = 2_000_000;
+const MAX_ICS_LINES = 25_000;
+const MAX_ICS_EVENTS = 1_000;
 
 function dataCacheKeyForUid(uid) {
   const cleanUid = String(uid || '').trim();
@@ -125,12 +132,13 @@ function storageKeyForUid(uid) {
 export function normalizeCanvasConnectionRecord(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const accessToken = String(raw.accessToken || '').trim();
-  if (!accessToken) return null;
+  const icsFeedUrl = String(raw.icsFeedUrl || '').trim();
+  if (!accessToken && !icsFeedUrl) return null;
   return {
     schoolHost: normalizeCanvasHost(raw.schoolHost || ''),
     accessToken,
     proxyUrl: '',
-    icsFeedUrl: '',
+    icsFeedUrl,
     studentName: String(raw.studentName || '').trim(),
     lastSyncMillis: Number(raw.lastSyncMillis) || 0,
     autoSyncEnabled: raw.autoSyncEnabled !== false,
@@ -999,17 +1007,9 @@ export async function fetchCanvasSnapshot({ schoolHost, accessToken, proxyUrl, s
     .sort((a, b) => (Number(b.postedAtMillis) || 0) - (Number(a.postedAtMillis) || 0))
     .slice(0, 60);
 
-  const rawCanvasName = String(userDto?.name || '').trim();
-  const rawCanvasShortName = String(userDto?.short_name || '').trim();
-  const resolvedCanvasStudentName =
-    (extractParenthesizedPreferredName(rawCanvasName) ? rawCanvasName : '') ||
-    (extractParenthesizedPreferredName(rawCanvasShortName) ? rawCanvasShortName : '') ||
-    rawCanvasName ||
-    rawCanvasShortName;
-
   return {
     schoolHost: host,
-    studentName: resolvedCanvasStudentName,
+    studentName: String(userDto?.name || userDto?.short_name || '').trim(),
     courses,
     items: dedupedItems,
     announcements,
@@ -1069,4 +1069,175 @@ export async function fetchSingleAssignmentSubmission({ schoolHost, accessToken,
       proxyNeedsCommentsUpdate: true
     };
   }
+}
+
+/**
+ * Fetches & parses a Canvas Calendar .ics feed URL via the proxy (alternative automatic sync).
+ */
+export async function fetchCanvasIcsViaProxy({ icsFeedUrl, proxyUrl, getFirebaseIdToken = null }) {
+  const parsedUrl = new URL(String(icsFeedUrl || '').trim());
+  if (parsedUrl.protocol !== 'https:' || !parsedUrl.pathname.endsWith('.ics')) {
+    throw new Error('Enter a valid HTTPS Canvas Calendar Feed URL ending in .ics.');
+  }
+  const base = normalizeProxyUrl(proxyUrl);
+  if (!base) {
+    throw new Error('Calendar feed auto-sync requires the Canvas proxy URL to be configured.');
+  }
+  const firebaseAuthHeaders = await resolveWorkerFirebaseAuthHeaders(base, getFirebaseIdToken);
+  const res = await fetchWithTimeout(`${base}${parsedUrl.pathname}${parsedUrl.search}`, {
+    method: 'GET',
+    headers: {
+      ...firebaseAuthHeaders,
+      'X-Canvas-Host': parsedUrl.hostname,
+      Accept: 'text/calendar, text/plain'
+    },
+    cache: 'no-store'
+  });
+  if (!res.ok) {
+    throw new Error(`Could not fetch Canvas calendar feed (HTTP ${res.status}).`);
+  }
+  const icsText = await res.text();
+  return parseCanvasIcsText(icsText, parsedUrl.hostname);
+}
+
+/**
+ * Pure client-side RFC 5545 Canvas .ics Calendar parser (works with ZERO backend/proxy!).
+ */
+export function parseCanvasIcsText(rawText, schoolHost = '') {
+  const nowMs = Date.now();
+  const boundedRaw = String(rawText || '').slice(0, MAX_ICS_TEXT_CHARS);
+  // Unfold RFC 5545 continuation lines (CRLF or LF followed by space/tab)
+  const unfolded = boundedRaw.replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '');
+  const lines = unfolded.split(/\r?\n/, MAX_ICS_LINES);
+
+  const events = [];
+  let current = null;
+
+  for (const line of lines) {
+    if (line === 'BEGIN:VEVENT') {
+      if (events.length >= MAX_ICS_EVENTS) break;
+      current = {};
+      continue;
+    }
+    if (line === 'END:VEVENT') {
+      if (current) events.push(current);
+      current = null;
+      if (events.length >= MAX_ICS_EVENTS) break;
+      continue;
+    }
+    if (!current) continue;
+    const colonIdx = line.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const left = line.slice(0, colonIdx);
+    const val = line.slice(colonIdx + 1).slice(0, 16_000);
+    const [propName, ...paramParts] = left.split(';');
+    const key = propName.toUpperCase();
+    current[key] = { value: val, params: paramParts.join(';') };
+  }
+
+  const courseByKey = new Map();
+  const items = [];
+
+  for (const ev of events) {
+    const rawSummary = sanitizeImportedText(unescapeIcsText(ev.SUMMARY?.value || ''), 600);
+    if (!rawSummary) continue;
+
+    // Canvas formats summaries like "Lab Report 3 [AP Biology]" (linear-time parse, zero backtracking)
+    const { title: parsedTitle, courseName: parsedCourse } = splitCanvasBracketSummary(rawSummary);
+    const title = sanitizeImportedText(parsedTitle, 400);
+    const courseName = sanitizeImportedText(parsedCourse || 'Canvas', 200) || 'Canvas';
+
+    const courseKey = courseName.toLowerCase();
+    if (!courseByKey.has(courseKey)) {
+      const courseId = `ics_${courseByKey.size + 1}_${courseKey.replace(/[^a-z0-9]+/g, '_').slice(0, 40)}`;
+      courseByKey.set(courseKey, {
+        courseId,
+        name: courseName.slice(0, 200),
+        courseCode: '',
+        colorIndex: stableColorIndex(courseName, courseByKey.size),
+        currentScore: null,
+        currentGrade: null
+      });
+    }
+    const course = courseByKey.get(courseKey);
+
+    const parsedDate = parseIcsDate(ev.DTSTART?.value, ev.DTSTART?.params);
+    const uid = sanitizeImportedText(ev.UID?.value || `${course.courseId}_${title}_${parsedDate.millis ?? 0}`, 220);
+    const rawUrl = unescapeIcsText(ev.URL?.value || '').trim();
+    const desc = sanitizeImportedText(unescapeIcsText(ev.DESCRIPTION?.value || ''), 8000);
+
+    items.push({
+      itemId: `ics_${uid}`.slice(0, 256),
+      courseId: course.courseId,
+      courseName: course.name,
+      courseColorIndex: course.colorIndex,
+      title: title.slice(0, 400),
+      itemType: uid.includes('assignment') ? 'ASSIGNMENT' : uid.includes('quiz') ? 'QUIZ' : 'EVENT',
+      dueAtMillis: parsedDate.millis,
+      allDay: parsedDate.allDay,
+      pointsPossible: null,
+      descriptionPlain: desc,
+      htmlUrl: rawUrl.startsWith('https://') ? rawUrl.slice(0, 1000) : null,
+      canvasSubmitted: false,
+      canvasGraded: false,
+      canvasMissing: false,
+      canvasLate: false,
+      syncedAtMillis: nowMs
+    });
+  }
+
+  return {
+    schoolHost: normalizeCanvasHost(schoolHost),
+    studentName: '',
+    courses: Array.from(courseByKey.values()),
+    items,
+    announcements: [],
+    syncedAtMillis: nowMs,
+    meta: {
+      canPruneCourses: courseByKey.size > 0,
+      canPruneItems: items.length > 0,
+      canPruneAnnouncements: false
+    }
+  };
+}
+
+function unescapeIcsText(val) {
+  return String(val || '')
+    .replace(/\\n/gi, '\n')
+    .replace(/\\,/g, ',')
+    .replace(/\\;/g, ';')
+    .replace(/\\\\/g, '\\');
+}
+
+function parseIcsDate(rawVal, params = '') {
+  const v = String(rawVal || '').trim();
+  if (!v) return { millis: null, allDay: false };
+
+  // All-day date: YYYYMMDD
+  if (/^\d{8}$/.test(v) || /VALUE=DATE/i.test(params)) {
+    const y = Number(v.slice(0, 4));
+    const m = Number(v.slice(4, 6)) - 1;
+    const d = Number(v.slice(6, 8));
+    const dt = new Date(y, m, d, 23, 59, 0, 0);
+    return { millis: Number.isNaN(dt.getTime()) ? null : dt.getTime(), allDay: true };
+  }
+
+  // Date-time: YYYYMMDDTHHMMSS(Z)
+  const m = v.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z)?$/);
+  if (m) {
+    const year = Number(m[1]);
+    const month = Number(m[2]) - 1;
+    const day = Number(m[3]);
+    const hour = Number(m[4]);
+    const min = Number(m[5]);
+    const sec = Number(m[6]);
+    const isUtc = Boolean(m[7]);
+    const ms = isUtc
+      ? Date.UTC(year, month, day, hour, min, sec)
+      : new Date(year, month, day, hour, min, sec).getTime();
+    return { millis: Number.isNaN(ms) ? null : ms, allDay: false };
+  }
+
+  const parsed = Date.parse(v);
+  return { millis: Number.isNaN(parsed) ? null : parsed, allDay: false };
 }

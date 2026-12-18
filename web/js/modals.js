@@ -1,6 +1,5 @@
 import { el, icon, isSafeExternalUrl } from './dom.js?v=86';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=7';
-import { handleTermsLinkClick } from './terms-modal.js?v=4';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=2';
 import {
   COURSE_PALETTE,
   courseColor,
@@ -9,18 +8,8 @@ import {
   inputTimeToMinute,
   minuteToInputTime,
   shortDayLabel
-} from './formatters.js?v=34';
-import {
-  attachHoldToConfirm,
-  createButtonCheckNode,
-  createButtonSpinnerNode,
-  createSkeletonList,
-  flashButtonCopied,
-  markSkeletonHandoffArrival,
-  setButtonAsyncFeedback,
-  triggerErrorShake
-} from './motion-effects.js?v=10';
-import { resizeImageFileToAttachment } from './ai.js?v=94';
+} from './formatters.js?v=32';
+import { readValidatedIcsFileText, resizeImageFileToAttachment } from './ai.js?v=94';
 import {
   buildReminderPayloadFromDraft,
   formatScheduleSummary,
@@ -31,10 +20,6 @@ import {
   toTimeInputValue,
   validateNoteReminderDraft
 } from './note-reminder.js?v=2';
-import {
-  formatPresenceStatusLabel,
-  partitionAndSortPresenceUsers
-} from './presence-utils.js?v=1';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -76,15 +61,6 @@ function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
 export function renderIosInstallModal({ platform, onClose, onCopyLink }) {
   const body = [];
 
-  const handleCopyClick = async (btn) => {
-    const res = await onCopyLink?.();
-    if (res !== false) {
-      flashButtonCopied(btn, { copiedLabel: 'Copied', iconSize: 15 });
-    } else {
-      triggerErrorShake(btn);
-    }
-  };
-
   if (platform.isStandalone) {
     body.push(
       el(
@@ -95,24 +71,22 @@ export function renderIosInstallModal({ platform, onClose, onCopyLink }) {
       )
     );
   } else if (platform.isIOS && !platform.isIOSSafari) {
-    const safariCopyBtn = el(
-      'button',
-      {
-        type: 'button',
-        className: 'btn btn-primary btn-sm',
-        style: { alignSelf: 'flex-start', marginTop: '4px' },
-        onClick: () => handleCopyClick(safariCopyBtn)
-      },
-      icon('copy', 15),
-      'Copy Link for Safari'
-    );
     body.push(
       el(
         'div',
         { className: 'info-callout warn' },
         el('strong', {}, 'Open this page in Safari to install'),
         el('span', {}, 'Apple requires Safari to add Home Screen apps on iPhone and iPad. Copy the link below and open it in Safari.'),
-        safariCopyBtn
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            style: { alignSelf: 'flex-start', marginTop: '4px' },
+            onClick: onCopyLink
+          },
+          'Copy Link for Safari'
+        )
       )
     );
   }
@@ -138,23 +112,12 @@ export function renderIosInstallModal({ platform, onClose, onCopyLink }) {
     )
   );
 
-  const footerCopyBtn = el(
-    'button',
-    {
-      type: 'button',
-      className: 'btn btn-outline btn-sm',
-      onClick: () => handleCopyClick(footerCopyBtn)
-    },
-    icon('copy', 15),
-    'Copy Page Link'
-  );
-
   return createModalShell(
     'Install on iPhone & iPad',
     onClose,
     body,
     [
-      footerCopyBtn,
+      el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onCopyLink }, 'Copy Page Link'),
       el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onClose }, 'Got It')
     ]
   );
@@ -359,35 +322,10 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
   );
 
   let deleteBtn = null;
-  let deleteHoldCtrl = null;
-  const deleteHint = el(
-    'span',
-    {
-      id: 'class-delete-hold-hint',
-      className: 'dt-hold-hint',
-      role: 'status',
-      'aria-live': 'polite',
-      style: { display: isEdit ? 'block' : 'none' }
-    },
-    'Press and hold Delete (or hold Space/Enter) for 1s to remove this class.'
-  );
-
-  const getIdleSaveLabel = () =>
-    conflictState === 'deleted'
-      ? 'Save as New Class'
-      : conflictState === 'updated'
-        ? 'Save Anyway'
-        : isEdit
-          ? 'Save Changes'
-          : 'Add Class';
-
   function setButtonsBusy(isBusy, label) {
-    if (isBusy) {
-      setButtonAsyncFeedback(saveBtn, 'busy', { busyLabel: label || 'Saving…' });
-    } else {
-      setButtonAsyncFeedback(saveBtn, 'idle', { idleNodes: [document.createTextNode(label || getIdleSaveLabel())] });
-    }
+    saveBtn.disabled = isBusy;
     if (deleteBtn) deleteBtn.disabled = isBusy;
+    if (label) saveBtn.textContent = label;
   }
 
   function showConflict(kind, latest) {
@@ -430,28 +368,25 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
     {
       type: 'button',
       className: 'btn btn-primary btn-sm',
-      dataset: { magnetic: 'primary' },
       onClick: async () => {
         if (busy) return;
         errorBox.style.display = 'none';
         const startMin = inputTimeToMinute(draft.startTime, -1);
         const endMin = inputTimeToMinute(draft.endTime, -1);
         if (!draft.className.trim()) {
-          showError('Please enter a class name.', nameInput);
-          nameInput.focus();
+          showError('Please enter a class name.');
           return;
         }
         if (!draft.days.size) {
-          showError('Please select at least one meeting day.', dayRow);
+          showError('Please select at least one meeting day.');
           return;
         }
         if (startMin < 0 || endMin < 0) {
-          showError('Please enter valid start and end times.', startInput);
+          showError('Please enter valid start and end times.');
           return;
         }
         if (endMin <= startMin) {
-          showError('End time must be after start time.', endInput);
-          endInput.focus();
+          showError('End time must be after start time.');
           return;
         }
         if (isEdit && typeof getLatestSession === 'function' && !allowOverwriteAfterConflict) {
@@ -483,23 +418,23 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
             reminderEnabled: draft.reminderEnabled,
             reminderMinutesBefore: draft.reminderMinutesBefore
           });
-          setButtonAsyncFeedback(saveBtn, 'success', { successLabel: 'Saved', successDurationMs: 0 });
-          setTimeout(() => onClose(), 320);
+          onClose();
         } catch (err) {
+          showError(err?.message || 'Could not save class.');
           busy = false;
-          setButtonsBusy(false, getIdleSaveLabel());
-          showError(err?.message || 'Could not save class.', saveBtn);
+          setButtonsBusy(
+            false,
+            conflictState === 'deleted' ? 'Save as New Class' : conflictState === 'updated' ? 'Save Anyway' : isEdit ? 'Save Changes' : 'Add Class'
+          );
         }
       }
     },
     isEdit ? 'Save Changes' : 'Add Class'
   );
 
-  function showError(msg, shakeTarget = null) {
+  function showError(msg) {
     errorBox.textContent = msg;
     errorBox.style.display = 'flex';
-    triggerErrorShake(errorBox);
-    if (shakeTarget) triggerErrorShake(shakeTarget);
   }
 
   const body = [
@@ -527,8 +462,7 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
       el('span', { style: { fontWeight: '600', fontSize: '14px' } }, 'Class reminder'),
       reminderSwitch
     ),
-    leadWrap,
-    isEdit ? deleteHint : null
+    leadWrap
   ];
 
   const footer = [];
@@ -539,42 +473,28 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
         type: 'button',
         className: 'btn btn-danger-outline btn-sm',
         style: { marginRight: 'auto' },
-        'aria-describedby': 'class-delete-hold-hint'
-      },
-      'Hold to Delete'
-    );
-    deleteHoldCtrl = attachHoldToConfirm(deleteBtn, {
-      holdMs: 1000,
-      idleLabel: 'Hold to Delete',
-      holdingLabel: 'Keep holding…',
-      busyLabel: 'Deleting…',
-      successLabel: 'Deleted',
-      isDisabled: () => busy,
-      onAnnounce: (msg) => {
-        deleteHint.textContent = msg;
-      },
-      onCancel: () => {
-        deleteHint.textContent = 'Hold cancelled — class was kept. Hold for 1s to delete.';
-      },
-      onConfirm: async () => {
-        busy = true;
-        saveBtn.disabled = true;
-        try {
-          await onDelete(session.docId);
-          setTimeout(() => onClose(), 280);
-        } catch (err) {
-          busy = false;
-          saveBtn.disabled = false;
-          deleteHint.textContent = 'Could not delete class. Hold for 1s to try again.';
-          showError(err?.message || 'Could not delete class.');
-          throw err;
+        onClick: async () => {
+          if (busy) return;
+          busy = true;
+          setButtonsBusy(true);
+          deleteBtn.textContent = 'Deleting…';
+          try {
+            await onDelete(session.docId);
+            onClose();
+          } catch (err) {
+            showError(err?.message || 'Could not delete class.');
+            busy = false;
+            setButtonsBusy(false);
+            deleteBtn.textContent = 'Delete';
+          }
         }
-      }
-    });
+      },
+      'Delete'
+    );
     footer.push(deleteBtn);
   }
   footer.push(
-    el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => { deleteHoldCtrl?.cancel(); onClose(); } }, 'Cancel'),
+    el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
     saveBtn
   );
 
@@ -712,7 +632,8 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
     'button',
     {
       type: 'button',
-      className: 'btn btn-ghost btn-xs',
+      className: 'btn btn-ghost btn-sm',
+      style: { minHeight: '28px', padding: '0 8px' },
       onClick: () => {
         draft.endDateStr = '';
         endDateInput.value = '';
@@ -919,35 +840,11 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
 
   const conflictBox = el('div', { className: 'info-callout warn', role: 'alert', style: { display: 'none' } });
   let deleteBtn = null;
-  let deleteHoldCtrl = null;
-  const deleteHint = el(
-    'span',
-    {
-      id: 'note-delete-hold-hint',
-      className: 'dt-hold-hint',
-      role: 'status',
-      'aria-live': 'polite',
-      style: { display: isEdit ? 'block' : 'none' }
-    },
-    'Press and hold Delete (or hold Space/Enter) for 1s to permanently delete this note.'
-  );
-
-  const getIdleSaveLabel = () =>
-    conflictState === 'deleted'
-      ? 'Save as New Note'
-      : conflictState === 'updated'
-        ? 'Save Anyway'
-        : isEdit
-          ? 'Save Changes'
-          : 'Add Note';
 
   function setButtonsBusy(isBusy, label) {
-    if (isBusy) {
-      setButtonAsyncFeedback(saveBtn, 'busy', { busyLabel: label || 'Saving…' });
-    } else {
-      setButtonAsyncFeedback(saveBtn, 'idle', { idleNodes: [document.createTextNode(label || getIdleSaveLabel())] });
-    }
+    saveBtn.disabled = isBusy;
     if (deleteBtn) deleteBtn.disabled = isBusy;
+    if (label) saveBtn.textContent = label;
   }
 
   function showConflict(kind, latest) {
@@ -985,11 +882,9 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
     saveBtn.textContent = kind === 'deleted' ? 'Save as New Note' : 'Save Anyway';
   }
 
-  function showError(msg, shakeTarget = null) {
+  function showError(msg) {
     errorBox.textContent = msg;
     errorBox.style.display = 'flex';
-    triggerErrorShake(errorBox);
-    if (shakeTarget) triggerErrorShake(shakeTarget);
   }
 
   const saveBtn = el(
@@ -997,13 +892,11 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
     {
       type: 'button',
       className: 'btn btn-primary btn-sm',
-      dataset: { magnetic: 'primary' },
       onClick: async () => {
         if (busy) return;
         errorBox.style.display = 'none';
         if (!draft.title.trim()) {
-          showError('Please enter a title for your note.', titleInput);
-          titleInput.focus();
+          showError('Please enter a title for your note.');
           return;
         }
         const reminderErr = validateNoteReminderDraft({
@@ -1014,7 +907,7 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
           timeStr: draft.timeStr
         });
         if (reminderErr) {
-          showError(reminderErr, scheduleDetailsBox);
+          showError(reminderErr);
           return;
         }
         if (isEdit && typeof getLatestNote === 'function' && !allowOverwriteAfterConflict) {
@@ -1052,12 +945,14 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
             completed: draft.completed,
             colorIndex: draft.colorIndex
           });
-          setButtonAsyncFeedback(saveBtn, 'success', { successLabel: 'Saved', successDurationMs: 0 });
-          setTimeout(() => onClose(), 320);
+          onClose();
         } catch (err) {
+          showError(err?.message || 'Could not save note.');
           busy = false;
-          setButtonsBusy(false, getIdleSaveLabel());
-          showError(err?.message || 'Could not save note.', saveBtn);
+          setButtonsBusy(
+            false,
+            conflictState === 'deleted' ? 'Save as New Note' : conflictState === 'updated' ? 'Save Anyway' : isEdit ? 'Save Changes' : 'Add Note'
+          );
         }
       }
     },
@@ -1094,8 +989,7 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
       el('span', { style: { fontWeight: '600', fontSize: '14px' } }, 'Pin to top'),
       pinSwitch
     ),
-    el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Color Tag'), swatchRow),
-    isEdit ? deleteHint : null
+    el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Color Tag'), swatchRow)
   ];
 
   const footer = [];
@@ -1106,42 +1000,28 @@ export function renderNoteModal({ note, getLatestNote, onReloadLatest, onClose, 
         type: 'button',
         className: 'btn btn-danger-outline btn-sm',
         style: { marginRight: 'auto' },
-        'aria-describedby': 'note-delete-hold-hint'
-      },
-      'Hold to Delete'
-    );
-    deleteHoldCtrl = attachHoldToConfirm(deleteBtn, {
-      holdMs: 1000,
-      idleLabel: 'Hold to Delete',
-      holdingLabel: 'Keep holding…',
-      busyLabel: 'Deleting…',
-      successLabel: 'Deleted',
-      isDisabled: () => busy,
-      onAnnounce: (msg) => {
-        deleteHint.textContent = msg;
-      },
-      onCancel: () => {
-        deleteHint.textContent = 'Hold cancelled — note was kept. Hold for 1s to delete.';
-      },
-      onConfirm: async () => {
-        busy = true;
-        saveBtn.disabled = true;
-        try {
-          await onDelete(note.docId);
-          setTimeout(() => onClose(), 280);
-        } catch (err) {
-          busy = false;
-          saveBtn.disabled = false;
-          deleteHint.textContent = 'Could not delete note. Hold for 1s to try again.';
-          showError(err?.message || 'Could not delete note.');
-          throw err;
+        onClick: async () => {
+          if (busy) return;
+          busy = true;
+          setButtonsBusy(true);
+          deleteBtn.textContent = 'Deleting…';
+          try {
+            await onDelete(note.docId);
+            onClose();
+          } catch (err) {
+            showError(err?.message || 'Could not delete note.');
+            busy = false;
+            setButtonsBusy(false);
+            deleteBtn.textContent = 'Delete';
+          }
         }
-      }
-    });
+      },
+      'Delete'
+    );
     footer.push(deleteBtn);
   }
   footer.push(
-    el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: () => { deleteHoldCtrl?.cancel(); onClose(); } }, 'Cancel'),
+    el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
     saveBtn
   );
 
@@ -1163,6 +1043,7 @@ export function renderScheduleScanModal({
   onClose,
   onExtract,
   onParseText,
+  onParseIcs,
   onSaveDrafts
 }) {
   let mode = 'screenshot'; // 'screenshot' | 'exact'
@@ -1180,29 +1061,16 @@ export function renderScheduleScanModal({
   const statusEl = el(
     'p',
     { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
-    'Upload 1–5 screenshots of your school timetable for free on-device scanning, or switch to Paste Text for 100% exact import.'
+    'Upload 1–5 screenshots of your school timetable for free on-device scanning, or switch to Paste / .ics for 100% exact import.'
   );
 
-  const showError = (msg, shakeTarget = null) => {
+  const showError = (msg) => {
     errorBox.replaceChildren(el('span', {}, msg));
     errorBox.style.display = 'flex';
-    triggerErrorShake(errorBox);
-    if (shakeTarget) triggerErrorShake(shakeTarget);
   };
   const clearError = () => {
     errorBox.style.display = 'none';
   };
-
-  const scanDisabledHint = el(
-    'span',
-    { id: 'scan-disabled-reason', className: 'dt-disabled-reason', role: 'status', 'aria-live': 'polite' },
-    'Choose 1–5 screenshots first to enable scanning.'
-  );
-  const importDisabledHint = el(
-    'span',
-    { id: 'import-disabled-reason', className: 'dt-disabled-reason', role: 'status', 'aria-live': 'polite' },
-    'Scan or paste your schedule and select at least 1 class to import.'
-  );
 
   const fileInput = el('input', {
     type: 'file',
@@ -1238,6 +1106,36 @@ export function renderScheduleScanModal({
     }
   });
 
+  const icsInput = el('input', {
+    type: 'file',
+    accept: '.ics,text/calendar',
+    style: { display: 'none' },
+    onChange: async (e) => {
+      clearError();
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await readValidatedIcsFileText(file);
+        const result = onParseIcs ? onParseIcs(text) : { classes: [] };
+        sourceHint = result.sourceHint || '.ics Calendar';
+        metaNote = result.notes || '';
+        drafts = result.classes || [];
+        editingDraftId = null;
+        if (!drafts.length) {
+          showError(metaNote || 'No recurring timed classes were found in this .ics file.');
+          statusEl.textContent = 'No classes found in .ics file.';
+        } else {
+          statusEl.textContent = `Imported ${drafts.length} exact class ${drafts.length === 1 ? 'slot' : 'slots'} from ${file.name}.`;
+        }
+      } catch (err) {
+        showError(err?.message || 'Could not read .ics file.');
+      }
+      renderResults();
+      syncButtons();
+    }
+  });
+
   const pasteArea = el('textarea', {
     className: 'textarea',
     rows: 6,
@@ -1254,8 +1152,7 @@ export function renderScheduleScanModal({
         clearError();
         const raw = pasteArea.value.trim();
         if (!raw) {
-          showError('Paste your schedule text from Alma, a webpage, or spreadsheet first.', pasteArea);
-          pasteArea.focus();
+          showError('Paste your schedule text from Alma, a webpage, or spreadsheet first.');
           return;
         }
         const result = onParseText ? onParseText(raw) : { classes: [] };
@@ -1266,8 +1163,7 @@ export function renderScheduleScanModal({
         if (!drafts.length) {
           showError(
             metaNote ||
-              'No class time ranges were detected. Include times like "8:15 - 9am" or "13:30 - 14:15" alongside each class.',
-            pasteArea
+              'No class time ranges were detected. Include times like "8:15 - 9am" or "13:30 - 14:15" alongside each class.'
           );
           statusEl.textContent = 'Could not detect classes in pasted text.';
         } else {
@@ -1287,8 +1183,6 @@ export function renderScheduleScanModal({
       type: 'button',
       className: 'btn btn-secondary btn-sm',
       disabled: true,
-      title: 'Choose 1–5 screenshots first to scan',
-      'aria-describedby': 'scan-disabled-reason',
       onClick: async () => {
         if (!attachments.length || scanning || saving) return;
         clearError();
@@ -1298,7 +1192,6 @@ export function renderScheduleScanModal({
         renderResults();
         syncButtons();
         statusEl.textContent = 'Scanning schedule screenshots locally on your device…';
-        let scanSucceeded = false;
         try {
           const result = await onExtract(attachments, {
             onProgress: (msg) => {
@@ -1311,33 +1204,19 @@ export function renderScheduleScanModal({
           if (!drafts.length) {
             showError(
               metaNote ||
-                'No classes were detected in this screenshot. Try a sharper crop or use the "Paste Text (100% Exact)" tab.',
-              scanBtn
+                'No classes were detected in this screenshot. Try a sharper crop or use the "Paste / .ics (100% Exact)" tab.'
             );
-            statusEl.textContent = 'Try a closer screenshot or switch to Paste Text.';
+            statusEl.textContent = 'Try a closer screenshot or switch to Paste / .ics.';
           } else {
-            scanSucceeded = true;
             statusEl.textContent = `Found ${drafts.length} class ${drafts.length === 1 ? 'slot' : 'slots'} (${sourceHint}). Tap Edit on any class to fine-tune before importing.`;
           }
         } catch (err) {
-          showError(err?.message || 'Schedule scan failed. Try the "Paste Text (100% Exact)" tab.', scanBtn);
+          showError(err?.message || 'Schedule scan failed. Try the "Paste / .ics (100% Exact)" tab.');
           statusEl.textContent = 'Scan failed.';
         } finally {
           scanning = false;
           renderResults();
-          if (scanSucceeded) {
-            setButtonAsyncFeedback(scanBtn, 'success', {
-              successLabel: `Found ${drafts.length}`,
-              successDurationMs: 950,
-              onReturnIdle: () => syncButtons()
-            });
-            const selectedCount = drafts.filter((d) => d.selected).length;
-            importBtn.disabled = saving || selectedCount === 0;
-            importBtn.replaceChildren(icon('check', 16), selectedCount > 0 ? `Import (${selectedCount})` : 'Import Classes');
-            updateDisabledReasons(selectedCount);
-          } else {
-            syncButtons();
-          }
+          syncButtons();
         }
       }
     },
@@ -1350,10 +1229,7 @@ export function renderScheduleScanModal({
     {
       type: 'button',
       className: 'btn btn-primary btn-sm',
-      dataset: { magnetic: 'primary' },
       disabled: true,
-      title: 'Select at least 1 detected class to import',
-      'aria-describedby': 'import-disabled-reason',
       onClick: async () => {
         const selected = drafts.filter((d) => d.selected);
         if (!selected.length || saving || scanning) return;
@@ -1362,12 +1238,11 @@ export function renderScheduleScanModal({
         syncButtons();
         try {
           await onSaveDrafts(selected);
-          setButtonAsyncFeedback(importBtn, 'success', { successLabel: 'Imported', successDurationMs: 0 });
-          setTimeout(() => onClose(), 320);
+          onClose();
         } catch (err) {
+          showError(err?.message || 'Could not save imported classes.');
           saving = false;
           syncButtons();
-          showError(err?.message || 'Could not save imported classes.', importBtn);
         }
       }
     },
@@ -1394,16 +1269,26 @@ export function renderScheduleScanModal({
       ),
       scanBtn
     ),
-    scanDisabledHint,
     previewHost
   );
 
   const exactPanel = el(
     'div',
     { className: 'stack-sm', style: { display: 'none' } },
+    icsInput,
     el(
       'div',
       { className: 'row-wrap' },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-tonal btn-sm',
+          onClick: () => icsInput.click()
+        },
+        icon('upload', 16),
+        'Upload .ics Calendar File'
+      ),
       parseTextBtn
     ),
     pasteArea
@@ -1428,7 +1313,7 @@ export function renderScheduleScanModal({
       onClick: () => switchMode('exact')
     },
     icon('copy', 15),
-    'Paste Text (100% Exact)'
+    'Paste / .ics (100% Exact)'
   );
 
   function switchMode(nextMode) {
@@ -1442,48 +1327,17 @@ export function renderScheduleScanModal({
       statusEl.textContent =
         mode === 'screenshot'
           ? 'Upload 1–5 timetable screenshots for free on-device OCR scanning (no AI billing).'
-          : 'Copy your timetable directly from Alma or your school portal and paste it below for 100% zero-typo accuracy.';
+          : 'Copy your timetable directly from Alma or upload a .ics calendar file for 100% zero-typo accuracy.';
     }
-  }
-
-  function updateDisabledReasons(selectedCount) {
-    const scanNeedsFiles = !scanning && !saving && !attachments.length;
-    scanDisabledHint.style.display = scanNeedsFiles ? 'flex' : 'none';
-    scanBtn.title = scanNeedsFiles
-      ? 'Choose 1–5 screenshots first to enable scanning'
-      : scanning
-        ? 'Scanning screenshots…'
-        : '';
-
-    const importNeedsSelection = !saving && !scanning && selectedCount === 0;
-    importDisabledHint.style.display = importNeedsSelection ? 'flex' : 'none';
-    importDisabledHint.textContent = drafts.length > 0
-      ? 'Select at least 1 class above to enable import.'
-      : 'Scan or paste your schedule first to import classes.';
-    importBtn.title = importNeedsSelection ? importDisabledHint.textContent : '';
   }
 
   function syncButtons() {
     scanBtn.disabled = scanning || saving || !attachments.length;
-    if (scanning) {
-      setButtonAsyncFeedback(scanBtn, 'busy', { busyLabel: 'Scanning…' });
-    } else {
-      scanBtn.classList.remove('dt-btn-busy', 'dt-btn-success');
-      scanBtn.removeAttribute('aria-busy');
-      scanBtn.replaceChildren(icon('scan', 16), 'Scan Screenshots (Free)');
-    }
+    scanBtn.textContent = scanning ? 'Scanning…' : 'Scan Screenshots (Free)';
     const selectedCount = drafts.filter((d) => d.selected).length;
     importBtn.disabled = saving || scanning || selectedCount === 0;
-    if (saving) {
-      setButtonAsyncFeedback(importBtn, 'busy', { busyLabel: 'Importing…' });
-    } else {
-      importBtn.classList.remove('dt-btn-busy', 'dt-btn-success');
-      importBtn.removeAttribute('aria-busy');
-      importBtn.replaceChildren(icon('check', 16), selectedCount > 0 ? `Import (${selectedCount})` : 'Import Classes');
-    }
-    updateDisabledReasons(selectedCount);
+    importBtn.textContent = saving ? 'Importing…' : selectedCount > 0 ? `Import (${selectedCount})` : 'Import Classes';
   }
-  syncButtons();
 
   function renderPreviews() {
     previewHost.replaceChildren();
@@ -1679,8 +1533,7 @@ export function renderScheduleScanModal({
     statusEl,
     screenshotPanel,
     exactPanel,
-    resultsHost,
-    importDisabledHint
+    resultsHost
   ];
 
   return createModalShell('Scan & Import Schedule', onClose, body, [
@@ -1694,88 +1547,36 @@ export function renderConfirmDialogModal({
   message,
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
-  destructive = false,
-  holdToConfirm = false,
-  holdMs = 1100,
   onConfirm,
   onClose
 }) {
   let busy = false;
-  const holdHint = holdToConfirm
-    ? el(
-        'span',
-        {
-          id: 'confirm-hold-hint',
-          className: 'dt-hold-hint',
-          role: 'status',
-          'aria-live': 'polite'
-        },
-        `Press and hold (or hold Space/Enter) for ${(holdMs / 1000).toFixed(1).replace(/\.0$/, '')}s to confirm. Release early to cancel.`
-      )
-    : null;
-
-  let holdCtrl = null;
   const confirmBtn = el(
     'button',
     {
       type: 'button',
-      className: destructive ? 'btn btn-danger-outline btn-sm' : 'btn btn-primary btn-sm',
-      ...(!destructive ? { dataset: { magnetic: 'primary' } } : {}),
-      ...(holdToConfirm ? { 'aria-describedby': 'confirm-hold-hint' } : {}),
-      onClick: holdToConfirm
-        ? undefined
-        : async () => {
-            if (busy) return;
-            busy = true;
-            setButtonAsyncFeedback(confirmBtn, 'busy', { busyLabel: 'Working…' });
-            try {
-              await onConfirm();
-              setButtonAsyncFeedback(confirmBtn, 'success', { successLabel: 'Done', successDurationMs: 0 });
-              setTimeout(() => onClose(), 220);
-            } catch (err) {
-              busy = false;
-              setButtonAsyncFeedback(confirmBtn, 'idle', { idleNodes: [icon('check', 16), document.createTextNode(confirmLabel)] });
-              triggerErrorShake(confirmBtn);
-            }
-          }
-    },
-    ...(holdToConfirm ? [confirmLabel] : [icon('check', 16), confirmLabel])
-  );
-
-  if (holdToConfirm) {
-    holdCtrl = attachHoldToConfirm(confirmBtn, {
-      holdMs,
-      idleLabel: confirmLabel,
-      holdingLabel: 'Keep holding…',
-      busyLabel: 'Working…',
-      successLabel: 'Done',
-      onAnnounce: (msg) => {
-        if (holdHint) holdHint.textContent = msg;
-      },
-      onCancel: () => {
-        if (holdHint) holdHint.textContent = 'Hold cancelled — nothing was deleted.';
-      },
-      onConfirm: async () => {
+      className: 'btn btn-primary btn-sm',
+      onClick: async () => {
+        if (busy) return;
+        busy = true;
+        confirmBtn.disabled = true;
+        onClose();
         await onConfirm();
-        setTimeout(() => onClose(), 260);
       }
-    });
-  }
-
-  const safeClose = () => {
-    holdCtrl?.cancel();
-    onClose();
-  };
+    },
+    icon('check', 16),
+    confirmLabel
+  );
 
   const backdrop = el(
     'div',
     {
-      className: `modal-backdrop modal-backdrop-center${destructive ? ' modal-backdrop--critical' : ''}`,
+      className: 'modal-backdrop modal-backdrop-center',
       role: 'alertdialog',
       'aria-modal': 'true',
       'aria-label': title,
       onClick: (e) => {
-        if (e.target === backdrop) safeClose();
+        if (e.target === backdrop) onClose();
       }
     },
     el(
@@ -1783,11 +1584,10 @@ export function renderConfirmDialogModal({
       { className: 'modal-sheet modal-confirm' },
       el('h2', { className: 'heading-md' }, title),
       el('p', { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.5' } }, message),
-      holdHint,
       el(
         'div',
         { className: 'row-wrap', style: { justifyContent: 'flex-end', marginTop: '4px' } },
-        el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: safeClose }, cancelLabel),
+        el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, cancelLabel),
         confirmBtn
       )
     )
@@ -1805,7 +1605,6 @@ export function renderEmailAuthModal({
   onCancelGoogle,
   onOpenDemo,
   onOpenPrivacy,
-  onOpenTerms,
   initialMode = 'chooser',
   intent = 'signin',
   initialError = '',
@@ -1844,7 +1643,6 @@ export function renderEmailAuthModal({
             {
               type: 'button',
               className: 'btn btn-primary btn-sm',
-              dataset: { magnetic: 'primary' },
               onClick: () => startGoogleFlow()
             },
             'Retry Google'
@@ -1863,12 +1661,8 @@ export function renderEmailAuthModal({
     }
     errorBox.replaceChildren(...children);
     errorBox.style.display = 'flex';
-    triggerErrorShake(errorBox);
     if (invalidEl && invalidEl instanceof HTMLElement) {
       invalidEl.setAttribute('aria-invalid', 'true');
-      triggerErrorShake(invalidEl);
-    } else if (mode !== 'chooser') {
-      triggerErrorShake(submitBtn);
     }
   };
   const showSuccess = (msg) => {
@@ -1958,12 +1752,6 @@ export function renderEmailAuthModal({
         syncDisabled();
         return;
       }
-      setButtonAsyncFeedback(chooserGoogleBtn, 'success', {
-        successLabel: 'Signed In',
-        spinnerSize: 16,
-        successDurationMs: 0
-      });
-      await new Promise((r) => setTimeout(r, 240));
       onClose();
     } catch (err) {
       if (thisAttempt !== googleAttemptLocal) return;
@@ -2051,8 +1839,6 @@ export function renderEmailAuthModal({
     'button',
     {
       type: 'button',
-      role: 'tab',
-      'aria-selected': 'false',
       className: 'chip',
       onClick: () => setMode('signin')
     },
@@ -2062,8 +1848,6 @@ export function renderEmailAuthModal({
     'button',
     {
       type: 'button',
-      role: 'tab',
-      'aria-selected': 'false',
       className: 'chip',
       onClick: () => setMode('signup')
     },
@@ -2073,24 +1857,10 @@ export function renderEmailAuthModal({
     'button',
     {
       type: 'button',
-      role: 'tab',
-      'aria-selected': 'false',
       className: 'chip',
       onClick: () => setMode('emaillink')
     },
     'One-Time Link'
-  );
-  const authModeTabsRow = el(
-    'div',
-    {
-      className: 'chip-row',
-      role: 'tablist',
-      'aria-label': 'Sign in method',
-      dataset: { tabGlideId: 'auth-mode-tabs' }
-    },
-    signInTabBtn,
-    signUpTabBtn,
-    emailLinkTabBtn
   );
 
   const chooserGoogleBtn = el(
@@ -2098,7 +1868,6 @@ export function renderEmailAuthModal({
     {
       type: 'button',
       className: 'btn btn-primary btn-block auth-chooser-btn',
-      dataset: { magnetic: 'primary' },
       onClick: () => startGoogleFlow()
     },
     icon('globe', 18),
@@ -2123,7 +1892,7 @@ export function renderEmailAuthModal({
       'p',
       { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
       intent === 'getstarted'
-        ? 'Free for Hong Kong Adventist Academy students. Pick how you want to sign in — after creating your account, you can connect Canvas with a strictly read-only, device-only Access Token.'
+        ? 'Free for Hong Kong Adventist Academy students. Pick how you want to sign in — after creating your account, you can connect Canvas with a read-only access token OR a no-token .ics calendar feed.'
         : 'Choose how you want to sign in. If school Wi-Fi blocks Google popups, use Email or a One-Time Email Link.'
     ),
     el('div', { className: 'stack-sm', style: { gap: '9px' } }, onGoogleFallback ? chooserGoogleBtn : null, chooserEmailBtn),
@@ -2131,11 +1900,11 @@ export function renderEmailAuthModal({
       ? el(
           'div',
           { className: 'auth-chooser-note' },
-          el('strong', { style: { fontSize: '12.5px' } }, 'Canvas sync (set up right after sign-in):'),
+          el('strong', { style: { fontSize: '12.5px' } }, 'Canvas connection choices (set up right after sign-in):'),
           el(
             'span',
             { className: 'muted', style: { fontSize: '12.5px', lineHeight: '1.45' } },
-            'Read-only Canvas Access Token (full sync: assignments, live grades, announcements & feedback; stays on your device with optional Session-Only Mode).'
+            'Read-only Access Token (full sync: assignments, grades & timetable; stays on your device) or Calendar Feed (.ics, no token needed, deadlines only).'
           )
         )
       : null,
@@ -2161,8 +1930,7 @@ export function renderEmailAuthModal({
     'button',
     {
       type: 'submit',
-      className: 'btn btn-primary btn-sm',
-      dataset: { magnetic: 'primary' }
+      className: 'btn btn-primary btn-sm'
     },
     icon('mail', 16),
     'Sign In'
@@ -2179,17 +1947,14 @@ export function renderEmailAuthModal({
         clearBanners();
         const email = emailInput.value.trim();
         if (!email || !email.includes('@')) {
-          showError('Enter your Gmail or email address above first.', { invalidEl: emailInput });
+          showError('Enter your Gmail or email address above first.');
           emailInput.focus();
           return;
         }
         busy = true;
         syncDisabled();
-        setButtonAsyncFeedback(resetBtn, 'busy', { busyLabel: 'Sending reset…', spinnerSize: 14 });
-        let sentOk = false;
         try {
           await onSendPasswordReset(email);
-          sentOk = true;
           showSuccess(
             `If a password is already set on ${email}, a reset link was sent (check inbox & spam). If you previously used Google sign-in without a password, switch to "One-Time Link".`
           );
@@ -2198,18 +1963,6 @@ export function renderEmailAuthModal({
         } finally {
           busy = false;
           syncDisabled();
-          if (sentOk) {
-            setButtonAsyncFeedback(resetBtn, 'success', {
-              successLabel: 'Reset email sent',
-              spinnerSize: 14,
-              successDurationMs: 1400,
-              idleNodes: [document.createTextNode('Forgot Password? Send Reset Email')]
-            });
-          } else {
-            setButtonAsyncFeedback(resetBtn, 'error', {
-              idleNodes: [document.createTextNode('Forgot Password? Send Reset Email')]
-            });
-          }
         }
       }
     },
@@ -2251,56 +2004,32 @@ export function renderEmailAuthModal({
         }
         busy = true;
         syncDisabled();
-        let succeeded = false;
-        let closeAfter = false;
         try {
           if (mode === 'emaillink') {
             if (!onSendSignInLink) {
               throw new Error('Email link sign-in is unavailable in this preview.');
             }
             await onSendSignInLink(email);
-            succeeded = true;
             showSuccess(
               `Sign-in link sent to ${email}! Open your inbox (and spam folder) and click the link on this device to sign straight in.`
             );
           } else if (mode === 'signup') {
             await onEmailSignUp({ email, password, displayName });
-            succeeded = true;
-            closeAfter = true;
+            onClose();
           } else {
             await onEmailSignIn({ email, password });
-            succeeded = true;
-            closeAfter = true;
+            onClose();
           }
         } catch (err) {
           showError(err?.message || 'Sign-in failed. Please try again.');
         } finally {
-          if (succeeded) {
-            setButtonAsyncFeedback(submitBtn, 'success', {
-              successLabel: mode === 'emaillink' ? 'Link Sent' : mode === 'signup' ? 'Account Created' : 'Signed In',
-              successDurationMs: closeAfter ? 0 : 1200,
-              onReturnIdle: () => {
-                busy = false;
-                syncDisabled();
-              }
-            });
-            if (closeAfter) {
-              setTimeout(() => onClose(), 300);
-            } else {
-              busy = false;
-              resetBtn.disabled = false;
-              chooserGoogleBtn.disabled = false;
-              chooserEmailBtn.disabled = false;
-            }
-          } else {
-            busy = false;
-            syncDisabled();
-          }
+          busy = false;
+          syncDisabled();
         }
       }
     },
     el('div', { className: 'row-between', style: { gap: '8px', flexWrap: 'wrap' } }, backToChooserBtn),
-    authModeTabsRow,
+    el('div', { className: 'chip-row' }, signInTabBtn, signUpTabBtn, emailLinkTabBtn),
     modeHelperText,
     nameField,
     el(
@@ -2349,15 +2078,7 @@ export function renderEmailAuthModal({
       'Privacy Policy'
     ),
     el('span', { className: 'muted' }, ' and '),
-    el(
-      'a',
-      {
-        href: './terms.html',
-        className: 'auth-modal-privacy-link',
-        onClick: (e) => handleTermsLinkClick(e, onOpenTerms)
-      },
-      'Terms of Use'
-    ),
+    el('a', { href: './terms.html', className: 'auth-modal-privacy-link' }, 'Terms of Use'),
     el('span', { className: 'muted' }, '.')
   );
 
@@ -2367,14 +2088,8 @@ export function renderEmailAuthModal({
     emailFormView.style.display = isChooser ? 'none' : 'flex';
 
     signInTabBtn.classList.toggle('active', mode === 'signin');
-    signInTabBtn.setAttribute('aria-selected', String(mode === 'signin'));
     emailLinkTabBtn.classList.toggle('active', mode === 'emaillink');
-    emailLinkTabBtn.setAttribute('aria-selected', String(mode === 'emaillink'));
     signUpTabBtn.classList.toggle('active', mode === 'signup');
-    signUpTabBtn.setAttribute('aria-selected', String(mode === 'signup'));
-    if (!isChooser) {
-      requestAnimationFrame(() => authModeTabsRow._dtTabGlideSync?.(true));
-    }
     nameField.style.display = mode === 'signup' ? 'flex' : 'none';
     passwordField.style.display = mode === 'emaillink' ? 'none' : 'flex';
     passwordRuleHint.style.display = mode === 'emaillink' ? 'none' : 'block';
@@ -2426,12 +2141,7 @@ export function renderEmailAuthModal({
     resetBtn.disabled = disabled;
     chooserGoogleBtn.disabled = disabled;
     chooserEmailBtn.disabled = busy;
-    chooserGoogleBtn.classList.toggle('dt-btn-busy', googleLoading);
-    chooserGoogleBtn.setAttribute('aria-busy', String(googleLoading));
-    chooserGoogleBtn.replaceChildren(
-      googleLoading ? createButtonSpinnerNode(16) : icon('globe', 18),
-      googleLoading ? 'Waiting for Google…' : 'Continue with Google'
-    );
+    chooserGoogleBtn.replaceChildren(icon('globe', 18), googleLoading ? 'Waiting for Google…' : 'Continue with Google');
 
     const label = busy
       ? mode === 'emaillink'
@@ -2444,10 +2154,7 @@ export function renderEmailAuthModal({
         : mode === 'signup'
           ? 'Create Account'
           : 'Sign In';
-    submitBtn.classList.toggle('dt-btn-busy', busy);
-    submitBtn.classList.remove('dt-btn-success');
-    submitBtn.setAttribute('aria-busy', String(busy));
-    submitBtn.replaceChildren(busy ? createButtonSpinnerNode(15) : icon('mail', 16), label);
+    submitBtn.replaceChildren(icon('mail', 16), label);
   }
 
   const shell = createModalShell(
@@ -2487,11 +2194,9 @@ export function renderEmailAuthModal({
 export function renderCompleteEmailLinkModal({ onClose, onComplete }) {
   let busy = false;
   const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
-  const showError = (msg, shakeTarget = null) => {
+  const showError = (msg) => {
     errorBox.replaceChildren(el('span', {}, msg));
     errorBox.style.display = 'flex';
-    triggerErrorShake(errorBox);
-    if (shakeTarget) triggerErrorShake(shakeTarget);
   };
 
   const emailInput = el('input', {
@@ -2506,7 +2211,7 @@ export function renderCompleteEmailLinkModal({ onClose, onComplete }) {
 
   const confirmBtn = el(
     'button',
-    { type: 'submit', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' } },
+    { type: 'submit', className: 'btn btn-primary btn-sm' },
     icon('mail', 16),
     'Finish Sign-In'
   );
@@ -2521,20 +2226,22 @@ export function renderCompleteEmailLinkModal({ onClose, onComplete }) {
         errorBox.style.display = 'none';
         const email = emailInput.value.trim();
         if (!email || !email.includes('@')) {
-          showError('Please enter the Gmail or email address that received this sign-in link.', emailInput);
+          showError('Please enter the Gmail or email address that received this sign-in link.');
           emailInput.focus();
           return;
         }
         busy = true;
-        setButtonAsyncFeedback(confirmBtn, 'busy', { busyLabel: 'Signing in…' });
+        confirmBtn.disabled = true;
+        confirmBtn.replaceChildren(icon('mail', 16), 'Signing in…');
         try {
           await onComplete(email);
-          setButtonAsyncFeedback(confirmBtn, 'success', { successLabel: 'Signed In', successDurationMs: 0 });
-          setTimeout(() => onClose(), 300);
+          onClose();
         } catch (err) {
+          showError(err?.message || 'Could not complete sign-in with that link.');
+        } finally {
           busy = false;
-          setButtonAsyncFeedback(confirmBtn, 'idle', { idleNodes: [icon('mail', 16), document.createTextNode('Finish Sign-In')] });
-          showError(err?.message || 'Could not complete sign-in with that link.', confirmBtn);
+          confirmBtn.disabled = false;
+          confirmBtn.replaceChildren(icon('mail', 16), 'Finish Sign-In');
         }
       }
     },
@@ -2572,11 +2279,9 @@ export function renderLinkPasswordModal({ email, onClose, onLinkPassword }) {
 
   const errorBox = el('div', { className: 'info-callout error', style: { display: 'none' } });
 
-  const showError = (msg, shakeTarget = null) => {
+  const showError = (msg) => {
     errorBox.replaceChildren(el('span', {}, msg));
     errorBox.style.display = 'flex';
-    triggerErrorShake(errorBox);
-    if (shakeTarget) triggerErrorShake(shakeTarget);
   };
 
   const pass1 = el('input', {
@@ -2594,7 +2299,7 @@ export function renderLinkPasswordModal({ email, onClose, onLinkPassword }) {
 
   const saveBtn = el(
     'button',
-    { type: 'submit', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' } },
+    { type: 'submit', className: 'btn btn-primary btn-sm' },
     icon('lock', 16),
     'Save Password'
   );
@@ -2608,25 +2313,27 @@ export function renderLinkPasswordModal({ email, onClose, onLinkPassword }) {
         if (busy) return;
         errorBox.style.display = 'none';
         if (pass1.value.length < 6) {
-          showError('Password must be at least 6 characters.', pass1);
+          showError('Password must be at least 6 characters.');
           pass1.focus();
           return;
         }
         if (pass1.value !== pass2.value) {
-          showError('Passwords do not match.', pass2);
+          showError('Passwords do not match.');
           pass2.focus();
           return;
         }
         busy = true;
-        setButtonAsyncFeedback(saveBtn, 'busy', { busyLabel: 'Saving…' });
+        saveBtn.disabled = true;
+        saveBtn.replaceChildren(icon('lock', 16), 'Saving…');
         try {
           await onLinkPassword(pass1.value);
-          setButtonAsyncFeedback(saveBtn, 'success', { successLabel: 'Saved', successDurationMs: 0 });
-          setTimeout(() => onClose(), 320);
+          onClose();
         } catch (err) {
+          showError(err?.message || 'Could not save password.');
+        } finally {
           busy = false;
-          setButtonAsyncFeedback(saveBtn, 'idle', { idleNodes: [icon('lock', 16), document.createTextNode('Save Password')] });
-          showError(err?.message || 'Could not save password.', saveBtn);
+          saveBtn.disabled = false;
+          saveBtn.replaceChildren(icon('lock', 16), 'Save Password');
         }
       }
     },
@@ -2764,7 +2471,6 @@ export function renderAnnouncementDetailModal({
         {
           type: 'button',
           className: isRead ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
-          ...(!isRead ? { dataset: { magnetic: 'primary' } } : {}),
           onClick: async () => {
             onClose();
             await onToggleRead(announcement);
@@ -3069,19 +2775,119 @@ export function renderAllAnnouncementsModal({
   return createModalShell(`Announcements (${announcements.length})`, onClose, body, footer);
 }
 
-export function renderAdminPresenceModal({
+export function renderAdminAiModal({
+  requests = [],
+  loading = false,
+  error = '',
   presenceUsers = [],
   presenceLoading = false,
-  presenceSuccess = false,
   presenceError = '',
+  activeTab = 'presence',
+  onTabChange,
   needsEmailVerification = false,
   verificationEmailSent = false,
   onSendVerificationEmail,
   onRefresh,
+  onMarkReviewed,
+  onApprove,
+  onApproveTopUp,
+  onResetUsage,
+  onRevoke,
+  onDeleteRequest,
+  onClearRejected,
   onClose
 }) {
+  let busyUid = null;
+  let currentTab = activeTab === 'requests' ? 'requests' : 'presence';
+  const listHost = el('div', { className: 'stack-sm', style: { maxHeight: '56vh', overflowY: 'auto' } });
+
+  const openReceiptLightbox = (imageSrc, caption) => {
+    if (!imageSrc) return;
+    const overlay = el(
+      'div',
+      {
+        className: 'ai-receipt-lightbox',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': 'AlipayHK Receipt Preview',
+        onClick: (e) => {
+          if (e.target === overlay) overlay.remove();
+        }
+      },
+      el(
+        'div',
+        { className: 'ai-receipt-lightbox-inner' },
+        el(
+          'div',
+          { className: 'row-between', style: { gap: '10px', width: '100%' } },
+          el('strong', { style: { fontSize: '14px' } }, caption || 'AlipayHK Payment Receipt'),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm',
+              onClick: () => overlay.remove()
+            },
+            'Close'
+          )
+        ),
+        el('img', {
+          src: imageSrc,
+          alt: 'Full-size AlipayHK receipt screenshot',
+          className: 'ai-receipt-lightbox-img'
+        })
+      )
+    );
+    document.body.appendChild(overlay);
+  };
+
+  const formatDate = (ms) => {
+    const n = Number(ms) || 0;
+    if (!n) return 'None';
+    return new Date(n).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  };
+
   const nowMs = Date.now();
-  const { onlineUsers, offlineUsers } = partitionAndSortPresenceUsers(presenceUsers, nowMs);
+  const hasAnyActiveBucket = (sub) => {
+    if (!sub) return false;
+    const explicit =
+      (Number(sub.neonLimit || 0) > 0 && Number(sub.neonExpiresAtMillis || 0) > nowMs) ||
+      (Number(sub.hydrogenLimit || 0) > 0 && Number(sub.hydrogenExpiresAtMillis || 0) > nowMs) ||
+      (Number(sub.flashLimit || 0) > 0 && Number(sub.flashExpiresAtMillis || 0) > nowMs);
+    if (explicit) return true;
+    const hasBucketFields =
+      Number(sub.neonLimit || 0) > 0 ||
+      Number(sub.hydrogenLimit || 0) > 0 ||
+      Number(sub.flashLimit || 0) > 0;
+    if (hasBucketFields) return false;
+    return (
+      ['BUNDLE_ALL', 'NEON', 'HYDROGEN', 'FLASH_38'].includes(sub.plan) &&
+      (!sub.expiresAtMillis || Number(sub.expiresAtMillis) > nowMs)
+    );
+  };
+
+  const pendingCount = requests.filter((r) => String(r.status || '').toUpperCase() === 'PENDING').length;
+  const autoNeedsCheckCount = requests.filter(
+    (r) => String(r.status || '').toUpperCase() === 'AUTO_APPROVED' && Boolean(r.needsAdminReview)
+  ).length;
+  const rejectedRequests = requests.filter((r) => String(r.status || '').toUpperCase() === 'REJECTED');
+  const activeCount = requests.filter((r) => hasAnyActiveBucket(r.subscription)).length;
+  const onlineUsers = (presenceUsers || []).filter((u) => Boolean(u.online));
+  const offlineUsers = (presenceUsers || []).filter((u) => !u.online);
+  const anyLoading = loading || presenceLoading;
+
+  const formatPresenceAgo = (ms) => {
+    const n = Number(ms) || 0;
+    if (!n) return 'recently';
+    const diffSec = Math.max(0, Math.floor((Date.now() - n) / 1000));
+    if (diffSec < 60) return 'just now';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDay = Math.floor(diffHr / 24);
+    return `${diffDay}d ago`;
+  };
 
   const formatPlatformLabel = (plat) => {
     const p = String(plat || '').toUpperCase();
@@ -3108,13 +2914,12 @@ export function renderAdminPresenceModal({
       'button',
       {
         type: 'button',
-        className: `btn btn-outline btn-sm${presenceLoading ? ' dt-btn-busy' : presenceSuccess ? ' dt-btn-success' : ''}`,
-        disabled: presenceLoading,
-        'aria-busy': String(presenceLoading),
+        className: 'btn btn-outline btn-sm',
+        disabled: anyLoading,
         onClick: () => onRefresh?.()
       },
-      presenceLoading ? createButtonSpinnerNode(15) : presenceSuccess ? createButtonCheckNode(15) : icon('refresh', 15),
-      presenceLoading ? 'Refreshing…' : presenceSuccess ? 'Updated' : 'Refresh'
+      icon('refresh', 15),
+      anyLoading ? 'Refreshing…' : 'Refresh'
     )
   );
 
@@ -3122,7 +2927,7 @@ export function renderAdminPresenceModal({
     el(
       'p',
       { className: 'muted', style: { margin: '0 0 4px 0', fontSize: '12.5px', lineHeight: '1.45' } },
-      'Online Now only includes users active within the last 5 minutes. Stale or abruptly closed sessions automatically move to Recently Offline.'
+      'Updates only when users sign in, return, hide the tab, close, or sign out — no constant syncing.'
     )
   );
 
@@ -3134,62 +2939,33 @@ export function renderAdminPresenceModal({
         el('span', {}, presenceError)
       )
     );
-  } else if (needsEmailVerification) {
-    let sendingVerification = false;
-    const sendVerifyBtn = el(
-      'button',
-      {
-        type: 'button',
-        className: 'btn btn-primary btn-sm',
-        dataset: { magnetic: 'primary' },
-        onClick: async () => {
-          if (sendingVerification) return;
-          sendingVerification = true;
-          setButtonAsyncFeedback(sendVerifyBtn, 'busy', { busyLabel: 'Sending…', spinnerSize: 14 });
-          try {
-            await onSendVerificationEmail?.();
-            setButtonAsyncFeedback(sendVerifyBtn, 'success', {
-              successLabel: 'Email Sent',
-              spinnerSize: 14,
-              successDurationMs: 1400,
-              idleNodes: [document.createTextNode('Send Verification Email')],
-              onReturnIdle: () => {
-                sendingVerification = false;
-              }
-            });
-          } catch {
-            sendingVerification = false;
-            setButtonAsyncFeedback(sendVerifyBtn, 'error', {
-              idleNodes: [document.createTextNode('Send Verification Email')]
-            });
-          }
-        }
-      },
-      'Send Verification Email'
-    );
+  } else if (error && needsEmailVerification) {
     presenceHost.appendChild(
       el(
         'div',
         { className: 'info-callout error', style: { flexDirection: 'column', alignItems: 'flex-start', gap: '8px' } },
-        el(
-          'span',
-          {},
-          presenceError ||
-            'Admin access requires a verified email. Sign in with Google, or click Send Verification Email below and open the link in your inbox.'
-        ),
+        el('span', {}, error),
         verificationEmailSent
           ? el('span', { style: { fontSize: '12px', fontWeight: '600' } }, 'Verification email sent — check your inbox, then click I Verified.')
           : null,
         el(
           'div',
           { className: 'row-wrap', style: { gap: '8px' } },
-          sendVerifyBtn,
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary btn-sm',
+              onClick: () => onSendVerificationEmail?.()
+            },
+            'Send Verification Email'
+          ),
           el(
             'button',
             {
               type: 'button',
               className: 'btn btn-outline btn-sm',
-              disabled: presenceLoading,
+              disabled: anyLoading,
               onClick: () => onRefresh?.()
             },
             'I Verified — Refresh'
@@ -3202,10 +2978,7 @@ export function renderAdminPresenceModal({
   const buildPresenceCard = (u) => {
     const isOn = Boolean(u.online);
     const name = u.displayName || (u.email ? u.email.split('@')[0] : 'Student');
-    const statusLabel = formatPresenceStatusLabel(
-      { online: u.rawOnline ?? u.online, lastChangedAtMillis: u.lastChangedAtMillis },
-      nowMs
-    );
+    const ago = formatPresenceAgo(u.lastChangedAtMillis);
     return el(
       'div',
       { className: `admin-presence-card ${isOn ? 'is-online' : 'is-offline'}` },
@@ -3218,15 +2991,23 @@ export function renderAdminPresenceModal({
         { className: 'admin-presence-meta' },
         el('div', { className: 'admin-presence-name' }, name),
         u.email ? el('div', { className: 'admin-presence-email' }, u.email) : null,
-        el('div', { className: 'admin-presence-sub' }, statusLabel)
+        el(
+          'div',
+          { className: 'admin-presence-sub' },
+          isOn ? `Online · active ${ago}` : `Offline · left ${ago}`
+        )
       ),
       el('span', { className: 'badge badge-neutral' }, formatPlatformLabel(u.platform))
     );
   };
 
-  if (presenceLoading && !presenceUsers.length && !presenceError && !needsEmailVerification) {
+  if (presenceLoading && !presenceUsers.length) {
     presenceHost.appendChild(
-      createSkeletonList({ count: 3, variant: 'presence', label: 'Checking active users…' })
+      el(
+        'div',
+        { className: 'empty-state' },
+        el('strong', { className: 'heading-sm' }, 'Checking active users…')
+      )
     );
   } else if (!presenceUsers.length) {
     presenceHost.appendChild(
@@ -3238,21 +3019,379 @@ export function renderAdminPresenceModal({
       )
     );
   } else {
-    const arrivalList = el('div', { className: 'stack-sm' });
     if (onlineUsers.length > 0) {
-      arrivalList.appendChild(
+      presenceHost.appendChild(
         el('div', { className: 'admin-presence-section-label' }, `Online Now (${onlineUsers.length})`)
       );
-      onlineUsers.forEach((u) => arrivalList.appendChild(buildPresenceCard(u)));
+      onlineUsers.forEach((u) => presenceHost.appendChild(buildPresenceCard(u)));
     }
     if (offlineUsers.length > 0) {
-      arrivalList.appendChild(
+      presenceHost.appendChild(
         el('div', { className: 'admin-presence-section-label' }, `Recently Offline (${offlineUsers.length})`)
       );
-      offlineUsers.forEach((u) => arrivalList.appendChild(buildPresenceCard(u)));
+      offlineUsers.forEach((u) => presenceHost.appendChild(buildPresenceCard(u)));
     }
-    markSkeletonHandoffArrival(arrivalList);
-    presenceHost.appendChild(arrivalList);
+  }
+
+  const summaryRow = el(
+    'div',
+    { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+    el(
+      'div',
+      { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
+      el('span', { className: pendingCount > 0 ? 'badge badge-warn' : 'badge badge-neutral' }, `${pendingCount} Pending`),
+      autoNeedsCheckCount > 0
+        ? el('span', { className: 'badge badge-primary' }, `${autoNeedsCheckCount} Auto · Needs Check`)
+        : null,
+      el('span', { className: 'badge badge-tertiary' }, `${activeCount} Active Plans`),
+      el('span', { className: 'badge badge-neutral' }, `${requests.length} Total`)
+    ),
+    el(
+      'div',
+      { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
+      rejectedRequests.length > 0 && onClearRejected
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-danger-outline btn-sm',
+              disabled: anyLoading || Boolean(busyUid),
+              onClick: async () => {
+                if (busyUid) return;
+                busyUid = '__bulk_rejected__';
+                try {
+                  await onClearRejected(rejectedRequests);
+                } finally {
+                  busyUid = null;
+                }
+              }
+            },
+            icon('trash', 14),
+            `Clear Rejected (${rejectedRequests.length})`
+          )
+        : null,
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-outline btn-sm',
+          disabled: anyLoading,
+          onClick: () => onRefresh?.()
+        },
+        icon('refresh', 15),
+        anyLoading ? 'Refreshing…' : 'Refresh'
+      )
+    )
+  );
+
+  if (error) {
+    listHost.appendChild(
+      el(
+        'div',
+        { className: 'info-callout error', style: { flexDirection: 'column', alignItems: 'flex-start', gap: '8px' } },
+        el('span', {}, error),
+        needsEmailVerification && verificationEmailSent
+          ? el('span', { style: { fontSize: '12px', fontWeight: '600' } }, 'Verification email sent — check your inbox, then click I Verified.')
+          : null,
+        needsEmailVerification
+          ? el(
+              'div',
+              { className: 'row-wrap', style: { gap: '8px' } },
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-primary btn-sm',
+                  onClick: () => onSendVerificationEmail?.()
+                },
+                'Send Verification Email'
+              ),
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-outline btn-sm',
+                  disabled: loading,
+                  onClick: () => onRefresh?.()
+                },
+                'I Verified — Refresh'
+              )
+            )
+          : null
+      )
+    );
+  }
+
+  if (loading && !requests.length) {
+    listHost.appendChild(
+      el(
+        'div',
+        { className: 'empty-state' },
+        el('strong', { className: 'heading-sm' }, 'Loading student requests…')
+      )
+    );
+  } else if (!requests.length) {
+    listHost.appendChild(
+      el(
+        'div',
+        { className: 'empty-state' },
+        el('strong', { className: 'heading-sm' }, 'No AlipayHK requests yet'),
+        el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'When students pay via AlipayHK and upload a receipt or request access, they will appear right here.')
+      )
+    );
+  } else {
+    const reqPlanLabels = {
+      BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
+      NEON: 'Neon 4 (HK$20 · 50 req / 30d)',
+      HYDROGEN: 'Hydrogen 4 (HK$15 · 100 req / 30d)',
+      FLASH_38: 'Flash 3.8 (HK$8 · 100 req / 30d)',
+      TOPUP_100: '+100 Requests Top-Up (HK$5 · Flash / Hydrogen)'
+    };
+
+    for (const req of requests) {
+      const uid = req.studentUid || req.userId || req.docId;
+      const sub = req.subscription || null;
+      const subPlan = sub?.plan || 'NONE';
+      const subActive = hasAnyActiveBucket(sub);
+      const reqPlan = String(req.requestedPlan || 'BUNDLE_ALL').toUpperCase();
+      const reqStatusUpper = String(req.status || 'PENDING').toUpperCase();
+      const isAutoApproved = reqStatusUpper === 'AUTO_APPROVED';
+      const needsCheck = isAutoApproved && Boolean(req.needsAdminReview);
+      const isTopUpReq = reqPlan === 'TOPUP_100';
+      const reqPlanLabel = reqPlanLabels[reqPlan] || reqPlanLabels.BUNDLE_ALL;
+
+      const statusBadgeClass = needsCheck
+        ? 'badge badge-primary'
+        : isAutoApproved
+          ? 'badge badge-tertiary'
+          : reqStatusUpper === 'PENDING'
+            ? 'badge badge-warn'
+            : reqStatusUpper === 'APPROVED'
+              ? 'badge badge-tertiary'
+              : 'badge badge-error';
+      const statusBadgeText = needsCheck
+        ? 'AUTO · NEEDS CHECK'
+        : isAutoApproved
+          ? 'AUTO · CHECKED'
+          : reqStatusUpper;
+
+      const runAction = async (fn) => {
+        if (busyUid) return;
+        busyUid = uid;
+        try {
+          await fn();
+        } finally {
+          busyUid = null;
+        }
+      };
+
+      const activeBucketParts = [];
+      let canTopUpStudent = false;
+      if (sub) {
+        const neonActive = Number(sub.neonLimit || 0) > 0 && Number(sub.neonExpiresAtMillis || 0) > nowMs;
+        const hydActive = Number(sub.hydrogenLimit || 0) > 0 && Number(sub.hydrogenExpiresAtMillis || 0) > nowMs;
+        const flashActive = Number(sub.flashLimit || 0) > 0 && Number(sub.flashExpiresAtMillis || 0) > nowMs;
+        if (neonActive) {
+          const left = Math.max(0, Number(sub.neonLimit || 0) - Number(sub.neonUsed || 0));
+          activeBucketParts.push(`Neon ${left}/${Number(sub.neonLimit || 0)} left`);
+        }
+        if (hydActive) {
+          const left = Math.max(0, Number(sub.hydrogenLimit || 0) - Number(sub.hydrogenUsed || 0));
+          activeBucketParts.push(`Hydrogen ${left}/${Number(sub.hydrogenLimit || 0)} left`);
+          canTopUpStudent = true;
+        }
+        if (flashActive) {
+          const left = Math.max(0, Number(sub.flashLimit || 0) - Number(sub.flashUsed || 0));
+          activeBucketParts.push(`Flash 3.8 ${left}/${Number(sub.flashLimit || 0)} left`);
+          canTopUpStudent = true;
+        }
+        if (!activeBucketParts.length && subActive) {
+          canTopUpStudent = subPlan === 'HYDROGEN' || subPlan === 'FLASH_38';
+        }
+      }
+
+      const subLine = activeBucketParts.length
+        ? `Active: ${activeBucketParts.join(' · ')} · Exp ${formatDate(sub.expiresAtMillis)}`
+        : subActive
+          ? `Active: ${subPlan === 'HYDROGEN' ? 'Hydrogen 4' : subPlan === 'NEON' ? 'Neon 4' : subPlan === 'BUNDLE_ALL' ? 'All-in-One Bundle' : 'Flash 3.8'} · ${Math.max(0, (sub.monthlyLimit || 100) - (sub.requestsUsed || 0))}/${sub.monthlyLimit || 100} left · Exp ${formatDate(sub.expiresAtMillis)}`
+          : subPlan !== 'NONE'
+            ? `Expired / Inactive (${subPlan})`
+            : 'No active AI plan';
+
+      const packButtons = [
+        { plan: 'BUNDLE_ALL', label: 'Approve HK$50 Bundle (80N+100H+100F)' },
+        { plan: 'NEON', label: 'Approve HK$20 Neon (50)' },
+        { plan: 'HYDROGEN', label: 'Approve HK$15 Hydrogen' },
+        { plan: 'FLASH_38', label: 'Approve HK$8 Flash 3.8' }
+      ];
+
+      const receiptPreview = String(req.receiptImageBase64 || '').trim();
+      const aiSummary = String(req.aiSummary || '').trim();
+      const studentTitle = req.displayName || req.email || uid;
+
+      listHost.appendChild(
+        el(
+          'div',
+          { className: `card-subtle stack-sm ai-admin-req-card${needsCheck ? ' is-needs-check' : ''}` },
+          el(
+            'div',
+            { className: 'row-between', style: { gap: '8px', alignItems: 'flex-start' } },
+            el(
+              'div',
+              { className: 'stack-sm', style: { gap: '2px', minWidth: '0' } },
+              el('strong', { style: { fontSize: '14.5px', wordBreak: 'break-word' } }, studentTitle),
+              req.email ? el('span', { className: 'muted', style: { fontSize: '12.5px', wordBreak: 'break-all' } }, req.email) : null
+            ),
+            el('span', { className: statusBadgeClass }, statusBadgeText)
+          ),
+          el(
+            'div',
+            { className: 'row-wrap', style: { gap: '6px' } },
+            el('span', { className: 'badge badge-primary' }, `Requested: ${reqPlanLabel}`),
+            req.updatedAtMillis
+              ? el('span', { className: 'muted', style: { fontSize: '12px' } }, formatRelativePostedTime(req.updatedAtMillis))
+              : null
+          ),
+          req.alipayNote
+            ? el('div', { style: { fontSize: '13px' } }, el('strong', {}, 'AlipayHK name: '), req.alipayNote)
+            : null,
+          req.alipayPhone
+            ? el(
+                'div',
+                { style: { fontSize: '13px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+                el('strong', {}, 'AlipayHK phone: '),
+                el('span', { className: 'badge badge-neutral mono' }, req.alipayPhone)
+              )
+            : null,
+          aiSummary
+            ? el(
+                'div',
+                { className: `ai-admin-ai-summary${req.aiVerified ? ' is-verified' : ''}` },
+                el('strong', {}, req.aiVerified ? 'Gemini Auto-Check Passed: ' : 'Gemini Scan Note: '),
+                el('span', {}, aiSummary)
+              )
+            : null,
+          receiptPreview
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'ai-admin-receipt-btn',
+                  onClick: () => openReceiptLightbox(receiptPreview, `${studentTitle} · AlipayHK Receipt`)
+                },
+                el('img', {
+                  src: receiptPreview,
+                  alt: `AlipayHK receipt from ${studentTitle}`,
+                  className: 'ai-admin-receipt-thumb'
+                }),
+                el(
+                  'div',
+                  { className: 'stack-sm', style: { gap: '2px', textAlign: 'left' } },
+                  el('strong', { style: { fontSize: '13px' } }, 'AlipayHK Receipt Screenshot'),
+                  el(
+                    'span',
+                    { className: 'muted', style: { fontSize: '12px' } },
+                    Number(req.aiExtractedAmountHkd || 0) > 0
+                      ? `Detected HK$${Number(req.aiExtractedAmountHkd).toFixed(2)} · Click to inspect full size`
+                      : 'Click to inspect full size'
+                  )
+                )
+              )
+            : null,
+          el('div', { className: 'muted', style: { fontSize: '12.5px' } }, subLine),
+          el(
+            'div',
+            { className: 'row-wrap', style: { gap: '6px', marginTop: '4px' } },
+            needsCheck && onMarkReviewed
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-primary btn-sm',
+                    disabled: loading,
+                    onClick: () => runAction(() => onMarkReviewed(req))
+                  },
+                  icon('check', 14),
+                  'Mark Checked'
+                )
+              : null,
+            canTopUpStudent && isTopUpReq
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: needsCheck ? 'btn btn-tonal btn-sm' : 'btn btn-primary btn-sm',
+                    disabled: loading,
+                    onClick: () => runAction(() => onApproveTopUp?.(req))
+                  },
+                  'Approve +100 Req (HK$5)'
+                )
+              : null,
+            ...packButtons.map((btn) =>
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: !needsCheck && !isTopUpReq && reqPlan === btn.plan ? 'btn btn-primary btn-sm' : 'btn btn-tonal btn-sm',
+                  disabled: loading,
+                  onClick: () => runAction(() => onApprove?.(req, btn.plan))
+                },
+                btn.label
+              )
+            ),
+            canTopUpStudent && !isTopUpReq
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-tonal btn-sm',
+                    disabled: loading,
+                    onClick: () => runAction(() => onApproveTopUp?.(req))
+                  },
+                  'Approve +100 Req (HK$5)'
+                )
+              : null,
+            subActive
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-outline btn-sm',
+                    disabled: loading,
+                    onClick: () => runAction(() => onResetUsage?.(req))
+                  },
+                  'Reset Usage'
+                )
+              : null,
+            subActive || reqStatusUpper !== 'REJECTED'
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-danger-outline btn-sm',
+                    disabled: loading,
+                    onClick: () => runAction(() => onRevoke?.(req))
+                  },
+                  subActive ? 'Revoke' : 'Reject'
+                )
+              : null,
+            reqStatusUpper === 'REJECTED' && onDeleteRequest
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-danger-outline btn-sm',
+                    disabled: loading,
+                    onClick: () => runAction(() => onDeleteRequest(req))
+                  },
+                  icon('trash', 14),
+                  'Delete Request'
+                )
+              : null
+          )
+        )
+      );
+    }
   }
 
   const presenceSection = el('div', { className: 'stack-sm' }, presenceSummaryRow, presenceHost);
@@ -3340,10 +3479,6 @@ export function renderCourseVisibilityModal({
     const hasHiddenDue = shownCount < options.length;
     const hasExcludedGrades = countedGradesCount < options.length;
 
-    const bulkBtnDisabled = isGrades ? !hasExcludedGrades : !hasHiddenDue;
-    const bulkDisabledReason = isGrades
-      ? 'All classes are already counted in grades'
-      : 'All classes are already shown in All Courses';
     summaryHost.replaceChildren(
       el(
         'span',
@@ -3357,8 +3492,7 @@ export function renderCourseVisibilityModal({
         {
           type: 'button',
           className: 'btn btn-ghost btn-sm',
-          disabled: bulkBtnDisabled,
-          title: bulkBtnDisabled ? bulkDisabledReason : '',
+          disabled: isGrades ? !hasExcludedGrades : !hasHiddenDue,
           onClick: () => {
             if (isGrades) {
               localExcludedGrades.clear();
@@ -3527,92 +3661,40 @@ export function renderDeleteAccountModal({ email = '', onClose, onConfirmDelete 
     spellcheck: 'false'
   });
 
-  const statusHint = el(
-    'span',
-    {
-      id: 'delete-account-status-hint',
-      className: 'dt-disabled-reason',
-      role: 'status',
-      'aria-live': 'polite'
-    },
-    'Type DELETE above to unlock permanent deletion.'
-  );
-
-  const isConfirmedText = () => confirmInput.value.trim().toUpperCase() === 'DELETE';
-
   const deleteBtn = el(
     'button',
     {
       type: 'button',
       className: 'btn btn-danger-outline btn-sm',
       disabled: true,
-      title: 'Type DELETE above to unlock permanent deletion',
-      'aria-describedby': 'delete-account-status-hint'
+      onClick: async () => {
+        if (busy || confirmInput.value.trim().toUpperCase() !== 'DELETE') return;
+        busy = true;
+        deleteBtn.disabled = true;
+        deleteBtn.textContent = 'Deleting data…';
+        errorBox.style.display = 'none';
+        try {
+          await onConfirmDelete();
+          onClose();
+        } catch (err) {
+          busy = false;
+          deleteBtn.disabled = false;
+          deleteBtn.textContent = 'Permanently Delete My Data';
+          errorBox.replaceChildren(el('span', {}, err?.message || 'Could not complete deletion. Please try again.'));
+          errorBox.style.display = 'flex';
+        }
+      }
     },
-    'Hold to Permanently Delete'
+    'Permanently Delete My Data'
   );
 
-  const holdCtrl = attachHoldToConfirm(deleteBtn, {
-    holdMs: 1400,
-    idleLabel: 'Hold to Permanently Delete',
-    holdingLabel: 'Keep holding…',
-    busyLabel: 'Deleting data…',
-    successLabel: 'Deleted',
-    isDisabled: () => busy || !isConfirmedText(),
-    onAnnounce: (msg) => {
-      statusHint.className = 'dt-hold-hint';
-      statusHint.textContent = msg;
-    },
-    onCancel: () => {
-      statusHint.className = 'dt-hold-hint';
-      statusHint.textContent = 'Hold cancelled — your data was not deleted.';
-    },
-    onConfirm: async () => {
-      if (busy || !isConfirmedText()) return;
-      busy = true;
-      confirmInput.disabled = true;
-      errorBox.style.display = 'none';
-      try {
-        await onConfirmDelete();
-        setTimeout(() => onClose(), 320);
-      } catch (err) {
-        busy = false;
-        confirmInput.disabled = false;
-        errorBox.replaceChildren(el('span', {}, err?.message || 'Could not complete deletion. Please try again.'));
-        errorBox.style.display = 'flex';
-        triggerErrorShake(errorBox);
-        statusHint.className = 'dt-hold-hint';
-        statusHint.textContent = 'Deletion failed — your account was not removed.';
-        throw err;
-      }
-    }
+  confirmInput.addEventListener('input', () => {
+    deleteBtn.disabled = busy || confirmInput.value.trim().toUpperCase() !== 'DELETE';
   });
 
-  const syncUnlockState = () => {
-    const unlocked = !busy && isConfirmedText();
-    deleteBtn.disabled = !unlocked;
-    if (!unlocked) {
-      holdCtrl?.cancel();
-      deleteBtn.title = 'Type DELETE above to unlock permanent deletion';
-      statusHint.className = 'dt-disabled-reason';
-      statusHint.textContent = 'Type DELETE above to unlock permanent deletion.';
-    } else {
-      deleteBtn.title = 'Press and hold for 1.4 seconds to permanently delete';
-      statusHint.className = 'dt-hold-hint';
-      statusHint.textContent = 'Press and hold (or hold Space/Enter) for 1.4s to permanently delete. Release early to cancel.';
-    }
-  };
-
-  confirmInput.addEventListener('input', syncUnlockState);
-
-  const safeClose = () => {
-    holdCtrl?.cancel();
-    onClose();
-  };
-
-  const deleteShell = createModalShell(
+  return createModalShell(
     'Delete My Data & Account',
-    safeClose,
+    onClose,
     [
       el(
         'div',
@@ -3638,19 +3720,16 @@ export function renderDeleteAccountModal({ email = '', onClose, onConfirmDelete 
         { className: 'field' },
         el('span', { className: 'field-label' }, 'Type DELETE to confirm'),
         confirmInput
-      ),
-      statusHint
+      )
     ],
     [
-      el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: safeClose }, 'Cancel'),
+      el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onClose }, 'Cancel'),
       deleteBtn
     ]
   );
-  deleteShell.classList.add('modal-backdrop--critical');
-  return deleteShell;
 }
 
-const FEEDBACK_RECIPIENT = 'duetodaysupport@gmail.com';
+const FEEDBACK_RECIPIENT = 'b4gu3ttehkhyd@gmail.com';
 
 export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }) {
   const categories = [
@@ -3760,15 +3839,14 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
     el(
       'span',
       { style: { fontSize: '13px', lineHeight: '1.45', color: 'var(--ink)' } },
-      'Yes, DueToday has my permission to publish this quote (with the name/initials I wrote above, or anonymously if left blank) in the Student Feedback section of DueToday.'
+      'Yes, Jeffrey has my permission to publish this quote (with the name/initials I wrote above, or anonymously if left blank) in the Student Feedback section of DueToday.'
     )
   );
 
   const tabsHost = el('div', {
     className: 'segmented',
     role: 'tablist',
-    'aria-label': 'Feedback category',
-    dataset: { tabGlideId: 'feedback-category-tabs' }
+    'aria-label': 'Feedback category'
   });
 
   function getCategoryMeta() {
@@ -3799,89 +3877,51 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
     if (!message) {
       messageInput.setAttribute('aria-invalid', 'true');
       showStatus('Please write a short message first so your email draft is ready to send.', 'warn');
-      triggerErrorShake(statusBox);
-      triggerErrorShake(messageInput);
       messageInput.focus();
       return null;
     }
     if (activeCategory === 'quote' && !quotePermission) {
       showStatus('Tick the permission box above if you want your quote considered for the Student Feedback section, or switch to Feature Request / Bug Report.', 'warn');
-      triggerErrorShake(statusBox);
-      triggerErrorShake(permissionRow);
       return null;
     }
     return buildDraftParts();
   }
 
-  function renderTabs({ focusActive = false } = {}) {
+  function renderTabs() {
     const meta = getCategoryMeta();
     messageInput.placeholder = meta.placeholder;
     permissionRow.style.display = activeCategory === 'quote' ? 'flex' : 'none';
-    const tabButtons = categories.map((cat, idx) => {
-      const selected = activeCategory === cat.id;
-      return el(
-        'button',
-        {
-          type: 'button',
-          role: 'tab',
-          tabIndex: selected ? '0' : '-1',
-          'aria-selected': selected ? 'true' : 'false',
-          className: `seg-btn${selected ? ' active' : ''}`,
-          onClick: () => {
-            activeCategory = cat.id;
-            clearStatus();
-            renderTabs({ focusActive: true });
-          },
-          onKeydown: (e) => {
-            let nextIdx = -1;
-            if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-              nextIdx = (idx + 1) % categories.length;
-            } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-              nextIdx = (idx - 1 + categories.length) % categories.length;
-            } else if (e.key === 'Home') {
-              nextIdx = 0;
-            } else if (e.key === 'End') {
-              nextIdx = categories.length - 1;
-            }
-            if (nextIdx >= 0) {
-              e.preventDefault();
-              activeCategory = categories[nextIdx].id;
+    tabsHost.replaceChildren(
+      ...categories.map((cat) =>
+        el(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            'aria-selected': activeCategory === cat.id ? 'true' : 'false',
+            className: `seg-btn${activeCategory === cat.id ? ' active' : ''}`,
+            onClick: () => {
+              activeCategory = cat.id;
               clearStatus();
-              renderTabs({ focusActive: true });
+              renderTabs();
             }
-          }
-        },
-        icon(cat.iconName, 14),
-        cat.label
-      );
-    });
-    const existingPill = tabsHost.querySelector(':scope > .dt-tab-glide-pill');
-    tabsHost.replaceChildren(...(existingPill ? [existingPill] : []), ...tabButtons);
-    tabsHost._dtTabGlideSync?.(true);
-    if (focusActive) {
-      const activeIdx = Math.max(0, categories.findIndex((c) => c.id === activeCategory));
-      try {
-        tabButtons[activeIdx]?.focus({ preventScroll: true });
-      } catch {
-        tabButtons[activeIdx]?.focus();
-      }
-    }
+          },
+          icon(cat.iconName, 14),
+          cat.label
+        )
+      )
+    );
   }
   renderTabs();
 
-  let openingDraft = false;
   const openEmailBtn = el(
     'button',
     {
       type: 'button',
       className: 'btn btn-primary btn-sm',
-      dataset: { magnetic: 'primary' },
       onClick: () => {
-        if (openingDraft) return;
         const draft = validateDraft();
         if (!draft) return;
-        openingDraft = true;
-        setButtonAsyncFeedback(openEmailBtn, 'busy', { busyLabel: 'Opening draft…', spinnerSize: 15 });
         const mailtoHref = `mailto:${draft.to}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(draft.body)}`;
         const link = document.createElement('a');
         link.href = mailtoHref;
@@ -3892,17 +3932,6 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
         showStatus(
           'Opened your default email app with a prefilled draft — review it and press Send there. If no email app opened, use "Copy Email & Message" below.'
         );
-        window.setTimeout(() => {
-          setButtonAsyncFeedback(openEmailBtn, 'success', {
-            successLabel: 'Draft Opened',
-            spinnerSize: 15,
-            successDurationMs: 1400,
-            idleNodes: [icon('mail', 15), document.createTextNode('Open Email Draft')],
-            onReturnIdle: () => {
-              openingDraft = false;
-            }
-          });
-        }, 160);
       }
     },
     icon('mail', 15),
@@ -3914,57 +3943,24 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
     {
       type: 'button',
       className: 'btn btn-outline btn-sm',
-      onClick: async () => {
+      onClick: () => {
         const draft = validateDraft();
         if (!draft) return;
         const fullText = `To: ${draft.to}\nSubject: ${draft.subject}\n\n${draft.body}`;
-        let copied = true;
         if (typeof onCopy === 'function') {
-          const res = await onCopy(fullText, 'Email & message copied — paste it into Gmail or your mail app.');
-          if (res === false) copied = false;
+          onCopy(fullText, 'Email & message copied — paste it into Gmail or your mail app.');
         } else if (navigator.clipboard?.writeText) {
-          copied = await navigator.clipboard.writeText(fullText).then(() => true).catch(() => false);
+          navigator.clipboard.writeText(fullText).catch(() => {});
         }
-        if (copied) {
-          flashButtonCopied(copyFallbackBtn, { copiedLabel: 'Copied', iconSize: 15 });
-          showStatus(`Copied your draft and recipient (${draft.to}). Paste it into Gmail or any mail app whenever you're ready to send.`);
-        } else {
-          triggerErrorShake(copyFallbackBtn);
-          showStatus('Clipboard permission blocked. Select and copy the message manually.', 'error');
-        }
+        showStatus(`Copied your draft and recipient (${draft.to}). Paste it into Gmail or any mail app whenever you're ready to send.`);
       }
     },
     icon('copy', 15),
     'Copy Email & Message'
   );
 
-  const feedbackEmailChip = el(
-    'button',
-    {
-      type: 'button',
-      className: 'btn btn-ghost btn-xs mono feedback-email-chip',
-      onClick: async () => {
-        let copied = true;
-        if (typeof onCopy === 'function') {
-          const res = await onCopy(FEEDBACK_RECIPIENT, `Copied ${FEEDBACK_RECIPIENT}`);
-          if (res === false) copied = false;
-        } else if (navigator.clipboard?.writeText) {
-          copied = await navigator.clipboard.writeText(FEEDBACK_RECIPIENT).then(() => true).catch(() => false);
-        }
-        if (copied) {
-          flashButtonCopied(feedbackEmailChip, { copiedLabel: 'Copied', iconSize: 13 });
-          showStatus(`Copied ${FEEDBACK_RECIPIENT} to your clipboard.`);
-        } else {
-          triggerErrorShake(feedbackEmailChip);
-        }
-      }
-    },
-    icon('copy', 13),
-    FEEDBACK_RECIPIENT
-  );
-
   const shell = createModalShell(
-    'Share Feedback with DueToday',
+    'Share Feedback with Jeffrey',
     onClose,
     [
       el(
@@ -4000,7 +3996,23 @@ export function renderFeedbackModal({ initialCategory = 'bug', onClose, onCopy }
           'div',
           { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
           el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'No default mail app on this Chromebook or browser? Copy and email directly:'),
-          feedbackEmailChip
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-ghost btn-xs mono feedback-email-chip',
+              onClick: () => {
+                if (typeof onCopy === 'function') {
+                  onCopy(FEEDBACK_RECIPIENT, `Copied ${FEEDBACK_RECIPIENT}`);
+                } else if (navigator.clipboard?.writeText) {
+                  navigator.clipboard.writeText(FEEDBACK_RECIPIENT).catch(() => {});
+                }
+                showStatus(`Copied ${FEEDBACK_RECIPIENT} to your clipboard.`);
+              }
+            },
+            icon('copy', 13),
+            FEEDBACK_RECIPIENT
+          )
         )
       )
     ],

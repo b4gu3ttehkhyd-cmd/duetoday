@@ -65,26 +65,12 @@ export function compressWheelDelta(px, { softKnee = 28, maxDelta = 64 } = {}) {
   return Math.sign(px) * Math.min(maxDelta, compressed);
 }
 
-export const NAV_WHEEL_SETTLE_DELAY_MS = 120;
-export const NAV_SNAP_LAMBDA = 14;
-
-/**
- * Calmer, zero-momentum wheel options used ONLY by the primary tab bar
- * (desktop sidebar rail + mobile bottom dock) so wheel scrolling matches
- * the ~235ms tab switching transition without racing ahead.
- * Other bars keep v144 defaults.
- */
-export const TAB_BAR_WHEEL_OPTIONS = Object.freeze({
-  softKnee: 36,
-  maxDelta: 68,
-  stepPxRef: 112,
-  maxEventFrac: 0.48
-});
-
 /**
  * Computes a bounded proportional step (in segment units) for a discrete/glass slider
- * from a single wheel event. Defaults match v144 feel for non-tab-bar sliders;
- * primary tab bars pass TAB_BAR_WHEEL_OPTIONS explicitly.
+ * from a single wheel event.
+ * - Small trackpad tick (~10px) -> ~0.12 segments (small, smooth proportional movement)
+ * - Standard mouse wheel notch (100-120px) -> ~0.58-0.61 segments (smoothly advances 1 item)
+ * - Huge flick (500px+) -> hard-capped at maxEventFrac (0.62 segments; never skips multiple items)
  */
 export function computeSliderWheelStepFraction(
   normalizedPx,
@@ -94,74 +80,6 @@ export function computeSliderWheelStepFraction(
   if (!compressed) return 0;
   const frac = compressed / Math.max(1, stepPxRef);
   return Math.max(-maxEventFrac, Math.min(maxEventFrac, frac));
-}
-
-/**
- * Advances a nav pill directly from its live position with zero lead, zero inertia,
- * and immediate reversal on the very first reverse tick.
- */
-export function stepDirectNavWheelPosition({ currentPos, stepDelta, minPos, maxPos }) {
-  const safeMin = Number.isFinite(minPos) ? minPos : 0;
-  const safeMax = Number.isFinite(maxPos) && maxPos >= safeMin ? maxPos : safeMin;
-  const cur = Math.max(safeMin, Math.min(safeMax, Number.isFinite(currentPos) ? currentPos : safeMin));
-  if (!Number.isFinite(stepDelta) || Math.abs(stepDelta) < 1e-6) {
-    return { pos: cur, velocity: 0, moved: false };
-  }
-  const next = Math.max(safeMin, Math.min(safeMax, cur + stepDelta));
-  return {
-    pos: next,
-    velocity: 0,
-    moved: Math.abs(next - cur) > 1e-6
-  };
-}
-
-/**
- * Linearly interpolates pill extent (width or height) between adjacent tab centers
- * so continuous wheel/drag movement never snaps size abruptly at tab midpoints.
- */
-export function interpolateTabExtent(geoms, centerPos, fallbackSize = 48) {
-  if (!Array.isArray(geoms) || geoms.length === 0) return fallbackSize;
-  const getCenter = (g) => (Number.isFinite(g.center) ? g.center : g.start + g.size * 0.5);
-  const getSize = (g) => (Number.isFinite(g.width) ? g.width : g.size);
-  if (geoms.length === 1) return Math.max(8, getSize(geoms[0]));
-
-  if (centerPos <= getCenter(geoms[0])) return Math.max(8, getSize(geoms[0]));
-  const last = geoms[geoms.length - 1];
-  if (centerPos >= getCenter(last)) return Math.max(8, getSize(last));
-
-  for (let i = 0; i < geoms.length - 1; i++) {
-    const a = geoms[i];
-    const b = geoms[i + 1];
-    const ca = getCenter(a);
-    const cb = getCenter(b);
-    if (centerPos >= ca && centerPos <= cb) {
-      const span = Math.max(1e-4, cb - ca);
-      const t = Math.max(0, Math.min(1, (centerPos - ca) / span));
-      return Math.max(8, getSize(a) + (getSize(b) - getSize(a)) * t);
-    }
-  }
-  return fallbackSize;
-}
-
-/**
- * Returns the single closest unlocked tab index to centerPos.
- */
-export function findNearestUnlockedIndex(geoms, centerPos, isLockedFn = null, fallbackIdx = 0) {
-  if (!Array.isArray(geoms) || geoms.length === 0) return fallbackIdx;
-  let bestIdx = -1;
-  let bestDist = Infinity;
-  for (let i = 0; i < geoms.length; i++) {
-    if (typeof isLockedFn === 'function' && isLockedFn(i)) continue;
-    const g = geoms[i];
-    if (!g) continue;
-    const center = Number.isFinite(g.center) ? g.center : g.start + g.size * 0.5;
-    const dist = Math.abs(center - centerPos);
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestIdx = i;
-    }
-  }
-  return bestIdx !== -1 ? bestIdx : fallbackIdx;
 }
 
 /**
@@ -224,110 +142,6 @@ export function stepCriticallyDamped(current, target, dtSeconds, lambda = 13, ma
   return next;
 }
 
-/**
- * Updates a wheel-driven nav pill target so reversing direction within the same continuous
- * gesture responds immediately without having to burn through stale forward lead or velocity.
- */
-export function stepNavWheelTarget({
-  currentPos,
-  targetPos,
-  velocity = 0,
-  stepDelta,
-  minPos,
-  maxPos,
-  maxLead
-}) {
-  if (!Number.isFinite(stepDelta) || Math.abs(stepDelta) < 1e-6) {
-    return {
-      targetPos: Math.max(minPos, Math.min(maxPos, targetPos)),
-      reversed: false,
-      velocity
-    };
-  }
-
-  const lead = targetPos - currentPos;
-  const incomingSign = Math.sign(stepDelta);
-  const opposingLead = Math.abs(lead) > 0.25 && Math.sign(lead) !== incomingSign;
-  const opposingVelocity = Math.abs(velocity) > 1 && Math.sign(velocity) !== incomingSign;
-  const reversed = opposingLead || opposingVelocity;
-
-  // On reversal, re-anchor directly at the pill's live position so the pill turns around on the first tick
-  const basePos = opposingLead ? currentPos : targetPos;
-  const rawNext = basePos + stepDelta;
-  const leadClamped = Math.max(
-    currentPos - maxLead,
-    Math.min(currentPos + maxLead, rawNext)
-  );
-  const clampedTarget = Math.max(minPos, Math.min(maxPos, leadClamped));
-  const nextVelocity = reversed ? 0 : velocity;
-
-  return {
-    targetPos: clampedTarget,
-    reversed,
-    velocity: nextVelocity
-  };
-}
-
-/**
- * Classifies a wheel event on a horizontal scroll container when it reaches start/end:
- * - While there is room to scroll horizontally, returns 'scroll'.
- * - At either start or end boundary, ALWAYS returns 'contain' so horizontal bars never
- *   chain wheel scroll into vertical page scrolling (even on continued intentional wheel).
- */
-export function evaluateHorizontalBoundaryWheel(
-  streamState,
-  { normPx, absRawDx = 0, absRawDy = 0, atStart = false, atEnd = false, now = 0 }
-) {
-  const dir = normPx > 0 ? 1 : normPx < 0 ? -1 : 0;
-  const absDelta = Math.abs(normPx);
-  const gapMs = streamState.lastTs > 0 ? now - streamState.lastTs : Infinity;
-  const directionChanged = dir !== 0 && streamState.dir !== 0 && dir !== streamState.dir;
-  const isNewStream = gapMs > 170 || directionChanged;
-  const pushingEdge = (dir > 0 && atEnd) || (dir < 0 && atStart);
-
-  if (isNewStream) {
-    streamState.dir = dir;
-    streamState.wasMovingBeforeEdge = false;
-    streamState.peakAbsDelta = absDelta;
-    streamState.prevAbsDelta = absDelta;
-    streamState.decayTicks = 0;
-    streamState.boundarySince = 0;
-    streamState.boundaryTicks = 0;
-    streamState.boundaryReleased = false;
-  }
-
-  const prevDelta = streamState.prevAbsDelta || 0;
-  const isDecayTick = !isNewStream && absDelta <= prevDelta * 0.94 + 0.5;
-
-  if (absDelta > streamState.peakAbsDelta) {
-    streamState.peakAbsDelta = absDelta;
-  }
-  streamState.decayTicks = isDecayTick ? (streamState.decayTicks || 0) + 1 : 0;
-  streamState.prevAbsDelta = absDelta;
-  streamState.lastTs = now;
-  streamState.dir = dir;
-
-  if (!pushingEdge) {
-    streamState.wasMovingBeforeEdge = true;
-    streamState.boundarySince = 0;
-    streamState.boundaryTicks = 0;
-    streamState.boundaryReleased = false;
-    return 'scroll';
-  }
-
-  // Strictly contain all wheel events at horizontal boundaries (never chain to page scroll)
-  void absRawDx;
-  void absRawDy;
-  if (!streamState.boundarySince) {
-    streamState.boundarySince = now;
-    streamState.boundaryTicks = 1;
-  } else {
-    streamState.boundaryTicks += 1;
-  }
-  streamState.boundaryReleased = false;
-  return 'contain';
-}
-
 function quantizeToStep(value, min, max, step) {
   const clamped = Math.max(min, Math.min(max, value));
   if (!Number.isFinite(step) || step <= 0) return clamped;
@@ -349,34 +163,6 @@ let globalHoverWheelBound = false;
 const scrollAnimMap = new WeakMap();
 const rangeAnimMap = new WeakMap();
 const segWheelStateMap = new WeakMap();
-const horizStreamStateMap = new WeakMap();
-const overflowXCache = new WeakMap();
-const horizMetricsCache = new WeakMap();
-let overflowCacheEpoch = 1;
-
-function getCachedOverflowX(node) {
-  const cached = overflowXCache.get(node);
-  if (cached && cached.epoch === overflowCacheEpoch) {
-    return cached.value;
-  }
-  const ox = window.getComputedStyle(node).overflowX;
-  overflowXCache.set(node, { epoch: overflowCacheEpoch, value: ox });
-  return ox;
-}
-
-function getCachedHorizMaxScroll(node) {
-  const now = performance.now();
-  const cached = horizMetricsCache.get(node);
-  if (cached && cached.epoch === overflowCacheEpoch && now - cached.ts < 220) {
-    return cached.maxScroll;
-  }
-  const maxScroll = Math.max(0, node.scrollWidth - node.clientWidth);
-  horizMetricsCache.set(node, { epoch: overflowCacheEpoch, ts: now, maxScroll });
-  return maxScroll;
-}
-
-const HORIZ_SCROLL_FAST_CLASS_REGEX =
-  /\b(chip-scroll|grade-strip|day-strip|theme-preset-strip|focus-preset-row|dt-sort-bar)\b/;
 
 function cancelScrollAnim(node) {
   const state = scrollAnimMap.get(node);
@@ -550,7 +336,7 @@ function handleRangeInputWheel(input, e) {
 
 function handlePlainSegmentedWheel(container, e) {
   const buttons = Array.from(container.querySelectorAll(':scope > button')).filter(
-    (b) => !b.disabled && !b.hidden
+    (b) => !b.disabled && b.offsetParent !== null
   );
   if (buttons.length < 2) return false;
 
@@ -566,26 +352,22 @@ function handlePlainSegmentedWheel(container, e) {
   const normPx = normalizeWheelDelta(e, 'x');
   if (!normPx) return false;
 
-  // Strictly contain wheel scroll at horizontal segmented bar boundaries (never chain to page scroll)
+  // Release wheel at boundaries so normal page/modal scrolling is never trapped
+  if (normPx > 0 && activeIdx >= buttons.length - 1) return false;
+  if (normPx < 0 && activeIdx <= 0) return false;
+
   e.preventDefault();
   e.stopPropagation();
-  if (normPx > 0 && activeIdx >= buttons.length - 1) return true;
-  if (normPx < 0 && activeIdx <= 0) return true;
 
   const compressed = compressWheelDelta(normPx, { softKnee: 28, maxDelta: 64 });
   const now = performance.now();
   let st = segWheelStateMap.get(container);
   if (!st) {
-    st = { accum: 0, lastStepAt: 0, lastDir: 0, resetTimer: 0 };
+    st = { accum: 0, lastStepAt: 0, resetTimer: 0 };
     segWheelStateMap.set(container, st);
   }
-  const incomingDir = compressed > 0 ? 1 : -1;
   if ((st.accum > 0 && compressed < 0) || (st.accum < 0 && compressed > 0)) {
     st.accum = 0;
-  }
-  if (st.lastDir && incomingDir !== st.lastDir) {
-    // Allow immediate reversal without waiting out the forward cooldown
-    st.lastStepAt = 0;
   }
   st.accum += compressed;
   if (st.resetTimer) clearTimeout(st.resetTimer);
@@ -594,8 +376,8 @@ function handlePlainSegmentedWheel(container, e) {
     st.resetTimer = 0;
   }, 220);
 
-  const THRESHOLD = 36;
-  const COOLDOWN_MS = 160;
+  const THRESHOLD = 40;
+  const COOLDOWN_MS = 260;
   if (Math.abs(st.accum) < THRESHOLD) return true;
   if (now - st.lastStepAt < COOLDOWN_MS) {
     st.accum = 0;
@@ -605,7 +387,6 @@ function handlePlainSegmentedWheel(container, e) {
   const dir = st.accum > 0 ? 1 : -1;
   st.accum = 0;
   st.lastStepAt = now;
-  st.lastDir = dir;
 
   const nextIdx = Math.max(0, Math.min(buttons.length - 1, activeIdx + dir));
   if (nextIdx !== activeIdx && buttons[nextIdx]) {
@@ -625,15 +406,15 @@ function isHorizontalScrollableElement(node) {
   ) {
     return false;
   }
-  const isKnownStrip =
-    typeof node.className === 'string' && HORIZ_SCROLL_FAST_CLASS_REGEX.test(node.className);
-  const ox = isKnownStrip ? 'auto' : getCachedOverflowX(node);
-  if (ox !== 'auto' && ox !== 'scroll') return false;
-  return getCachedHorizMaxScroll(node) > 1;
+  const maxScroll = node.scrollWidth - node.clientWidth;
+  if (maxScroll <= 1) return false;
+  const cs = window.getComputedStyle(node);
+  const ox = cs.overflowX;
+  return ox === 'auto' || ox === 'scroll';
 }
 
 function handleHorizontalScrollContainerWheel(container, e) {
-  const maxScroll = getCachedHorizMaxScroll(container);
+  const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
   if (maxScroll <= 1) return false;
 
   const normPx = normalizeWheelDelta(e, 'x');
@@ -642,51 +423,15 @@ function handleHorizontalScrollContainerWheel(container, e) {
   const existing = scrollAnimMap.get(container);
   const currentPos = container.scrollLeft;
   const currentTarget = existing ? existing.target : currentPos;
-  const atEnd = currentPos >= maxScroll - 0.75 && currentTarget >= maxScroll - 0.75;
-  const atStart = currentPos <= 0.75 && currentTarget <= 0.75;
 
-  let stream = horizStreamStateMap.get(container);
-  if (!stream) {
-    stream = {
-      dir: 0,
-      lastTs: 0,
-      wasMovingBeforeEdge: false,
-      peakAbsDelta: 0,
-      prevAbsDelta: 0,
-      decayTicks: 0,
-      boundarySince: 0,
-      boundaryTicks: 0,
-      boundaryReleased: false
-    };
-    horizStreamStateMap.set(container, stream);
-  }
-
-  const now = performance.now();
-  const mode = Number(e.deltaMode) || 0;
-  const scale = mode === 1 ? LINE_DELTA_PX : mode === 2 ? PAGE_DELTA_PX : 1;
-  const absRawDx = Math.abs((Number(e.deltaX) || 0) * scale);
-  const absRawDy = Math.abs((Number(e.deltaY) || 0) * scale);
-
-  const decision = evaluateHorizontalBoundaryWheel(stream, {
-    normPx,
-    absRawDx,
-    absRawDy,
-    atStart,
-    atEnd,
-    now
-  });
-
-  if (decision === 'release') {
+  // Release wheel at start/end so the page scrolls normally instead of trapping the wheel
+  if (normPx > 0 && currentPos >= maxScroll - 0.75 && currentTarget >= maxScroll - 0.75) {
     cancelScrollAnim(container);
     return false;
   }
-
-  if (decision === 'contain') {
-    // Contain leftover flick momentum at horizontal edge so the page never drifts after letting go
-    e.preventDefault();
-    e.stopPropagation();
-    container.dataset.dtHorizContainedAt = String(Math.round(now));
-    return true;
+  if (normPx < 0 && currentPos <= 0.75 && currentTarget <= 0.75) {
+    cancelScrollAnim(container);
+    return false;
   }
 
   e.preventDefault();
@@ -707,19 +452,14 @@ function handleHorizontalScrollContainerWheel(container, e) {
     state = {
       pos: currentPos,
       target: currentPos,
-      maxScroll,
-      maxSpeedPerSec: Math.min(920, Math.max(320, container.clientWidth * 1.15)),
       lastTs: performance.now(),
       raf: 0
     };
     scrollAnimMap.set(container, state);
-  } else {
-    state.maxScroll = maxScroll;
-    if (Math.abs(container.scrollLeft - state.pos) > 2) {
-      // Sync if external scroll (e.g., hint button or programmatic scroll) moved scrollLeft
-      state.pos = container.scrollLeft;
-      state.target = container.scrollLeft;
-    }
+  } else if (Math.abs(container.scrollLeft - state.pos) > 2) {
+    // Sync if external scroll (e.g., hint button or programmatic scroll) moved scrollLeft
+    state.pos = container.scrollLeft;
+    state.target = container.scrollLeft;
   }
 
   const maxLead = Math.min(130, Math.max(48, maxScroll * 0.45));
@@ -729,6 +469,8 @@ function handleHorizontalScrollContainerWheel(container, e) {
     Math.min(state.pos + maxLead, rawNextTarget)
   );
   state.target = Math.max(0, Math.min(maxScroll, leadClamped));
+
+  const maxSpeedPerSec = Math.min(920, Math.max(320, container.clientWidth * 1.15));
 
   const tick = (now) => {
     const s = scrollAnimMap.get(container);
@@ -744,12 +486,13 @@ function handleHorizontalScrollContainerWheel(container, e) {
       return;
     }
 
-    s.target = Math.max(0, Math.min(s.maxScroll, s.target));
+    const liveMax = Math.max(0, container.scrollWidth - container.clientWidth);
+    s.target = Math.max(0, Math.min(liveMax, s.target));
 
     const dt = (now - s.lastTs) / 1000;
     s.lastTs = now;
 
-    s.pos = stepCriticallyDamped(s.pos, s.target, dt, 14, s.maxSpeedPerSec);
+    s.pos = stepCriticallyDamped(s.pos, s.target, dt, 14, maxSpeedPerSec);
     container.scrollLeft = s.pos;
 
     if (Math.abs(s.target - s.pos) > 0.4) {
@@ -770,13 +513,6 @@ function handleHorizontalScrollContainerWheel(container, e) {
 export function initGlobalHoverWheelScrolling() {
   if (globalHoverWheelBound || typeof window === 'undefined') return;
   globalHoverWheelBound = true;
-  window.addEventListener(
-    'resize',
-    () => {
-      overflowCacheEpoch += 1;
-    },
-    { passive: true }
-  );
 
   window.addEventListener(
     'wheel',

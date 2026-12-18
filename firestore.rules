@@ -143,10 +143,10 @@ service cloud.firestore {
     function isValidCanvasIntegration(data, userId) {
       return data.userId == userId &&
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-        data.mode == 'CANVAS_API' &&
+        data.mode in ['CANVAS_API', 'ICS_FEED'] &&
         data.schoolHost is string && data.schoolHost.size() <= 200 &&
         data.accessToken is string && data.accessToken == '' &&
-        data.icsFeedUrl is string && data.icsFeedUrl == '' &&
+        data.icsFeedUrl is string && data.icsFeedUrl.size() <= 2000 &&
         data.proxyUrl is string && data.proxyUrl == '' &&
         data.studentName is string && data.studentName.size() <= 160 &&
         data.lastSyncMillis is int && data.lastSyncMillis >= 0 &&
@@ -186,6 +186,253 @@ service cloud.firestore {
         data.syncedAtMillis is int && data.syncedAtMillis >= 0 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidOptionalBucketCount(data, field) {
+      return !(field in data) || (data[field] is int && data[field] >= 0 && data[field] <= 10000);
+    }
+
+    function isValidOptionalBucketExpiry(data, field) {
+      return !(field in data) || (data[field] is int && data[field] >= 0);
+    }
+
+    function serverCurrentCycleKey() {
+      let y = string(request.time.year());
+      let m = request.time.month();
+      return y + '-' + (m < 10 ? ('0' + string(m)) : string(m));
+    }
+
+    function isValidBucketConsume(changed, usedField, limitField, expiryField) {
+      let bucketLimit = bucketIntOrZero(existing(), limitField);
+      let prevBucketUsed = bucketIntOrZero(existing(), usedField);
+      let bucketExpiry = bucketIntOrZero(existing(), expiryField);
+      let bucketSumLimit = bucketIntOrZero(existing(), 'neonLimit') +
+        bucketIntOrZero(existing(), 'hydrogenLimit') +
+        bucketIntOrZero(existing(), 'flashLimit');
+      return changed.hasOnly([usedField, 'requestsUsed', 'updatedAt']) &&
+        bucketLimit >= 1 &&
+        bucketExpiry > request.time.toMillis() &&
+        incoming()[usedField] is int &&
+        incoming()[usedField] == prevBucketUsed + 1 &&
+        incoming()[usedField] <= bucketLimit &&
+        incoming().requestsUsed == existing().requestsUsed + 1 &&
+        (incoming().requestsUsed <= existing().monthlyLimit || incoming().requestsUsed <= bucketSumLimit);
+    }
+
+    function isValidLegacyConsume(changed) {
+      let currentCycle = serverCurrentCycleKey();
+      return changed.hasOnly(['requestsUsed', 'cycleKey', 'updatedAt']) &&
+        existing().plan in ['FLASH_38', 'HYDROGEN', 'NEON', 'BUNDLE_ALL'] &&
+        existing().expiresAtMillis > request.time.toMillis() &&
+        existing().monthlyLimit >= 1 &&
+        incoming().cycleKey == currentCycle &&
+        (
+          (existing().cycleKey == currentCycle &&
+            incoming().requestsUsed == existing().requestsUsed + 1 &&
+            incoming().requestsUsed <= existing().monthlyLimit) ||
+          (existing().cycleKey < currentCycle &&
+            incoming().requestsUsed == 1)
+        );
+    }
+
+    function isValidOptionalFreeLiteUsed(data) {
+      return !('freeLiteUsed' in data) || (data.freeLiteUsed is int && data.freeLiteUsed >= 0 && data.freeLiteUsed <= 100);
+    }
+
+    function boolOrFalse(data, field) {
+      return (field in data) && data[field] == true;
+    }
+
+    function isValidOptionalCircleTrialClaimed(data) {
+      return !('circleTrialClaimed' in data) || (data.circleTrialClaimed is bool);
+    }
+
+    function isValidOptionalCircleTrialUsed(data) {
+      return !('circleTrialUsed' in data) || (data.circleTrialUsed is int && data.circleTrialUsed >= 0 && data.circleTrialUsed <= 5);
+    }
+
+    function isValidFreeLiteInitCreate() {
+      return incoming().plan == 'NONE' &&
+        incoming().monthlyLimit == 0 &&
+        incoming().requestsUsed == 0 &&
+        incoming().expiresAtMillis == 0 &&
+        incoming().approvedBy == 'free-tier' &&
+        ('freeLiteUsed' in incoming()) &&
+        incoming().freeLiteUsed == 1 &&
+        !boolOrFalse(incoming(), 'circleTrialClaimed') &&
+        bucketIntOrZero(incoming(), 'circleTrialUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'neonLimit') == 0 &&
+        bucketIntOrZero(incoming(), 'neonUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'neonExpiresAtMillis') == 0 &&
+        bucketIntOrZero(incoming(), 'hydrogenLimit') == 0 &&
+        bucketIntOrZero(incoming(), 'hydrogenUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'hydrogenExpiresAtMillis') == 0 &&
+        bucketIntOrZero(incoming(), 'flashLimit') == 0 &&
+        bucketIntOrZero(incoming(), 'flashUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'flashExpiresAtMillis') == 0;
+    }
+
+    function isValidFreeLiteConsume(changed) {
+      return changed.hasOnly(['freeLiteUsed', 'updatedAt']) &&
+        ('freeLiteUsed' in incoming()) &&
+        incoming().freeLiteUsed is int &&
+        incoming().freeLiteUsed == bucketIntOrZero(existing(), 'freeLiteUsed') + 1 &&
+        incoming().freeLiteUsed <= 100;
+    }
+
+    function isValidCircleTrialInitCreate() {
+      return incoming().plan == 'NONE' &&
+        incoming().monthlyLimit == 0 &&
+        incoming().requestsUsed == 0 &&
+        incoming().expiresAtMillis == 0 &&
+        incoming().approvedBy == 'free-tier' &&
+        bucketIntOrZero(incoming(), 'freeLiteUsed') == 0 &&
+        ('circleTrialClaimed' in incoming()) &&
+        incoming().circleTrialClaimed == true &&
+        bucketIntOrZero(incoming(), 'circleTrialUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'neonLimit') == 0 &&
+        bucketIntOrZero(incoming(), 'neonUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'neonExpiresAtMillis') == 0 &&
+        bucketIntOrZero(incoming(), 'hydrogenLimit') == 0 &&
+        bucketIntOrZero(incoming(), 'hydrogenUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'hydrogenExpiresAtMillis') == 0 &&
+        bucketIntOrZero(incoming(), 'flashLimit') == 0 &&
+        bucketIntOrZero(incoming(), 'flashUsed') == 0 &&
+        bucketIntOrZero(incoming(), 'flashExpiresAtMillis') == 0;
+    }
+
+    function isValidCircleTrialClaim(changed) {
+      return !boolOrFalse(existing(), 'circleTrialClaimed') &&
+        bucketIntOrZero(existing(), 'circleTrialUsed') == 0 &&
+        changed.hasOnly(['circleTrialClaimed', 'circleTrialUsed', 'updatedAt']) &&
+        ('circleTrialClaimed' in incoming()) &&
+        incoming().circleTrialClaimed == true &&
+        bucketIntOrZero(incoming(), 'circleTrialUsed') == 0;
+    }
+
+    function isValidCircleTrialConsume(changed) {
+      return boolOrFalse(existing(), 'circleTrialClaimed') &&
+        changed.hasOnly(['circleTrialUsed', 'updatedAt']) &&
+        ('circleTrialUsed' in incoming()) &&
+        incoming().circleTrialUsed is int &&
+        incoming().circleTrialUsed == bucketIntOrZero(existing(), 'circleTrialUsed') + 1 &&
+        incoming().circleTrialUsed <= 5;
+    }
+
+    function isValidAiSubscriptionUpdate(userId) {
+      let changed = incoming().diff(existing()).affectedKeys();
+      return (
+        // Admin: grant/upgrade/add-on/extend/revoke plan or reset usage
+        (isAdmin() && changed.hasOnly([
+          'email', 'displayName', 'plan', 'monthlyLimit',
+          'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy',
+          'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
+          'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
+          'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
+          'freeLiteUsed',
+          'circleTrialClaimed', 'circleTrialUsed',
+          'lastAutoReceiptHash',
+          'updatedAt'
+        ])) ||
+        (isOwner(userId) && (
+          ('freeLiteUsed' in changed && isValidFreeLiteConsume(changed)) ||
+          ('circleTrialClaimed' in changed && isValidCircleTrialClaim(changed)) ||
+          ('circleTrialUsed' in changed && isValidCircleTrialConsume(changed)) ||
+          ('neonUsed' in changed && isValidBucketConsume(changed, 'neonUsed', 'neonLimit', 'neonExpiresAtMillis')) ||
+          ('hydrogenUsed' in changed && isValidBucketConsume(changed, 'hydrogenUsed', 'hydrogenLimit', 'hydrogenExpiresAtMillis')) ||
+          ('flashUsed' in changed && isValidBucketConsume(changed, 'flashUsed', 'flashLimit', 'flashExpiresAtMillis')) ||
+          ('requestsUsed' in changed && !('neonUsed' in changed) && !('hydrogenUsed' in changed) && !('flashUsed' in changed) && isValidLegacyConsume(changed))
+        ))
+      );
+    }
+
+    function isValidAiSubscription(data, userId) {
+      return data.userId == userId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.email is string && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.plan in ['NONE', 'FLASH_38', 'HYDROGEN', 'NEON', 'BUNDLE_ALL'] &&
+        data.monthlyLimit is int && data.monthlyLimit >= 0 && data.monthlyLimit <= 10000 &&
+        data.requestsUsed is int && data.requestsUsed >= 0 && data.requestsUsed <= 10000 &&
+        data.cycleKey is string && data.cycleKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+        data.expiresAtMillis is int && data.expiresAtMillis >= 0 &&
+        data.approvedBy is string && data.approvedBy.size() <= 200 &&
+        isValidOptionalBucketCount(data, 'neonLimit') &&
+        isValidOptionalBucketCount(data, 'neonUsed') &&
+        isValidOptionalBucketExpiry(data, 'neonExpiresAtMillis') &&
+        isValidOptionalBucketCount(data, 'hydrogenLimit') &&
+        isValidOptionalBucketCount(data, 'hydrogenUsed') &&
+        isValidOptionalBucketExpiry(data, 'hydrogenExpiresAtMillis') &&
+        isValidOptionalBucketCount(data, 'flashLimit') &&
+        isValidOptionalBucketCount(data, 'flashUsed') &&
+        isValidOptionalBucketExpiry(data, 'flashExpiresAtMillis') &&
+        isValidOptionalFreeLiteUsed(data) &&
+        isValidOptionalCircleTrialClaimed(data) &&
+        isValidOptionalCircleTrialUsed(data) &&
+        (!('lastAutoReceiptHash' in data) || (data.lastAutoReceiptHash is string && data.lastAutoReceiptHash.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAiPaymentRequest(data, requestId) {
+      return data.userId == requestId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.email is string && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.requestedPlan in ['FLASH_38', 'HYDROGEN', 'NEON', 'BUNDLE_ALL', 'TOPUP_100'] &&
+        data.amountHkd is int &&
+        ((data.requestedPlan == 'FLASH_38' && data.amountHkd == 8) ||
+         (data.requestedPlan == 'HYDROGEN' && data.amountHkd == 15) ||
+         (data.requestedPlan == 'NEON' && data.amountHkd == 20) ||
+         (data.requestedPlan == 'BUNDLE_ALL' && data.amountHkd == 50) ||
+         (data.requestedPlan == 'TOPUP_100' && data.amountHkd == 5)) &&
+        data.alipayNote is string && data.alipayNote.size() <= 160 &&
+        (!('alipayPhone' in data) || (data.alipayPhone is string && data.alipayPhone.size() <= 40)) &&
+        (!('receiptImageBase64' in data) || (data.receiptImageBase64 is string && data.receiptImageBase64.size() <= 240000)) &&
+        (!('receiptHash' in data) || (data.receiptHash is string && data.receiptHash.size() <= 128)) &&
+        (!('aiVerified' in data) || data.aiVerified is bool) &&
+        (!('aiSummary' in data) || (data.aiSummary is string && data.aiSummary.size() <= 400)) &&
+        (!('aiExtractedAmountHkd' in data) || (data.aiExtractedAmountHkd is number && data.aiExtractedAmountHkd >= 0 && data.aiExtractedAmountHkd <= 10000)) &&
+        (!('needsAdminReview' in data) || data.needsAdminReview is bool) &&
+        data.status in ['PENDING', 'AUTO_APPROVED', 'APPROVED', 'REJECTED'] &&
+        data.adminNote is string && data.adminNote.size() <= 200 &&
+        data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+        data.updatedAtMillis is int && data.updatedAtMillis >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function bucketIntOrZero(data, field) {
+      return ((field in data) && data[field] is int) ? data[field] : 0;
+    }
+
+    function isValidReceiptHashFormat(hash) {
+      return hash is string && hash.matches('^[a-fA-F0-9]{16,128}$');
+    }
+
+    function hasFreshReceiptClaimIfPresent(data) {
+      return !('receiptHash' in data) ||
+        data.receiptHash == '' ||
+        (
+          isValidReceiptHashFormat(data.receiptHash) &&
+          !exists(/databases/$(database)/documents/ai_receipt_claims/$(data.receiptHash)) &&
+          existsAfter(/databases/$(database)/documents/ai_receipt_claims/$(data.receiptHash))
+        );
+    }
+
+    function isValidAiReceiptClaim(data, receiptHash) {
+      return isValidReceiptHashFormat(receiptHash) &&
+        data.receiptHash == receiptHash &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.requestedPlan in ['FLASH_38', 'HYDROGEN', 'NEON', 'BUNDLE_ALL', 'TOPUP_100'] &&
+        data.amountHkd is int &&
+        ((data.requestedPlan == 'FLASH_38' && data.amountHkd == 8) ||
+         (data.requestedPlan == 'HYDROGEN' && data.amountHkd == 15) ||
+         (data.requestedPlan == 'NEON' && data.amountHkd == 20) ||
+         (data.requestedPlan == 'BUNDLE_ALL' && data.amountHkd == 50) ||
+         (data.requestedPlan == 'TOPUP_100' && data.amountHkd == 5)) &&
+        data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+        isValidTimestamp(data.createdAt);
     }
 
     function isValidUserPresence(data, userId) {
@@ -500,28 +747,128 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(announcementId);
       }
 
-      // Retired paid AI collection: deny all reads/writes; allow owner-only legacy cleanup during account deletion.
+      // Admin-controlled & Receipt-Auto-Unlocked Gemini AI Subscription & Quota Counter
       match /ai_access/{accessId} {
-        allow list: if isOwner(userId);
-        allow get, create, update: if false;
-        allow delete: if isOwner(userId) && isValidId(accessId);
+        allow get: if accessId == 'subscription' && isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin();
+
+        allow create: if isValidId(userId) &&
+          accessId == 'subscription' &&
+          incoming().keys().hasAll([
+            'userId', 'email', 'displayName', 'plan', 'monthlyLimit',
+            'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy',
+            'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'email', 'displayName', 'plan', 'monthlyLimit',
+            'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy',
+            'neonLimit', 'neonUsed', 'neonExpiresAtMillis',
+            'hydrogenLimit', 'hydrogenUsed', 'hydrogenExpiresAtMillis',
+            'flashLimit', 'flashUsed', 'flashExpiresAtMillis',
+            'freeLiteUsed',
+            'circleTrialClaimed', 'circleTrialUsed',
+            'lastAutoReceiptHash',
+            'createdAt', 'updatedAt'
+          ]) &&
+          isValidAiSubscription(incoming(), userId) &&
+          (
+            isAdmin() ||
+            (isOwner(userId) && isValidFreeLiteInitCreate()) ||
+            (isOwner(userId) && isValidCircleTrialInitCreate())
+          );
+
+        allow update: if isValidId(userId) &&
+          accessId == 'subscription' &&
+          isValidAiSubscription(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidAiSubscriptionUpdate(userId);
+
+        // Subscription doc tracks lifetime allowances (freeLiteUsed, circleTrialClaimed); only admins may delete it.
+        allow delete: if isValidId(userId) &&
+          accessId == 'subscription' &&
+          isAdmin();
       }
     }
 
-    // Retired paid AI receipt claims: deny all creates/updates/single-doc reads; allow owner-only legacy cleanup on account deletion.
+    // Immutable Receipt Claims Ledger (prevents cross-request or post-overwrite receipt replay)
     match /ai_receipt_claims/{receiptHash} {
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow get, create, update: if false;
-      allow delete: if isValidId(receiptHash) &&
-        isSignedIn() &&
-        resource != null &&
-        resource.data.userId == request.auth.uid;
+      allow get: if isValidReceiptHashFormat(receiptHash) &&
+        (isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid));
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        incoming().keys().hasAll([
+          'userId', 'receiptHash', 'requestedPlan', 'amountHkd', 'createdAtMillis', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'receiptHash', 'requestedPlan', 'amountHkd', 'createdAtMillis', 'createdAt'
+        ]) &&
+        (isAdmin() || incoming().userId == request.auth.uid) &&
+        isValidAiReceiptClaim(incoming(), receiptHash);
+
+      allow update, delete: if false;
     }
 
-    // Retired paid AI payment requests: deny all reads/creates/updates; allow owner-only legacy cleanup on account deletion.
+    // Student AlipayHK Payment Requests (doc ID == student UID; admin lists, verifies & approves)
     match /ai_payment_requests/{requestId} {
-      allow read, create, update: if false;
-      allow delete: if isValidId(requestId) && isOwner(requestId);
+      allow get: if isValidId(requestId) && (isOwner(requestId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isOwner(requestId) &&
+        isValidId(requestId) &&
+        incoming().keys().hasAll([
+          'userId', 'email', 'displayName', 'requestedPlan', 'amountHkd',
+          'alipayNote', 'status', 'adminNote', 'createdAtMillis',
+          'updatedAtMillis', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'email', 'displayName', 'requestedPlan', 'amountHkd',
+          'alipayNote', 'alipayPhone', 'status', 'adminNote',
+          'receiptImageBase64', 'receiptHash', 'aiVerified', 'aiSummary',
+          'aiExtractedAmountHkd', 'needsAdminReview',
+          'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidAiPaymentRequest(incoming(), requestId) &&
+        incoming().alipayNote.trim().size() >= 1 &&
+        (!('alipayPhone' in incoming()) || incoming().alipayPhone.trim().size() >= 1) &&
+        incoming().adminNote == '' &&
+        incoming().status == 'PENDING' &&
+        (!('aiVerified' in incoming()) || incoming().aiVerified == false) &&
+        (!('needsAdminReview' in incoming()) || incoming().needsAdminReview == true) &&
+        hasFreshReceiptClaimIfPresent(incoming());
+
+      allow update: if isValidId(requestId) &&
+        isValidAiPaymentRequest(incoming(), requestId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdAtMillis == existing().createdAtMillis &&
+        (
+          // Admin: approve, mark reviewed, or reject request
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'adminNote', 'requestedPlan', 'amountHkd', 'needsAdminReview', 'aiVerified', 'updatedAtMillis', 'updatedAt'
+          ])) ||
+          // Student owner: submit/update PENDING payment request for admin verification (immutable receipt claim enforced)
+          (isOwner(requestId) &&
+            incoming().alipayNote.trim().size() >= 1 &&
+            (!('alipayPhone' in incoming()) || incoming().alipayPhone.trim().size() >= 1) &&
+            incoming().adminNote == '' &&
+            incoming().status == 'PENDING' &&
+            (!('aiVerified' in incoming()) || incoming().aiVerified == false) &&
+            (!('needsAdminReview' in incoming()) || incoming().needsAdminReview == true) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'email', 'displayName', 'requestedPlan', 'amountHkd',
+              'alipayNote', 'alipayPhone', 'status', 'adminNote',
+              'receiptImageBase64', 'receiptHash', 'aiVerified', 'aiSummary',
+              'aiExtractedAmountHkd', 'needsAdminReview',
+              'updatedAtMillis', 'updatedAt'
+            ]) &&
+            hasFreshReceiptClaimIfPresent(incoming())
+          )
+        );
+
+      // Retain payment request audit history; only admins may delete payment requests.
+      allow delete: if isValidId(requestId) && isAdmin();
     }
 
     // Event-driven User Online/Offline Presence (owner updates on open/close; only admin lists)

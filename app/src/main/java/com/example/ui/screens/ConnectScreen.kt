@@ -3,14 +3,14 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.HelpOutline
@@ -58,11 +59,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,19 +87,12 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.security.UrlSecurityValidator
-import com.example.ui.components.AsyncButtonContent
-import com.example.ui.components.errorShake
-import com.example.ui.components.rememberAsyncButtonPhase
-import androidx.compose.ui.draw.rotate
-import com.example.ui.theme.CrossfadeIcon
 import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
-import androidx.compose.foundation.gestures.Orientation
-import com.example.ui.theme.dueTodayRubberBandOverscroll
+import com.example.ui.theme.directionalSlideTransition
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
-import com.example.ui.theme.rememberReducedMotionEnabled
 import com.example.ui.theme.staggeredEntrance
 
 private const val DEFAULT_CANVAS_HOST = "hkaa.instructure.com"
@@ -116,6 +112,7 @@ fun ConnectScreen(
     errorMessage: String?,
     canDismiss: Boolean,
     onConnectToken: (domain: String, token: String) -> Unit,
+    onConnectIcs: (icsUrl: String) -> Unit,
     onSkipToClasses: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -124,23 +121,14 @@ fun ConnectScreen(
     }
 
     val context = LocalContext.current
+    var selectedMethod by remember { mutableIntStateOf(0) } // 0 = Access Token, 1 = ICS Feed
     var schoolDomain by remember(initialSchoolHost) {
         mutableStateOf(initialSchoolHost.trim().ifBlank { DEFAULT_CANVAS_HOST })
     }
     var accessToken by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
+    var icsUrl by remember { mutableStateOf("") }
     var showHelpSteps by remember { mutableStateOf(true) }
-    var errorShakeTick by remember { mutableIntStateOf(0) }
-    val connectPhase = rememberAsyncButtonPhase(
-        isBusy = isSyncing,
-        hasError = !errorMessage.isNullOrBlank()
-    )
-
-    LaunchedEffect(errorMessage) {
-        if (!errorMessage.isNullOrBlank()) {
-            errorShakeTick++
-        }
-    }
 
     LiquidGlassBackdrop {
         Box(
@@ -162,7 +150,6 @@ fun ConnectScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 580.dp)
-                .dueTodayRubberBandOverscroll(Orientation.Vertical)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -231,11 +218,49 @@ fun ConnectScreen(
                 )
             }
 
+            // Connection Mode Picker
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .staggeredEntrance(index = 2)
+            ) {
+                SegmentedButton(
+                    selected = selectedMethod == 0,
+                    onClick = { selectedMethod = 0 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Key,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("connect_mode_token")
+                ) {
+                    Text(stringResource(R.string.connect_mode_token))
+                }
+                SegmentedButton(
+                    selected = selectedMethod == 1,
+                    onClick = { selectedMethod = 1 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Outlined.CalendarMonth,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("connect_mode_ics")
+                ) {
+                    Text(stringResource(R.string.connect_mode_ics))
+                }
+            }
+
             // Form Surface
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .staggeredEntrance(index = 2)
+                    .staggeredEntrance(index = 3)
                     .liquidGlassSurface(
                         shape = RoundedCornerShape(26.dp),
                         style = GlassSurfaceStyle.CARD,
@@ -249,83 +274,113 @@ fun ConnectScreen(
                         .animateContentSize(animationSpec = DueTodayMotion.spatialSpring()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        OutlinedTextField(
-                            value = schoolDomain,
-                            onValueChange = { schoolDomain = it },
-                            label = { Text(stringResource(R.string.connect_domain_label)) },
-                            placeholder = { Text(stringResource(R.string.connect_domain_placeholder)) },
-                            leadingIcon = {
-                                Icon(imageVector = Icons.Outlined.Link, contentDescription = null)
-                            },
-                            singleLine = true,
-                            enabled = !isSyncing,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Uri,
-                                imeAction = ImeAction.Next
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("canvas_domain_input")
-                        )
+                    AnimatedContent(
+                        targetState = selectedMethod,
+                        transitionSpec = directionalSlideTransition { oldMethod, newMethod ->
+                            newMethod > oldMethod
+                        },
+                        label = "connect_method_fields"
+                    ) { method ->
+                        if (method == 0) {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                OutlinedTextField(
+                                    value = schoolDomain,
+                                    onValueChange = { schoolDomain = it },
+                                    label = { Text(stringResource(R.string.connect_domain_label)) },
+                                    placeholder = { Text(stringResource(R.string.connect_domain_placeholder)) },
+                                    leadingIcon = {
+                                        Icon(imageVector = Icons.Outlined.Link, contentDescription = null)
+                                    },
+                                    singleLine = true,
+                                    enabled = !isSyncing,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Uri,
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("canvas_domain_input")
+                                )
 
-                        OutlinedTextField(
-                            value = accessToken,
-                            onValueChange = { accessToken = it },
-                            label = { Text(stringResource(R.string.connect_token_label)) },
-                            placeholder = { Text(stringResource(R.string.connect_token_placeholder)) },
-                            leadingIcon = {
-                                Icon(imageVector = Icons.Outlined.Key, contentDescription = null)
-                            },
-                            trailingIcon = {
-                                IconButton(onClick = { showToken = !showToken }) {
-                                    CrossfadeIcon(
-                                        imageVector = if (showToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                        contentDescription = stringResource(R.string.connect_toggle_token_visibility)
+                                OutlinedTextField(
+                                    value = accessToken,
+                                    onValueChange = { accessToken = it },
+                                    label = { Text(stringResource(R.string.connect_token_label)) },
+                                    placeholder = { Text(stringResource(R.string.connect_token_placeholder)) },
+                                    leadingIcon = {
+                                        Icon(imageVector = Icons.Outlined.Key, contentDescription = null)
+                                    },
+                                    trailingIcon = {
+                                        IconButton(onClick = { showToken = !showToken }) {
+                                            Icon(
+                                                imageVector = if (showToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                contentDescription = stringResource(R.string.connect_toggle_token_visibility)
+                                            )
+                                        }
+                                    },
+                                    visualTransformation = if (showToken) {
+                                        VisualTransformation.None
+                                    } else {
+                                        PasswordVisualTransformation()
+                                    },
+                                    singleLine = true,
+                                    enabled = !isSyncing,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("canvas_token_input")
+                                )
+
+                                FilledTonalButton(
+                                    onClick = {
+                                        val settingsUrl = buildCanvasSettingsUrl(schoolDomain)
+                                        if (UrlSecurityValidator.isSafeExternalWebUrl(settingsUrl)) {
+                                            runCatching {
+                                                val intent = Intent(
+                                                    Intent.ACTION_VIEW,
+                                                    Uri.parse(settingsUrl)
+                                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                context.startActivity(intent)
+                                            }
+                                        }
+                                    },
+                                    enabled = !isSyncing,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("open_canvas_settings_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
                                     )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.connect_open_canvas_settings))
                                 }
-                            },
-                            visualTransformation = if (showToken) {
-                                VisualTransformation.None
-                            } else {
-                                PasswordVisualTransformation()
-                            },
-                            singleLine = true,
-                            enabled = !isSyncing,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("canvas_token_input")
-                        )
-
-                        FilledTonalButton(
-                            onClick = {
-                                val settingsUrl = buildCanvasSettingsUrl(schoolDomain)
-                                if (UrlSecurityValidator.isSafeExternalWebUrl(settingsUrl)) {
-                                    runCatching {
-                                        val intent = Intent(
-                                            Intent.ACTION_VIEW,
-                                            Uri.parse(settingsUrl)
-                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        context.startActivity(intent)
-                                    }
-                                }
-                            },
-                            enabled = !isSyncing,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("open_canvas_settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = icsUrl,
+                                onValueChange = { icsUrl = it },
+                                label = { Text(stringResource(R.string.connect_ics_label)) },
+                                placeholder = { Text(stringResource(R.string.connect_ics_placeholder)) },
+                                leadingIcon = {
+                                    Icon(imageVector = Icons.Outlined.CalendarMonth, contentDescription = null)
+                                },
+                                minLines = 2,
+                                maxLines = 4,
+                                enabled = !isSyncing,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Uri,
+                                    imeAction = ImeAction.Done
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("canvas_ics_input")
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.connect_open_canvas_settings))
                         }
                     }
 
@@ -337,9 +392,7 @@ fun ConnectScreen(
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .errorShake(errorShakeTick)
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = errorMessage.orEmpty(),
@@ -353,30 +406,34 @@ fun ConnectScreen(
                     val connectCtaInteraction = remember { MutableInteractionSource() }
                     Button(
                         onClick = {
-                            if (isSyncing) return@Button
-                            onConnectToken(
-                                schoolDomain.trim().ifBlank { DEFAULT_CANVAS_HOST },
-                                accessToken
-                            )
+                            if (selectedMethod == 0) {
+                                onConnectToken(
+                                    schoolDomain.trim().ifBlank { DEFAULT_CANVAS_HOST },
+                                    accessToken
+                                )
+                            } else {
+                                onConnectIcs(icsUrl)
+                            }
                         },
                         enabled = !isSyncing,
                         interactionSource = connectCtaInteraction,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
-                            .errorShake(errorShakeTick)
                             .pressScale(connectCtaInteraction)
                             .testTag("connect_submit_button")
                     ) {
-                        AsyncButtonContent(
-                            phase = connectPhase,
-                            idleLabel = stringResource(R.string.connect_button),
-                            busyLabel = stringResource(R.string.connect_syncing),
-                            successLabel = "Connected",
-                            spinnerColor = MaterialTheme.colorScheme.onPrimary,
-                            successColor = MaterialTheme.colorScheme.onPrimary,
-                            iconSize = 19.dp
-                        )
+                        if (isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.5.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(stringResource(R.string.connect_syncing))
+                        } else {
+                            Text(stringResource(R.string.connect_button))
+                        }
                     }
 
                     if (!canDismiss) {
@@ -394,25 +451,13 @@ fun ConnectScreen(
             }
 
             // Expandable Step-by-Step Canvas Guide
-            val reducedMotionHelp = rememberReducedMotionEnabled()
-            val helpChevronRotation by animateFloatAsState(
-                targetValue = if (showHelpSteps) 180f else 0f,
-                animationSpec = tween(
-                    durationMillis = if (reducedMotionHelp) 1 else 220,
-                    easing = DueTodayMotion.EaseElegant
-                ),
-                label = "connect_help_chevron"
-            )
-            Box(
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 modifier = Modifier
                     .fillMaxWidth()
                     .staggeredEntrance(index = 4)
-                    .liquidGlassSurface(
-                        shape = MaterialTheme.shapes.medium,
-                        style = GlassSurfaceStyle.SUBTLE_CARD,
-                        cornerRadiusDp = 18.dp,
-                        elevation = 1.dp
-                    )
+                    .clip(MaterialTheme.shapes.medium)
                     .clickable { showHelpSteps = !showHelpSteps }
                     .testTag("connect_help_toggle")
             ) {
@@ -439,32 +484,19 @@ fun ConnectScreen(
                             )
                         }
                         Icon(
-                            imageVector = Icons.Outlined.ExpandMore,
+                            imageVector = if (showHelpSteps) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.rotate(helpChevronRotation)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
-                    AnimatedVisibility(
-                        visible = showHelpSteps,
-                        enter = if (reducedMotionHelp) {
-                            fadeIn(tween(1))
-                        } else {
-                            expandVertically(
-                                animationSpec = tween(240, easing = DueTodayMotion.EaseElegant)
-                            ) + fadeIn(tween(200, easing = DueTodayMotion.EaseElegant))
-                        },
-                        exit = if (reducedMotionHelp) {
-                            fadeOut(tween(1))
-                        } else {
-                            shrinkVertically(
-                                animationSpec = tween(155, easing = DueTodayMotion.EaseInOutStandard)
-                            ) + fadeOut(tween(130, easing = DueTodayMotion.EaseInOutStandard))
-                        }
-                    ) {
+                    AnimatedVisibility(visible = showHelpSteps) {
                         Text(
-                            text = stringResource(R.string.connect_help_token_steps),
+                            text = if (selectedMethod == 0) {
+                                stringResource(R.string.connect_help_token_steps)
+                            } else {
+                                stringResource(R.string.connect_help_ics_steps)
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 10.dp)

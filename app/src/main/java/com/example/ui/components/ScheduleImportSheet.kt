@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -78,8 +77,6 @@ import com.example.ai.ExtractedClassDraft
 import com.example.ui.ScreenshotImportUiState
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
-import com.example.ui.theme.directionalSlideTransition
-import com.example.ui.theme.rememberReducedMotionEnabled
 import com.example.ui.util.DueDateFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,15 +96,7 @@ fun ScheduleImportSheet(
     if (state is ScreenshotImportUiState.Idle) return
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val reducedMotion = rememberReducedMotionEnabled()
     var editingDraft by remember { mutableStateOf<ExtractedClassDraft?>(null) }
-
-    fun importStepRank(step: ScreenshotImportUiState): Int = when (step) {
-        is ScreenshotImportUiState.Idle -> 0
-        is ScreenshotImportUiState.Scanning -> 1
-        is ScreenshotImportUiState.Error -> 1
-        is ScreenshotImportUiState.Review -> 2
-    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -115,88 +104,40 @@ fun ScheduleImportSheet(
         containerColor = MaterialTheme.colorScheme.surface,
         modifier = Modifier.statusBarsPadding()
     ) {
-        val currentStepRank = importStepRank(state)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            listOf(
-                1 to stringResource(R.string.import_step_scan),
-                2 to stringResource(R.string.import_step_review)
-            ).forEach { (stepNum, label) ->
-                val active = currentStepRank == stepNum
-                val completed = currentStepRank > stepNum
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = when {
-                        active -> MaterialTheme.colorScheme.primaryContainer
-                        completed -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = when {
-                            active -> MaterialTheme.colorScheme.onPrimaryContainer
-                            completed -> MaterialTheme.colorScheme.onSecondaryContainer
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
+        when (state) {
+            is ScreenshotImportUiState.Idle -> Unit
+
+            is ScreenshotImportUiState.Scanning -> {
+                ScanningContent(
+                    imageCount = state.imageCount,
+                    previewBitmaps = state.previewBitmaps,
+                    onCancel = onDismiss
+                )
             }
-        }
 
-        AnimatedContent(
-            targetState = state,
-            contentKey = { it::class },
-            transitionSpec = directionalSlideTransition(reducedMotion = reducedMotion) { oldState, newState ->
-                importStepRank(newState) >= importStepRank(oldState)
-            },
-            label = "schedule_import_step_slide"
-        ) { currentState ->
-            when (currentState) {
-                is ScreenshotImportUiState.Idle -> Unit
+            is ScreenshotImportUiState.Error -> {
+                ErrorContent(
+                    message = state.message,
+                    canRetry = state.canRetry,
+                    previewBitmaps = state.previewBitmaps,
+                    onRetry = onRetry,
+                    onPickOther = onPickOtherScreenshots,
+                    onDismiss = onDismiss
+                )
+            }
 
-                is ScreenshotImportUiState.Scanning -> {
-                    ScanningContent(
-                        imageCount = currentState.imageCount,
-                        previewBitmaps = currentState.previewBitmaps,
-                        onCancel = onDismiss
-                    )
-                }
-
-                is ScreenshotImportUiState.Error -> {
-                    ErrorContent(
-                        message = currentState.message,
-                        canRetry = currentState.canRetry,
-                        previewBitmaps = currentState.previewBitmaps,
-                        onRetry = onRetry,
-                        onPickOther = onPickOtherScreenshots,
-                        onDismiss = onDismiss
-                    )
-                }
-
-                is ScreenshotImportUiState.Review -> {
-                    ReviewContent(
-                        state = currentState,
-                        hasExistingClasses = hasExistingClasses,
-                        onToggleDraft = onToggleDraftSelected,
-                        onEditDraft = { editingDraft = it },
-                        onSetReplaceExisting = onSetReplaceExisting,
-                        onSetReminderSettings = onSetReminderSettings,
-                        onPickOther = onPickOtherScreenshots,
-                        onCancel = onDismiss,
-                        onConfirmImport = onConfirmImport
-                    )
-                }
+            is ScreenshotImportUiState.Review -> {
+                ReviewContent(
+                    state = state,
+                    hasExistingClasses = hasExistingClasses,
+                    onToggleDraft = onToggleDraftSelected,
+                    onEditDraft = { editingDraft = it },
+                    onSetReplaceExisting = onSetReplaceExisting,
+                    onSetReminderSettings = onSetReminderSettings,
+                    onPickOther = onPickOtherScreenshots,
+                    onCancel = onDismiss,
+                    onConfirmImport = onConfirmImport
+                )
             }
         }
     }
@@ -611,14 +552,6 @@ private fun ReviewContent(
                 )
             }
         }
-
-        DisabledReasonHelper(
-            visible = selectedDrafts.isEmpty(),
-            reason = "Select at least one class above to import.",
-            modifier = Modifier
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 12.dp)
-        )
     }
 }
 
@@ -820,8 +753,6 @@ private fun EditExtractedDraftDialog(
     var endMinute by remember(draft) { mutableIntStateOf(draft.endMinuteOfDay) }
     var pickingStart by remember { mutableStateOf(false) }
     var pickingEnd by remember { mutableStateOf(false) }
-    var draftError by remember { mutableStateOf<String?>(null) }
-    var draftShakeTick by remember { mutableIntStateOf(0) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -835,10 +766,7 @@ private fun EditExtractedDraftDialog(
             ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = {
-                        name = it
-                        draftError = null
-                    },
+                    onValueChange = { name = it },
                     label = { Text(stringResource(R.string.class_sheet_name_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -900,46 +828,23 @@ private fun EditExtractedDraftDialog(
                         Text(DueDateFormatter.formatMinuteOfDay(endMinute), style = MonoBadgeStyle)
                     }
                 }
-                if (!draftError.isNullOrBlank()) {
-                    Text(
-                        text = draftError.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.errorShake(draftShakeTick)
-                    )
-                }
             }
         },
         confirmButton = {
             Button(
-                modifier = Modifier.errorShake(draftShakeTick),
                 onClick = {
                     val trimmed = name.trim()
-                    when {
-                        trimmed.isEmpty() -> {
-                            draftError = "Enter a class name."
-                            draftShakeTick += 1
-                        }
-                        endMinute <= startMinute -> {
-                            draftError = "End time must be after start time."
-                            draftShakeTick += 1
-                        }
-                        selectedDays.isEmpty() -> {
-                            draftError = "Select at least one day."
-                            draftShakeTick += 1
-                        }
-                        else -> {
-                            onSave(
-                                draft.copy(
-                                    className = trimmed,
-                                    location = location.trim(),
-                                    instructor = instructor.trim(),
-                                    daysOfWeek = selectedDays.sorted().toSet(),
-                                    startMinuteOfDay = startMinute,
-                                    endMinuteOfDay = endMinute
-                                )
+                    if (trimmed.isNotEmpty() && endMinute > startMinute && selectedDays.isNotEmpty()) {
+                        onSave(
+                            draft.copy(
+                                className = trimmed,
+                                location = location.trim(),
+                                instructor = instructor.trim(),
+                                daysOfWeek = selectedDays.sorted().toSet(),
+                                startMinuteOfDay = startMinute,
+                                endMinuteOfDay = endMinute
                             )
-                        }
+                        )
                     }
                 }
             ) {

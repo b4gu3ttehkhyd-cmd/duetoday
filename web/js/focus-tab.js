@@ -1,12 +1,6 @@
 import { el, icon } from './dom.js?v=86';
-import { courseColor, isItemDone } from './formatters.js?v=34';
-import { markScrollReveal } from './scroll-reveal.js?v=6';
-import {
-  animateProgressRingStroke,
-  createBorderBeamNode,
-  createMorphIconSvg,
-  createSmoothCounterNode
-} from './motion-effects.js?v=10';
+import { courseColor, isItemDone } from './formatters.js?v=32';
+import { markScrollReveal } from './scroll-reveal.js?v=1';
 
 export const FOCUS_MODES = {
   focus: {
@@ -268,9 +262,7 @@ export function updateFocusClockDom(focusState) {
     endsEl.textContent = getStatusLineText(focusState);
   }
   if (ringFgEl) {
-    const progress = focusProgressFraction(focusState);
-    const offset = RING_CIRCUMFERENCE * (1 - progress);
-    ringFgEl.style.strokeDashoffset = offset.toFixed(2);
+    const offset = RING_CIRCUMFERENCE * (1 - focusProgressFraction(focusState));
     ringFgEl.setAttribute('stroke-dashoffset', offset.toFixed(2));
   }
   return true;
@@ -342,7 +334,7 @@ export function renderFocusTab(
     .filter((n) => !n.completed)
     .slice(0, 6);
 
-  const ringSvg = createRingSvg(focusState.mode, progress);
+  const ringSvg = createRingSvg(focusState.mode, initialDashOffset);
 
   const customInput = el('input', {
     className: 'input',
@@ -426,8 +418,7 @@ export function renderFocusTab(
     reveal(
       el(
         'section',
-        { className: `card focus-hero-card dt-border-beam mode-${focusState.mode}`, 'aria-label': 'Countdown dial' },
-        createBorderBeamNode(),
+        { className: `card focus-hero-card mode-${focusState.mode}`, 'aria-label': 'Countdown dial' },
         el(
           'div',
           { className: 'focus-ring-wrap' },
@@ -468,10 +459,9 @@ export function renderFocusTab(
             {
               type: 'button',
               className: `btn focus-play-btn mode-${focusState.mode}`,
-              dataset: { magnetic: 'primary' },
               onClick: onToggleRun
             },
-            createMorphIconSvg('play-pause', focusState.isRunning, 20),
+            icon(focusState.isRunning ? 'pause' : 'play', 20),
             el('span', {}, toggleLabel)
           ),
           el(
@@ -504,9 +494,7 @@ export function renderFocusTab(
                 type: 'button',
                 className: 'btn btn-tonal btn-sm focus-step-btn mono',
                 disabled: focusState.isRunning,
-                title: focusState.isRunning ? 'Pause timer to adjust duration' : 'Decrease duration by 5 minutes',
                 'aria-label': 'Decrease duration by 5 minutes',
-                'aria-describedby': focusState.isRunning ? 'focus-duration-disabled-reason' : null,
                 onClick: () => onAdjustMinutes(-5)
               },
               '-5m'
@@ -521,8 +509,6 @@ export function renderFocusTab(
                     type: 'button',
                     className: `chip${configuredMins === mins ? ' selected' : ''}`,
                     disabled: focusState.isRunning,
-                    title: focusState.isRunning ? 'Pause timer to switch duration preset' : `Set ${mins} minutes`,
-                    'aria-describedby': focusState.isRunning ? 'focus-duration-disabled-reason' : null,
                     onClick: () => onSelectPreset(mins)
                   },
                   `${mins}m`
@@ -535,26 +521,12 @@ export function renderFocusTab(
                 type: 'button',
                 className: 'btn btn-tonal btn-sm focus-step-btn mono',
                 disabled: focusState.isRunning,
-                title: focusState.isRunning ? 'Pause timer to adjust duration' : 'Increase duration by 5 minutes',
                 'aria-label': 'Increase duration by 5 minutes',
-                'aria-describedby': focusState.isRunning ? 'focus-duration-disabled-reason' : null,
                 onClick: () => onAdjustMinutes(5)
               },
               '+5m'
             )
-          ),
-          focusState.isRunning
-            ? el(
-                'span',
-                {
-                  id: 'focus-duration-disabled-reason',
-                  className: 'dt-disabled-reason',
-                  role: 'status',
-                  'aria-live': 'polite'
-                },
-                'Pause timer to change duration.'
-              )
-            : null
+          )
         )
       ),
       'focus:dial'
@@ -673,19 +645,13 @@ export function renderFocusTab(
           el(
             'div',
             { className: 'focus-stat-cell' },
-            el('span', { className: 'focus-stat-value' }, createSmoothCounterNode('focus:sessions', focusState.completedFocusSessionsToday)),
+            el('span', { className: 'focus-stat-value' }, String(focusState.completedFocusSessionsToday)),
             el('span', { className: 'focus-stat-label' }, 'Sessions')
           ),
           el(
             'div',
             { className: 'focus-stat-cell' },
-            el(
-              'span',
-              { className: 'focus-stat-value' },
-              createSmoothCounterNode('focus:minutes', focusState.focusedMinutesToday, {
-                format: (v) => `${Math.round(v)}m`
-              })
-            ),
+            el('span', { className: 'focus-stat-value' }, `${focusState.focusedMinutesToday}m`),
             el('span', { className: 'focus-stat-label' }, 'Minutes')
           ),
           el(
@@ -777,7 +743,7 @@ function renderCompletedEntryCard(entry) {
   );
 }
 
-function createRingSvg(mode, progress) {
+function createRingSvg(mode, dashOffset) {
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 220 220');
@@ -800,15 +766,10 @@ function createRingSvg(mode, progress) {
   fg.setAttribute('stroke-width', '12');
   fg.setAttribute('stroke-linecap', 'round');
   fg.setAttribute('stroke-dasharray', RING_CIRCUMFERENCE.toFixed(2));
+  fg.setAttribute('stroke-dashoffset', dashOffset.toFixed(2));
   fg.setAttribute('transform', 'rotate(-90 110 110)');
   fg.setAttribute('class', 'focus-ring-fg');
   fg.dataset.focusRingFg = 'true';
-
-  animateProgressRingStroke(fg, {
-    key: 'focus:main-ring',
-    circumference: RING_CIRCUMFERENCE,
-    progress
-  });
 
   svg.appendChild(track);
   svg.appendChild(fg);

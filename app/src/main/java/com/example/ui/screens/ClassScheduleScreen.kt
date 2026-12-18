@@ -8,12 +8,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -41,14 +39,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DocumentScanner
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
-import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -79,7 +74,6 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.ClassSessionEntity
 import com.example.reminders.ClassReminderScheduler
-import com.example.ui.ClassesSortOrder
 import com.example.ui.MainUiState
 import com.example.ui.components.ClassTimePickerDialog
 import com.example.ui.components.GradeBadge
@@ -95,10 +89,8 @@ import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.directionalSlideTransition
-import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
-import com.example.ui.theme.rememberReducedMotionEnabled
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.ClassLiveStatus
@@ -111,10 +103,8 @@ import com.example.ui.util.GradeFormatter
 fun ClassScheduleScreen(
     uiState: MainUiState,
     onSelectDay: (Int) -> Unit,
-    onSelectSortOrder: (ClassesSortOrder) -> Unit = {},
     onAddClassClick: () -> Unit,
     onImportFromScreenshotClick: () -> Unit,
-    onClassClick: (ClassSessionEntity) -> Unit = {},
     onEditClassClick: (ClassSessionEntity) -> Unit,
     onToggleReminders: (Boolean) -> Unit,
     onUpdateMorningSummary: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
@@ -123,7 +113,6 @@ fun ClassScheduleScreen(
     listState: LazyListState = rememberLazyListState()
 ) {
     val context = LocalContext.current
-    val reducedMotion = rememberReducedMotionEnabled()
     val todayIso = remember(uiState.selectedClassDayIso) { DueDateFormatter.currentIsoDayOfWeek() }
     val nowMinute = remember(uiState.selectedClassDayIso, uiState.selectedDayClasses.size) {
         DueDateFormatter.currentMinuteOfDay()
@@ -194,9 +183,7 @@ fun ClassScheduleScreen(
 
     LazyColumn(
         state = listState,
-        modifier = modifier
-            .fillMaxSize()
-            .dueTodayRubberBandOverscroll(androidx.compose.foundation.gestures.Orientation.Vertical),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -293,7 +280,7 @@ fun ClassScheduleScreen(
         item(key = "day_subheader", contentType = "day_subheader") {
             AnimatedContent(
                 targetState = uiState.selectedClassDayIso,
-                transitionSpec = directionalSlideTransition(reducedMotion = reducedMotion) { oldDay, newDay -> newDay > oldDay },
+                transitionSpec = directionalSlideTransition { oldDay, newDay -> newDay > oldDay },
                 modifier = Modifier.tabStaggeredEntrance(2),
                 label = "day_subheader_transition"
             ) { dayIso ->
@@ -351,16 +338,12 @@ fun ClassScheduleScreen(
         // Day's Classes List or Empty State
         if (uiState.selectedDayClasses.isEmpty()) {
             item(key = "empty_day_card", contentType = "empty_card") {
-                Box(
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .tabStaggeredEntrance(3)
-                        .liquidGlassSurface(
-                            shape = MaterialTheme.shapes.large,
-                            style = GlassSurfaceStyle.CARD,
-                            cornerRadiusDp = 22.dp,
-                            elevation = 2.dp
-                        )
                 ) {
                     Column(
                         modifier = Modifier
@@ -426,44 +409,6 @@ fun ClassScheduleScreen(
                 }
             }
         } else {
-            if (uiState.selectedDayClasses.size > 1) {
-                item(key = "classes_sort_row", contentType = "sort_chips") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.SwapVert,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.sort_label),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        FilterChip(
-                            selected = uiState.classesSortOrder == ClassesSortOrder.TIME,
-                            onClick = { onSelectSortOrder(ClassesSortOrder.TIME) },
-                            label = { Text(stringResource(R.string.sort_time), maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("classes_sort_time")
-                        )
-                        FilterChip(
-                            selected = uiState.classesSortOrder == ClassesSortOrder.NAME,
-                            onClick = { onSelectSortOrder(ClassesSortOrder.NAME) },
-                            label = { Text(stringResource(R.string.sort_name), maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("classes_sort_name")
-                        )
-                    }
-                }
-            }
             itemsIndexed(
                 items = uiState.selectedDayClasses,
                 key = { _, it -> "session_${it.id}" },
@@ -474,17 +419,9 @@ fun ClassScheduleScreen(
                     matchedGrade = sessionGrades[session.id],
                     showLiveStatus = selectedDayIsToday,
                     remindersGloballyOn = uiState.account.classRemindersEnabled,
-                    onClick = { onClassClick(session) },
-                    onEditClick = { onEditClassClick(session) },
+                    onClick = { onEditClassClick(session) },
                     nowMinute = nowMinute,
                     modifier = Modifier
-                        .animateItem(
-                            placementSpec = if (reducedMotion) null else spring(
-                                dampingRatio = 0.86f,
-                                stiffness = 360f,
-                                visibilityThreshold = IntOffset(1, 1)
-                            )
-                        )
                         .tabStaggeredEntrance(3 + idx)
                         .testTag("class_session_card_${session.id}")
                 )
@@ -493,18 +430,14 @@ fun ClassScheduleScreen(
 
         // HKAA Alma quick link + Class Reminders placed below the timetable (matching clean iOS top layout)
         item(key = "alma_portal_card", contentType = "alma_portal_card") {
-            Box(
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp)
                     .tabStaggeredEntrance(5)
-                    .liquidGlassSurface(
-                        shape = MaterialTheme.shapes.large,
-                        style = GlassSurfaceStyle.SUBTLE_CARD,
-                        cornerRadiusDp = 22.dp,
-                        accentColor = MaterialTheme.colorScheme.secondary,
-                        elevation = 1.dp
-                    )
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -766,7 +699,6 @@ fun IosStyleClassCard(
     showLiveStatus: Boolean,
     remindersGloballyOn: Boolean,
     onClick: () -> Unit,
-    onEditClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     nowMinute: Int = -1
 ) {
@@ -897,55 +829,29 @@ fun IosStyleClassCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = metaParts,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (remindersGloballyOn && session.reminderEnabled) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.NotificationsActive,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = stringResource(R.string.classes_reminder_before_chip, session.reminderMinutesBefore),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.tertiary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-                if (onEditClick != null) {
-                    TextButton(
-                        onClick = onEditClick,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.testTag("edit_class_button_${session.id}")
-                    ) {
+                Text(
+                    text = metaParts,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (remindersGloballyOn && session.reminderEnabled) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Outlined.Edit,
-                            contentDescription = stringResource(R.string.cd_edit_class_named, session.className),
-                            modifier = Modifier.size(15.dp)
+                            imageVector = Icons.Outlined.NotificationsActive,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(13.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = stringResource(R.string.classes_edit_cta),
-                            style = MaterialTheme.typography.labelMedium,
+                            text = stringResource(R.string.classes_reminder_before_chip, session.reminderMinutesBefore),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary,
                             maxLines = 1,
                             softWrap = false
                         )

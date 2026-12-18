@@ -86,10 +86,10 @@ import com.example.ui.theme.AppThemeConfig
 import com.example.ui.theme.LIQUID_OPTICS_AGSL
 import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.SharedLightDir
-import com.example.ui.theme.computeLeadingEdgeStretchBounds
-import com.example.ui.theme.rememberReducedMotionEnabled
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 
 data class LiquidGlassNavItem<T>(
@@ -118,7 +118,6 @@ fun <T> LiquidGlassBottomNav(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val reducedMotion = rememberReducedMotionEnabled()
 
     val selectedIndex = remember(items, selectedId) {
         items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
@@ -151,17 +150,13 @@ fun <T> LiquidGlassBottomNav(
         }
     }
 
-    LaunchedEffect(selectedIndex, externalPageFraction == null, reducedMotion) {
+    LaunchedEffect(selectedIndex, externalPageFraction == null) {
         if (!isDragging && externalPageFraction == null) {
             lastHapticIndex = selectedIndex
-            if (reducedMotion) {
-                bubbleIndexAnim.snapTo(selectedIndex.toFloat())
-            } else {
-                bubbleIndexAnim.animateTo(
-                    targetValue = selectedIndex.toFloat(),
-                    animationSpec = lensSpring
-                )
-            }
+            bubbleIndexAnim.animateTo(
+                targetValue = selectedIndex.toFloat(),
+                animationSpec = lensSpring
+            )
         }
     }
 
@@ -322,24 +317,27 @@ fun <T> LiquidGlassBottomNav(
             val tabWidthDp = with(density) { tabWidthPx.toDp() }
             val trackWidthDp = with(density) { trackWidthPx.toDp() }
 
-            // Compute live liquid velocity & front-edge-leading stretch/squash
+            // Compute live liquid velocity & area-preserving stretch/squash
             val effectiveVelocityPx = if (isDragging) {
                 dragVelocityPx
             } else {
                 bubbleIndexAnim.velocity * tabWidthPx
             }
-            val leadingBounds = computeLeadingEdgeStretchBounds(
-                baseStartPx = innerPadPx + bubbleIndexAnim.value * tabWidthPx,
-                baseLengthPx = tabWidthPx,
-                minTrackPx = innerPadPx,
-                maxTrackPx = (dockWidthPx - innerPadPx).coerceAtLeast(innerPadPx + 1f),
-                velocityPxPerSec = effectiveVelocityPx,
-                maxStretchFraction = 0.24f,
-                reducedMotion = reducedMotion
+            val stretchGain = (abs(effectiveVelocityPx) * 0.00028f).coerceIn(0f, 0.24f)
+            val scaleXStretch = 1f + stretchGain
+            val scaleYSquash = 1f / sqrt(scaleXStretch)
+
+            val bubbleBaseWidthPx = tabWidthPx
+            val bubbleCurrentWidthPx = (bubbleBaseWidthPx * scaleXStretch)
+                .coerceAtMost(trackWidthPx)
+            val bubbleCurrentHeightPx = bubbleHeightPx * scaleYSquash
+
+            val rawBubbleLeftPx = innerPadPx + bubbleIndexAnim.value * tabWidthPx +
+                (bubbleBaseWidthPx - bubbleCurrentWidthPx) * 0.5f
+            val bubbleLeftPx = rawBubbleLeftPx.coerceIn(
+                innerPadPx,
+                (dockWidthPx - innerPadPx - bubbleCurrentWidthPx).coerceAtLeast(innerPadPx)
             )
-            val bubbleCurrentWidthPx = leadingBounds.lengthPx
-            val bubbleCurrentHeightPx = bubbleHeightPx * leadingBounds.crossScale
-            val bubbleLeftPx = leadingBounds.startPx
             val bubbleTopPx = innerPadPx + (bubbleHeightPx - bubbleCurrentHeightPx) * 0.5f
             val bubbleTrackLeftPx = bubbleLeftPx - innerPadPx
 
@@ -510,7 +508,6 @@ fun <T> LiquidGlassNavRail(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val reducedMotion = rememberReducedMotionEnabled()
 
     val selectedIndex = remember(items, selectedId) {
         items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
@@ -541,17 +538,13 @@ fun <T> LiquidGlassNavRail(
         }
     }
 
-    LaunchedEffect(selectedIndex, externalPageFraction == null, reducedMotion) {
+    LaunchedEffect(selectedIndex, externalPageFraction == null) {
         if (!isDragging && externalPageFraction == null) {
             lastHapticIndex = selectedIndex
-            if (reducedMotion) {
-                bubbleIndexAnim.snapTo(selectedIndex.toFloat())
-            } else {
-                bubbleIndexAnim.animateTo(
-                    targetValue = selectedIndex.toFloat(),
-                    animationSpec = lensSpring
-                )
-            }
+            bubbleIndexAnim.animateTo(
+                targetValue = selectedIndex.toFloat(),
+                animationSpec = lensSpring
+            )
         }
     }
 
@@ -712,24 +705,25 @@ fun <T> LiquidGlassNavRail(
             val tabHeightDp = with(density) { tabHeightPx.toDp() }
             val trackHeightDp = with(density) { trackHeightPx.toDp() }
 
-            // Live vertical liquid velocity & front-edge-leading stretch/squash
+            // Live vertical liquid velocity & area-preserving stretch/squash
             val effectiveVelocityPx = if (isDragging) {
                 dragVelocityPx
             } else {
                 bubbleIndexAnim.velocity * tabHeightPx
             }
-            val leadingBounds = computeLeadingEdgeStretchBounds(
-                baseStartPx = innerPadPx + bubbleIndexAnim.value * tabHeightPx,
-                baseLengthPx = tabHeightPx,
-                minTrackPx = innerPadPx,
-                maxTrackPx = (railHeightPx - innerPadPx).coerceAtLeast(innerPadPx + 1f),
-                velocityPxPerSec = effectiveVelocityPx,
-                maxStretchFraction = 0.24f,
-                reducedMotion = reducedMotion
+            val stretchGain = (abs(effectiveVelocityPx) * 0.00028f).coerceIn(0f, 0.24f)
+            val scaleYStretch = 1f + stretchGain
+            val scaleXSquash = 1f / sqrt(scaleYStretch)
+
+            val bubbleCurrentHeightPx = (tabHeightPx * scaleYStretch).coerceAtMost(trackHeightPx)
+            val bubbleCurrentWidthPx = bubbleBaseWidthPx * scaleXSquash
+
+            val rawBubbleTopPx = innerPadPx + bubbleIndexAnim.value * tabHeightPx +
+                (tabHeightPx - bubbleCurrentHeightPx) * 0.5f
+            val bubbleTopPx = rawBubbleTopPx.coerceIn(
+                innerPadPx,
+                (railHeightPx - innerPadPx - bubbleCurrentHeightPx).coerceAtLeast(innerPadPx)
             )
-            val bubbleCurrentHeightPx = leadingBounds.lengthPx
-            val bubbleCurrentWidthPx = bubbleBaseWidthPx * leadingBounds.crossScale
-            val bubbleTopPx = leadingBounds.startPx
             val bubbleLeftPx = innerPadPx + (bubbleBaseWidthPx - bubbleCurrentWidthPx) * 0.5f
             val bubbleTrackTopPx = bubbleTopPx - innerPadPx
 

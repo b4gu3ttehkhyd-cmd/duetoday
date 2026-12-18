@@ -536,180 +536,44 @@ export function detectPlatform() {
   return { isIOS, isAndroid, isDesktop: !isIOS && !isAndroid, isStandalone, isIOSSafari };
 }
 
-const NON_NAME_PAREN_LABEL_RE =
-  /^(student|hkaa|grade\s*\d+|g\d+|year\s*\d+|y\d+|class\s+of\s+\d+|teacher|staff|admin|faculty|canvas|guest|\d+)$/i;
-const EDGE_NAME_PUNCT_RE = /^[,.;:\-'"\s]+|[,.;:\-'"\s]+$/g;
-const PLACEHOLDER_DISPLAY_NAMES = new Set(['student', 'duetoday student']);
-
-export function extractParenthesizedPreferredName(rawDisplayName) {
-  const cleaned = String(rawDisplayName || '').trim();
-  if (!cleaned) return '';
-  const parenMatches = cleaned.matchAll(/[（(]([^()（）]+)[)）]/g);
-  for (const m of parenMatches) {
-    const candidate = String(m[1] || '').trim().replace(EDGE_NAME_PUNCT_RE, '');
-    if (
-      candidate &&
-      /[A-Za-z\u4e00-\u9fff]/.test(candidate) &&
-      !NON_NAME_PAREN_LABEL_RE.test(candidate)
-    ) {
-      const firstToken = candidate.split(/\s+/).find(Boolean)?.replace(EDGE_NAME_PUNCT_RE, '') || '';
-      if (firstToken) return firstToken;
-    }
-  }
-  return '';
-}
-
 /**
  * Extracts a friendly greeting name from school/Google display names:
  * - 'Ho, Yue Dung (Jeffrey)' -> 'Jeffrey' (preferred name in parentheses)
  * - 'Ho, Yue Dung'           -> 'Yue' (first given name after surname comma, never surname alone)
  * - 'Jeffrey Ho'             -> 'Jeffrey'
  */
-export function extractGreetingName(rawDisplayName, fallback = 'Student') {
+export function extractGreetingName(rawDisplayName) {
   const cleaned = String(rawDisplayName || '').trim();
-  if (!cleaned) return fallback;
+  if (!cleaned) return 'Student';
 
   // 1. Check for a preferred name in parentheses (ignore non-name labels like "(HKAA)", "(Grade 10)", "(Student)").
-  const preferred = extractParenthesizedPreferredName(cleaned);
-  if (preferred) return preferred;
+  const parenMatches = cleaned.matchAll(/\(([^()]+)\)/g);
+  for (const m of parenMatches) {
+    const candidate = String(m[1] || '').trim().replace(/^[,.;:\-]+|[,.;:\-]+$/g, '');
+    if (
+      candidate &&
+      /[A-Za-z\u4e00-\u9fff]/.test(candidate) &&
+      !/^(student|hkaa|grade\s*\d+|g\d+|\d+|canvas|guest)$/i.test(candidate)
+    ) {
+      return candidate.split(/\s+/)[0];
+    }
+  }
 
   // Strip parenthetical groups before splitting given/family names.
-  const withoutParens = cleaned.replace(/[（(][^()（）]*[)）]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!withoutParens) return fallback;
+  const withoutParens = cleaned.replace(/\([^()]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!withoutParens) return 'Student';
 
   // 2. If formatted as "Surname, Given Name(s)", use the first given name after the comma — never the surname alone.
   if (withoutParens.includes(',')) {
     const afterComma = withoutParens.split(',').slice(1).join(' ').trim();
-    const givenToken = afterComma.split(/\s+/).find(Boolean)?.replace(EDGE_NAME_PUNCT_RE, '') || '';
-    if (givenToken) return givenToken;
+    const givenToken = afterComma.split(/\s+/).find(Boolean);
+    if (givenToken) {
+      return givenToken.replace(/^[,.;:\-]+|[,.;:\-]+$/g, '') || 'Student';
+    }
   }
 
   // 3. Standard "First Last" format.
-  const firstToken = withoutParens.split(/\s+/).find(Boolean)?.replace(EDGE_NAME_PUNCT_RE, '') || '';
-  return firstToken || fallback;
+  const firstToken = withoutParens.split(/\s+/).find(Boolean);
+  return (firstToken || 'Student').replace(/^[,.;:\-]+|[,.;:\-]+$/g, '') || 'Student';
 }
-
-/**
- * Resolves the best greeting name across user-set preferred name, DueToday/Firebase display name,
- * and Canvas studentName — matching Android's DisplayNameParser.resolveGreetingName.
- */
-export function resolveGreetingName({
-  preferredName = '',
-  displayName = '',
-  studentName = '',
-  fallback = 'Student'
-} = {}) {
-  const isMeaningful = (raw) => {
-    const s = String(raw || '').trim();
-    return Boolean(s) && !PLACEHOLDER_DISPLAY_NAMES.has(s.toLowerCase());
-  };
-
-  if (isMeaningful(preferredName)) {
-    const parsed = extractGreetingName(preferredName, '');
-    if (parsed) return parsed;
-  }
-
-  const cleanDisplay = isMeaningful(displayName) ? String(displayName).trim() : '';
-  const cleanStudent = isMeaningful(studentName) ? String(studentName).trim() : '';
-
-  const displayParen = extractParenthesizedPreferredName(cleanDisplay);
-  if (displayParen) return displayParen;
-
-  const studentParen = extractParenthesizedPreferredName(cleanStudent);
-  if (cleanDisplay) {
-    if (cleanDisplay.includes(',') && studentParen) return studentParen;
-    const parsed = extractGreetingName(cleanDisplay, '');
-    if (parsed) return parsed;
-  }
-
-  if (studentParen) return studentParen;
-  if (cleanStudent) {
-    const parsed = extractGreetingName(cleanStudent, '');
-    if (parsed) return parsed;
-  }
-
-  return fallback;
-}
-
-const COURSE_STOP_WORDS = new Set([
-  'the', 'and', 'for', 'with', 'into', 'from', 'class', 'course', 'period', 'section',
-  'semester', 'fall', 'spring', 'winter', 'summer', 'year', 'grade', 'honors', 'ap', 'ib', 'h'
-]);
-
-function normalizeCourseMatchText(raw) {
-  return String(raw || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function compactCourseCode(raw) {
-  return String(raw || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '');
-}
-
-function courseMatchTokens(raw) {
-  return normalizeCourseMatchText(raw)
-    .split(' ')
-    .filter((tok) => tok.length >= 2 && !COURSE_STOP_WORDS.has(tok) && !/^\d{4}$/.test(tok));
-}
-
-/**
- * Matches a scheduled class session against ALL synced Canvas courses (including courses
- * without a grade yet) using course code, normalized name, substring containment, and token overlap.
- */
-export function findMatchingCourseForSession(session, courses = []) {
-  if (!session || !Array.isArray(courses) || !courses.length) return null;
-
-  const sessionCode = compactCourseCode(session.courseCode);
-  const sessionNameNorm = normalizeCourseMatchText(session.className);
-  const sessionTokens = courseMatchTokens(`${session.courseCode || ''} ${session.className || ''}`);
-
-  let bestCourse = null;
-  let bestScore = 0;
-
-  for (const course of courses) {
-    if (!course) continue;
-    const cCode = compactCourseCode(course.courseCode);
-    const cNameNorm = normalizeCourseMatchText(course.name);
-    const cNameCompact = compactCourseCode(course.name);
-
-    let score = 0;
-    if (sessionCode && cCode && sessionCode === cCode) {
-      score = 100;
-    } else if (sessionCode && sessionCode.length >= 3 && (cCode.includes(sessionCode) || sessionCode.includes(cCode) || cNameCompact.includes(sessionCode))) {
-      score = 88;
-    } else if (sessionNameNorm && cNameNorm && sessionNameNorm === cNameNorm) {
-      score = 95;
-    } else if (
-      sessionNameNorm &&
-      cNameNorm &&
-      sessionNameNorm.length >= 3 &&
-      (cNameNorm.includes(sessionNameNorm) || sessionNameNorm.includes(cNameNorm))
-    ) {
-      score = 78;
-    } else if (sessionTokens.length) {
-      const cTokens = new Set(courseMatchTokens(`${course.courseCode || ''} ${course.name || ''}`));
-      let shared = 0;
-      for (const tok of sessionTokens) {
-        if (cTokens.has(tok)) shared += 1;
-      }
-      if (shared > 0) {
-        const ratio = shared / Math.max(sessionTokens.length, cTokens.size || 1);
-        score = Math.round(40 + shared * 16 + ratio * 20);
-      }
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestCourse = course;
-    }
-  }
-
-  return bestScore >= 52 ? bestCourse : null;
-}
-
-
 

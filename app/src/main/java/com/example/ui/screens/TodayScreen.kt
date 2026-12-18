@@ -1,15 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -36,7 +28,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DocumentScanner
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -58,20 +49,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.AcademicItemEntity
@@ -83,27 +69,20 @@ import com.example.ui.AppUpdateUiState
 import com.example.ui.MainUiState
 import com.example.ui.components.AnnouncementRowCard
 import com.example.ui.components.AssignmentCard
-import com.example.ui.components.AsyncButtonContent
 import com.example.ui.components.GradeBadge
-import com.example.ui.components.rememberAsyncButtonPhase
 import com.example.ui.theme.OdometerText
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
 import com.example.ui.theme.DueTodayMotion
-import com.example.ui.theme.DueTodaySkeletonList
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoStatStyle
-import com.example.ui.theme.SkeletonHandoffHost
 import com.example.ui.theme.SoftCrimson
 import com.example.ui.theme.courseAccentColor
-import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
-import com.example.ui.theme.rememberReducedMotionEnabled
-import com.example.ui.theme.resolveSkeletonHandoffMode
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.CourseGradeDisplay
@@ -124,7 +103,6 @@ fun TodayScreen(
     onOpenClassesTab: () -> Unit,
     onAddClassClick: () -> Unit,
     onImportScheduleScreenshotClick: () -> Unit,
-    onClassClick: (ClassSessionEntity) -> Unit = {},
     onEditClassClick: (ClassSessionEntity) -> Unit,
     onOpenNotesTab: () -> Unit,
     onAddNoteClick: () -> Unit,
@@ -136,7 +114,6 @@ fun TodayScreen(
     onOpenGemini: () -> Unit,
     onAnnouncementClick: (AnnouncementEntity) -> Unit = {},
     onOpenAllAnnouncements: () -> Unit = {},
-    onToggleAnnouncementsCollapsed: () -> Unit = {},
     onOpenWidgetStudio: () -> Unit = {},
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState()
@@ -151,13 +128,12 @@ fun TodayScreen(
     val todayIso = remember(nowMillis) { DueDateFormatter.currentIsoDayOfWeek(nowMillis) }
     val nowMinute = remember(nowMillis) { DueDateFormatter.currentMinuteOfDay(nowMillis) }
     val headerDateLabel = remember(nowMillis) { DueDateFormatter.formatHeaderDate(nowMillis) }
-    val reducedMotion = rememberReducedMotionEnabled()
     val totalTodayTasks = uiState.dueTodayPendingItems.size + uiState.dueTodayCompletedItems.size
     val doneTodayTasks = uiState.dueTodayCompletedItems.size
     val progress = if (totalTodayTasks > 0) doneTodayTasks.toFloat() / totalTodayTasks.toFloat() else 1f
     val animatedProgress by animateFloatAsState(
         targetValue = progress,
-        animationSpec = if (reducedMotion) snap() else DueTodayMotion.ringSpring(visibilityThreshold = 0.001f),
+        animationSpec = DueTodayMotion.spatialSpring(),
         label = "today_pulse_progress"
     )
     val eligibleGradeCourses = remember(uiState.courses, uiState.excludedGradeCourseIds) {
@@ -175,18 +151,11 @@ fun TodayScreen(
                 ?.let { GradeFormatter.formatCourseGrade(it) }
         }
     }
-    val greetingFirstName = remember(uiState.signedInDisplayName, uiState.account.studentName) {
-        com.example.ui.util.DisplayNameParser.resolveGreetingName(
-            displayName = uiState.signedInDisplayName,
-            studentName = uiState.account.studentName
-        )
-    }
+    val effectiveName = uiState.account.studentName.ifBlank { uiState.signedInDisplayName }.trim()
 
     LazyColumn(
         state = listState,
-        modifier = modifier
-            .fillMaxSize()
-            .dueTodayRubberBandOverscroll(androidx.compose.foundation.gestures.Orientation.Vertical),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -207,8 +176,14 @@ fun TodayScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (greetingFirstName.isNotBlank()) {
-                            stringResource(R.string.today_greeting_named, greetingFirstName)
+                        text = if (effectiveName.isNotBlank()) {
+                            val firstName = if (effectiveName.contains(",")) {
+                                effectiveName.substringAfter(",").trim().substringBefore(" ")
+                                    .ifBlank { effectiveName.substringBefore(",").trim() }
+                            } else {
+                                effectiveName.substringBefore(" ").trimEnd(',')
+                            }
+                            stringResource(R.string.today_greeting_named, firstName)
                         } else {
                             stringResource(R.string.today_greeting_default)
                         },
@@ -282,25 +257,44 @@ fun TodayScreen(
                 Spacer(modifier = Modifier.width(8.dp))
 
                 if (uiState.account.isConnected) {
-                    val syncPhase = rememberAsyncButtonPhase(
-                        isBusy = uiState.isSyncing,
-                        hasError = !uiState.syncError.isNullOrBlank() || !uiState.connectError.isNullOrBlank()
-                    )
                     FilledTonalButton(
-                        onClick = { if (syncPhase.isInteractive) onSyncNow() },
-                        enabled = syncPhase.isInteractive,
+                        onClick = onSyncNow,
+                        enabled = !uiState.isSyncing,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.testTag("today_sync_button")
                     ) {
-                        AsyncButtonContent(
-                            phase = syncPhase,
-                            idleLabel = stringResource(R.string.today_sync_now),
-                            busyLabel = stringResource(R.string.today_syncing),
-                            successLabel = "Synced",
-                            idleIcon = Icons.Outlined.Refresh,
-                            idleIconDescription = stringResource(R.string.cd_sync_button),
-                            iconSize = 16.dp
-                        )
+                        AnimatedContent(
+                            targetState = uiState.isSyncing,
+                            transitionSpec = { tickerContentTransform() },
+                            label = "today_sync_label"
+                        ) { syncing ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (syncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.today_syncing),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = stringResource(R.string.cd_sync_button),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.today_sync_now),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
                     }
                 } else {
                     Button(
@@ -603,8 +597,7 @@ fun TodayScreen(
                     matchedGrade = sessionGrades[session.id],
                     showLiveStatus = true,
                     remindersGloballyOn = uiState.account.classRemindersEnabled,
-                    onClick = { onClassClick(session) },
-                    onEditClick = { onEditClassClick(session) },
+                    onClick = { onEditClassClick(session) },
                     nowMinute = nowMinute,
                     modifier = Modifier
                         .tabStaggeredEntrance(4 + idx)
@@ -613,179 +606,40 @@ fun TodayScreen(
             }
         }
 
-        // 4b. Canvas Announcements (collapsible, persisted per user/device)
+        // 4b. Canvas Announcements (when synced)
         if (uiState.announcements.isNotEmpty()) {
-            item(key = "section_today_announcements", contentType = "announcements_collapsible") {
-                val isCollapsed = uiState.isAnnouncementsCollapsed
-                val chevronRotation by animateFloatAsState(
-                    targetValue = if (isCollapsed) -90f else 0f,
-                    animationSpec = if (reducedMotion) snap() else DueTodayMotion.softSpring(),
-                    label = "today_announcements_chevron"
-                )
-                val countBadgeText = if (uiState.unreadAnnouncementsCount > 0) {
-                    stringResource(R.string.today_announcements_unread_badge, uiState.unreadAnnouncementsCount)
-                } else {
-                    uiState.announcements.size.toString()
-                }
-                val latestAnn = uiState.announcements.first()
-                val previewTitle = remember(latestAnn.courseName, latestAnn.title) {
-                    if (latestAnn.courseName.isNotBlank()) "${latestAnn.courseName}: ${latestAnn.title}" else latestAnn.title
-                }
-                val stateDesc = if (isCollapsed) {
-                    stringResource(R.string.announcements_state_collapsed)
-                } else {
-                    stringResource(R.string.announcements_state_expanded)
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tabStaggeredEntrance(5),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(onClick = onToggleAnnouncementsCollapsed)
-                                .semantics { stateDescription = stateDesc }
-                                .padding(horizontal = 4.dp, vertical = 6.dp)
-                                .testTag("today_announcements_toggle"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.KeyboardArrowDown,
-                                    contentDescription = if (isCollapsed) {
-                                        stringResource(R.string.cd_expand_announcements)
-                                    } else {
-                                        stringResource(R.string.cd_collapse_announcements)
-                                    },
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .padding(4.dp)
-                                        .size(18.dp)
-                                        .rotate(chevronRotation)
-                                )
-                            }
-                            Text(
-                                text = stringResource(R.string.today_section_announcements),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+            item(key = "section_today_announcements_header", contentType = "section_header") {
+                Box(modifier = Modifier.tabStaggeredEntrance(5)) {
+                    IosSectionHeader(
+                        title = if (uiState.unreadAnnouncementsCount > 0) {
+                            stringResource(
+                                R.string.today_section_announcements_unread,
+                                uiState.unreadAnnouncementsCount
                             )
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (uiState.unreadAnnouncementsCount > 0) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                }
-                            ) {
-                                Text(
-                                    text = countBadgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (uiState.unreadAnnouncementsCount > 0) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
+                        } else {
+                            stringResource(R.string.today_section_announcements)
+                        },
+                        actionLabel = stringResource(
+                            R.string.today_announcements_see_all,
+                            uiState.announcements.size
+                        ),
+                        onAction = onOpenAllAnnouncements,
+                        actionTestTag = "today_see_all_announcements_button"
+                    )
+                }
+            }
 
-                        TextButton(
-                            onClick = onOpenAllAnnouncements,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("today_see_all_announcements_button")
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    R.string.today_announcements_see_all,
-                                    uiState.announcements.size
-                                ),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = isCollapsed,
-                        enter = if (reducedMotion) EnterTransition.None else fadeIn(DueTodayMotion.softSpring()) + expandVertically(DueTodayMotion.softSpring()),
-                        exit = if (reducedMotion) ExitTransition.None else fadeOut(DueTodayMotion.softSpring()) + shrinkVertically(DueTodayMotion.softSpring())
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .minimumInteractiveComponentSize()
-                                .liquidGlassSurface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    style = GlassSurfaceStyle.SUBTLE_CARD,
-                                    cornerRadiusDp = 18.dp,
-                                    elevation = 1.dp
-                                )
-                                .clickable(onClick = onToggleAnnouncementsCollapsed)
-                                .testTag("today_announcements_collapsed_preview")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = previewTitle,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = stringResource(R.string.announcements_show_cta),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = !isCollapsed,
-                        enter = if (reducedMotion) EnterTransition.None else fadeIn(DueTodayMotion.softSpring()) + expandVertically(DueTodayMotion.softSpring()),
-                        exit = if (reducedMotion) ExitTransition.None else fadeOut(DueTodayMotion.softSpring()) + shrinkVertically(DueTodayMotion.softSpring())
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            uiState.announcements.take(3).forEach { announcement ->
-                                AnnouncementRowCard(
-                                    announcement = announcement,
-                                    nowMillis = nowMillis,
-                                    onClick = { onAnnouncementClick(announcement) }
-                                )
-                            }
-                        }
-                    }
+            itemsIndexed(
+                items = uiState.announcements.take(3),
+                key = { _, it -> "today_ann_${it.id}" },
+                contentType = { _, _ -> "announcement_card" }
+            ) { idx, announcement ->
+                Box(modifier = Modifier.tabStaggeredEntrance(6 + idx)) {
+                    AnnouncementRowCard(
+                        announcement = announcement,
+                        nowMillis = nowMillis,
+                        onClick = { onAnnouncementClick(announcement) }
+                    )
                 }
             }
         }
@@ -808,15 +662,7 @@ fun TodayScreen(
                 key = { _, it -> "overdue_${it.id}" },
                 contentType = { _, _ -> "assignment_card" }
             ) { idx, item ->
-                Box(
-                    modifier = Modifier
-                        .animateItem(
-                            placementSpec = if (reducedMotion) null else DueTodayMotion.softSpring(
-                                visibilityThreshold = IntOffset(1, 1)
-                            )
-                        )
-                        .tabStaggeredEntrance(7 + idx)
-                ) {
+                Box(modifier = Modifier.tabStaggeredEntrance(7 + idx)) {
                     AssignmentCard(
                         item = item,
                         onClick = { onItemClick(item) },
@@ -842,58 +688,40 @@ fun TodayScreen(
 
         if (uiState.dueTodayPendingItems.isEmpty()) {
             item(key = "all_caught_up_card", contentType = "empty_card") {
-                val skeletonMode = resolveSkeletonHandoffMode(
-                    isLoading = uiState.isSyncing && uiState.allItems.isEmpty(),
-                    hasData = false,
-                    hasError = !uiState.syncError.isNullOrBlank() || !uiState.connectError.isNullOrBlank()
-                )
-                SkeletonHandoffHost(
-                    mode = skeletonMode,
-                    modifier = Modifier.tabStaggeredEntrance(8),
-                    skeletonContent = {
-                        DueTodaySkeletonList(
-                            count = 3,
-                            compact = false,
-                            contentDescriptionLabel = stringResource(R.string.today_syncing)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tabStaggeredEntrance(8)
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(24.dp),
+                            style = GlassSurfaceStyle.SUBTLE_CARD,
+                            cornerRadiusDp = 24.dp,
+                            elevation = 1.dp
                         )
-                    },
-                    emptyContent = {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .liquidGlassSurface(
-                                    shape = RoundedCornerShape(24.dp),
-                                    style = GlassSurfaceStyle.SUBTLE_CARD,
-                                    cornerRadiusDp = 24.dp,
-                                    elevation = 1.dp
-                                )
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 26.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.today_all_caught_up_title),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (uiState.allItems.isNotEmpty()) {
-                                        stringResource(R.string.today_nothing_else_due_connected)
-                                    } else {
-                                        stringResource(R.string.today_nothing_else_due_unconnected)
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    },
-                    content = {}
-                )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.today_all_caught_up_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (uiState.allItems.isNotEmpty()) {
+                                stringResource(R.string.today_nothing_else_due_connected)
+                            } else {
+                                stringResource(R.string.today_nothing_else_due_unconnected)
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         } else {
             itemsIndexed(
@@ -901,15 +729,7 @@ fun TodayScreen(
                 key = { _, it -> "today_${it.id}" },
                 contentType = { _, _ -> "assignment_card" }
             ) { idx, item ->
-                Box(
-                    modifier = Modifier
-                        .animateItem(
-                            placementSpec = if (reducedMotion) null else DueTodayMotion.softSpring(
-                                visibilityThreshold = IntOffset(1, 1)
-                            )
-                        )
-                        .tabStaggeredEntrance(7 + idx)
-                ) {
+                Box(modifier = Modifier.tabStaggeredEntrance(7 + idx)) {
                     AssignmentCard(
                         item = item,
                         onClick = { onItemClick(item) },
@@ -933,21 +753,13 @@ fun TodayScreen(
                 key = { "upcoming_${it.id}" },
                 contentType = { "assignment_card" }
             ) { item ->
-                Box(
-                    modifier = Modifier.animateItem(
-                        placementSpec = if (reducedMotion) null else DueTodayMotion.softSpring(
-                            visibilityThreshold = IntOffset(1, 1)
-                        )
-                    )
-                ) {
-                    AssignmentCard(
-                        item = item,
-                        onClick = { onItemClick(item) },
-                        onToggleComplete = { onToggleComplete(item) },
-                        showFullDate = true,
-                        nowMillis = nowMillis
-                    )
-                }
+                AssignmentCard(
+                    item = item,
+                    onClick = { onItemClick(item) },
+                    onToggleComplete = { onToggleComplete(item) },
+                    showFullDate = true,
+                    nowMillis = nowMillis
+                )
             }
         }
 
@@ -964,20 +776,12 @@ fun TodayScreen(
                 key = { "done_${it.id}" },
                 contentType = { "assignment_card" }
             ) { item ->
-                Box(
-                    modifier = Modifier.animateItem(
-                        placementSpec = if (reducedMotion) null else DueTodayMotion.softSpring(
-                            visibilityThreshold = IntOffset(1, 1)
-                        )
-                    )
-                ) {
-                    AssignmentCard(
-                        item = item,
-                        onClick = { onItemClick(item) },
-                        onToggleComplete = { onToggleComplete(item) },
-                        nowMillis = nowMillis
-                    )
-                }
+                AssignmentCard(
+                    item = item,
+                    onClick = { onItemClick(item) },
+                    onToggleComplete = { onToggleComplete(item) },
+                    nowMillis = nowMillis
+                )
             }
         }
 

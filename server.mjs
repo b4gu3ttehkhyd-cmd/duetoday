@@ -35,7 +35,8 @@ const ALLOWED_CANVAS_PATH_PATTERNS = [
   /^\/api\/v1\/courses\/\d+\/students\/submissions$/,
   /^\/api\/v1\/courses\/\d+\/assignments\/\d+\/submissions\/self$/,
   /^\/api\/v1\/planner\/items$/,
-  /^\/api\/v1\/announcements$/
+  /^\/api\/v1\/announcements$/,
+  /^\/feeds\/calendars\/[A-Za-z0-9_.\-]+\.ics$/
 ];
 
 const MIME_TYPES = {
@@ -223,9 +224,9 @@ function readLocalWebVersion() {
     // Fall back to baseline
   }
   return {
-    version: 'v125',
-    versionNumber: 125,
-    swCacheName: 'duetoday-shell-v125'
+    version: 'v147',
+    versionNumber: 147,
+    swCacheName: 'duetoday-shell-v147'
   };
 }
 
@@ -279,8 +280,8 @@ async function resolveWebVersionInfo(forceRefresh = false) {
   }
   return {
     ...local,
-    versionNumber: localNum || 125,
-    version: `v${localNum || 125}`
+    versionNumber: localNum || 147,
+    version: `v${localNum || 147}`
   };
 }
 
@@ -603,6 +604,14 @@ function readRequestBody(req, maxBytes = 64 * 1024) {
   });
 }
 
+const SERVER_ADMIN_EMAILS = ['jeffreythepie@gmail.com', 'jeffrey.ho@hkaa.edu.hk'];
+const SERVER_FREE_LITE_LIMIT = 100;
+const SERVER_MODEL_MAP = {
+  FREE_LITE: 'gemini-2.5-flash-lite',
+  FLASH_38: 'gemini-2.5-flash',
+  HYDROGEN: 'gemini-2.5-flash',
+  NEON: 'gemini-2.5-pro'
+};
 const DEFAULT_ALLOWED_APPCHECK_ORIGINS = [
   'https://duetodays.com',
   'https://www.duetodays.com',
@@ -616,6 +625,218 @@ function getAllowedAppCheckOrigins() {
     .map((s) => s.trim())
     .filter(Boolean);
   return configured.length > 0 ? configured : DEFAULT_ALLOWED_APPCHECK_ORIGINS;
+}
+
+function serverCurrentCycleKey(nowMs = Date.now()) {
+  const d = new Date(nowMs);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+function normalizeServerAiTier(rawModel) {
+  const cleaned = String(rawModel || '').trim().toUpperCase();
+  if (!cleaned) return '';
+  if (cleaned === 'FREE_LITE' || cleaned === 'FLASH_LITE' || cleaned === 'GEMINI-2.5-FLASH-LITE') {
+    return 'FREE_LITE';
+  }
+  if (cleaned === 'FLASH_38' || cleaned === 'FLASH' || cleaned === 'GEMINI-2.5-FLASH') {
+    return 'FLASH_38';
+  }
+  if (cleaned === 'HYDROGEN') {
+    return 'HYDROGEN';
+  }
+  if (cleaned === 'NEON' || cleaned === 'GEMINI-2.5-PRO') {
+    return 'NEON';
+  }
+  return '';
+}
+
+function evaluateServerAiEntitlement({
+  email = '',
+  emailVerified = false,
+  requestedModel = '',
+  subscription = null,
+  nowMs = Date.now()
+}) {
+  const tier = normalizeServerAiTier(requestedModel);
+  if (!tier) {
+    return {
+      allowed: false,
+      statusCode: 400,
+      tier: '',
+      geminiModel: '',
+      reason: 'Unsupported or unrecognized AI model requested.'
+    };
+  }
+  const geminiModel = SERVER_MODEL_MAP[tier];
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (emailVerified === true && SERVER_ADMIN_EMAILS.includes(normalizedEmail)) {
+    return {
+      allowed: true,
+      statusCode: 200,
+      tier,
+      geminiModel,
+      isAdmin: true,
+      consumePatch: null,
+      reason: 'Verified administrator access.'
+    };
+  }
+
+  const sub = subscription && typeof subscription === 'object' ? subscription : null;
+  if (tier === 'FREE_LITE') {
+    const freeUsed = Math.max(0, Math.floor(Number(sub?.freeLiteUsed || 0)));
+    if (freeUsed >= SERVER_FREE_LITE_LIMIT) {
+      return {
+        allowed: false,
+        statusCode: 403,
+        tier,
+        geminiModel,
+        reason: 'Free Flash-Lite allowance has been used up. Upgrade to a paid pack to continue.'
+      };
+    }
+    return {
+      allowed: true,
+      statusCode: 200,
+      tier,
+      geminiModel,
+      isAdmin: false,
+      consumePatch: { mode: 'freeLite', nextFreeLiteUsed: freeUsed + 1 },
+      reason: 'Free-tier allowance available.'
+    };
+  }
+
+  if (!sub) {
+    return {
+      allowed: false,
+      statusCode: 403,
+      tier,
+      geminiModel,
+      reason: `An active paid ${tier} AI subscription is required for this model.`
+    };
+  }
+
+  const bucketConfig =
+    tier === 'NEON'
+      ? { limitField: 'neonLimit', usedField: 'neonUsed', expField: 'neonExpiresAtMillis' }
+      : tier === 'HYDROGEN'
+        ? { limitField: 'hydrogenLimit', usedField: 'hydrogenUsed', expField: 'hydrogenExpiresAtMillis' }
+        : { limitField: 'flashLimit', usedField: 'flashUsed', expField: 'flashExpiresAtMillis' };
+
+  const bucketLimit = Math.max(0, Math.floor(Number(sub[bucketConfig.limitField] || 0)));
+  const bucketUsed = Math.max(0, Math.floor(Number(sub[bucketConfig.usedField] || 0)));
+  const bucketExp = Math.max(0, Math.floor(Number(sub[bucketConfig.expField] || 0)));
+
+  if (bucketLimit > 0 && bucketExp > nowMs) {
+    if (bucketUsed >= bucketLimit) {
+      return {
+        allowed: false,
+        statusCode: 403,
+        tier,
+        geminiModel,
+        reason: `${tier} quota has been reached for this period.`
+      };
+    }
+    return {
+      allowed: true,
+      statusCode: 200,
+      tier,
+      geminiModel,
+      isAdmin: false,
+      consumePatch: {
+        mode: 'bucket',
+        usedField: bucketConfig.usedField,
+        nextUsed: bucketUsed + 1,
+        nextRequestsUsed: Math.max(0, Math.floor(Number(sub.requestsUsed || 0))) + 1
+      },
+      reason: 'Active model bucket quota available.'
+    };
+  }
+
+  // Legacy single-pool subscription check (only if no explicit buckets and not expired)
+  const hasBuckets =
+    Number(sub.neonLimit || 0) > 0 ||
+    Number(sub.hydrogenLimit || 0) > 0 ||
+    Number(sub.flashLimit || 0) > 0;
+  const legacyPlan = String(sub.plan || '').trim().toUpperCase();
+  const legacyExp = Math.max(0, Math.floor(Number(sub.expiresAtMillis || 0)));
+  const legacyLimit = Math.max(0, Math.floor(Number(sub.monthlyLimit || 0)));
+  const planCoversTier =
+    legacyPlan === 'BUNDLE_ALL' ||
+    legacyPlan === tier;
+
+  if (!hasBuckets && planCoversTier && legacyLimit > 0 && legacyExp > nowMs) {
+    const cycleNow = serverCurrentCycleKey(nowMs);
+    const prevCycle = String(sub.cycleKey || '').trim();
+    const prevUsed = Math.max(0, Math.floor(Number(sub.requestsUsed || 0)));
+    const effectiveUsed = prevCycle === cycleNow ? prevUsed : prevCycle < cycleNow ? 0 : legacyLimit;
+    if (effectiveUsed >= legacyLimit) {
+      return {
+        allowed: false,
+        statusCode: 403,
+        tier,
+        geminiModel,
+        reason: 'Monthly AI request quota has been reached.'
+      };
+    }
+    return {
+      allowed: true,
+      statusCode: 200,
+      tier,
+      geminiModel,
+      isAdmin: false,
+      consumePatch: {
+        mode: 'legacy',
+        cycleKey: cycleNow,
+        nextRequestsUsed: effectiveUsed + 1
+      },
+      reason: 'Active legacy subscription quota available.'
+    };
+  }
+
+  return {
+    allowed: false,
+    statusCode: 403,
+    tier,
+    geminiModel,
+    reason: `No active, unexpired paid ${tier} AI quota was found on your account.`
+  };
+}
+
+function decodeFirestoreRestValue(val) {
+  if (!val || typeof val !== 'object') return null;
+  if ('stringValue' in val) return String(val.stringValue);
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('nullValue' in val) return null;
+  if ('timestampValue' in val) return String(val.timestampValue);
+  return null;
+}
+
+async function fetchServerFirestoreSubscription(uid, projectId, accessToken, fetchImpl = fetch) {
+  const databaseId =
+    String(process.env.FIRESTORE_DATABASE_ID || '').trim() ||
+    readDatabaseIdFromXml() ||
+    (projectId === DUETODAY_DEFAULT_PROJECT_ID
+      ? 'ai-studio-android-duetoday-35bd3707-3e5f-4150-9d57-74cf43f3b6eb'
+      : '(default)');
+  const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents/users/${encodeURIComponent(uid)}/ai_access/subscription`;
+  const res = await fetchImpl(docUrl, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${accessToken}` }
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`Firestore subscription lookup failed (HTTP ${res.status})`);
+  }
+  const json = await res.json().catch(() => ({}));
+  const fields = json?.fields || {};
+  const decoded = {};
+  for (const [k, v] of Object.entries(fields)) {
+    decoded[k] = decodeFirestoreRestValue(v);
+  }
+  return decoded;
 }
 
 async function verifyServerAppCheckAttestation({
@@ -770,6 +991,182 @@ async function resolveServerGoogleAccessToken(projectId) {
   return { accessToken: meta.accessToken, targetProjectId: projectId, meta };
 }
 
+async function handleServerAiGenerateRequest(req, res) {
+  const clientIp = extractClientIp(req);
+  const ipLimit = checkRateLimit(`ai:ip:${clientIp}`, RATE_LIMITS.appcheckIp.limit);
+  if (!ipLimit.allowed) {
+    sendJson(res, 429, { error: 'Too many AI requests. Please try again shortly.' }, false, {
+      'Retry-After': String(ipLimit.retryAfterSec)
+    });
+    return;
+  }
+
+  const authHeader = String(req.headers.authorization || '').trim();
+  if (!authHeader.startsWith('Bearer ') || authHeader.length < 20) {
+    sendJson(res, 401, { error: 'Sign in with Google before using Gemini AI.' });
+    return;
+  }
+  const firebaseIdToken = authHeader.slice('Bearer '.length).trim();
+
+  let body;
+  try {
+    body = JSON.parse(await readRequestBody(req, 256 * 1024));
+  } catch {
+    sendJson(res, 400, { error: 'Request body must be valid JSON.' });
+    return;
+  }
+
+  const projectId = String(process.env.FIREBASE_PROJECT_ID || DUETODAY_DEFAULT_PROJECT_ID).trim();
+  let verified;
+  try {
+    verified = await verifyFirebaseIdToken(firebaseIdToken, projectId);
+  } catch (err) {
+    sendJson(res, 401, { error: `Unauthorized: ${err.message}` });
+    return;
+  }
+
+  const uidLimit = checkRateLimit(`ai:uid:${verified.uid}`, RATE_LIMITS.appcheckUid.limit);
+  if (!uidLimit.allowed) {
+    sendJson(res, 429, { error: 'Too many AI requests for this account.' }, false, {
+      'Retry-After': String(uidLimit.retryAfterSec)
+    });
+    return;
+  }
+
+  const creds = await resolveServerGoogleAccessToken(projectId);
+  if (!creds) {
+    sendJson(res, 503, { error: 'Server-side AI entitlement verification credentials are not configured.' });
+    return;
+  }
+
+  let subscription = null;
+  try {
+    subscription = await fetchServerFirestoreSubscription(
+      verified.uid,
+      creds.targetProjectId,
+      creds.accessToken
+    );
+  } catch (err) {
+    sendJson(res, 502, { error: `Could not verify AI subscription status: ${err.message}` });
+    return;
+  }
+
+  const entitlement = evaluateServerAiEntitlement({
+    email: verified.email,
+    emailVerified: verified.emailVerified,
+    requestedModel: body?.modelTier || body?.model || '',
+    subscription,
+    nowMs: Date.now()
+  });
+  if (!entitlement.allowed) {
+    sendJson(res, entitlement.statusCode || 403, { error: entitlement.reason });
+    return;
+  }
+
+  const geminiApiKey = String(process.env.GEMINI_SERVER_API_KEY || '').trim();
+  if (!geminiApiKey) {
+    sendJson(res, 503, { error: 'Server-side Gemini upstream is not configured.' });
+    return;
+  }
+
+  const contents = Array.isArray(body?.contents) ? body.contents : null;
+  if (!contents || contents.length === 0) {
+    sendJson(res, 400, { error: 'Request must include non-empty contents.' });
+    return;
+  }
+
+  // Deduct quota server-side before invoking Gemini upstream for non-admin accounts
+  if (!entitlement.isAdmin && entitlement.consumePatch) {
+    try {
+      const databaseId =
+        String(process.env.FIRESTORE_DATABASE_ID || '').trim() ||
+        readDatabaseIdFromXml() ||
+        (creds.targetProjectId === DUETODAY_DEFAULT_PROJECT_ID
+          ? 'ai-studio-android-duetoday-35bd3707-3e5f-4150-9d57-74cf43f3b6eb'
+          : '(default)');
+      const docName = `projects/${creds.targetProjectId}/databases/${databaseId}/documents/users/${verified.uid}/ai_access/subscription`;
+      const patch = entitlement.consumePatch;
+      const fields = {};
+      const fieldPaths = [];
+      if (patch.mode === 'freeLite') {
+        fields.freeLiteUsed = { integerValue: String(patch.nextFreeLiteUsed) };
+        fieldPaths.push('freeLiteUsed');
+        if (!subscription) {
+          fields.userId = { stringValue: verified.uid };
+          fields.email = { stringValue: verified.email || '' };
+          fields.displayName = { stringValue: '' };
+          fields.plan = { stringValue: 'NONE' };
+          fields.monthlyLimit = { integerValue: '0' };
+          fields.requestsUsed = { integerValue: '0' };
+          fields.cycleKey = { stringValue: serverCurrentCycleKey() };
+          fields.expiresAtMillis = { integerValue: '0' };
+          fields.approvedBy = { stringValue: 'free-tier' };
+          fieldPaths.push('userId', 'email', 'displayName', 'plan', 'monthlyLimit', 'requestsUsed', 'cycleKey', 'expiresAtMillis', 'approvedBy');
+        }
+      } else if (patch.mode === 'bucket') {
+        fields[patch.usedField] = { integerValue: String(patch.nextUsed) };
+        fields.requestsUsed = { integerValue: String(patch.nextRequestsUsed) };
+        fieldPaths.push(patch.usedField, 'requestsUsed');
+      } else if (patch.mode === 'legacy') {
+        fields.cycleKey = { stringValue: patch.cycleKey };
+        fields.requestsUsed = { integerValue: String(patch.nextRequestsUsed) };
+        fieldPaths.push('cycleKey', 'requestsUsed');
+      }
+      const nowIso = new Date().toISOString();
+      fields.updatedAt = { timestampValue: nowIso };
+      fieldPaths.push('updatedAt');
+      if (!subscription) {
+        fields.createdAt = { timestampValue: nowIso };
+        fieldPaths.push('createdAt');
+      }
+      const maskParams = fieldPaths.map((p) => `updateMask.fieldPaths=${encodeURIComponent(p)}`).join('&');
+      const patchUrl = `https://firestore.googleapis.com/v1/${docName}?${maskParams}`;
+      const patchRes = await fetch(patchUrl, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${creds.accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ fields })
+      });
+      if (!patchRes.ok) {
+        sendJson(res, 502, { error: `Failed to record server AI quota usage (HTTP ${patchRes.status}).` });
+        return;
+      }
+    } catch (err) {
+      sendJson(res, 502, { error: `Quota accounting error: ${err.message}` });
+      return;
+    }
+  }
+
+  try {
+    const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(entitlement.geminiModel)}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
+    const upstreamRes = await fetch(upstreamUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents,
+        ...(body?.systemInstruction ? { systemInstruction: body.systemInstruction } : {}),
+        ...(body?.generationConfig ? { generationConfig: body.generationConfig } : {})
+      })
+    });
+    const upstreamJson = await upstreamRes.json().catch(() => ({}));
+    if (!upstreamRes.ok) {
+      sendJson(res, upstreamRes.status, {
+        error: upstreamJson?.error?.message || `Gemini API returned HTTP ${upstreamRes.status}`
+      });
+      return;
+    }
+    sendJson(res, 200, {
+      tier: entitlement.tier,
+      model: entitlement.geminiModel,
+      response: upstreamJson
+    });
+  } catch (err) {
+    sendJson(res, 502, { error: `Gemini upstream error: ${err.message}` });
+  }
+}
+
 async function handleAppCheckTokenProxy(req, res) {
   const clientIp = extractClientIp(req);
   const ipLimit = checkRateLimit(`appcheck:ip:${clientIp}`, RATE_LIMITS.appcheckIp.limit);
@@ -836,6 +1233,26 @@ async function handleAppCheckTokenProxy(req, res) {
     if (!attestation.ok) {
       sendJson(res, attestation.status || 403, { error: attestation.error });
       return;
+    }
+
+    // Server-side AI model entitlement check before minting AI-capable App Check tokens
+    if (body?.requestedModel) {
+      const subscription = await fetchServerFirestoreSubscription(
+        verified.uid,
+        creds.targetProjectId,
+        creds.accessToken
+      );
+      const entitlement = evaluateServerAiEntitlement({
+        email: verified.email,
+        emailVerified: verified.emailVerified,
+        requestedModel: body.requestedModel,
+        subscription,
+        nowMs: Date.now()
+      });
+      if (!entitlement.allowed) {
+        sendJson(res, entitlement.statusCode || 403, { error: entitlement.reason });
+        return;
+      }
     }
 
     let customToken = '';
@@ -932,6 +1349,15 @@ async function handleCanvasProxyRequest(req, res, subPathname, search, method) {
       return;
     }
     await handleAppCheckTokenProxy(req, res);
+    return;
+  }
+
+  if (subPathname === '/ai/generate') {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Use POST for /ai/generate.' });
+      return;
+    }
+    await handleServerAiGenerateRequest(req, res);
     return;
   }
 
@@ -1273,6 +1699,22 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // Server-enforced AI generation proxy endpoint
+  if (pathname === '/api/ai/generate') {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Use POST for /api/ai/generate.' });
+      return;
+    }
+    try {
+      await handleServerAiGenerateRequest(req, res);
+    } catch (err) {
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: err?.message || 'AI proxy error.' });
+      }
+    }
+    return;
+  }
+
   if (method !== 'GET' && method !== 'HEAD') {
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' });
     res.end('Method Not Allowed');
@@ -1452,5 +1894,7 @@ export {
   isAllowedCanvasHost,
   isAllowedFirebaseAppId,
   verifyFirebaseIdToken,
-  verifyServerAppCheckAttestation
+  verifyServerAppCheckAttestation,
+  evaluateServerAiEntitlement,
+  normalizeServerAiTier
 };

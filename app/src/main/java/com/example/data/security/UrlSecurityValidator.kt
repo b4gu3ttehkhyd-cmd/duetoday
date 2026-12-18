@@ -12,7 +12,7 @@ import java.net.UnknownHostException
 import java.util.Locale
 
 /**
- * Validates user-supplied school Canvas domains and external links
+ * Validates user-supplied school Canvas domains, calendar feed URLs, and external links
  * to enforce HTTPS and prevent requests to loopback/private/link-local addresses.
  */
 object UrlSecurityValidator {
@@ -62,6 +62,34 @@ object UrlSecurityValidator {
             .toString()
 
         return Result.success(if (canonicalBase.endsWith("/")) canonicalBase else "$canonicalBase/")
+    }
+
+    fun normalizeAndValidateIcsUrl(rawInput: String): Result<String> {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Paste your Canvas Calendar Feed (.ics) link."))
+        }
+        if (hasUnsafeUrlCharacters(trimmed)) {
+            return Result.failure(IllegalArgumentException("The calendar feed link is too long or contains invalid characters."))
+        }
+
+        val withScheme = when {
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("webcal://", ignoreCase = true) -> "https://${trimmed.substring(9)}"
+            trimmed.startsWith("http://", ignoreCase = true) -> {
+                return Result.failure(IllegalArgumentException("Only secure HTTPS calendar feed URLs are supported."))
+            }
+            else -> {
+                return Result.failure(IllegalArgumentException("Paste the full https:// Canvas calendar feed link."))
+            }
+        }
+
+        val parsed = withScheme.toHttpUrlOrNull()
+            ?: return Result.failure(IllegalArgumentException("The calendar feed link isn't a valid URL."))
+
+        validateSafeHttpsHost(parsed).onFailure { return Result.failure(it) }
+
+        return Result.success(parsed.toString())
     }
 
     fun isSafeExternalWebUrl(rawUrl: String?): Boolean {

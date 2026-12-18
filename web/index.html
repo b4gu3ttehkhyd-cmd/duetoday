@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="referrer" content="no-referrer" />
   <meta name="google-site-verification" content="NgdHxCuCRs0OkLKalqMiCfsDjoZMHsUBGK7AO9iy5sk" />
-  <meta name="duetoday-web-version" content="v145" />
+  <meta name="duetoday-web-version" content="v147" />
   <meta
     http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://www.gstatic.com https://apis.google.com https://www.google.com https://www.recaptcha.net; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' blob: data: https://cdn.jsdelivr.net https://tessdata.projectnaptha.com https://duetoday-canvas-proxy.jeffreythepie.workers.dev https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://www.google.com https://www.recaptcha.net https://www.gstatic.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.google.com https://www.recaptcha.net; object-src 'none'; base-uri 'self'; form-action 'self';"
@@ -72,8 +72,8 @@
           "name": "Jeffrey"
         },
         "featureList": [
-          "Read-only Canvas LMS assignment, deadline, and announcement sync",
-          "Device-only Canvas Access Token with Session-Only Mode",
+          "Read-only Canvas LMS assignment and deadline sync",
+          "No-token Calendar Feed (.ics) import option",
           "Live course grades and teacher feedback",
           "Weekly class timetable and on-device screenshot scanner",
           "Built-in Pomodoro focus timer and study notes with reminders",
@@ -108,34 +108,29 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="./styles.css?v=149" />
-  <link rel="modulepreload" href="./js/app.js?v=176" />
+  <link rel="stylesheet" href="./styles.css?v=137" />
+  <link rel="modulepreload" href="./js/app.js?v=163" />
   <link rel="modulepreload" href="./js/schedule-scanner.js?v=2" />
-  <link rel="modulepreload" href="./js/scroll-reveal.js?v=6" />
-  <link rel="modulepreload" href="./js/wheel-scroll.js?v=4" />
-  <link rel="modulepreload" href="./js/rubber-band.js?v=5" />
-  <link rel="modulepreload" href="./js/liquid-glass-nav.js?v=125" />
-  <link rel="modulepreload" href="./js/theme-studio.js?v=116" />
-  <link rel="modulepreload" href="./js/firebase.js?v=95" />
-  <link rel="modulepreload" href="./js/presence-utils.js?v=1" />
+  <link rel="modulepreload" href="./js/scroll-reveal.js?v=1" />
+  <link rel="modulepreload" href="./js/wheel-scroll.js?v=1" />
+  <link rel="modulepreload" href="./js/liquid-glass-nav.js?v=118" />
+  <link rel="modulepreload" href="./js/theme-studio.js?v=112" />
+  <link rel="modulepreload" href="./js/firebase.js?v=94" />
   <link rel="modulepreload" href="./js/dom.js?v=86" />
-  <link rel="modulepreload" href="./js/landing.js?v=109" />
-  <link rel="modulepreload" href="./js/modals.js?v=111" />
-  <link rel="modulepreload" href="./js/privacy-content.js?v=3" />
-  <link rel="modulepreload" href="./js/privacy-modal.js?v=7" />
-  <link rel="modulepreload" href="./js/terms-content.js?v=1" />
-  <link rel="modulepreload" href="./js/terms-modal.js?v=4" />
-  <link rel="modulepreload" href="./js/accessibility-content.js?v=3" />
-  <link rel="modulepreload" href="./js/accessibility-modal.js?v=7" />
-  <link rel="modulepreload" href="./js/sample-demo.js?v=9" />
-  <link rel="modulepreload" href="./js/onboarding.js?v=4" />
-  <link rel="modulepreload" href="./js/formatters.js?v=34" />
-  <link rel="modulepreload" href="./js/assignment-detail.js?v=7" />
-  <link rel="modulepreload" href="./js/note-detail.js?v=8" />
+  <link rel="modulepreload" href="./js/landing.js?v=99" />
+  <link rel="modulepreload" href="./js/modals.js?v=106" />
+  <link rel="modulepreload" href="./js/privacy-content.js?v=2" />
+  <link rel="modulepreload" href="./js/privacy-modal.js?v=2" />
+  <link rel="modulepreload" href="./js/accessibility-content.js?v=1" />
+  <link rel="modulepreload" href="./js/accessibility-modal.js?v=2" />
+  <link rel="modulepreload" href="./js/sample-demo.js?v=3" />
+  <link rel="modulepreload" href="./js/onboarding.js?v=1" />
+  <link rel="modulepreload" href="./js/formatters.js?v=32" />
+  <link rel="modulepreload" href="./js/assignment-detail.js?v=4" />
+  <link rel="modulepreload" href="./js/note-detail.js?v=5" />
   <link rel="modulepreload" href="./js/note-reminder.js?v=2" />
   <link rel="modulepreload" href="./js/security-utils.js?v=2" />
-  <link rel="modulepreload" href="./js/motion-part3-math.js?v=2" />
-  <link rel="modulepreload" href="./js/motion-effects.js?v=10" />
+  <link rel="modulepreload" href="./js/motion-effects.js?v=1" />
   <noscript>
     <style>
       .boot-screen { display: none !important; }
@@ -196,7 +191,7 @@
         <section class="seo-landing-section" aria-label="Key features">
           <h2 class="heading-md">Everything your school day needs</h2>
           <ul>
-            <li><strong>Read-only Canvas LMS Sync:</strong> Sync assignments, due dates, announcements, live course grades, and teacher feedback from Canvas (hkaa.instructure.com) using a strictly read-only, device-only Access Token.</li>
+            <li><strong>Read-only Canvas LMS Sync:</strong> Sync assignments, due dates, announcements, live course grades, and teacher feedback from Canvas (hkaa.instructure.com) using a device-only Access Token or a no-token Calendar Feed (.ics).</li>
             <li><strong>Today Dashboard &amp; Exam Countdowns:</strong> See Needs Attention (overdue), Due Today, Up Next, Today’s Classes, Announcements, Class Grades, and upcoming test countdowns at a glance.</li>
             <li><strong>Weekly Class Timetable &amp; Free Screenshot Scanner:</strong> Scan a timetable screenshot or import a schedule locally in your browser without paid OCR.</li>
             <li><strong>Focus Timer &amp; Study Notes:</strong> Run Pomodoro study sessions linked to assignments and save pinned or recurring study reminders.</li>
@@ -220,8 +215,8 @@
         <section class="seo-landing-section" aria-label="Common questions">
           <h2 class="heading-md">Common questions</h2>
           <p class="muted">
-            DueToday is free for HKAA students with no ads. Connect Canvas with a read-only Access Token for full
-            assignments, live course grades, announcements, and teacher comments.
+            DueToday is free for HKAA students with no ads. Connect Canvas with an Access Token for full grades and
+            teacher comments, or choose the Calendar Feed (.ics) option for deadline tracking without a token.
           </p>
         </section>
 
@@ -237,13 +232,12 @@
 
   <div id="modal-root"></div>
   <div id="privacy-modal-root"></div>
-  <div id="terms-modal-root"></div>
   <div id="accessibility-modal-root"></div>
   <div id="live-status-region" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="live-alert-region" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
   <div id="toast-root" class="toast-root" role="status" aria-live="polite" aria-atomic="false"></div>
 
-  <script type="module" data-duetoday-entry="true" src="./js/app.js?v=176"></script>
-  <script src="./js/boot-watchdog.js?v=2"></script>
+  <script type="module" data-duetoday-entry="true" src="./js/app.js?v=163"></script>
+  <script src="./js/boot-watchdog.js?v=1"></script>
 </body>
 </html>

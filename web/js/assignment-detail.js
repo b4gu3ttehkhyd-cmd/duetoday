@@ -12,8 +12,7 @@ import {
   isItemMissingOnly,
   isItemOverdue,
   parseTeacherComments
-} from './formatters.js?v=34';
-import { createSkeletonList, flashButtonCopied } from './motion-effects.js?v=10';
+} from './formatters.js?v=32';
 
 function formatItemTypeLabel(raw) {
   const map = {
@@ -262,10 +261,7 @@ export function renderAssignmentDetailScreen({
       onClick: async () => {
         const parts = [String(item.title || '').trim(), `${courseTitle}${hasDue ? ` • Due ${dueFormatted}` : ''}`];
         if (descText) parts.push('', descText);
-        const copied = await onCopy?.(parts.filter((line, idx) => idx < 2 || line !== undefined).join('\n').trim());
-        if (copied !== false) {
-          flashButtonCopied(copyBtn, { copiedLabel: 'Copied', iconSize: 15 });
-        }
+        await onCopy?.(parts.filter((line, idx) => idx < 2 || line !== undefined).join('\n').trim());
       }
     },
     icon('copy', 15),
@@ -329,11 +325,7 @@ export function renderAssignmentDetailScreen({
       );
     } else if (isRefreshingSubmission) {
       commentNodes.push(
-        createSkeletonList({
-          count: 2,
-          variant: 'comment',
-          label: 'Checking Canvas for grade and teacher comments…'
-        })
+        el('div', { className: 'detail-comments-empty' }, 'Checking Canvas for grade and teacher comments…')
       );
     } else {
       commentNodes.push(
@@ -439,7 +431,6 @@ export function renderAssignmentDetailScreen({
       {
         type: 'button',
         className: done ? 'btn btn-tonal' : 'btn btn-primary',
-        ...(!done ? { dataset: { magnetic: 'primary' } } : {}),
         onClick: () => onToggleComplete?.(item)
       },
       done ? icon('refresh', 17) : icon('check', 17),

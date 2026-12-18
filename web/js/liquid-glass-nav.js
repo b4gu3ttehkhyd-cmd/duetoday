@@ -1,27 +1,9 @@
 import { el, icon } from './dom.js?v=86';
 import {
-  NAV_SNAP_LAMBDA,
-  NAV_WHEEL_SETTLE_DELAY_MS,
-  TAB_BAR_WHEEL_OPTIONS,
   computeSliderWheelStepFraction,
-  findNearestUnlockedIndex,
-  interpolateTabExtent,
   normalizeWheelDelta,
-  stepCriticallyDamped,
-  stepDirectNavWheelPosition,
-  stepNavWheelTarget
-} from './wheel-scroll.js?v=4';
-import { computeLeadingEdgeVelocityBias } from './motion-part3-math.js?v=2';
-
-let navWheelScrubUntil = 0;
-
-function markNavWheelScrub(windowMs = 260) {
-  navWheelScrubUntil = Math.max(navWheelScrubUntil, performance.now() + windowMs);
-}
-
-export function isNavWheelScrubbing() {
-  return performance.now() < navWheelScrubUntil;
-}
+  stepCriticallyDamped
+} from './wheel-scroll.js?v=1';
 
 /**
  * Liquid Optics Fullscreen WebGL Engine + Persistent Floating Bottom Navigation Dock
@@ -53,7 +35,7 @@ const CFG = {
   lightElevation: 10,
   liquidMotion: 0.74,
   stiffness: 340,
-  damping: 26,
+  damping: 23.5,
   dragStretch: 1
 };
 
@@ -233,26 +215,14 @@ function createGlContext(canvas) {
 
   const compile = (type, src) => {
     const sh = gl.createShader(type);
-    if (!sh) return null;
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-      gl.deleteShader(sh);
-      return null;
-    }
     return sh;
   };
 
-  const vs = compile(gl.VERTEX_SHADER, VS);
-  const fs = compile(gl.FRAGMENT_SHADER, FS);
-  if (!vs || !fs) {
-    return null;
-  }
-
   const prog = gl.createProgram();
-  if (!prog) return null;
-  gl.attachShader(prog, vs);
-  gl.attachShader(prog, fs);
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
     return null;
@@ -358,18 +328,6 @@ const GLASS_SURFACE_SELECTOR = [
   '.detail-grade-card',
   '.detail-comment-card',
   '.feature-card',
-  '.platform-card',
-  '.workflow-step',
-  '.canvas-compare-card',
-  '.canvas-safety-grid',
-  '.faq-item',
-  '.about-card',
-  '.trust-banner',
-  '.hero-trust-strip',
-  '.exam-countdown-chip',
-  '.about-disclaimer',
-  '.feedback-placeholder-box',
-  '.apk-trust-box',
   '.focus-hero-card',
   '.focus-stat-cell',
   '.ai-promo-card',
@@ -470,20 +428,11 @@ function classifySurface(node) {
     const tinted = cl.contains('is-graded') || cl.contains('is-error') || cl.contains('is-late');
     return { tp: 0, zoom: 1.0, mr: 0.24, va: 0.9 * CFG.cardVeil, am: tinted ? 0.08 : 0.0, radPx };
   }
-  if (
-    cl.contains('card-subtle') ||
-    cl.contains('detail-comment-card') ||
-    cl.contains('focus-stat-cell') ||
-    cl.contains('info-callout') ||
-    cl.contains('exam-countdown-chip') ||
-    cl.contains('about-disclaimer') ||
-    cl.contains('feedback-placeholder-box') ||
-    cl.contains('apk-trust-box')
-  ) {
+  if (cl.contains('card-subtle') || cl.contains('detail-comment-card') || cl.contains('focus-stat-cell') || cl.contains('info-callout')) {
     return { tp: 0, zoom: 1.0, mr: 0.2, va: 0.8 * CFG.cardVeil, am: 0.0, radPx };
   }
 
-  // Standard Liquid Glass cards (.card, .item-card, .grade-card, .feature-card, .platform-card, etc.)
+  // Standard Liquid Glass cards (.card, .item-card, .grade-card, .feature-card, etc.)
   return { tp: 0, zoom: 1.0, mr: 0.2, va: 1.0 * CFG.cardVeil, am: 0.0, radPx };
 }
 
@@ -499,10 +448,8 @@ function createLiquidGlassStageController() {
   const budget = isBudgetDevice();
   const reduceMotion =
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const reduceTransparency =
-    window.matchMedia && window.matchMedia('(prefers-reduced-transparency: reduce)').matches;
   const bgCtx = bgCanvas.getContext('2d', { alpha: false });
-  const glBundle = !reduceMotion && !reduceTransparency ? createGlContext(glCanvas) : null;
+  const glBundle = !reduceMotion ? createGlContext(glCanvas) : null;
 
   let gl = glBundle ? glBundle.gl : null;
   let prog = glBundle ? glBundle.prog : null;
@@ -523,9 +470,6 @@ function createLiquidGlassStageController() {
   let isLightMode = resolveIsLightMode();
   let bgDirty = true;
   let surfacesDirty = true;
-  let uniformsDirty = true;
-  let clipStyleEpoch = 1;
-  const clipStyleCache = new WeakMap();
   let cachedSurfaces = [];
   let cachedClipEls = [];
   const metaCache = new WeakMap();
@@ -533,7 +477,6 @@ function createLiquidGlassStageController() {
   let texH = 0;
   let raf = 0;
   let activeUntil = 0;
-  let scrollingUntil = 0;
 
   function refreshSurfaceList() {
     surfacesDirty = false;
@@ -544,33 +487,38 @@ function createLiquidGlassStageController() {
     }
     const found = appRoot.querySelectorAll(GLASS_SURFACE_SELECTOR);
     const list = [];
+    const clipInfoByEl = new Map();
     const uniqueClipEls = new Set();
 
     const inspectClipEl = (el) => {
-      const cachedClip = clipStyleCache.get(el);
-      if (cachedClip && cachedClip.epoch === clipStyleEpoch) {
-        if (cachedClip.info) uniqueClipEls.add(el);
-        return cachedClip.info;
-      }
+      if (clipInfoByEl.has(el)) return clipInfoByEl.get(el);
       const cs = window.getComputedStyle(el);
       const ox = cs.overflowX;
       const oy = cs.overflowY;
       const clipX = ox === 'hidden' || ox === 'auto' || ox === 'scroll' || ox === 'clip';
       const clipY = oy === 'hidden' || oy === 'auto' || oy === 'scroll' || oy === 'clip';
       const info = clipX || clipY ? { el, clipX, clipY } : null;
-      clipStyleCache.set(el, { epoch: clipStyleEpoch, info });
+      clipInfoByEl.set(el, info);
       if (info) uniqueClipEls.add(el);
       return info;
     };
+
+    const hasDetailOverlay = Boolean(appRoot.querySelector('.note-detail-overlay:not(.closing)'));
 
     for (let i = 0; i < found.length; i++) {
       const node = found[i];
       if (
         node.closest('.mobile-bottom-nav-wrap') ||
         node.closest('.gemini-overlay') ||
-        node.closest('.note-detail-overlay') ||
+        node.closest('.note-detail-overlay.closing') ||
         node.closest('.pulse-card') ||
         node.closest('.hero-card')
+      ) {
+        continue;
+      }
+      if (
+        hasDetailOverlay &&
+        (node.closest('.workspace-main') || node.closest('.fab-extended'))
       ) {
         continue;
       }
@@ -619,20 +567,14 @@ function createLiquidGlassStageController() {
     cachedClipEls = Array.from(uniqueClipEls);
   }
 
-  let cachedStageRect = null;
-  let stageRectDirty = true;
-
-  function measureStageRect(force = false) {
-    if (!force && !stageRectDirty && cachedStageRect) {
-      return cachedStageRect;
-    }
+  function measureStageRect() {
     const r = glCanvas.getBoundingClientRect();
     const docEl = document.documentElement;
     const width = r.width >= 2 ? r.width : (docEl?.clientWidth || window.innerWidth || 1);
     const height = r.height >= 2 ? r.height : (docEl?.clientHeight || window.innerHeight || 1);
     const left = r.width >= 2 ? r.left : 0;
     const top = r.height >= 2 ? r.top : 0;
-    cachedStageRect = {
+    return {
       left,
       top,
       right: left + width,
@@ -640,8 +582,6 @@ function createLiquidGlassStageController() {
       width,
       height
     };
-    stageRectDirty = false;
-    return cachedStageRect;
   }
 
   function resizeAndDrawBg(stageRect = measureStageRect()) {
@@ -709,10 +649,7 @@ function createLiquidGlassStageController() {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(prog);
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    if (uniformsDirty) {
-      bindSharedUniforms(gl, U, isLightMode);
-      uniformsDirty = false;
-    }
+    bindSharedUniforms(gl, U, isLightMode);
 
     const scaleX = glCanvas.width / vw;
     const scaleY = glCanvas.height / vh;
@@ -724,9 +661,7 @@ function createLiquidGlassStageController() {
       }
     }
     const isAnimatingNow = now < activeUntil;
-    const isScrollingNow = now < scrollingUntil;
-    const readOpacityEnabled = isAnimatingNow && !isScrollingNow;
-    const opaByEl = readOpacityEnabled || isScrollingNow ? new Map() : null;
+    const opaByEl = isAnimatingNow ? new Map() : null;
     const readOpacity = (el) => {
       if (opaByEl && opaByEl.has(el)) return opaByEl.get(el);
       const raw = parseFloat(window.getComputedStyle(el).opacity);
@@ -804,7 +739,7 @@ function createLiquidGlassStageController() {
         }
         if (ancestorPending) continue;
       }
-      if ((readOpacityEnabled || hasSrAnimating) && (entry.trackSelfOpacity || entry.animAncestors.length > 0)) {
+      if ((isAnimatingNow || hasSrAnimating) && (entry.trackSelfOpacity || entry.animAncestors.length > 0)) {
         if (entry.trackSelfOpacity) {
           surfOpa *= readOpacity(node);
         }
@@ -843,21 +778,16 @@ function createLiquidGlassStageController() {
     gl.disable(gl.SCISSOR_TEST);
   }
 
-  function isPageVisible() {
-    return typeof document === 'undefined' || document.visibilityState !== 'hidden';
-  }
-
   function wake(durationMs = 0) {
     if (durationMs > 0) {
       activeUntil = Math.max(activeUntil, performance.now() + durationMs);
     }
-    if (raf || !isPageVisible()) return;
+    if (raf) return;
     raf = requestAnimationFrame(tick);
   }
 
   function tick(now) {
     raf = 0;
-    if (!isPageVisible()) return;
     renderFrame(now);
     if (now < activeUntil) {
       raf = requestAnimationFrame(tick);
@@ -869,7 +799,6 @@ function createLiquidGlassStageController() {
     if (nextLight !== isLightMode) {
       isLightMode = nextLight;
       bgDirty = true;
-      uniformsDirty = true;
     }
     wake(160);
   }
@@ -887,61 +816,50 @@ function createLiquidGlassStageController() {
     return false;
   }
 
-  // Capture-phase scroll listener catches scrolling inside .workspace-main and window
-  // while ignoring modal dialogs and horizontal chip strips for smooth 60fps scrolling.
-  const isHorizontalStripScroll = (ev) => {
-    const t = ev?.target;
-    return Boolean(
-      t &&
-      t !== document &&
-      t !== window &&
-      typeof t.matches === 'function' &&
-      t.matches('.chip-scroll, .grade-strip, .day-strip, .theme-preset-strip, .focus-preset-row, .dt-sort-bar')
-    );
-  };
-  let stageScrollRaf = 0;
+  // Capture-phase scroll listener catches scrolling inside .workspace-main, .chip-scroll, and window
+  // while ignoring modal dialogs (which sit above the WebGL layer) for lag-free modal scrolling.
   window.addEventListener('scroll', (ev) => {
-    if (isEventInsideModal(ev) || isHorizontalStripScroll(ev)) return;
-    scrollingUntil = performance.now() + 150;
-    if (stageScrollRaf) return;
-    stageScrollRaf = requestAnimationFrame(() => {
-      stageScrollRaf = 0;
-      wake(64);
-    });
+    if (isEventInsideModal(ev)) return;
+    wake(120);
   }, { capture: true, passive: true });
   window.addEventListener('resize', () => {
-    stageRectDirty = true;
     bgDirty = true;
-    uniformsDirty = true;
-    clipStyleEpoch += 1;
-    surfacesDirty = true;
-    wake(180);
+    wake(220);
   });
   window.addEventListener('pointerdown', (ev) => {
     if (isEventInsideModal(ev)) return;
-    wake(120);
+    wake(320);
   }, { passive: true });
   window.addEventListener('pointerup', (ev) => {
     if (isEventInsideModal(ev)) return;
-    wake(180);
+    wake(360);
   }, { passive: true });
+  window.addEventListener('transitionrun', (ev) => {
+    if (isEventInsideModal(ev)) return;
+    wake(420);
+  }, { capture: true, passive: true });
+  window.addEventListener('transitionstart', (ev) => {
+    if (isEventInsideModal(ev)) return;
+    wake(420);
+  }, { capture: true, passive: true });
   window.addEventListener('transitionend', (ev) => {
     if (isEventInsideModal(ev)) return;
-    wake(48);
+    wake(80);
+  }, { capture: true, passive: true });
+  window.addEventListener('animationstart', (ev) => {
+    if (isEventInsideModal(ev)) return;
+    wake(900);
   }, { capture: true, passive: true });
   window.addEventListener('animationend', (ev) => {
     if (isEventInsideModal(ev)) return;
-    wake(48);
+    wake(80);
   }, { capture: true, passive: true });
 
   if (typeof ResizeObserver !== 'undefined') {
     const stageRo = new ResizeObserver(() => {
-      stageRectDirty = true;
       bgDirty = true;
-      uniformsDirty = true;
-      clipStyleEpoch += 1;
       surfacesDirty = true;
-      wake(160);
+      wake(220);
     });
     stageRo.observe(glCanvas);
     if (document.documentElement) {
@@ -953,73 +871,19 @@ function createLiquidGlassStageController() {
   }
 
   if (appRoot && typeof MutationObserver !== 'undefined') {
-    let stageMoRaf = 0;
-    let pendingSliderScan = false;
-    const nodeHasSlider = (node) => {
-      if (!node || node.nodeType !== 1) return false;
-      if (node.hasAttribute && node.hasAttribute('data-lg-slider-id')) return true;
-      if (node.childElementCount > 0 && typeof node.querySelector === 'function') {
-        return Boolean(node.querySelector('[data-lg-slider-id]'));
-      }
-      return false;
-    };
     new MutationObserver((mutations) => {
       let hasChildList = false;
-      let relevantClassChange = false;
       for (let i = 0; i < mutations.length; i++) {
-        const m = mutations[i];
-        if (m.type === 'childList') {
-          if (m.addedNodes && m.addedNodes.length) {
-            hasChildList = true;
-            for (let j = 0; j < m.addedNodes.length; j++) {
-              if (nodeHasSlider(m.addedNodes[j])) {
-                pendingSliderScan = true;
-                break;
-              }
-            }
-          } else if (m.removedNodes && m.removedNodes.length) {
-            hasChildList = true;
-          }
-        } else if (m.type === 'attributes') {
-          const target = m.target;
-          // Ignore high-frequency scroll/reveal/spotlight/rubber-band/drag/overflow class flips
-          if (
-            target &&
-            target.classList &&
-            (target.classList.contains('is-spotlight-active') ||
-              target.classList.contains('is-rb-pulling') ||
-              target.classList.contains('is-rb-rebounding') ||
-              target.classList.contains('is-dragging') ||
-              target.classList.contains('is-animating') ||
-              target.classList.contains('is-moving') ||
-              target.classList.contains('sr-pending') ||
-              target.classList.contains('sr-animating') ||
-              target.classList.contains('sr-inner-pending') ||
-              target.classList.contains('sr-inner-animating') ||
-              target.classList.contains('is-magnetic-active') ||
-              target.classList.contains('is-drag-target') ||
-              target.classList.contains('is-drag-muted') ||
-              target.classList.contains('is-beam-offscreen') ||
-              target.classList.contains('has-overflow-left') ||
-              target.classList.contains('has-overflow-right') ||
-              target.classList.contains('dt-is-scrolling'))
-          ) {
-            continue;
-          }
-          relevantClassChange = true;
+        if (mutations[i].type === 'childList') {
+          hasChildList = true;
+          break;
         }
       }
-      if (!hasChildList && !relevantClassChange) return;
-      if (stageMoRaf) return;
-      stageMoRaf = requestAnimationFrame(() => {
-        stageMoRaf = 0;
-        if (pendingSliderScan) {
-          pendingSliderScan = false;
-          enhanceLiquidGlassSliders(appRoot);
-        }
-        surfacesDirty = true;
-        wake(hasChildList ? 220 : 100);
-      });
+      if (hasChildList) {
+        enhanceLiquidGlassSliders(appRoot);
+      }
+      surfacesDirty = true;
+      wake(hasChildList ? 520 : 280);
     }).observe(appRoot, {
       childList: true,
       subtree: true,
@@ -1033,22 +897,6 @@ function createLiquidGlassStageController() {
       attributes: true,
       attributeFilter: ['data-theme']
     });
-  }
-
-  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-    document.addEventListener('visibilitychange', () => {
-      if (isPageVisible()) {
-        surfacesDirty = true;
-        wake(140);
-      }
-    });
-  }
-  if (typeof document !== 'undefined' && document.fonts && typeof document.fonts.ready?.then === 'function') {
-    document.fonts.ready.then(() => {
-      surfacesDirty = true;
-      clipStyleEpoch += 1;
-      wake(140);
-    }).catch(() => {});
   }
 
   // Initial draw + enhance any already-rendered sliders
@@ -1279,38 +1127,22 @@ function createLiquidGlassNavController(tabs) {
   let lastClientX = 0;
   let activePointerId = null;
 
-  // Single mutually-exclusive motion state prevents competing springs or dual snaps
-  let motionMode = 'idle'; // 'idle' | 'drag' | 'wheel' | 'snap'
-  let snapTargetIdx = -1;
-  let snapCommitPending = false;
-  let dockWheelSnapTimer = 0;
+  let dockWheelActive = false;
+  let dockWheelSettling = false;
+  let dockWheelTargetX = 5;
+  let dockWheelSettleAt = 0;
   let dockWheelLastReducedAt = 0;
   let dockWheelReducedAccum = 0;
-  let dockWheelPreviewIdx = -1;
-  let lastRenderedBx = 5;
-  let lastRenderedCw = 64;
 
   let isLightMode = false;
   let scrollPhase = 0;
   let bgDirty = true;
-  let dockUniformsDirty = true;
   let texW = 0;
   let texH = 0;
   let raf = 0;
   let lastTs = performance.now();
   let onSelectCb = null;
   let boundScrollEl = null;
-
-  let cachedDockW = 0;
-  let cachedDockH = 64;
-  let cachedBaseBubbleW = 64;
-  let cachedBaseBubbleH = 54;
-  let cachedTabGeoms = [];
-  let cachedDockBounds = null;
-  let cachedWrapRect = null;
-  let dockMaskDirty = true;
-  let lastDockOriginX = NaN;
-  let dockInView = true;
 
   function drawDockBackdrop(cw, ch) {
     if (!bgCtx) return;
@@ -1326,11 +1158,12 @@ function createLiquidGlassNavController(tabs) {
     bgCtx.fillStyle = isLightMode ? '#F2F2F6' : '#020204';
     bgCtx.fillRect(0, 0, cw, ch);
 
+    const shiftX = Math.sin(scrollPhase * 0.012) * cw * 0.14;
     const g1 = bgCtx.createRadialGradient(
-      cw * 0.44,
+      cw * 0.42 + shiftX,
       ch * 0.5,
       4,
-      cw * 0.44,
+      cw * 0.42 + shiftX,
       ch * 0.5,
       cw * 0.48
     );
@@ -1343,7 +1176,8 @@ function createLiquidGlassNavController(tabs) {
     bgCtx.lineWidth = 1;
     bgCtx.beginPath();
     const step = 48;
-    for (let lx = 0; lx < cw; lx += step) {
+    const offset = ((scrollPhase * 0.22) % step + step) % step;
+    for (let lx = offset; lx < cw; lx += step) {
       bgCtx.moveTo(lx, 0);
       bgCtx.lineTo(lx, ch);
     }
@@ -1352,205 +1186,137 @@ function createLiquidGlassNavController(tabs) {
     bgCtx.stroke();
   }
 
-  function applyDockSettledMask(bx, cw) {
-    const br = bx - 5;
-    baseTrack.style.setProperty('--bx0', `${Math.max(0, br - 4).toFixed(1)}px`);
-    baseTrack.style.setProperty('--bx1', `${Math.max(0, br + 2).toFixed(1)}px`);
-    baseTrack.style.setProperty('--bx2', `${Math.max(0, br + cw - 2).toFixed(1)}px`);
-    baseTrack.style.setProperty('--bx3', `${Math.max(0, br + cw + 4).toFixed(1)}px`);
-    dockMaskDirty = false;
-  }
-
   function measureTabGeometry(snapIfUninit = false) {
     const dockW = dock.clientWidth;
-    const dockH = dock.clientHeight || 64;
     if (dockW < 20) return false;
 
     const btn = tabButtons[activeIdx];
     if (!btn || btn.offsetWidth < 4) return false;
 
-    const geoms = [];
-    for (let i = 0; i < tabButtons.length; i++) {
-      const t = tabButtons[i];
-      const gw = t.offsetWidth;
-      const gl = t.offsetLeft;
-      geoms.push({ left: gl + 5, width: gw, center: gl + gw * 0.5 + 5 });
-      if (lensItems[i]) {
-        lensItems[i].style.width = `${gw}px`;
+    tx = btn.offsetLeft + 5;
+    tw = btn.offsetWidth;
+
+    tabButtons.forEach((t, idx) => {
+      if (lensItems[idx]) {
+        lensItems[idx].style.width = `${t.offsetWidth}px`;
       }
-    }
-    cachedTabGeoms = geoms;
-    cachedDockW = dockW;
-    cachedDockH = dockH;
-    cachedWrapRect = wrapper.getBoundingClientRect();
-
-    if (geoms.length >= 2) {
-      const minX = geoms[0].left;
-      const maxX = geoms[geoms.length - 1].left;
-      cachedDockBounds = {
-        minX,
-        maxX,
-        avgStep: Math.max(24, (maxX - minX) / Math.max(1, geoms.length - 1))
-      };
-    }
-
-    const activeGeom = geoms[activeIdx];
-    tx = activeGeom.left;
-    tw = activeGeom.width;
-
-    // Set fixed base bubble dimensions only on layout measurement (never per animation frame)
-    cachedBaseBubbleW = Math.max(24, activeGeom.width);
-    cachedBaseBubbleH = Math.max(24, dockH - 10);
-    bubble.style.width = `${cachedBaseBubbleW.toFixed(1)}px`;
-    bubble.style.height = `${cachedBaseBubbleH.toFixed(1)}px`;
-
+    });
     lensTrack.style.width = `${baseTrack.scrollWidth}px`;
-    dockMaskDirty = true;
 
     if (snapIfUninit && !initializedGeom) {
       x = tx;
       w = tw;
       vx = 0;
       vw = 0;
-      lastRenderedBx = x;
-      lastRenderedCw = w;
       initializedGeom = true;
     }
     return true;
   }
 
-  function applyDockActiveButtonClasses(idx) {
-    tabButtons.forEach((b, i) => {
-      b.setAttribute('aria-selected', i === idx ? 'true' : 'false');
-      b.classList.toggle('is-active', i === idx);
-    });
-  }
-
   function applyBubbleDom(dt) {
-    const dockW = cachedDockW;
-    const dockH = cachedDockH;
+    const dockH = dock.clientHeight || 64;
+    const dockW = dock.clientWidth;
     if (dockW < 20) return false;
 
-    let completedSnap = null;
+    const nowMs = performance.now();
     if (reduceMotion) {
       x = tx;
       w = tw;
       vx = 0;
       vw = 0;
-      if (motionMode === 'snap' && snapCommitPending && snapTargetIdx !== -1) {
-        completedSnap = snapTargetIdx;
-      }
-      cancelDockWheel();
-      motionMode = 'idle';
-      snapTargetIdx = -1;
-      snapCommitPending = false;
-    } else if (dragging) {
-      // Live pointermove owns x directly (1:1 finger tracking); zero coast when held still
-      vx = 0;
-      vw = 0;
-    } else if (motionMode === 'wheel') {
-      // Direct wheel tracking: ZERO momentum/inertia/coast — pill halts immediately where input stops
-      vx = 0;
-      vw = 0;
-    } else if (motionMode === 'snap') {
+      dockWheelActive = false;
+      dockWheelSettling = false;
+    } else if (dockWheelActive && !dragging) {
+      const avgStep = getDockAvgStep();
       const prevX = x;
-      x = stepCriticallyDamped(x, tx, dt, NAV_SNAP_LAMBDA);
-      w = stepCriticallyDamped(w, tw, dt, NAV_SNAP_LAMBDA);
-      // Track damped visual speed for subtle leading-edge stretch only (never fed back into physics!)
-      vx = Math.max(-900, Math.min(900, (x - prevX) / Math.max(0.008, dt)));
-      vw = 0;
+      x = stepCriticallyDamped(x, dockWheelTargetX, dt, 13, avgStep * 3.4);
+      vx = Math.max(-avgStep * 3.4, Math.min(avgStep * 3.4, (x - prevX) / Math.max(0.004, dt)));
 
-      if (Math.abs(tx - x) <= 0.35 && Math.abs(tw - w) <= 0.35) {
+      const nearest = findDockClosestIndex(x + w * 0.5);
+      const nearestBtn = tabButtons[nearest];
+      if (nearestBtn && nearestBtn.offsetWidth >= 4) {
+        w = stepCriticallyDamped(w, nearestBtn.offsetWidth, dt, 14);
+      }
+      if (nearest !== activeIdx && tabs[nearest]) {
+        activeIdx = nearest;
+        tabButtons.forEach((btn, i) => {
+          btn.setAttribute('aria-selected', i === activeIdx ? 'true' : 'false');
+          btn.classList.toggle('is-active', i === activeIdx);
+        });
+        if (typeof onSelectCb === 'function') {
+          onSelectCb(tabs[nearest].id);
+        }
+      }
+
+      if (nowMs >= dockWheelSettleAt && Math.abs(dockWheelTargetX - x) < 1.2) {
+        dockWheelActive = false;
+        dockWheelSettling = true;
+        measureTabGeometry(false);
+      }
+    } else if (dockWheelSettling && !dragging) {
+      const avgStep = getDockAvgStep();
+      const prevX = x;
+      x = stepCriticallyDamped(x, tx, dt, 14, avgStep * 4.0);
+      w = stepCriticallyDamped(w, tw, dt, 14);
+      vx = Math.max(-avgStep * 4.0, Math.min(avgStep * 4.0, (x - prevX) / Math.max(0.004, dt)));
+      vw = 0;
+      if (Math.abs(tx - x) < 0.25 && Math.abs(tw - w) < 0.25) {
         x = tx;
         w = tw;
         vx = 0;
-        vw = 0;
-        const finalIdx = snapTargetIdx;
-        const shouldCommit = snapCommitPending;
-        motionMode = 'idle';
-        snapTargetIdx = -1;
-        snapCommitPending = false;
-        dockWheelPreviewIdx = -1;
-        if (shouldCommit && finalIdx !== -1) {
-          completedSnap = finalIdx;
-        }
+        dockWheelSettling = false;
       }
     } else {
-      // Idle: stay strictly locked at target with zero residual velocity
-      x = tx;
-      w = tw;
-      vx = 0;
-      vw = 0;
+      const ax = (tx - x) * CFG.stiffness - vx * CFG.damping;
+      vx += ax * dt;
+      x += vx * dt;
+      const aw = (tw - w) * CFG.stiffness - vw * CFG.damping;
+      vw += aw * dt;
+      w += vw * dt;
     }
 
-    const sg = reduceMotion || motionMode === 'wheel'
+    const sg = reduceMotion
       ? 0
-      : Math.min(Math.abs(vx) * 0.00024 * CFG.dragStretch, 0.14);
-    const biased = computeLeadingEdgeVelocityBias({
-      pos: x,
-      size: w,
-      velocity: vx,
-      stretchGain: sg,
-      minPos: 5,
-      maxPos: dockW - 5,
-      reducedMotion: reduceMotion
-    });
-    const cw = biased.extendedSize;
-    const bx = biased.offsetPos;
-    const ch = (dockH - 10) * biased.crossScale;
+      : Math.min(Math.abs(vx) * 0.00038 * CFG.dragStretch, 0.28);
+    const sxF = 1 + sg;
+    const syF = 1 / Math.sqrt(sxF);
+    const cw = Math.min(dockW - 10, w * sxF);
+    const bx = Math.max(5, Math.min(dockW - cw - 5, x + (w - cw) * 0.5));
+    const ch = (dockH - 10) * syF;
     const dy = (dockH - 10 - ch) * 0.5;
-    lastRenderedBx = bx;
-    lastRenderedCw = cw;
 
-    // Compositor-only transform (zero per-frame width/height layout writes)
-    const sx = cw / Math.max(1, cachedBaseBubbleW);
-    const sy = ch / Math.max(1, cachedBaseBubbleH);
-    bubble.style.transform = `translate3d(${bx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale3d(${sx.toFixed(4)}, ${sy.toFixed(4)}, 1)`;
-
-    const busy = dragging || motionMode === 'wheel' || motionMode === 'snap';
-
-    dock.classList.toggle('is-moving', busy);
-    if (!busy && dockMaskDirty) {
-      applyDockSettledMask(bx, cw);
-    }
+    bubble.style.width = `${cw.toFixed(1)}px`;
+    bubble.style.height = `${ch.toFixed(1)}px`;
+    bubble.style.transform = `translate3d(${bx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
 
     const br = bx - 5;
-    const z = Math.min(1.20, 1 + (CFG.lensZoom - 1) * 0.48);
-    const invSx = z / Math.max(0.25, sx);
-    const invSy = z / Math.max(0.25, sy);
-    const nextOriginX = br + cw * 0.5;
-    if (!(Math.abs(nextOriginX - lastDockOriginX) < 0.5)) {
-      lastDockOriginX = nextOriginX;
-      lensTrack.style.transformOrigin = `${nextOriginX.toFixed(1)}px center`;
-    }
-    lensTrack.style.transform = `translate3d(${(5 - bx).toFixed(1)}px, 0, 0) scale3d(${invSx.toFixed(4)}, ${invSy.toFixed(4)}, 1)`;
+    baseTrack.style.setProperty('--bx0', `${Math.max(0, br - 4).toFixed(1)}px`);
+    baseTrack.style.setProperty('--bx1', `${Math.max(0, br + 2).toFixed(1)}px`);
+    baseTrack.style.setProperty('--bx2', `${Math.max(0, br + cw - 2).toFixed(1)}px`);
+    baseTrack.style.setProperty('--bx3', `${Math.max(0, br + cw + 4).toFixed(1)}px`);
 
-    if (completedSnap !== null && tabs[completedSnap]) {
-      const changed = completedSnap !== activeIdx;
-      activeIdx = completedSnap;
-      applyDockActiveButtonClasses(activeIdx);
-      dockMaskDirty = true;
-      if (changed && typeof onSelectCb === 'function') {
-        markNavWheelScrub(320);
-        onSelectCb(tabs[activeIdx].id);
-      }
-    }
+    const z = Math.min(1.18, 1 + (CFG.lensZoom - 1) * 0.44);
+    lensTrack.style.transformOrigin = `${(br + cw * 0.5).toFixed(1)}px center`;
+    lensTrack.style.transform = `translate3d(${(5 - bx).toFixed(1)}px, 0, 0) scale(${z.toFixed(3)})`;
 
-    return busy;
+    return (
+      dragging ||
+      dockWheelActive ||
+      dockWheelSettling ||
+      Math.abs(tx - x) > 0.12 ||
+      Math.abs(vx) > 0.25 ||
+      Math.abs(tw - w) > 0.12
+    );
   }
 
   function renderWebGL() {
     if (!gl || !prog) return;
-    if (!cachedWrapRect || cachedWrapRect.width < 10 || cachedWrapRect.height < 10) {
-      cachedWrapRect = wrapper.getBoundingClientRect();
-    }
-    const wrapW = cachedWrapRect.width;
-    const wrapH = cachedWrapRect.height;
-    if (wrapW < 10 || wrapH < 10) return;
+    const wrapRect = wrapper.getBoundingClientRect();
+    if (wrapRect.width < 10 || wrapRect.height < 10) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, budget ? 1.25 : 1.75);
-    const targetW = Math.max(1, Math.floor(wrapW * dpr));
-    const targetH = Math.max(1, Math.floor(wrapH * dpr));
+    const targetW = Math.max(1, Math.floor(wrapRect.width * dpr));
+    const targetH = Math.max(1, Math.floor(wrapRect.height * dpr));
     if (glCanvas.width !== targetW || glCanvas.height !== targetH) {
       glCanvas.width = targetW;
       glCanvas.height = targetH;
@@ -1559,7 +1325,7 @@ function createLiquidGlassNavController(tabs) {
     gl.viewport(0, 0, glCanvas.width, glCanvas.height);
 
     if (bgDirty) {
-      drawDockBackdrop(wrapW, wrapH);
+      drawDockBackdrop(wrapRect.width, wrapRect.height);
       gl.bindTexture(gl.TEXTURE_2D, tex);
       if (texW !== bgCanvas.width || texH !== bgCanvas.height) {
         texW = bgCanvas.width;
@@ -1575,57 +1341,37 @@ function createLiquidGlassNavController(tabs) {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(prog);
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    if (dockUniformsDirty) {
-      bindSharedUniforms(gl, U, isLightMode);
-      dockUniformsDirty = false;
-    }
+    bindSharedUniforms(gl, U, isLightMode);
 
-    // Derive dock & bubble rects purely from cached geometry + live x/w (zero layout reads per frame)
-    const dockLeft = Math.max(0, (wrapW - cachedDockW) * 0.5);
-    const dockTop = Math.max(0, (wrapH - cachedDockH) * 0.5);
-    // Lock WebGL bubble rect to exact rendered DOM bubble position (zero double-edge ghosting)
-    const rects = [
-      { left: dockLeft, top: dockTop, width: cachedDockW, height: cachedDockH, isBub: false },
-      {
-        left: dockLeft + lastRenderedBx,
-        top: dockTop + 5,
-        width: lastRenderedCw,
-        height: Math.max(1, cachedDockH - 10),
-        isBub: true
-      }
-    ];
-    for (let i = 0; i < rects.length; i++) {
-      const r = rects[i];
-      if (r.width < 2 || r.height < 2) continue;
-      gl.uniform4f(U.r, r.left / wrapW, r.top / wrapH, r.width / wrapW, r.height / wrapH);
+    surfaces.forEach((surf) => {
+      const r = surf.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return;
+      const isBub = surf === bubble;
+      const rx = (r.left - wrapRect.left) / wrapRect.width;
+      const ry = (r.top - wrapRect.top) / wrapRect.height;
+      const rw = r.width / wrapRect.width;
+      const rh = r.height / wrapRect.height;
+      gl.uniform4f(U.r, rx, ry, rw, rh);
       gl.uniform2f(U.sz, r.width, r.height);
-      gl.uniform1f(U.tp, r.isBub ? 1 : 0);
-      gl.uniform1f(U.zoom, r.isBub ? CFG.lensZoom : 1.0);
-      gl.uniform1f(U.mr, r.isBub ? 0.42 : 0.22);
-      gl.uniform1f(U.va, (r.isBub ? 0.14 : 0.85) * CFG.cardVeil);
+      gl.uniform1f(U.tp, isBub ? 1 : 0);
+      gl.uniform1f(U.zoom, isBub ? CFG.lensZoom : 1.0);
+      gl.uniform1f(U.mr, isBub ? 0.42 : 0.22);
+      gl.uniform1f(U.va, (isBub ? 0.14 : 0.85) * CFG.cardVeil);
       gl.uniform1f(U.radPx, -1.0);
       gl.uniform1f(U.am, 0.0);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
-    }
-  }
-
-  function isDockVisible() {
-    return (
-      dockInView &&
-      wrapper.isConnected &&
-      (typeof document === 'undefined' || document.visibilityState !== 'hidden')
-    );
+    });
   }
 
   function wake() {
-    if (raf || !isDockVisible()) return;
+    if (raf || !wrapper.isConnected) return;
     lastTs = performance.now();
     raf = requestAnimationFrame(tick);
   }
 
   function tick(now) {
     raf = 0;
-    if (!isDockVisible()) return;
+    if (!wrapper.isConnected) return;
     const dt = Math.min((now - lastTs) * 0.001, 0.05);
     lastTs = now;
     if (!initializedGeom) {
@@ -1635,80 +1381,18 @@ function createLiquidGlassNavController(tabs) {
     renderWebGL();
     if (busy) {
       raf = requestAnimationFrame(tick);
-    } else {
-      dockMaskDirty = true;
-      applyDockSettledMask(lastRenderedBx, lastRenderedCw);
     }
-  }
-
-  function cancelDockWheel() {
-    if (dockWheelSnapTimer) {
-      clearTimeout(dockWheelSnapTimer);
-      dockWheelSnapTimer = 0;
-    }
-    dockWheelReducedAccum = 0;
-    dockWheelPreviewIdx = -1;
-    if (motionMode === 'wheel' || (motionMode === 'snap' && snapCommitPending)) {
-      motionMode = 'idle';
-      snapTargetIdx = -1;
-      snapCommitPending = false;
-      vx = 0;
-      vw = 0;
-    }
-  }
-
-  function beginDockSingleWheelSnap() {
-    dockWheelSnapTimer = 0;
-    if (dragging || !wrapper.isConnected || motionMode !== 'wheel') return;
-    const destIdx = findDockClosestIndex(x + w * 0.5);
-    const ag = cachedTabGeoms[destIdx];
-    if (!ag) {
-      motionMode = 'idle';
-      return;
-    }
-    const changed = destIdx !== activeIdx;
-    motionMode = 'snap';
-    snapTargetIdx = destIdx;
-    snapCommitPending = false;
-    tx = ag.left;
-    tw = ag.width;
-    vx = 0;
-    vw = 0;
-    dockWheelPreviewIdx = -1;
-    dockMaskDirty = true;
-    if (changed && tabs[destIdx]) {
-      activeIdx = destIdx;
-      applyDockActiveButtonClasses(activeIdx);
-      wake();
-      if (typeof onSelectCb === 'function') {
-        markNavWheelScrub(320);
-        onSelectCb(tabs[activeIdx].id);
-      }
-      return;
-    }
-    wake();
   }
 
   function selectByIndex(idx, emit = true) {
-    cancelDockWheel();
     const safeIdx = Math.max(0, Math.min(tabs.length - 1, idx));
     const changed = safeIdx !== activeIdx;
     activeIdx = safeIdx;
-    applyDockActiveButtonClasses(activeIdx);
-    const ag = cachedTabGeoms[activeIdx];
-    if (ag) {
-      tx = ag.left;
-      tw = ag.width;
-      dockMaskDirty = true;
-    } else {
-      measureTabGeometry(false);
-    }
-    // Single target snap — zero momentum carry-over on rapid taps or reversals
-    vx = 0;
-    vw = 0;
-    snapTargetIdx = safeIdx;
-    snapCommitPending = false;
-    motionMode = Math.abs(tx - x) > 0.35 || Math.abs(tw - w) > 0.35 ? 'snap' : 'idle';
+    tabButtons.forEach((btn, i) => {
+      btn.setAttribute('aria-selected', i === activeIdx ? 'true' : 'false');
+      btn.classList.toggle('is-active', i === activeIdx);
+    });
+    measureTabGeometry(false);
     wake();
     if (emit && changed && typeof onSelectCb === 'function') {
       onSelectCb(tabs[activeIdx].id);
@@ -1716,13 +1400,40 @@ function createLiquidGlassNavController(tabs) {
   }
 
   function getDockBounds() {
-    if (cachedDockBounds) return cachedDockBounds;
-    measureTabGeometry(false);
-    return cachedDockBounds;
+    const first = tabButtons[0];
+    const last = tabButtons[tabButtons.length - 1];
+    if (!first || !last || first.offsetWidth < 4 || last.offsetWidth < 4) return null;
+    const minX = first.offsetLeft + 5;
+    const maxX = last.offsetLeft + 5;
+    return {
+      minX,
+      maxX,
+      avgStep: Math.max(24, (maxX - minX) / Math.max(1, tabButtons.length - 1))
+    };
+  }
+
+  function getDockAvgStep() {
+    return getDockBounds()?.avgStep || 64;
   }
 
   function findDockClosestIndex(bubbleCenter) {
-    return findNearestUnlockedIndex(cachedTabGeoms, bubbleCenter, null, activeIdx);
+    let best = activeIdx;
+    let bestDist = Infinity;
+    tabButtons.forEach((btn, i) => {
+      const center = btn.offsetLeft + btn.offsetWidth * 0.5 + 5;
+      const dist = Math.abs(bubbleCenter - center);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    });
+    return best;
+  }
+
+  function cancelDockWheel() {
+    dockWheelActive = false;
+    dockWheelSettling = false;
+    dockWheelReducedAccum = 0;
   }
 
   dock.addEventListener(
@@ -1736,91 +1447,64 @@ function createLiquidGlassNavController(tabs) {
       const normPx = normalizeWheelDelta(e, 'x');
       if (!normPx) return;
 
+      const atEnd =
+        activeIdx >= tabs.length - 1 &&
+        x >= bounds.maxX - 1.2 &&
+        (!dockWheelActive || dockWheelTargetX >= bounds.maxX - 0.5);
+      const atStart =
+        activeIdx <= 0 &&
+        x <= bounds.minX + 1.2 &&
+        (!dockWheelActive || dockWheelTargetX <= bounds.minX + 0.5);
+      if ((normPx > 0 && atEnd) || (normPx < 0 && atStart)) {
+        cancelDockWheel();
+        return;
+      }
+
       e.preventDefault();
       e.stopPropagation();
 
-      const stepFrac = computeSliderWheelStepFraction(normPx, TAB_BAR_WHEEL_OPTIONS);
+      const stepFrac = computeSliderWheelStepFraction(normPx);
       if (!stepFrac) return;
 
       if (reduceMotion) {
         const now = performance.now();
         if ((dockWheelReducedAccum > 0 && stepFrac < 0) || (dockWheelReducedAccum < 0 && stepFrac > 0)) {
           dockWheelReducedAccum = 0;
-          dockWheelLastReducedAt = 0;
         }
         dockWheelReducedAccum += stepFrac;
         if (Math.abs(dockWheelReducedAccum) < 0.45) return;
-        if (now - dockWheelLastReducedAt < 180) {
+        if (now - dockWheelLastReducedAt < 240) {
           dockWheelReducedAccum = 0;
           return;
         }
         const dir = dockWheelReducedAccum > 0 ? 1 : -1;
         dockWheelReducedAccum = 0;
         dockWheelLastReducedAt = now;
-        markNavWheelScrub(320);
         selectByIndex(activeIdx + dir, true);
         return;
       }
 
-      // Cancel any running snap immediately; move directly from live position with ZERO momentum/coast
-      if (dockWheelSnapTimer) {
-        clearTimeout(dockWheelSnapTimer);
-        dockWheelSnapTimer = 0;
+      if (!dockWheelActive) {
+        dockWheelTargetX = x;
       }
-      motionMode = 'wheel';
-      snapTargetIdx = -1;
-      snapCommitPending = false;
-      vx = 0;
-      vw = 0;
-
-      const stepped = stepDirectNavWheelPosition({
-        currentPos: x,
-        stepDelta: stepFrac * bounds.avgStep,
-        minPos: bounds.minX,
-        maxPos: bounds.maxX
-      });
-      x = stepped.pos;
-      w = interpolateTabExtent(cachedTabGeoms, x + w * 0.5, w);
-      tx = x;
-      tw = w;
-
-      // Update lightweight preview state without committing or re-rendering mid-scrub
-      const nearest = findDockClosestIndex(x + w * 0.5);
-      if (nearest !== dockWheelPreviewIdx) {
-        dockWheelPreviewIdx = nearest;
-      }
-
-      markNavWheelScrub(320);
-      applyBubbleDom(0);
-      renderWebGL();
-
-      // Pill halts immediately when wheel stops; after brief idle, run ONE single gentle snap
-      dockWheelSnapTimer = setTimeout(beginDockSingleWheelSnap, NAV_WHEEL_SETTLE_DELAY_MS);
+      dockWheelSettling = false;
+      dockWheelActive = true;
+      const maxLead = bounds.avgStep * 0.72;
+      const rawNext = dockWheelTargetX + stepFrac * bounds.avgStep;
+      const leadClamped = Math.max(x - maxLead, Math.min(x + maxLead, rawNext));
+      dockWheelTargetX = Math.max(bounds.minX, Math.min(bounds.maxX, leadClamped));
+      dockWheelSettleAt = performance.now() + 150;
+      wake();
     },
     { passive: false }
   );
 
-  let dockDragHoverIdx = 0;
-  let dockRectOnDown = null;
-  let dockHandledTapUntil = 0;
-
   dock.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    dockHandledTapUntil = 0;
     cancelDockWheel();
-    if (!initializedGeom) {
-      measureTabGeometry(true);
-    }
     dragging = true;
-    motionMode = 'drag';
-    snapTargetIdx = -1;
-    snapCommitPending = false;
-    vx = 0;
-    vw = 0;
     pointerMoved = false;
     activePointerId = e.pointerId;
-    dockDragHoverIdx = activeIdx;
-    dockRectOnDown = dock.getBoundingClientRect();
     try {
       dock.setPointerCapture(e.pointerId);
     } catch {
@@ -1834,128 +1518,91 @@ function createLiquidGlassNavController(tabs) {
   dock.addEventListener('pointermove', (e) => {
     if (!dragging || (activePointerId !== null && e.pointerId !== activePointerId)) return;
     const deltaTotal = e.clientX - startClientX;
-    if (Math.abs(deltaTotal) > 5) {
+    if (Math.abs(deltaTotal) > 6) {
       pointerMoved = true;
     }
     if (!pointerMoved) return;
-
-    // Track finger/cursor 1:1 every frame via compositor-only transform (ZERO layout reads, ZERO mid-drag re-renders)
-    const maxBubbleX = Math.max(5, cachedDockW - w - 5);
-    const liveX = Math.max(5, Math.min(maxBubbleX, startBubbleX + deltaTotal));
-    vx = Math.max(-1800, Math.min(1800, (e.clientX - lastClientX) * 52));
+    tx = Math.max(5, Math.min(dock.clientWidth - w - 5, startBubbleX + deltaTotal));
+    vx = (e.clientX - lastClientX) * 45;
     lastClientX = e.clientX;
-    x = liveX;
-    tx = liveX;
 
-    const best = findDockClosestIndex(liveX + w * 0.5);
-    if (best !== dockDragHoverIdx) {
-      dockDragHoverIdx = best;
+    // Live-switch tabs as soon as the sliding glass lens crosses into the next slot
+    const bubbleCenter = tx + w * 0.5;
+    let best = activeIdx;
+    let bestDist = Infinity;
+    tabButtons.forEach((btn, i) => {
+      const center = btn.offsetLeft + btn.offsetWidth * 0.5 + 5;
+      const dist = Math.abs(bubbleCenter - center);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    });
+    if (best !== activeIdx && tabs[best]) {
+      activeIdx = best;
       tabButtons.forEach((btn, i) => {
-        btn.setAttribute('aria-selected', i === best ? 'true' : 'false');
-        btn.classList.toggle('is-active', i === best);
+        btn.setAttribute('aria-selected', i === activeIdx ? 'true' : 'false');
+        btn.classList.toggle('is-active', i === activeIdx);
       });
+      if (typeof onSelectCb === 'function') {
+        onSelectCb(tabs[best].id);
+      }
     }
 
     wake();
   });
 
-  const finishPointer = (e, cancelled = false) => {
+  const finishPointer = (e) => {
     if (!dragging) return;
-    if (activePointerId !== null && e && e.pointerId !== undefined && e.pointerId !== activePointerId) {
+    if (activePointerId !== null && e.pointerId !== undefined && e.pointerId !== activePointerId) {
       return;
     }
-    const releasedPointerId = activePointerId;
     dragging = false;
     activePointerId = null;
-    if (releasedPointerId !== null) {
-      try {
-        dock.releasePointerCapture(releasedPointerId);
-      } catch {
-        // Ignore if already released
-      }
-    }
 
-    if (cancelled) {
-      const ag = cachedTabGeoms[activeIdx];
-      if (ag) {
-        tx = ag.left;
-        tw = ag.width;
+    const dockRect = dock.getBoundingClientRect();
+    const relX = pointerMoved ? tx + w * 0.5 : e.clientX - dockRect.left;
+    let best = activeIdx;
+    let bestDist = Infinity;
+    tabButtons.forEach((btn, i) => {
+      const center = btn.offsetLeft + btn.offsetWidth * 0.5 + 5;
+      const dist = Math.abs(relX - center);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
       }
-      vx = 0;
-      vw = 0;
-      snapTargetIdx = activeIdx;
-      snapCommitPending = false;
-      motionMode = Math.abs(tx - x) > 0.35 || Math.abs(tw - w) > 0.35 ? 'snap' : 'idle';
-      applyDockActiveButtonClasses(activeIdx);
-      dockMaskDirty = true;
-      wake();
-      return;
-    }
-
-    const baseRect = dockRectOnDown || dock.getBoundingClientRect();
-    dockRectOnDown = null;
-    if (!cachedTabGeoms.length) {
+    });
+    if (!pointerMoved || best !== activeIdx) {
+      selectByIndex(best, true);
+    } else {
       measureTabGeometry(false);
-    }
-    // Use startClientX for taps so lostpointercapture events with clientX === 0 cannot snap to tab 0
-    const relX = pointerMoved
-      ? x + w * 0.5
-      : (Number.isFinite(startClientX) ? startClientX - baseRect.left : x + w * 0.5);
-    const best = findDockClosestIndex(relX);
-    const ag = cachedTabGeoms[best];
-    if (ag) {
-      tx = ag.left;
-      tw = ag.width;
-    }
-    vx = 0;
-    vw = 0;
-    snapTargetIdx = best;
-    snapCommitPending = false;
-    motionMode = Math.abs(tx - x) > 0.35 || Math.abs(tw - w) > 0.35 ? 'snap' : 'idle';
-    dockMaskDirty = true;
-    dockHandledTapUntil = performance.now() + 260;
-    const changed = best !== activeIdx;
-    activeIdx = best;
-    applyDockActiveButtonClasses(activeIdx);
-    wake();
-    if (changed && typeof onSelectCb === 'function' && tabs[activeIdx]) {
-      onSelectCb(tabs[activeIdx].id);
+      wake();
     }
   };
 
-  dock.addEventListener('pointerup', (e) => finishPointer(e, false));
-  dock.addEventListener('pointercancel', (e) => finishPointer(e, true));
-  dock.addEventListener('lostpointercapture', (e) => {
-    if (dragging) {
-      finishPointer(e, false);
-    }
+  dock.addEventListener('pointerup', finishPointer);
+  dock.addEventListener('pointercancel', () => {
+    if (!dragging) return;
+    dragging = false;
+    activePointerId = null;
+    measureTabGeometry(false);
+    wake();
   });
 
   tabButtons.forEach((btn, idx) => {
-    btn.addEventListener('click', (e) => {
-      if (e.isTrusted && e.detail > 0 && performance.now() < dockHandledTapUntil) {
-        dockHandledTapUntil = 0;
-        return;
-      }
-      cancelDockWheel();
-      selectByIndex(idx, true);
-    });
     btn.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        dockHandledTapUntil = 0;
         cancelDockWheel();
         selectByIndex(idx, true);
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        dockHandledTapUntil = 0;
         cancelDockWheel();
         const next = (idx + 1) % tabs.length;
         tabButtons[next].focus();
         selectByIndex(next, true);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        dockHandledTapUntil = 0;
         cancelDockWheel();
         const prev = (idx - 1 + tabs.length) % tabs.length;
         tabButtons[prev].focus();
@@ -1967,12 +1614,9 @@ function createLiquidGlassNavController(tabs) {
   if (typeof ResizeObserver !== 'undefined') {
     new ResizeObserver(() => {
       bgDirty = true;
-      cachedWrapRect = wrapper.getBoundingClientRect();
-      if (measureTabGeometry(false) && motionMode === 'idle') {
+      if (measureTabGeometry(false) && !dragging && !dockWheelActive && !dockWheelSettling) {
         x = tx;
         w = tw;
-        lastRenderedBx = x;
-        lastRenderedCw = w;
       }
       wake();
     }).observe(dock);
@@ -1980,48 +1624,15 @@ function createLiquidGlassNavController(tabs) {
 
   window.addEventListener('resize', () => {
     bgDirty = true;
-    cachedWrapRect = wrapper.getBoundingClientRect();
     measureTabGeometry(false);
     wake();
   });
 
-  if (typeof IntersectionObserver !== 'undefined') {
-    new IntersectionObserver(
-      (entries) => {
-        dockInView = entries[0] ? entries[0].isIntersecting : true;
-        if (dockInView) {
-          bgDirty = true;
-          measureTabGeometry(false);
-          wake();
-        }
-      },
-      { threshold: 0.01 }
-    ).observe(wrapper);
-  }
-  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-    document.addEventListener('visibilitychange', () => {
-      if (isDockVisible()) {
-        bgDirty = true;
-        wake();
-      }
-    });
-  }
-  if (typeof document !== 'undefined' && document.fonts && typeof document.fonts.ready?.then === 'function') {
-    document.fonts.ready.then(() => {
-      if (!wrapper.isConnected) return;
-      if (measureTabGeometry(false) && !dragging && motionMode === 'idle') {
-        x = tx;
-        w = tw;
-        lastRenderedBx = x;
-        lastRenderedCw = w;
-      }
-      wake();
-    }).catch(() => {});
-  }
-
   const handleScroll = () => {
-    // Scroll no longer redraws/uploads the 2D backdrop canvas texture on every scroll frame.
-    // The frosted liquid glass dock stays GPU-composited cleanly at 60fps.
+    if (!boundScrollEl) return;
+    scrollPhase = boundScrollEl.scrollTop || 0;
+    bgDirty = true;
+    wake();
   };
 
   function bindScrollContainer(scrollEl) {
@@ -2030,6 +1641,11 @@ function createLiquidGlassNavController(tabs) {
       boundScrollEl.removeEventListener('scroll', handleScroll);
     }
     boundScrollEl = scrollEl || null;
+    if (boundScrollEl) {
+      boundScrollEl.addEventListener('scroll', handleScroll, { passive: true });
+      scrollPhase = boundScrollEl.scrollTop || 0;
+      bgDirty = true;
+    }
   }
 
   function sync({ activeTab, focusRunning, theme, onSelectTab, scrollContainer }) {
@@ -2039,7 +1655,6 @@ function createLiquidGlassNavController(tabs) {
     if (nextLight !== isLightMode) {
       isLightMode = nextLight;
       bgDirty = true;
-      dockUniformsDirty = true;
     }
     wrapper.classList.toggle('is-light', isLightMode);
     wrapper.classList.toggle('is-dark', !isLightMode);
@@ -2049,37 +1664,21 @@ function createLiquidGlassNavController(tabs) {
     if (bDot) bDot.hidden = !focusRunning;
     if (lDot) lDot.hidden = !focusRunning;
 
-    const wheelOwnsMotion = motionMode === 'wheel' || (motionMode === 'snap' && snapCommitPending);
-    if (!dragging && !wheelOwnsMotion) {
-      const nextIdx = tabs.findIndex((t) => t.id === activeTab);
-      if (nextIdx !== -1 && (nextIdx !== activeIdx || !initializedGeom)) {
-        activeIdx = nextIdx;
-        applyDockActiveButtonClasses(activeIdx);
-        const ag = cachedTabGeoms[activeIdx];
-        if (ag) {
-          tx = ag.left;
-          tw = ag.width;
-          vx = 0;
-          vw = 0;
-          snapTargetIdx = activeIdx;
-          snapCommitPending = false;
-          if (Math.abs(tx - x) > 0.35 || Math.abs(tw - w) > 0.35) {
-            motionMode = 'snap';
-          }
-          dockMaskDirty = true;
-        }
-      }
+    const nextIdx = tabs.findIndex((t) => t.id === activeTab);
+    if (nextIdx !== -1) {
+      activeIdx = nextIdx;
+      tabButtons.forEach((btn, i) => {
+        btn.setAttribute('aria-selected', i === activeIdx ? 'true' : 'false');
+        btn.classList.toggle('is-active', i === activeIdx);
+      });
     }
 
     bindScrollContainer(scrollContainer);
 
     requestAnimationFrame(() => {
       if (!wrapper.isConnected) return;
-      const busyWithWheel = motionMode === 'wheel' || (motionMode === 'snap' && snapCommitPending);
-      if (!dragging && !busyWithWheel) {
-        if (!initializedGeom || cachedDockW < 20) {
-          measureTabGeometry(!initializedGeom);
-        }
+      if (!dragging) {
+        measureTabGeometry(!initializedGeom);
       }
       wake();
     });
@@ -2094,7 +1693,6 @@ function createLiquidGlassNavController(tabs) {
       wrapper.classList.toggle('is-dark', !isLightMode);
     }
     bgDirty = true;
-    dockMaskDirty = true;
     wake();
   }
 
@@ -2255,18 +1853,8 @@ function attachLiquidGlassSlider(track) {
   let lastClientPos = 0;
   let dragVelocity = 0;
   let hoverIdx = activeIdx;
-  let pointerDownBtn = null;
   let suppressClickUntil = 0;
-  let pendingHandledTapClickUntil = 0;
-  // Single mutually-exclusive motion state prevents dual snaps & competing springs
-  let motionMode = 'idle'; // 'idle' | 'drag' | 'wheel' | 'snap'
-  let snapTargetIdx = -1;
-  let snapCommitPending = false;
-  let wheelSnapTimer = 0;
-  let wheelTargetPos = 4;
-  let wheelSettleAt = 0;
-  let wheelMomentumActive = false;
-  let wheelMomentumSettling = false;
+  let wheelSettling = false;
   let reducedWheelAccum = 0;
   let reducedWheelLastStepAt = 0;
 
@@ -2274,19 +1862,7 @@ function attachLiquidGlassSlider(track) {
     return isVertical ? e.clientY : e.clientX;
   }
 
-  let cachedCrossPad = isVertical ? 5 : 4;
-  let cachedCrossBase = isVertical ? 180 : 40;
-  let cachedBtnGeoms = [];
-  let cachedBounds = null;
-  let cachedUnlockedRange = null;
-  let cachedTrackSize = 0;
-  let cachedBaseThumbW = isVertical ? 180 : 60;
-  let cachedBaseThumbH = isVertical ? 44 : 40;
-  let lastLensOrigin = NaN;
-  let maskDirty = true;
-
   function getButtonGeom(idx) {
-    if (cachedBtnGeoms[idx]) return cachedBtnGeoms[idx];
     const btn = buttons[idx];
     if (!btn) return null;
     const start = isVertical ? btn.offsetTop : btn.offsetLeft;
@@ -2296,7 +1872,6 @@ function attachLiquidGlassSlider(track) {
   }
 
   function getTrackBounds() {
-    if (cachedBounds) return cachedBounds;
     const first = getButtonGeom(0);
     const last = getButtonGeom(buttons.length - 1);
     if (!first || !last) return null;
@@ -2306,39 +1881,12 @@ function attachLiquidGlassSlider(track) {
     };
   }
 
-  function applySliderSettledMask(pos, ext) {
-    if (isVertical) {
-      track.style.setProperty('--lg-lens-t0', `${(pos - 2).toFixed(2)}px`);
-      track.style.setProperty('--lg-lens-t1', `${(pos + 2).toFixed(2)}px`);
-      track.style.setProperty('--lg-lens-b1', `${(pos + ext - 2).toFixed(2)}px`);
-      track.style.setProperty('--lg-lens-b0', `${(pos + ext + 2).toFixed(2)}px`);
-    } else {
-      track.style.setProperty('--lg-lens-l0', `${(pos - 2).toFixed(2)}px`);
-      track.style.setProperty('--lg-lens-l1', `${(pos + 2).toFixed(2)}px`);
-      track.style.setProperty('--lg-lens-r1', `${(pos + ext - 2).toFixed(2)}px`);
-      track.style.setProperty('--lg-lens-r0', `${(pos + ext + 2).toFixed(2)}px`);
-    }
-    maskDirty = false;
-  }
+  let cachedCrossPad = isVertical ? 5 : 4;
+  let cachedCrossBase = isVertical ? 180 : 40;
 
   function syncLensLayout() {
-    const trackSize = isVertical ? track.clientHeight : track.clientWidth;
-    if (trackSize < 20) return false;
-    const nextGeoms = [];
-    for (let i = 0; i < buttons.length; i++) {
-      const btn = buttons[i];
-      const start = isVertical ? btn.offsetTop : btn.offsetLeft;
-      const size = isVertical ? btn.offsetHeight : btn.offsetWidth;
-      if (size < 4) return false;
-      nextGeoms.push({ start, size });
-    }
-    cachedBtnGeoms = nextGeoms;
-    cachedTrackSize = trackSize;
-    cachedBounds = {
-      minPos: nextGeoms[0].start,
-      maxPos: nextGeoms[nextGeoms.length - 1].start + nextGeoms[nextGeoms.length - 1].size
-    };
-    const bounds = cachedBounds;
+    const bounds = getTrackBounds();
+    if (!bounds) return false;
     const innerSpan = Math.max(20, bounds.maxPos - bounds.minPos);
     const firstBtn = buttons[0];
     if (isVertical) {
@@ -2349,8 +1897,6 @@ function attachLiquidGlassSlider(track) {
       );
       lensTrack.style.height = `${innerSpan.toFixed(2)}px`;
       lensTrack.style.width = `${cachedCrossBase.toFixed(2)}px`;
-      cachedBaseThumbW = cachedCrossBase;
-      cachedBaseThumbH = Math.max(28, nextGeoms[activeIdx]?.size || nextGeoms[0].size);
     } else {
       cachedCrossPad = firstBtn ? firstBtn.offsetTop : 4;
       cachedCrossBase = Math.max(
@@ -2359,16 +1905,10 @@ function attachLiquidGlassSlider(track) {
       );
       lensTrack.style.width = `${innerSpan.toFixed(2)}px`;
       lensTrack.style.height = `${cachedCrossBase.toFixed(2)}px`;
-      cachedBaseThumbW = Math.max(24, nextGeoms[activeIdx]?.size || nextGeoms[0].size);
-      cachedBaseThumbH = cachedCrossBase;
     }
-    // Set thumb base width/height strictly during layout sync, never per animation frame
-    thumb.style.width = `${cachedBaseThumbW.toFixed(2)}px`;
-    thumb.style.height = `${cachedBaseThumbH.toFixed(2)}px`;
-    maskDirty = true;
-
     for (let i = 0; i < buttons.length; i++) {
-      const g = nextGeoms[i];
+      const g = getButtonGeom(i);
+      if (!g) continue;
       const li = lensItems[i];
       if (isVertical) {
         buttons[i].style.setProperty('--btn-t', `${g.start.toFixed(2)}px`);
@@ -2386,44 +1926,25 @@ function attachLiquidGlassSlider(track) {
         }
       }
     }
-    let firstUnlocked = -1;
-    let lastUnlocked = -1;
-    for (let i = 0; i < buttons.length; i++) {
-      if (buttons[i].dataset.locked === '1') continue;
-      if (firstUnlocked === -1) firstUnlocked = i;
-      lastUnlocked = i;
-    }
-    if (firstUnlocked !== -1 && lastUnlocked > firstUnlocked) {
-      const firstG = nextGeoms[firstUnlocked];
-      const lastG = nextGeoms[lastUnlocked];
-      cachedUnlockedRange = {
-        firstIdx: firstUnlocked,
-        lastIdx: lastUnlocked,
-        minPos: firstG.start,
-        maxPos: lastG.start,
-        avgStep: Math.max(24, (lastG.start - firstG.start) / Math.max(1, lastUnlocked - firstUnlocked))
-      };
-    } else {
-      cachedUnlockedRange = null;
-    }
     return true;
   }
 
   function findClosestButtonIndex(centerPos) {
-    return findNearestUnlockedIndex(cachedBtnGeoms, centerPos, null, activeIdx);
-  }
-
-  function findClosestUnlockedButtonIndex(centerPos) {
-    return findNearestUnlockedIndex(
-      cachedBtnGeoms,
-      centerPos,
-      (i) => Boolean(buttons[i] && buttons[i].dataset.locked === '1'),
-      activeIdx
-    );
+    let bestIdx = activeIdx;
+    let bestDist = Infinity;
+    for (let i = 0; i < buttons.length; i++) {
+      const g = getButtonGeom(i);
+      if (!g) continue;
+      const dist = Math.abs(g.start + g.size * 0.5 - centerPos);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
   }
 
   function setHoverHighlight(idx) {
-    if (hoverIdx === idx) return;
     hoverIdx = idx;
     buttons.forEach((btn, i) => {
       btn.classList.toggle('is-drag-target', dragging && i === idx);
@@ -2432,7 +1953,7 @@ function attachLiquidGlassSlider(track) {
   }
 
   function saveState(idxOverride) {
-    const trackSize = cachedTrackSize || (isVertical ? track.clientHeight || 0 : track.clientWidth || 0);
+    const trackSize = isVertical ? track.clientHeight || 0 : track.clientWidth || 0;
     if (trackSize < 10) return;
     sliderMemory.set(sliderId, {
       x,
@@ -2444,13 +1965,12 @@ function attachLiquidGlassSlider(track) {
     });
   }
 
-  function applyThumbTransform(isSettled = false) {
+  function applyThumbTransform() {
     const bounds = getTrackBounds();
-    const signedVelocity = dragging ? dragVelocity : vx;
-    const speed = Math.abs(signedVelocity);
+    const speed = dragging ? Math.abs(dragVelocity) : Math.abs(vx);
     const stretchGain = reduceMotion
       ? 0
-      : Math.min(speed * 0.00026 * CFG.dragStretch, 0.14);
+      : Math.min(speed * 0.00028 * CFG.dragStretch, 0.16);
 
     const maxSpan = bounds ? Math.max(24, bounds.maxPos - bounds.minPos) : Math.max(24, w);
     const minPos = bounds ? bounds.minPos : 4;
@@ -2460,93 +1980,73 @@ function attachLiquidGlassSlider(track) {
       const padX = cachedCrossPad;
       const baseW = cachedCrossBase;
 
-      const biasedY = computeLeadingEdgeVelocityBias({
-        pos: x,
-        size: Math.max(28, w),
-        velocity: signedVelocity,
-        stretchGain: stretchGain * 0.72,
-        minPos,
-        maxPos,
-        reducedMotion: reduceMotion
-      });
+      const syF = 1 + stretchGain * 0.72;
+      const sxF = 1 / Math.sqrt(1 + stretchGain * 0.34);
 
-      const ch = biasedY.extendedSize;
-      const by = biasedY.offsetPos;
-      const cw = baseW * (1 - (1 - biasedY.crossScale) * 0.55);
+      const ch = Math.min(maxSpan, Math.max(28, w * syF));
+      const by = Math.max(minPos, Math.min(maxPos - ch, x + (w - ch) * 0.5));
+      const cw = baseW * sxF;
       const dx = padX + (baseW - cw) * 0.5;
 
-      // Compositor-only transform (zero per-frame width/height layout writes)
-      const sx = cw / Math.max(1, cachedBaseThumbW);
-      const sy = ch / Math.max(1, cachedBaseThumbH);
-      thumb.style.transform = `translate3d(${dx.toFixed(2)}px, ${by.toFixed(2)}px, 0) scale3d(${sx.toFixed(4)}, ${sy.toFixed(4)}, 1)`;
+      thumb.style.width = `${cw.toFixed(2)}px`;
+      thumb.style.height = `${ch.toFixed(2)}px`;
+      thumb.style.transform = `translate3d(${dx.toFixed(2)}px, ${by.toFixed(2)}px, 0)`;
 
-      if (isSettled && maskDirty) {
-        applySliderSettledMask(by, ch);
-      }
+      // Vertical feathered mask coordinates so base rail items never double beneath the lens
+      track.style.setProperty('--lg-lens-t0', `${(by - 2).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-t1', `${(by + 2).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-b1', `${(by + ch - 2).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-b0', `${(by + ch + 2).toFixed(2)}px`);
 
+      // Pixel-lock cloned rail labels directly over the real buttons (compensate 1px border & squash)
       const localTop = by - minPos;
       const lensOffsetX = padX - dx - 1;
       const lensOffsetY = -localTop - 1;
-      const zoomScale = reduceMotion ? 1 : dragging ? 1.03 : 1.015;
-      const invSx = zoomScale / Math.max(0.25, sx);
-      const invSy = zoomScale / Math.max(0.25, sy);
-      const originY = localTop + ch * 0.5;
-      if (!(Math.abs(originY - lastLensOrigin) < 0.5)) {
-        lastLensOrigin = originY;
-        lensTrack.style.transformOrigin = `22px ${originY.toFixed(2)}px`;
-      }
-      lensTrack.style.transform = `translate3d(${lensOffsetX.toFixed(2)}px, ${lensOffsetY.toFixed(2)}px, 0) scale3d(${invSx.toFixed(4)}, ${invSy.toFixed(4)}, 1)`;
+      const zoomScale = reduceMotion ? 1 : dragging ? 1.032 : 1.018;
+      lensTrack.style.transformOrigin = `22px ${(localTop + ch * 0.5).toFixed(2)}px`;
+      lensTrack.style.transform = `translate3d(${lensOffsetX.toFixed(2)}px, ${lensOffsetY.toFixed(2)}px, 0) scale(${zoomScale.toFixed(3)})`;
     } else {
       const padY = cachedCrossPad;
       const baseH = cachedCrossBase;
-      const biasedX = computeLeadingEdgeVelocityBias({
-        pos: x,
-        size: Math.max(24, w),
-        velocity: signedVelocity,
-        stretchGain,
-        minPos,
-        maxPos,
-        reducedMotion: reduceMotion
-      });
+      const sxF = 1 + stretchGain;
+      const syF = 1 / Math.sqrt(sxF);
 
-      const cw = biasedX.extendedSize;
-      const bx = biasedX.offsetPos;
-      const ch = baseH * biasedX.crossScale;
+      const cw = Math.min(maxSpan, Math.max(24, w * sxF));
+      const bx = Math.max(minPos, Math.min(maxPos - cw, x + (w - cw) * 0.5));
+      const ch = baseH * syF;
       const by = padY + (baseH - ch) * 0.5;
 
-      // Compositor-only transform (zero per-frame width/height layout writes)
-      const sx = cw / Math.max(1, cachedBaseThumbW);
-      const sy = ch / Math.max(1, cachedBaseThumbH);
-      thumb.style.transform = `translate3d(${bx.toFixed(2)}px, ${by.toFixed(2)}px, 0) scale3d(${sx.toFixed(4)}, ${sy.toFixed(4)}, 1)`;
+      thumb.style.width = `${cw.toFixed(2)}px`;
+      thumb.style.height = `${ch.toFixed(2)}px`;
+      thumb.style.transform = `translate3d(${bx.toFixed(2)}px, ${by.toFixed(2)}px, 0)`;
 
-      if (isSettled && maskDirty) {
-        applySliderSettledMask(bx, cw);
-      }
+      // Update base-track feathered mask coordinates so base text never doubles beneath the lens
+      track.style.setProperty('--lg-lens-l0', `${(bx - 2).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-l1', `${(bx + 2).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-r1', `${(bx + cw - 2).toFixed(2)}px`);
+      track.style.setProperty('--lg-lens-r0', `${(bx + cw + 2).toFixed(2)}px`);
 
+      // Pixel-lock cloned inner labels directly over the real buttons (compensate 1px border & squash)
       const localLeft = bx - minPos;
       const lensOffsetX = -localLeft - 1;
       const lensOffsetY = padY - by - 1;
       const zoomScale = reduceMotion
         ? 1
         : dragging
-          ? Math.min(1.09, 1 + (CFG.lensZoom - 1) * 0.3)
-          : Math.min(1.06, 1 + (CFG.lensZoom - 1) * 0.22);
-      const invSx = zoomScale / Math.max(0.25, sx);
-      const invSy = zoomScale / Math.max(0.25, sy);
-      const originX = localLeft + cw * 0.5;
-      if (!(Math.abs(originX - lastLensOrigin) < 0.5)) {
-        lastLensOrigin = originX;
-        lensTrack.style.transformOrigin = `${originX.toFixed(2)}px ${(baseH * 0.5).toFixed(2)}px`;
-      }
-      lensTrack.style.transform = `translate3d(${lensOffsetX.toFixed(2)}px, ${lensOffsetY.toFixed(2)}px, 0) scale3d(${invSx.toFixed(4)}, ${invSy.toFixed(4)}, 1)`;
+          ? Math.min(1.1, 1 + (CFG.lensZoom - 1) * 0.34)
+          : Math.min(1.07, 1 + (CFG.lensZoom - 1) * 0.24);
+      lensTrack.style.transformOrigin = `${(localLeft + cw * 0.5).toFixed(2)}px ${(baseH * 0.5).toFixed(2)}px`;
+      lensTrack.style.transform = `translate3d(${lensOffsetX.toFixed(2)}px, ${lensOffsetY.toFixed(2)}px, 0) scale(${zoomScale.toFixed(3)})`;
     }
   }
 
   function measureTarget(useMemory = false) {
-    if (!syncLensLayout()) return false;
+    const trackSize = isVertical ? track.clientHeight : track.clientWidth;
+    if (trackSize < 20) return false;
     const g = getButtonGeom(activeIdx);
     if (!g) return false;
-    const trackSize = cachedTrackSize;
+
+    syncLensLayout();
     tx = g.start;
     tw = g.size;
 
@@ -2555,31 +2055,24 @@ function attachLiquidGlassSlider(track) {
       if (!reduceMotion && prev && Math.abs(prev.trackSize - trackSize) < 48) {
         x = prev.x;
         w = prev.w;
-        // Never inherit stale momentum velocity across re-renders
-        vx = 0;
-        vw = 0;
-        motionMode = Math.abs(tx - x) > 0.35 || Math.abs(tw - w) > 0.35 ? 'snap' : 'idle';
-        snapTargetIdx = activeIdx;
-        snapCommitPending = false;
+        vx = prev.vx * 0.65;
+        vw = prev.vw * 0.65;
       } else {
         x = tx;
         w = tw;
         vx = 0;
         vw = 0;
-        motionMode = 'idle';
       }
       initialized = true;
       track.classList.add('has-lens');
       thumb.classList.add('is-ready');
-      maskDirty = true;
-      applyThumbTransform(Math.abs(tx - x) < 0.25);
+      applyThumbTransform();
       saveState(activeIdx);
     }
     return true;
   }
 
   function getUnlockedSliderRange() {
-    if (cachedUnlockedRange) return cachedUnlockedRange;
     let firstIdx = -1;
     let lastIdx = -1;
     for (let i = 0; i < buttons.length; i++) {
@@ -2591,73 +2084,19 @@ function attachLiquidGlassSlider(track) {
     const firstG = getButtonGeom(firstIdx);
     const lastG = getButtonGeom(lastIdx);
     if (!firstG || !lastG) return null;
-    cachedUnlockedRange = {
+    return {
       firstIdx,
       lastIdx,
       minPos: firstG.start,
       maxPos: lastG.start,
       avgStep: Math.max(24, (lastG.start - firstG.start) / Math.max(1, lastIdx - firstIdx))
     };
-    return cachedUnlockedRange;
   }
 
   function clearWheelState() {
-    if (wheelSnapTimer) {
-      clearTimeout(wheelSnapTimer);
-      wheelSnapTimer = 0;
-    }
-    wheelMomentumActive = false;
-    wheelMomentumSettling = false;
-    wheelSettleAt = 0;
     sliderWheelMemory.delete(sliderId);
+    wheelSettling = false;
     reducedWheelAccum = 0;
-    if (motionMode === 'wheel' || (motionMode === 'snap' && snapCommitPending)) {
-      motionMode = 'idle';
-      snapTargetIdx = -1;
-      snapCommitPending = false;
-      vx = 0;
-      vw = 0;
-    }
-  }
-
-  function beginSingleWheelSnap() {
-    wheelSnapTimer = 0;
-    sliderWheelMemory.delete(sliderId);
-    if (dragging || !track.isConnected || motionMode !== 'wheel') return;
-    const destIdx = findClosestUnlockedButtonIndex(x + w * 0.5);
-    const g = getButtonGeom(destIdx);
-    if (!g) {
-      motionMode = 'idle';
-      return;
-    }
-    const targetBtn = buttons[destIdx];
-    const isLocked = Boolean(targetBtn && targetBtn.dataset.locked === '1');
-    const changed = Boolean(targetBtn && !isLocked && destIdx !== activeIdx);
-    motionMode = 'snap';
-    snapTargetIdx = destIdx;
-    snapCommitPending = false;
-    tx = g.start;
-    tw = g.size;
-    vx = 0;
-    vw = 0;
-    maskDirty = true;
-    track.classList.add('is-animating');
-    // Commit tab switch immediately as the single snap starts so pill glide and tab content finish together
-    if (changed) {
-      activeIdx = destIdx;
-      saveState(destIdx);
-      if (
-        sliderId === 'desktop-rail-nav' ||
-        sliderId === 'demo-desktop-rail-nav' ||
-        track.classList.contains('desktop-rail-nav')
-      ) {
-        markNavWheelScrub(320);
-      }
-      startLoop();
-      targetBtn.click();
-      return;
-    }
-    startLoop();
   }
 
   function tick(now) {
@@ -2666,136 +2105,129 @@ function attachLiquidGlassSlider(track) {
 
     const dt = Math.min(0.032, Math.max(0.004, (now - lastTs) / 1000));
     lastTs = now;
-    let completedSnapIdx = null;
+
+    const wheelMem = sliderWheelMemory.get(sliderId);
 
     if (dragging) {
-      dragVelocity = 0;
-      vx = 0;
-      vw = 0;
-    } else if (wheelMomentumActive || wheelMomentumSettling) {
-      // Non-tab-bar sliders preserve v144 smooth momentum chasing-target feel
-      const mem = sliderWheelMemory.get(sliderId);
-      const range = getUnlockedSliderRange();
-      const targetPos = wheelMomentumActive ? wheelTargetPos : tx;
+      dragVelocity *= 0.78;
+    } else if (wheelMem && wheelMem.active) {
       if (reduceMotion) {
-        x = targetPos;
+        clearWheelState();
+        x = tx;
         w = tw;
         vx = 0;
         vw = 0;
-        wheelMomentumActive = false;
-        wheelMomentumSettling = false;
-        sliderWheelMemory.delete(sliderId);
       } else {
+        const range = getUnlockedSliderRange();
+        const avgStep = range ? range.avgStep : 48;
         const prevX = x;
-        const maxSpeed = range ? Math.max(260, range.avgStep * 6.5) : 520;
-        x = stepCriticallyDamped(x, targetPos, dt, wheelMomentumActive ? 13 : NAV_SNAP_LAMBDA, maxSpeed);
-        w = interpolateTabExtent(cachedBtnGeoms, x + w * 0.5, w);
-        vx = Math.max(-720, Math.min(720, (x - prevX) / dt));
+        const clampedTarget = range
+          ? Math.max(range.minPos, Math.min(range.maxPos, wheelMem.targetPos))
+          : wheelMem.targetPos;
+        wheelMem.targetPos = clampedTarget;
+
+        x = stepCriticallyDamped(x, clampedTarget, dt, 13, avgStep * 3.4);
+        vx = Math.max(-avgStep * 3.4, Math.min(avgStep * 3.4, (x - prevX) / dt));
         vw = 0;
-        if (wheelMomentumActive && mem && now >= wheelSettleAt && Math.abs(targetPos - x) <= 1.5) {
-          wheelMomentumActive = false;
-          wheelMomentumSettling = true;
-          const destIdx = findClosestUnlockedButtonIndex(x + w * 0.5);
-          const g = getButtonGeom(destIdx);
+
+        const nearest = findClosestButtonIndex(x + w * 0.5);
+        const nearestGeom = getButtonGeom(nearest);
+        if (nearestGeom) {
+          w = stepCriticallyDamped(w, nearestGeom.size, dt, 14);
+        }
+
+        if (nearest !== wheelMem.lastTriggeredIdx) {
+          const targetBtn = buttons[nearest];
+          const isLocked = Boolean(targetBtn && targetBtn.dataset.locked === '1');
+          if (targetBtn && !isLocked) {
+            wheelMem.lastTriggeredIdx = nearest;
+            activeIdx = nearest;
+            tx = nearestGeom ? nearestGeom.start : tx;
+            tw = nearestGeom ? nearestGeom.size : tw;
+            saveState(nearest);
+            targetBtn.click();
+          }
+        }
+
+        if (now >= wheelMem.settleAt && Math.abs(clampedTarget - x) < 1.2) {
+          const snappedIdx = findClosestButtonIndex(x + w * 0.5);
+          const snappedBtn = buttons[snappedIdx];
+          const isLocked = Boolean(snappedBtn && snappedBtn.dataset.locked === '1');
+          const settleIdx = isLocked ? activeIdx : snappedIdx;
+          const g = getButtonGeom(settleIdx);
           if (g) {
             tx = g.start;
             tw = g.size;
-            snapTargetIdx = destIdx;
-            snapCommitPending = true;
           }
           sliderWheelMemory.delete(sliderId);
-        } else if (wheelMomentumSettling && Math.abs(tx - x) <= 0.35 && Math.abs(tw - w) <= 0.35) {
-          x = tx;
-          w = tw;
-          vx = 0;
-          vw = 0;
-          wheelMomentumSettling = false;
-          const finalIdx = snapTargetIdx;
-          const shouldCommit = snapCommitPending;
-          snapTargetIdx = -1;
-          snapCommitPending = false;
-          if (shouldCommit && finalIdx !== -1) {
-            completedSnapIdx = finalIdx;
+          wheelSettling = true;
+          if (settleIdx !== activeIdx && snappedBtn && !isLocked) {
+            activeIdx = settleIdx;
+            saveState(settleIdx);
+            snappedBtn.click();
           }
         }
       }
-    } else if (motionMode === 'wheel') {
-      // Tab bar direct zero-momentum wheel scrub: pill halts immediately where input stops
-      vx = 0;
-      vw = 0;
-    } else if (motionMode === 'snap') {
+    } else if (wheelSettling) {
       if (reduceMotion) {
         x = tx;
         w = tw;
         vx = 0;
         vw = 0;
-        if (snapCommitPending && snapTargetIdx !== -1) {
-          completedSnapIdx = snapTargetIdx;
-        }
-        motionMode = 'idle';
-        snapTargetIdx = -1;
-        snapCommitPending = false;
+        wheelSettling = false;
       } else {
+        const range = getUnlockedSliderRange();
+        const avgStep = range ? range.avgStep : 48;
         const prevX = x;
-        x = stepCriticallyDamped(x, tx, dt, NAV_SNAP_LAMBDA);
-        w = stepCriticallyDamped(w, tw, dt, NAV_SNAP_LAMBDA);
-        vx = Math.max(-720, Math.min(720, (x - prevX) / dt));
+        x = stepCriticallyDamped(x, tx, dt, 14, avgStep * 4.0);
+        w = stepCriticallyDamped(w, tw, dt, 14);
+        vx = Math.max(-avgStep * 4.0, Math.min(avgStep * 4.0, (x - prevX) / dt));
         vw = 0;
-        if (Math.abs(tx - x) <= 0.35 && Math.abs(tw - w) <= 0.35) {
+        if (Math.abs(tx - x) < 0.25 && Math.abs(tw - w) < 0.25) {
           x = tx;
           w = tw;
           vx = 0;
-          vw = 0;
-          const finalIdx = snapTargetIdx;
-          const shouldCommit = snapCommitPending;
-          motionMode = 'idle';
-          snapTargetIdx = -1;
-          snapCommitPending = false;
-          if (shouldCommit && finalIdx !== -1) {
-            completedSnapIdx = finalIdx;
-          }
+          wheelSettling = false;
         }
       }
     } else {
-      x = tx;
-      w = tw;
-      vx = 0;
-      vw = 0;
+      if (reduceMotion) {
+        x = tx;
+        w = tw;
+        vx = 0;
+        vw = 0;
+      } else {
+        const ax = (tx - x) * CFG.stiffness - vx * CFG.damping;
+        vx += ax * dt;
+        x += vx * dt;
+        const aw = (tw - w) * CFG.stiffness - vw * CFG.damping;
+        vw += aw * dt;
+        w += vw * dt;
+      }
     }
 
-    const moving = dragging || wheelMomentumActive || wheelMomentumSettling || motionMode === 'wheel' || motionMode === 'snap';
-    track.classList.toggle('is-animating', moving);
+    applyThumbTransform();
+    saveState(dragging ? hoverIdx : activeIdx);
+
+    const activeWheelAfter = sliderWheelMemory.get(sliderId);
+    const moving =
+      dragging ||
+      Boolean(activeWheelAfter && activeWheelAfter.active) ||
+      wheelSettling ||
+      Math.abs(tx - x) > 0.25 ||
+      Math.abs(tw - w) > 0.25 ||
+      Math.abs(vx) > 0.8 ||
+      Math.abs(vw) > 0.8;
 
     if (moving) {
-      applyThumbTransform(false);
       raf = requestAnimationFrame(tick);
     } else {
       x = tx;
       w = tw;
       vx = 0;
       vw = 0;
-      maskDirty = true;
-      applyThumbTransform(true);
-      if (completedSnapIdx !== null) {
-        const targetBtn = buttons[completedSnapIdx];
-        const isLocked = Boolean(targetBtn && targetBtn.dataset.locked === '1');
-        if (targetBtn && !isLocked && completedSnapIdx !== activeIdx) {
-          activeIdx = completedSnapIdx;
-          saveState(completedSnapIdx);
-          if (
-            sliderId === 'desktop-rail-nav' ||
-            sliderId === 'demo-desktop-rail-nav' ||
-            track.classList.contains('desktop-rail-nav')
-          ) {
-            markNavWheelScrub(320);
-          }
-          targetBtn.click();
-        } else {
-          saveState(activeIdx);
-        }
-      } else {
-        saveState(activeIdx);
-      }
+      applyThumbTransform();
+      saveState(activeIdx);
     }
   }
 
@@ -2816,38 +2248,36 @@ function attachLiquidGlassSlider(track) {
     const normPx = normalizeWheelDelta(e, isVertical ? 'y' : 'x');
     if (!normPx) return false;
 
-    const isPrimaryNavBar =
-      sliderId === 'desktop-rail-nav' ||
-      sliderId === 'demo-desktop-rail-nav' ||
-      track.classList.contains('desktop-rail-nav');
+    const existing = sliderWheelMemory.get(sliderId);
+    const atEnd =
+      activeIdx >= range.lastIdx &&
+      x >= range.maxPos - 1.2 &&
+      (!existing?.active || existing.targetPos >= range.maxPos - 0.5);
+    const atStart =
+      activeIdx <= range.firstIdx &&
+      x <= range.minPos + 1.2 &&
+      (!existing?.active || existing.targetPos <= range.minPos + 0.5);
 
-    const atEnd = activeIdx >= range.lastIdx && x >= range.maxPos - 1.2 && motionMode !== 'wheel' && !wheelMomentumActive;
-    const atStart = activeIdx <= range.firstIdx && x <= range.minPos + 1.2 && motionMode !== 'wheel' && !wheelMomentumActive;
-
-    // Strictly contain wheel scroll at boundaries of horizontal bars (never chain to page scroll)
-    if (!isVertical && ((normPx > 0 && atEnd) || (normPx < 0 && atStart))) {
-      e.preventDefault();
-      e.stopPropagation();
-      return true;
+    // Release wheel at start/end so the page or container scrolls normally instead of trapping the wheel
+    if ((normPx > 0 && atEnd) || (normPx < 0 && atStart)) {
+      clearWheelState();
+      return false;
     }
 
     e.preventDefault();
     e.stopPropagation();
 
-    const stepFrac = isPrimaryNavBar
-      ? computeSliderWheelStepFraction(normPx, TAB_BAR_WHEEL_OPTIONS)
-      : computeSliderWheelStepFraction(normPx);
+    const stepFrac = computeSliderWheelStepFraction(normPx);
     if (!stepFrac) return true;
 
     if (reduceMotion) {
       const now = performance.now();
       if ((reducedWheelAccum > 0 && stepFrac < 0) || (reducedWheelAccum < 0 && stepFrac > 0)) {
         reducedWheelAccum = 0;
-        reducedWheelLastStepAt = 0;
       }
       reducedWheelAccum += stepFrac;
       if (Math.abs(reducedWheelAccum) < 0.45) return true;
-      if (now - reducedWheelLastStepAt < 180) {
+      if (now - reducedWheelLastStepAt < 240) {
         reducedWheelAccum = 0;
         return true;
       }
@@ -2861,67 +2291,32 @@ function attachLiquidGlassSlider(track) {
       }
       if (nextIdx >= range.firstIdx && nextIdx <= range.lastIdx && nextIdx !== activeIdx) {
         saveState(activeIdx);
-        if (isPrimaryNavBar) markNavWheelScrub(320);
         buttons[nextIdx].click();
       }
       return true;
     }
 
-    // Primary tab bar ONLY: faster gain, zero momentum/coast, pill halts immediately where input stops
-    if (isPrimaryNavBar) {
-      if (wheelSnapTimer) {
-        clearTimeout(wheelSnapTimer);
-        wheelSnapTimer = 0;
-      }
-      wheelMomentumActive = false;
-      wheelMomentumSettling = false;
-      motionMode = 'wheel';
-      snapTargetIdx = -1;
-      snapCommitPending = false;
-      vx = 0;
-      vw = 0;
-      sliderWheelMemory.set(sliderId, { active: true });
-      track.classList.remove('is-inactive');
-      track.classList.add('is-animating');
-
-      const stepped = stepDirectNavWheelPosition({
-        currentPos: x,
-        stepDelta: stepFrac * range.avgStep,
-        minPos: range.minPos,
-        maxPos: range.maxPos
-      });
-      x = stepped.pos;
-      w = interpolateTabExtent(cachedBtnGeoms, x + w * 0.5, w);
-      tx = x;
-      tw = w;
-
-      markNavWheelScrub(320);
-      applyThumbTransform(false);
-      wheelSnapTimer = setTimeout(beginSingleWheelSnap, NAV_WHEEL_SETTLE_DELAY_MS);
-      return true;
+    let mem = existing;
+    if (!mem || !mem.active) {
+      mem = {
+        active: true,
+        targetPos: x,
+        settleAt: 0,
+        lastTriggeredIdx: activeIdx
+      };
+      sliderWheelMemory.set(sliderId, mem);
     }
 
-    // Other bars (Due, Classes day strip, Focus, etc.): keep v144 smooth momentum chasing-target feel
-    const prevTarget = wheelMomentumActive ? wheelTargetPos : x;
-    const stepped = stepNavWheelTarget({
-      currentPos: x,
-      targetPos: prevTarget,
-      velocity: vx,
-      stepDelta: stepFrac * range.avgStep,
-      minPos: range.minPos,
-      maxPos: range.maxPos,
-      maxLead: range.avgStep * 0.72
-    });
-    wheelMomentumActive = true;
-    wheelMomentumSettling = false;
-    wheelTargetPos = stepped.targetPos;
-    vx = stepped.velocity;
-    wheelSettleAt = performance.now() + 140;
-    snapTargetIdx = -1;
-    snapCommitPending = false;
-    sliderWheelMemory.set(sliderId, { active: true, targetPos: wheelTargetPos, settleAt: wheelSettleAt });
+    wheelSettling = false;
     track.classList.remove('is-inactive');
-    track.classList.add('is-animating');
+
+    // Proportional capped glide with bounded lead so one scroll never jumps to start/end
+    const maxLead = range.avgStep * 0.72;
+    const rawNext = mem.targetPos + stepFrac * range.avgStep;
+    const leadClamped = Math.max(x - maxLead, Math.min(x + maxLead, rawNext));
+    mem.targetPos = Math.max(range.minPos, Math.min(range.maxPos, leadClamped));
+    mem.settleAt = performance.now() + 150;
+
     startLoop();
     return true;
   }
@@ -2929,23 +2324,14 @@ function attachLiquidGlassSlider(track) {
   track._lgHandleWheel = handleSliderWheel;
   track.addEventListener('wheel', handleSliderWheel, { passive: false });
 
+  // Capture-phase click filter prevents a drag-release from triggering the wrong segment
   track.addEventListener(
     'click',
     (e) => {
-      const isTrustedPointerClick = e.isTrusted && (e.detail === undefined || e.detail > 0);
-      if (isTrustedPointerClick && performance.now() < suppressClickUntil) {
+      if (performance.now() < suppressClickUntil && e.isTrusted) {
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
-      }
-      if (isTrustedPointerClick && pendingHandledTapClickUntil > 0) {
-        const withinTapWindow = performance.now() < pendingHandledTapClickUntil;
-        pendingHandledTapClickUntil = 0;
-        if (withinTapWindow) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          return;
-        }
       }
       if (e.isTrusted) {
         clearWheelState();
@@ -2958,7 +2344,6 @@ function attachLiquidGlassSlider(track) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (track.dataset.lgDisabled === '1') return;
     if (!initialized && !measureTarget(false)) return;
-    pendingHandledTapClickUntil = 0;
     clearWheelState();
 
     pointerDown = true;
@@ -2970,22 +2355,9 @@ function attachLiquidGlassSlider(track) {
     lastClientPos = startClientPos;
     dragVelocity = 0;
 
-    const hitBtn = e.target instanceof Element ? e.target.closest('button') : null;
-    pointerDownBtn = hitBtn && track.contains(hitBtn) ? hitBtn : null;
-
+    // If user starts pressing away from the current thumb, anchor drag around press point
     const trackRect = track.getBoundingClientRect();
     const localPos = isVertical ? e.clientY - trackRect.top : e.clientX - trackRect.left;
-    if (!pointerDownBtn) {
-      const isPrimaryNavBar =
-        sliderId === 'desktop-rail-nav' ||
-        sliderId === 'demo-desktop-rail-nav' ||
-        track.classList.contains('desktop-rail-nav');
-      const bounds = getTrackBounds();
-      if (isPrimaryNavBar && bounds && localPos >= bounds.minPos && localPos <= bounds.maxPos) {
-        const nearIdx = findClosestUnlockedButtonIndex(localPos);
-        pointerDownBtn = buttons[nearIdx] || null;
-      }
-    }
     if (localPos >= x && localPos <= x + w) {
       startThumbPos = x;
     } else {
@@ -2994,11 +2366,6 @@ function attachLiquidGlassSlider(track) {
       startThumbPos = bounds
         ? Math.max(bounds.minPos, Math.min(bounds.maxPos - w, targetCenter))
         : x;
-    }
-    try {
-      track.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic events
     }
   });
 
@@ -3011,27 +2378,41 @@ function attachLiquidGlassSlider(track) {
     const deltaPos = curClientPos - startClientPos;
     const frameDelta = curClientPos - lastClientPos;
     lastClientPos = curClientPos;
-    dragVelocity = Math.max(-1800, Math.min(1800, frameDelta * 56));
+    dragVelocity = frameDelta * 56;
     if (activeSliderDrag && activeSliderDrag.sliderId === sliderId) {
       activeSliderDrag.lastClientPos = lastClientPos;
       activeSliderDrag.dragVelocity = dragVelocity;
     }
 
-    // Track finger/cursor 1:1 every frame via compositor-only transform (ZERO mid-drag DOM re-renders / click commits!)
     const nextPos = Math.max(bounds.minPos, Math.min(bounds.maxPos - w, startThumbPos + deltaPos));
     x = nextPos;
-    tx = nextPos;
 
     const nearest = findClosestButtonIndex(x + w * 0.5);
     const nearestGeom = getButtonGeom(nearest);
     if (nearestGeom) {
       w += (nearestGeom.size - w) * 0.35;
       x = Math.max(bounds.minPos, Math.min(bounds.maxPos - w, x));
-      tx = x;
     }
     setHoverHighlight(nearest);
-    applyThumbTransform(false);
+    applyThumbTransform();
+    saveState(nearest);
     startLoop();
+
+    // Live-switch as soon as the glass lens enters another unlocked segment
+    if (
+      activeSliderDrag &&
+      activeSliderDrag.sliderId === sliderId &&
+      nearest !== activeSliderDrag.lastTriggeredIdx
+    ) {
+      const targetBtn = buttons[nearest];
+      const isLockedTarget = Boolean(targetBtn && targetBtn.dataset.locked === '1');
+      if (targetBtn && !isLockedTarget) {
+        activeSliderDrag.lastTriggeredIdx = nearest;
+        activeIdx = nearest;
+        saveState(nearest);
+        targetBtn.click();
+      }
+    }
   }
 
   track.addEventListener('pointermove', (e) => {
@@ -3042,26 +2423,16 @@ function attachLiquidGlassSlider(track) {
     if (!dragging) {
       const primaryDelta = isVertical ? dy : dx;
       const crossDelta = isVertical ? dx : dy;
+      // Allow perpendicular scrolling if gesture is mostly perpendicular
       if (Math.abs(crossDelta) > 10 && Math.abs(crossDelta) > Math.abs(primaryDelta) * 1.2) {
-        const releasedId = pointerId;
         pointerDown = false;
         pointerId = null;
-        if (releasedId !== null) {
-          try {
-            track.releasePointerCapture(releasedId);
-          } catch {
-            // Ignore if already released
-          }
-        }
         return;
       }
       if (Math.abs(primaryDelta) < 5) return;
 
       const wasInactive = track.classList.contains('is-inactive');
       dragging = true;
-      motionMode = 'drag';
-      snapTargetIdx = -1;
-      snapCommitPending = false;
       track.classList.remove('is-inactive');
       track.classList.add('is-dragging');
       vx = 0;
@@ -3089,19 +2460,10 @@ function attachLiquidGlassSlider(track) {
     }
     if (!pointerDown) return;
     const wasDragging = dragging;
-    const releasedId = pointerId;
 
     pointerDown = false;
     dragging = false;
     pointerId = null;
-    pointerDownBtn = null;
-    if (releasedId !== null) {
-      try {
-        track.releasePointerCapture(releasedId);
-      } catch {
-        // Ignore if already released
-      }
-    }
     track.classList.remove('is-dragging');
 
     buttons.forEach((btn) => {
@@ -3110,6 +2472,7 @@ function attachLiquidGlassSlider(track) {
 
     if (!wasDragging) return;
 
+    // Prevent browser from dispatching a stray trusted click on whichever button pointerup landed on
     suppressClickUntil = performance.now() + 260;
 
     if (cancelled) {
@@ -3118,12 +2481,6 @@ function attachLiquidGlassSlider(track) {
         tx = g.start;
         tw = g.size;
       }
-      vx = 0;
-      vw = 0;
-      snapTargetIdx = activeIdx;
-      snapCommitPending = false;
-      motionMode = Math.abs(tx - x) > 0.35 || Math.abs(tw - w) > 0.35 ? 'snap' : 'idle';
-      maskDirty = true;
       startLoop();
       return;
     }
@@ -3137,13 +2494,7 @@ function attachLiquidGlassSlider(track) {
       tx = g.start;
       tw = g.size;
     }
-    // Single critically-damped snap on release — zero bounce overshoot into neighboring tab
-    vx = 0;
-    vw = 0;
-    snapTargetIdx = settleIdx;
-    snapCommitPending = false;
-    motionMode = Math.abs(tx - x) > 0.35 || Math.abs(tw - w) > 0.35 ? 'snap' : 'idle';
-    maskDirty = true;
+    vx = dragVelocity * 0.32;
     saveState(settleIdx);
 
     if (snappedIdx !== activeIdx && snappedBtn) {
@@ -3158,77 +2509,19 @@ function attachLiquidGlassSlider(track) {
   }
 
   track.addEventListener('pointerup', (e) => {
-    if (e.pointerId !== pointerId) return;
-    if (dragging) {
-      finishDrag(false);
-    } else {
-      const releasedId = pointerId;
-      const tapBtn = pointerDownBtn;
+    if (e.pointerId === pointerId && !dragging) {
       pointerDown = false;
       pointerId = null;
-      pointerDownBtn = null;
-      if (releasedId !== null) {
-        try {
-          track.releasePointerCapture(releasedId);
-        } catch {
-          // Ignore if already released
-        }
-      }
-      // Dispatch the button click explicitly because pointer capture retargets native click to track
-      clearWheelState();
-      if (tapBtn && track.contains(tapBtn) && !tapBtn.disabled && tapBtn.dataset.locked !== '1') {
-        const tapIdx = buttons.indexOf(tapBtn);
-        pendingHandledTapClickUntil = performance.now() + 260;
-        saveState(activeIdx);
-        if (tapIdx === activeIdx) {
-          const g = getButtonGeom(activeIdx);
-          if (g) {
-            tx = g.start;
-            tw = g.size;
-            if (Math.abs(tx - x) > 0.35 || Math.abs(tw - w) > 0.35) {
-              vx = 0;
-              vw = 0;
-              snapTargetIdx = activeIdx;
-              snapCommitPending = false;
-              motionMode = 'snap';
-              track.classList.add('is-animating');
-              maskDirty = true;
-              startLoop();
-            }
-          }
-        }
-        tapBtn.click();
-      }
     }
   });
   track.addEventListener('pointercancel', (e) => {
-    if (e.pointerId !== pointerId) return;
-    if (dragging) {
-      finishDrag(true);
-    } else {
-      const releasedId = pointerId;
+    if (e.pointerId === pointerId && !dragging) {
       pointerDown = false;
       pointerId = null;
-      pointerDownBtn = null;
-      if (releasedId !== null) {
-        try {
-          track.releasePointerCapture(releasedId);
-        } catch {
-          // Ignore if already released
-        }
-      }
-    }
-  });
-  track.addEventListener('lostpointercapture', (e) => {
-    if (dragging && e.pointerId === pointerId) {
-      finishDrag(false);
-    } else if (e.pointerId === pointerId) {
-      pointerDown = false;
-      pointerId = null;
-      pointerDownBtn = null;
     }
   });
 
+  // Keyboard arrow sliding support
   track.addEventListener('keydown', (e) => {
     const nextKey = isVertical ? 'ArrowDown' : 'ArrowRight';
     const prevKey = isVertical ? 'ArrowUp' : 'ArrowLeft';
@@ -3236,7 +2529,6 @@ function attachLiquidGlassSlider(track) {
       return;
     }
     e.preventDefault();
-    pendingHandledTapClickUntil = 0;
     clearWheelState();
     let nextIdx = activeIdx;
     if (e.key === nextKey) nextIdx = Math.min(buttons.length - 1, activeIdx + 1);
@@ -3251,37 +2543,21 @@ function attachLiquidGlassSlider(track) {
     }
   });
 
+  // Keep thumb smoothly synced when a slider updates active classes/aria-selected in place
   let attrObserver = null;
   function syncActiveFromDom() {
     if (!track.isConnected || dragging) return;
-    if (
-      wheelMomentumActive ||
-      wheelMomentumSettling ||
-      motionMode === 'wheel' ||
-      (motionMode === 'snap' && snapCommitPending)
-    ) {
-      return;
-    }
     const nextIdx = resolveActiveIdx();
     if (nextIdx === activeIdx) return;
     activeIdx = nextIdx;
-    if (!cachedBtnGeoms.length) {
-      syncLensLayout();
+    if (sliderWheelMemory.get(sliderId)?.active) {
+      return;
     }
+    syncLensLayout();
     const g = getButtonGeom(activeIdx);
     if (g) {
       tx = g.start;
       tw = g.size;
-      vx = 0;
-      vw = 0;
-      snapTargetIdx = activeIdx;
-      snapCommitPending = false;
-      const shouldSnap = Math.abs(tx - x) > 0.35 || Math.abs(tw - w) > 0.35;
-      motionMode = shouldSnap ? 'snap' : 'idle';
-      if (shouldSnap) {
-        track.classList.add('is-animating');
-      }
-      maskDirty = true;
       if (!initialized) {
         measureTarget(false);
       }
@@ -3292,11 +2568,7 @@ function attachLiquidGlassSlider(track) {
   if (typeof MutationObserver !== 'undefined') {
     attrObserver = new MutationObserver(() => {
       if (!track.isConnected) {
-        requestAnimationFrame(() => {
-          if (!track.isConnected && attrObserver) {
-            attrObserver.disconnect();
-          }
-        });
+        attrObserver.disconnect();
         return;
       }
       syncActiveFromDom();
@@ -3309,18 +2581,15 @@ function attachLiquidGlassSlider(track) {
     }
   }
 
+  // Re-measure cleanly on viewport/layout resizes
   if (typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver(() => {
       if (!track.isConnected) {
-        requestAnimationFrame(() => {
-          if (!track.isConnected) {
-            ro.disconnect();
-            if (attrObserver) attrObserver.disconnect();
-          }
-        });
+        ro.disconnect();
+        if (attrObserver) attrObserver.disconnect();
         return;
       }
-      if (motionMode === 'idle' && !wheelMomentumActive && !wheelMomentumSettling) {
+      if (!dragging && !sliderWheelMemory.get(sliderId)?.active && !wheelSettling) {
         syncLensLayout();
         const g = getButtonGeom(activeIdx);
         if (g) {
@@ -3332,8 +2601,7 @@ function attachLiquidGlassSlider(track) {
           } else {
             x = tx;
             w = tw;
-            maskDirty = true;
-            applyThumbTransform(true);
+            applyThumbTransform();
             saveState(activeIdx);
           }
         }
@@ -3374,20 +2642,14 @@ function attachLiquidGlassSlider(track) {
       applyThumbTransform();
       return;
     }
-    if (
-      wheelMomentumActive ||
-      wheelMomentumSettling ||
-      motionMode === 'wheel' ||
-      (motionMode === 'snap' && snapCommitPending)
-    ) {
+    if (sliderWheelMemory.get(sliderId)?.active) {
       syncLensLayout();
       applyThumbTransform();
-      if (motionMode === 'snap' || wheelMomentumActive || wheelMomentumSettling) startLoop();
+      startLoop();
       return;
     }
     syncLensLayout();
     const nextIdx = resolveActiveIdx();
-    const changed = nextIdx !== activeIdx;
     activeIdx = nextIdx;
     const g = getButtonGeom(activeIdx);
     if (g) {
@@ -3395,13 +2657,6 @@ function attachLiquidGlassSlider(track) {
       tw = g.size;
       if (!initialized) {
         measureTarget(true);
-      } else if (changed || Math.abs(tx - x) > 0.35 || Math.abs(tw - w) > 0.35) {
-        vx = 0;
-        vw = 0;
-        snapTargetIdx = activeIdx;
-        snapCommitPending = false;
-        motionMode = 'snap';
-        track.classList.add('is-animating');
       }
       startLoop();
     }

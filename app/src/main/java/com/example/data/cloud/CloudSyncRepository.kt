@@ -504,6 +504,14 @@ class CloudSyncRepository(
     private fun geminiChatsCollection(userId: String) = userDocRef(userId).collection("gemini_chats")
     private fun canvasIntegrationDocRef(userId: String) =
         userDocRef(userId).collection("integrations").document("canvas")
+    private fun aiSubscriptionDocRef(userId: String) =
+        userDocRef(userId).collection("ai_access").document("subscription")
+    private fun aiPaymentRequestsCollection() =
+        db.collection("ai_payment_requests")
+    private fun aiPaymentRequestDocRef(userId: String) =
+        aiPaymentRequestsCollection().document(userId)
+    private fun aiReceiptClaimDocRef(receiptHash: String) =
+        db.collection("ai_receipt_claims").document(receiptHash)
     private fun userPresenceCollection() =
         db.collection("user_presence")
     private fun userPresenceDocRef(userId: String) =
@@ -565,6 +573,62 @@ class CloudSyncRepository(
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
                     throw error
+                }
+        )
+    }
+
+    fun observeAiSubscription(userId: String): Flow<CloudAiSubscription?> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/ai_access/subscription"
+        emitAll(
+            aiSubscriptionDocRef(uid)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) {
+                        null
+                    } else {
+                        snapshot.toObject(
+                            CloudAiSubscription::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = unwrapFirestoreException(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    emit(null)
+                }
+        )
+    }
+
+    fun observeAiPaymentRequest(userId: String): Flow<CloudAiPaymentRequest?> = flow {
+        val uid = requireUserId(userId)
+        val path = "ai_payment_requests/$uid"
+        emitAll(
+            aiPaymentRequestDocRef(uid)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) {
+                        null
+                    } else {
+                        snapshot.toObject(
+                            CloudAiPaymentRequest::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = unwrapFirestoreException(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    emit(null)
                 }
         )
     }
@@ -1669,7 +1733,676 @@ class CloudSyncRepository(
         }
     }
 
-    // --- Admin Auth & Active Users Presence ---
+    // --- Gemini AI AlipayHK Subscription, Quota & Admin Approval ---
+
+    suspend fun getAiSubscriptionOnce(userId: String): CloudAiSubscription? {
+        val path = "users/$userId/ai_access/subscription"
+        return try {
+            val uid = requireUserId(userId)
+            val snap = withServerReadRetry(timeoutMs = 5_000L) {
+                aiSubscriptionDocRef(uid).get().await()
+            }
+            if (!snap.exists()) null else snap.toObject(
+                CloudAiSubscription::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) null else throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            null
+        }
+    }
+
+    suspend fun consumeAiRequestQuota(
+        userId: String,
+        usedModel: AiModelChoice = AiModelChoice.FLASH_38,
+        cachedSubscription: CloudAiSubscription? = null
+    ): Result<CloudAiSubscription?> {
+        val path = "users/$userId/ai_access/subscription"
+        return try {
+            val uid = requireUserId(userId)
+            val currentUser = auth.currentUser
+            if (isAdminAiEmail(currentUser?.email, isEmailVerified = currentUser?.isEmailVerified == true)) {
+                return Result.success(cachedSubscription)
+            }
+            val ref = aiSubscriptionDocRef(uid)
+            val latest = try {
+                val snap = withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get(Source.SERVER).await() }
+                if (snap.exists()) {
+                    snap.toObject(
+                        CloudAiSubscription::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else {
+                    cachedSubscription
+                }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) cachedSubscription else throw e
+            } catch (_: Exception) {
+                cachedSubscription
+            } ?: return Result.success(null)
+
+            val tier = AiPlanTier.fromCloudValue(latest.plan)
+            if (tier == AiPlanTier.NONE && !latest.hasExplicitBuckets()) return Result.success(latest)
+
+            if (latest.hasExplicitBuckets()) {
+                val (usedField, currentBucketUsed, bucketLimit) = when (usedModel) {
+                    AiModelChoice.NEON -> Triple("neonUsed", latest.neonUsed, latest.neonLimit)
+                    AiModelChoice.HYDROGEN -> Triple("hydrogenUsed", latest.hydrogenUsed, latest.hydrogenLimit)
+                    else -> Triple("flashUsed", latest.flashUsed, latest.flashLimit)
+                }
+                val safeLimit = bucketLimit.coerceIn(0L, 10000L)
+                val nextBucketUsed = currentBucketUsed.coerceAtLeast(0L) + 1L
+                val nextTotalUsed = latest.requestsUsed.coerceAtLeast(0L) + 1L
+                val bucketSumLimit = (latest.neonLimit.coerceAtLeast(0L) +
+                    latest.hydrogenLimit.coerceAtLeast(0L) +
+                    latest.flashLimit.coerceAtLeast(0L)).coerceAtMost(10000L)
+                val totalLimit = maxOf(latest.monthlyLimit.coerceIn(1L, 10000L), bucketSumLimit.coerceAtLeast(1L))
+                if (safeLimit <= 0L || nextBucketUsed > safeLimit || nextTotalUsed > totalLimit) {
+                    return Result.failure(IOException("${usedModel.shortLabel} request limit reached."))
+                }
+
+                withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                    ref.update(
+                        mapOf(
+                            usedField to nextBucketUsed,
+                            "requestsUsed" to nextTotalUsed,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                val updated = when (usedModel) {
+                    AiModelChoice.NEON -> latest.copy(neonUsed = nextBucketUsed, requestsUsed = nextTotalUsed)
+                    AiModelChoice.HYDROGEN -> latest.copy(hydrogenUsed = nextBucketUsed, requestsUsed = nextTotalUsed)
+                    else -> latest.copy(flashUsed = nextBucketUsed, requestsUsed = nextTotalUsed)
+                }
+                return Result.success(updated)
+            }
+
+            // Legacy single-pool consumption
+            val nowCycle = currentAiCycleKey()
+            val limit = latest.monthlyLimit.coerceIn(1L, 10000L)
+            val existingCycle = latest.cycleKey
+            val (nextUsed, nextCycle) = when {
+                existingCycle == nowCycle -> {
+                    val incremented = latest.requestsUsed.coerceAtLeast(0L) + 1L
+                    if (incremented > limit) {
+                        return Result.failure(IOException("Monthly AI request limit reached."))
+                    }
+                    incremented to nowCycle
+                }
+                nowCycle > existingCycle -> 1L to nowCycle
+                else -> return Result.success(latest)
+            }
+
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                ref.update(
+                    mapOf(
+                        "requestsUsed" to nextUsed,
+                        "cycleKey" to nextCycle,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(latest.copy(requestsUsed = nextUsed, cycleKey = nextCycle))
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    suspend fun consumeFreeLiteQuota(
+        userId: String,
+        email: String = "",
+        displayName: String = "",
+        cachedSubscription: CloudAiSubscription? = null
+    ): Result<CloudAiSubscription?> {
+        val path = "users/$userId/ai_access/subscription"
+        return try {
+            val uid = requireUserId(userId)
+            val currentUser = auth.currentUser
+            if (isAdminAiEmail(currentUser?.email, isEmailVerified = currentUser?.isEmailVerified == true)) {
+                return Result.success(cachedSubscription)
+            }
+            val ref = aiSubscriptionDocRef(uid)
+            val snap = try {
+                withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get(Source.SERVER).await() }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) null else throw e
+            } catch (_: Exception) {
+                null
+            }
+            val exists = snap?.exists() == true
+            val latest = if (exists) {
+                snap?.toObject(
+                    CloudAiSubscription::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: cachedSubscription
+            } else {
+                null
+            }
+
+            val currentFreeUsed = (latest?.freeLiteUsed ?: 0L).coerceAtLeast(0L)
+            val nextFreeUsed = currentFreeUsed + 1L
+            if (nextFreeUsed > FREE_LITE_REQUESTS_LIMIT.toLong()) {
+                return Result.failure(IOException("You've used all $FREE_LITE_REQUESTS_LIMIT free Gemini 3.5 Lite requests."))
+            }
+
+            val cleanEmail = email.trim().ifBlank { auth.currentUser?.email.orEmpty() }.take(200)
+            val cleanName = displayName.trim().ifBlank { auth.currentUser?.displayName.orEmpty() }.take(120)
+            val cycle = currentAiCycleKey()
+
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                if (exists && latest != null) {
+                    ref.update(
+                        mapOf(
+                            "freeLiteUsed" to nextFreeUsed,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    ref.set(
+                        mapOf(
+                            "userId" to uid,
+                            "email" to cleanEmail,
+                            "displayName" to cleanName,
+                            "plan" to "NONE",
+                            "monthlyLimit" to 0L,
+                            "requestsUsed" to 0L,
+                            "cycleKey" to cycle,
+                            "expiresAtMillis" to 0L,
+                            "approvedBy" to "free-tier",
+                            "freeLiteUsed" to 1L,
+                            "circleTrialClaimed" to false,
+                            "circleTrialUsed" to 0L,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            val updated = if (latest != null) {
+                latest.copy(freeLiteUsed = nextFreeUsed)
+            } else {
+                CloudAiSubscription(
+                    id = "subscription",
+                    userId = uid,
+                    email = cleanEmail,
+                    displayName = cleanName,
+                    plan = "NONE",
+                    monthlyLimit = 0L,
+                    requestsUsed = 0L,
+                    cycleKey = cycle,
+                    expiresAtMillis = 0L,
+                    freeLiteUsed = 1L,
+                    circleTrialClaimed = false,
+                    circleTrialUsed = 0L,
+                    approvedBy = "free-tier"
+                )
+            }
+            Result.success(updated)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    suspend fun claimCircleToSearchTrial(
+        userId: String,
+        email: String = "",
+        displayName: String = "",
+        cachedSubscription: CloudAiSubscription? = null
+    ): Result<CloudAiSubscription> {
+        val path = "users/$userId/ai_access/subscription"
+        return try {
+            val uid = requireUserId(userId)
+            val ref = aiSubscriptionDocRef(uid)
+            val snap = try {
+                withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get(Source.SERVER).await() }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) null else throw e
+            } catch (_: Exception) {
+                null
+            }
+            val exists = snap?.exists() == true
+            val latest = if (exists) {
+                snap?.toObject(
+                    CloudAiSubscription::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: cachedSubscription
+            } else {
+                null
+            }
+
+            if (exists && latest != null) {
+                if (latest.circleTrialClaimed) {
+                    return Result.success(latest)
+                }
+                withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                    ref.update(
+                        mapOf(
+                            "circleTrialClaimed" to true,
+                            "circleTrialUsed" to 0L,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                return Result.success(
+                    latest.copy(
+                        circleTrialClaimed = true,
+                        circleTrialUsed = 0L
+                    )
+                )
+            }
+
+            val cleanEmail = email.trim().ifBlank { auth.currentUser?.email.orEmpty() }.take(200)
+            val cleanName = displayName.trim().ifBlank { auth.currentUser?.displayName.orEmpty() }.take(120)
+            val cycle = currentAiCycleKey()
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "email" to cleanEmail,
+                        "displayName" to cleanName,
+                        "plan" to "NONE",
+                        "monthlyLimit" to 0L,
+                        "requestsUsed" to 0L,
+                        "cycleKey" to cycle,
+                        "expiresAtMillis" to 0L,
+                        "approvedBy" to "free-tier",
+                        "freeLiteUsed" to 0L,
+                        "circleTrialClaimed" to true,
+                        "circleTrialUsed" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(
+                CloudAiSubscription(
+                    id = "subscription",
+                    userId = uid,
+                    email = cleanEmail,
+                    displayName = cleanName,
+                    plan = "NONE",
+                    monthlyLimit = 0L,
+                    requestsUsed = 0L,
+                    cycleKey = cycle,
+                    expiresAtMillis = 0L,
+                    freeLiteUsed = 0L,
+                    circleTrialClaimed = true,
+                    circleTrialUsed = 0L,
+                    approvedBy = "free-tier"
+                )
+            )
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    suspend fun consumeCircleToSearchTrialQuota(
+        userId: String,
+        cachedSubscription: CloudAiSubscription? = null
+    ): Result<CloudAiSubscription?> {
+        val path = "users/$userId/ai_access/subscription"
+        return try {
+            val uid = requireUserId(userId)
+            val currentUser = auth.currentUser
+            if (isAdminAiEmail(currentUser?.email, isEmailVerified = currentUser?.isEmailVerified == true)) {
+                return Result.success(cachedSubscription)
+            }
+            val ref = aiSubscriptionDocRef(uid)
+            val latest = try {
+                val snap = withTimeout(CLOUD_READ_TIMEOUT_MS) { ref.get(Source.SERVER).await() }
+                if (snap.exists()) {
+                    snap.toObject(
+                        CloudAiSubscription::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else {
+                    cachedSubscription
+                }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) cachedSubscription else throw e
+            } catch (_: Exception) {
+                cachedSubscription
+            } ?: return Result.success(null)
+
+            if (!latest.circleTrialClaimed) {
+                return Result.success(latest)
+            }
+            val currentUsed = latest.circleTrialUsed.coerceIn(0L, FREE_CIRCLE_TRIAL_LIMIT.toLong())
+            if (currentUsed >= FREE_CIRCLE_TRIAL_LIMIT.toLong()) {
+                return Result.success(latest)
+            }
+            val nextUsed = (currentUsed + 1L).coerceAtMost(FREE_CIRCLE_TRIAL_LIMIT.toLong())
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                ref.update(
+                    mapOf(
+                        "circleTrialUsed" to nextUsed,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(latest.copy(circleTrialUsed = nextUsed))
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    suspend fun submitAiPaymentRequest(
+        userId: String,
+        email: String,
+        displayName: String,
+        requestedOption: AiPaymentOption,
+        alipayNote: String,
+        alipayPhone: String,
+        receiptImageBase64: String = "",
+        receiptHash: String = "",
+        aiVerified: Boolean = false,
+        aiSummary: String = "",
+        aiExtractedAmountHkd: Double = 0.0,
+        paidWithCash: Boolean = false
+    ): Result<Unit> {
+        val path = "ai_payment_requests/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val amountHkd = requestedOption.priceHkd.toLong()
+            val cleanEmail = email.trim().take(200)
+            val cleanName = displayName.trim().take(120)
+            val isCash = paidWithCash || alipayPhone.trim().equals("Cash (in person)", ignoreCase = true)
+            val cleanNote = if (isCash) {
+                alipayNote.trim()
+                    .ifBlank { cleanName.ifBlank { cleanEmail.substringBefore('@') }.ifBlank { "Cash payment" } }
+                    .take(160)
+            } else {
+                alipayNote.trim().take(160)
+            }
+            val cleanPhone = if (isCash) {
+                "Cash (in person)"
+            } else {
+                normalizeAlipayPhone(alipayPhone)
+            }
+            val phoneDigits = cleanPhone.count { it.isDigit() }
+            if (cleanNote.isEmpty()) {
+                return Result.failure(IOException("Please enter your AlipayHK name before requesting access."))
+            }
+            if (!isCash && phoneDigits < 6) {
+                return Result.failure(IOException("Please enter the phone number linked to the AlipayHK account you paid from."))
+            }
+            val nowMs = System.currentTimeMillis()
+            val ref = aiPaymentRequestDocRef(uid)
+            val exists = docExistsResilient(ref)
+
+            val effectiveSummary = if (isCash) {
+                aiSummary.trim().ifBlank { "Cash payment (in person) — student selected \"I paid with cash\"." }.take(400)
+            } else {
+                aiSummary.trim().take(400)
+            }
+
+            val cleanHash = if (isCash) "" else receiptHash.trim().take(128)
+            val receiptFields = buildMap<String, Any> {
+                if (isCash) {
+                    put("receiptImageBase64", "")
+                    put("receiptHash", "")
+                } else {
+                    if (receiptImageBase64.isNotBlank()) put("receiptImageBase64", receiptImageBase64.take(235_000))
+                    if (cleanHash.isNotBlank()) put("receiptHash", cleanHash)
+                }
+                if (effectiveSummary.isNotBlank()) put("aiSummary", effectiveSummary)
+                // Clients may never assert server-trusted verification; admin verifies receipt before activation.
+                put("aiVerified", false)
+                put("aiExtractedAmountHkd", if (isCash) 0.0 else aiExtractedAmountHkd.coerceIn(0.0, 10000.0))
+                put("needsAdminReview", true)
+            }
+
+            if (cleanHash.isNotBlank()) {
+                val claimSnap = withServerReadRetry { aiReceiptClaimDocRef(cleanHash).get(Source.SERVER).await() }
+                if (claimSnap.exists()) {
+                    return Result.failure(
+                        IOException("This AlipayHK receipt was already submitted before. Please upload a new payment receipt.")
+                    )
+                }
+            }
+
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                val batch = db.batch()
+                if (cleanHash.isNotBlank()) {
+                    batch.set(
+                        aiReceiptClaimDocRef(cleanHash),
+                        mapOf(
+                            "userId" to uid,
+                            "receiptHash" to cleanHash,
+                            "requestedPlan" to requestedOption.cloudValue,
+                            "amountHkd" to amountHkd,
+                            "createdAtMillis" to nowMs,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                if (exists) {
+                    batch.update(
+                        ref,
+                        mapOf(
+                            "email" to cleanEmail,
+                            "displayName" to cleanName,
+                            "requestedPlan" to requestedOption.cloudValue,
+                            "amountHkd" to amountHkd,
+                            "alipayNote" to cleanNote,
+                            "alipayPhone" to cleanPhone,
+                            "status" to "PENDING",
+                            "adminNote" to "",
+                            "updatedAtMillis" to nowMs,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ) + receiptFields
+                    )
+                } else {
+                    batch.set(
+                        ref,
+                        mapOf(
+                            "userId" to uid,
+                            "email" to cleanEmail,
+                            "displayName" to cleanName,
+                            "requestedPlan" to requestedOption.cloudValue,
+                            "amountHkd" to amountHkd,
+                            "alipayNote" to cleanNote,
+                            "alipayPhone" to cleanPhone,
+                            "status" to "PENDING",
+                            "adminNote" to "",
+                            "createdAtMillis" to nowMs,
+                            "updatedAtMillis" to nowMs,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ) + receiptFields
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    suspend fun submitAutoVerifiedAiPayment(
+        userId: String,
+        email: String,
+        displayName: String,
+        requestedOption: AiPaymentOption,
+        alipayNote: String,
+        alipayPhone: String,
+        receiptImageBase64: String,
+        receiptHash: String,
+        aiSummary: String,
+        aiExtractedAmountHkd: Double
+    ): Result<CloudAiSubscription?> {
+        val path = "ai_payment_requests/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanEmail = email.trim().take(200)
+            val cleanName = displayName.trim().take(120)
+            val cleanNote = alipayNote.trim().take(160)
+            val cleanPhone = normalizeAlipayPhone(alipayPhone)
+            val cleanHash = receiptHash.trim().take(128)
+            val cleanPreview = receiptImageBase64.take(235_000)
+            val cleanSummary = aiSummary.trim().take(400)
+            if (cleanNote.isEmpty()) {
+                return Result.failure(IOException("Please enter your AlipayHK name first."))
+            }
+            if (cleanPhone.count { it.isDigit() } < 6) {
+                return Result.failure(IOException("Please enter the phone number linked to the AlipayHK account you paid from."))
+            }
+            if (cleanPreview.length < 100 || cleanHash.length < 16) {
+                return Result.failure(IOException("Please attach your AlipayHK receipt screenshot."))
+            }
+
+            val reqRef = aiPaymentRequestDocRef(uid)
+            val claimRef = aiReceiptClaimDocRef(cleanHash)
+            val subRef = aiSubscriptionDocRef(uid)
+            val existingClaimSnap = withServerReadRetry { claimRef.get(Source.SERVER).await() }
+            if (existingClaimSnap.exists()) {
+                return Result.failure(
+                    IOException("This AlipayHK receipt was already submitted before. Please upload a new payment receipt if you made another purchase.")
+                )
+            }
+            val existingReqSnap = withServerReadRetry { reqRef.get(Source.SERVER).await() }
+            val existingSubSnap = withServerReadRetry { subRef.get(Source.SERVER).await() }
+            val existingReq = if (existingReqSnap.exists()) {
+                existingReqSnap.toObject(CloudAiPaymentRequest::class.java)
+            } else {
+                null
+            }
+            val existingSub = if (existingSubSnap.exists()) {
+                existingSubSnap.toObject(CloudAiSubscription::class.java)
+            } else {
+                null
+            }
+
+            if (existingReq?.receiptHash == cleanHash || existingSub?.lastAutoReceiptHash == cleanHash) {
+                return Result.failure(
+                    IOException("This AlipayHK receipt was already submitted before. Please upload a new payment receipt if you made another purchase.")
+                )
+            }
+
+            val nowMs = System.currentTimeMillis()
+            val cycle = currentAiCycleKey(nowMs)
+            val (_, hydrogen, flash) = extractCurrentBuckets(existingSub, nowMs, cycle)
+            if (requestedOption == AiPaymentOption.TOPUP_100 && (existingSub == null || (hydrogen.limit <= 0L && flash.limit <= 0L))) {
+                return Result.failure(
+                    IOException("You need an active Flash 3.8 or Hydrogen 4 pack for the HK$5 +100 top-up.")
+                )
+            }
+
+            // Atomically claim the immutable receipt hash and submit a PENDING review request.
+            // Paid AI quotas are granted strictly by verified admin approval (enforced by Firestore rules).
+            val reqBase = mapOf(
+                "email" to cleanEmail,
+                "displayName" to cleanName,
+                "requestedPlan" to requestedOption.cloudValue,
+                "amountHkd" to requestedOption.priceHkd.toLong(),
+                "alipayNote" to cleanNote,
+                "alipayPhone" to cleanPhone,
+                "status" to "PENDING",
+                "adminNote" to "",
+                "receiptImageBase64" to cleanPreview,
+                "receiptHash" to cleanHash,
+                "aiVerified" to false,
+                "aiSummary" to cleanSummary,
+                "aiExtractedAmountHkd" to aiExtractedAmountHkd.coerceIn(0.0, 10000.0),
+                "needsAdminReview" to true,
+                "updatedAtMillis" to nowMs,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                val batch = db.batch()
+                batch.set(
+                    claimRef,
+                    mapOf(
+                        "userId" to uid,
+                        "receiptHash" to cleanHash,
+                        "requestedPlan" to requestedOption.cloudValue,
+                        "amountHkd" to requestedOption.priceHkd.toLong(),
+                        "createdAtMillis" to nowMs,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (existingReqSnap.exists()) {
+                    batch.update(reqRef, reqBase)
+                } else {
+                    batch.set(
+                        reqRef,
+                        reqBase + mapOf(
+                            "userId" to uid,
+                            "createdAtMillis" to nowMs,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+
+            Result.success(existingSub)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendlyCloudError(e))
+        }
+    }
+
+    suspend fun markAiPaymentReviewedAdmin(studentUid: String): Result<Unit> {
+        val path = "ai_payment_requests/$studentUid"
+        return executeAdminOperation(OperationType.UPDATE, path) { _ ->
+            val reqRef = aiPaymentRequestDocRef(studentUid)
+            val snap = withServerReadRetry { reqRef.get(Source.SERVER).await() }
+            if (!snap.exists()) return@executeAdminOperation Unit
+            val nowMs = System.currentTimeMillis()
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                reqRef.update(
+                    mapOf(
+                        "needsAdminReview" to false,
+                        "adminNote" to "Checked & confirmed by admin",
+                        "updatedAtMillis" to nowMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Unit
+        }
+    }
 
     private suspend fun ensureAdminVerified(forceTokenRefresh: Boolean = false): Result<String> {
         requireUserId()
@@ -1758,6 +2491,405 @@ class CloudSyncRepository(
         }
     }
 
+    suspend fun fetchAllAiPaymentRequestsAdmin(): Result<List<AdminAiRequestItem>> {
+        val path = "ai_payment_requests"
+        return executeAdminOperation(OperationType.LIST, path) { _ ->
+            withTimeout(20_000L) {
+                withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
+                    val snap = aiPaymentRequestsCollection().get(Source.SERVER).await()
+                    val requests = snap.toObjects(
+                        CloudAiPaymentRequest::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                    coroutineScope {
+                        requests.map { req ->
+                            async {
+                                val studentUid = req.userId.ifBlank { req.id }
+                                val sub = runCatching {
+                                    val subSnap = aiSubscriptionDocRef(studentUid).get(Source.SERVER).await()
+                                    if (subSnap.exists()) {
+                                        subSnap.toObject(
+                                            CloudAiSubscription::class.java,
+                                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                }.getOrNull()
+                                AdminAiRequestItem(request = req, subscription = sub)
+                            }
+                        }.map { it.await() }
+                    }.sortedWith(
+                        compareBy<AdminAiRequestItem> {
+                            val st = it.request.status.uppercase()
+                            when {
+                                st == "PENDING" -> 0
+                                st == "AUTO_APPROVED" && it.request.needsAdminReview -> 1
+                                st == "AUTO_APPROVED" || st == "APPROVED" -> 2
+                                else -> 3
+                            }
+                        }.thenByDescending { it.request.updatedAtMillis.coerceAtLeast(it.request.createdAtMillis) }
+                    )
+                }
+            }
+        }
+    }
+
+    private data class BucketTriplet(
+        val limit: Long,
+        val used: Long,
+        val expiresAtMillis: Long
+    )
+
+    private fun extractCurrentBuckets(existingSub: CloudAiSubscription?, nowMs: Long, cycle: String): Triple<BucketTriplet, BucketTriplet, BucketTriplet> {
+        if (existingSub == null) {
+            val empty = BucketTriplet(0L, 0L, 0L)
+            return Triple(empty, empty, empty)
+        }
+        if (existingSub.hasExplicitBuckets()) {
+            fun activeOrEmpty(limit: Long, used: Long, exp: Long): BucketTriplet {
+                return if (limit > 0L && exp > nowMs) {
+                    BucketTriplet(limit.coerceIn(0L, 10000L), used.coerceIn(0L, limit.coerceAtLeast(0L)), exp)
+                } else {
+                    BucketTriplet(0L, 0L, 0L)
+                }
+            }
+            return Triple(
+                activeOrEmpty(existingSub.neonLimit, existingSub.neonUsed, existingSub.neonExpiresAtMillis),
+                activeOrEmpty(existingSub.hydrogenLimit, existingSub.hydrogenUsed, existingSub.hydrogenExpiresAtMillis),
+                activeOrEmpty(existingSub.flashLimit, existingSub.flashUsed, existingSub.flashExpiresAtMillis)
+            )
+        }
+        // Migrate active legacy single-pool plan into its corresponding bucket so nothing is lost
+        val empty = BucketTriplet(0L, 0L, 0L)
+        if (existingSub.expiresAtMillis <= nowMs) return Triple(empty, empty, empty)
+        val legacyTier = AiPlanTier.fromCloudValue(existingSub.plan)
+        val legacyLimit = existingSub.monthlyLimit.coerceIn(0L, 10000L)
+        val legacyUsed = if (existingSub.cycleKey == cycle) existingSub.requestsUsed.coerceIn(0L, legacyLimit) else 0L
+        val migrated = BucketTriplet(legacyLimit, legacyUsed, existingSub.expiresAtMillis)
+        return when (legacyTier) {
+            AiPlanTier.NEON -> Triple(migrated, empty, empty)
+            AiPlanTier.HYDROGEN -> Triple(empty, migrated, empty)
+            AiPlanTier.FLASH_38 -> Triple(empty, empty, migrated)
+            else -> Triple(empty, empty, empty)
+        }
+    }
+
+    private fun addPackToBucket(current: BucketTriplet, addRequests: Int, newWindowExp: Long): BucketTriplet {
+        val added = addRequests.coerceAtLeast(1).toLong()
+        return if (current.limit > 0L) {
+            BucketTriplet(
+                limit = (current.limit + added).coerceIn(1L, 10000L),
+                used = current.used.coerceIn(0L, (current.limit + added).coerceIn(1L, 10000L)),
+                expiresAtMillis = maxOf(current.expiresAtMillis, newWindowExp)
+            )
+        } else {
+            BucketTriplet(
+                limit = added.coerceIn(1L, 10000L),
+                used = 0L,
+                expiresAtMillis = newWindowExp
+            )
+        }
+    }
+
+    suspend fun approveAiAccessAdmin(
+        studentUid: String,
+        studentEmail: String,
+        studentDisplayName: String,
+        plan: AiPlanTier,
+        durationDays: Int = 30,
+        resetUsage: Boolean = false,
+        adminNote: String = ""
+    ): Result<Unit> {
+        val path = "users/$studentUid/ai_access/subscription"
+        return executeAdminOperation(OperationType.WRITE, path) { adminEmail ->
+            val safePlan = if (plan == AiPlanTier.NONE) AiPlanTier.HYDROGEN else plan
+            val nowMs = System.currentTimeMillis()
+            val cycle = currentAiCycleKey(nowMs)
+            val subRef = aiSubscriptionDocRef(studentUid)
+            val existingSubSnap = withServerReadRetry { subRef.get(Source.SERVER).await() }
+            val existingSub = if (existingSubSnap.exists()) {
+                existingSubSnap.toObject(CloudAiSubscription::class.java)
+            } else {
+                null
+            }
+
+            val windowExp = nowMs + durationDays.coerceAtLeast(1).toLong() * 24L * 60L * 60L * 1000L
+            var (neon, hydrogen, flash) = extractCurrentBuckets(existingSub, nowMs, cycle)
+
+            when (safePlan) {
+                AiPlanTier.FLASH_38 -> {
+                    flash = addPackToBucket(flash, FLASH_PACK_REQUESTS, windowExp)
+                    if (resetUsage) flash = flash.copy(used = 0L)
+                }
+                AiPlanTier.HYDROGEN -> {
+                    hydrogen = addPackToBucket(hydrogen, HYDROGEN_PACK_REQUESTS, windowExp)
+                    if (resetUsage) hydrogen = hydrogen.copy(used = 0L)
+                }
+                AiPlanTier.NEON -> {
+                    neon = addPackToBucket(neon, NEON_PACK_REQUESTS, windowExp)
+                    if (resetUsage) neon = neon.copy(used = 0L)
+                }
+                AiPlanTier.BUNDLE_ALL -> {
+                    neon = addPackToBucket(neon, BUNDLE_ALL_NEON_REQUESTS, windowExp)
+                    hydrogen = addPackToBucket(hydrogen, HYDROGEN_PACK_REQUESTS, windowExp)
+                    flash = addPackToBucket(flash, FLASH_PACK_REQUESTS, windowExp)
+                    if (resetUsage) {
+                        neon = neon.copy(used = 0L)
+                        hydrogen = hydrogen.copy(used = 0L)
+                        flash = flash.copy(used = 0L)
+                    }
+                }
+                AiPlanTier.NONE -> Unit
+            }
+
+            val totalLimit = (neon.limit + hydrogen.limit + flash.limit).coerceIn(0L, 10000L)
+            val totalUsed = (neon.used + hydrogen.used + flash.used).coerceIn(0L, totalLimit)
+            val maxExpiry = maxOf(neon.expiresAtMillis, hydrogen.expiresAtMillis, flash.expiresAtMillis)
+            val derivedPlan = when {
+                neon.limit > 0L && hydrogen.limit > 0L && flash.limit > 0L -> AiPlanTier.BUNDLE_ALL
+                neon.limit > 0L -> AiPlanTier.NEON
+                hydrogen.limit > 0L -> AiPlanTier.HYDROGEN
+                else -> AiPlanTier.FLASH_38
+            }
+
+            val cleanEmail = studentEmail.trim().ifBlank { existingSub?.email.orEmpty() }.take(200)
+            val cleanName = studentDisplayName.trim().ifBlank { existingSub?.displayName.orEmpty() }.take(120)
+            val cleanNote = adminNote.trim().ifBlank {
+                "Approved ${safePlan.displayName} (HK$${safePlan.priceHkd} · 30 days)"
+            }.take(200)
+
+            val commonFields = mapOf(
+                "email" to cleanEmail,
+                "displayName" to cleanName,
+                "plan" to derivedPlan.cloudValue,
+                "monthlyLimit" to totalLimit,
+                "requestsUsed" to totalUsed,
+                "cycleKey" to cycle,
+                "expiresAtMillis" to maxExpiry,
+                "neonLimit" to neon.limit,
+                "neonUsed" to neon.used,
+                "neonExpiresAtMillis" to neon.expiresAtMillis,
+                "hydrogenLimit" to hydrogen.limit,
+                "hydrogenUsed" to hydrogen.used,
+                "hydrogenExpiresAtMillis" to hydrogen.expiresAtMillis,
+                "flashLimit" to flash.limit,
+                "flashUsed" to flash.used,
+                "flashExpiresAtMillis" to flash.expiresAtMillis,
+                "approvedBy" to adminEmail.take(200),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                if (existingSubSnap.exists()) {
+                    subRef.update(commonFields).await()
+                } else {
+                    subRef.set(
+                        commonFields + mapOf(
+                            "userId" to studentUid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+
+                val reqRef = aiPaymentRequestDocRef(studentUid)
+                if (reqRef.get(Source.SERVER).await().exists()) {
+                    reqRef.update(
+                        mapOf(
+                            "status" to "APPROVED",
+                            "requestedPlan" to safePlan.cloudValue,
+                            "amountHkd" to safePlan.priceHkd.toLong(),
+                            "adminNote" to cleanNote,
+                            "needsAdminReview" to false,
+                            "updatedAtMillis" to nowMs,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Unit
+        }
+    }
+
+    suspend fun approveAiTopUpAdmin(
+        studentUid: String,
+        studentEmail: String,
+        studentDisplayName: String,
+        bonusRequests: Int = TOPUP_REQUESTS_AMOUNT,
+        durationDays: Int = 30,
+        adminNote: String = "Approved +100 requests (HK$5 · resets in 30 days)"
+    ): Result<Unit> {
+        val path = "users/$studentUid/ai_access/subscription"
+        return executeAdminOperation(OperationType.WRITE, path) { adminEmail ->
+            val nowMs = System.currentTimeMillis()
+            val cycle = currentAiCycleKey(nowMs)
+            val subRef = aiSubscriptionDocRef(studentUid)
+            val existingSubSnap = withServerReadRetry { subRef.get(Source.SERVER).await() }
+            val existingSub = if (existingSubSnap.exists()) {
+                existingSubSnap.toObject(CloudAiSubscription::class.java)
+            } else {
+                null
+            }
+            val windowExp = nowMs + durationDays.coerceAtLeast(1).toLong() * 24L * 60L * 60L * 1000L
+            var (neon, hydrogen, flash) = extractCurrentBuckets(existingSub, nowMs, cycle)
+
+            // HK$5 +100 top-up only applies to Flash 3.8 or Hydrogen (never Neon)
+            if (existingSub == null || (hydrogen.limit <= 0L && flash.limit <= 0L)) {
+                throw IOException("Student needs an active Flash 3.8 or Hydrogen 4 pack for the HK$5 +100 top-up.")
+            }
+            if (hydrogen.limit > 0L) {
+                hydrogen = addPackToBucket(hydrogen, bonusRequests, windowExp)
+            } else {
+                flash = addPackToBucket(flash, bonusRequests, windowExp)
+            }
+
+            val totalLimit = (neon.limit + hydrogen.limit + flash.limit).coerceIn(1L, 10000L)
+            val totalUsed = (neon.used + hydrogen.used + flash.used).coerceIn(0L, totalLimit)
+            val maxExpiry = maxOf(neon.expiresAtMillis, hydrogen.expiresAtMillis, flash.expiresAtMillis)
+            val derivedPlan = when {
+                neon.limit > 0L && hydrogen.limit > 0L && flash.limit > 0L -> AiPlanTier.BUNDLE_ALL
+                neon.limit > 0L -> AiPlanTier.NEON
+                hydrogen.limit > 0L -> AiPlanTier.HYDROGEN
+                else -> AiPlanTier.FLASH_38
+            }
+            val cleanEmail = studentEmail.trim().ifBlank { existingSub.email }.take(200)
+            val cleanName = studentDisplayName.trim().ifBlank { existingSub.displayName }.take(120)
+
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                subRef.update(
+                    mapOf(
+                        "email" to cleanEmail,
+                        "displayName" to cleanName,
+                        "plan" to derivedPlan.cloudValue,
+                        "monthlyLimit" to totalLimit,
+                        "requestsUsed" to totalUsed,
+                        "cycleKey" to cycle,
+                        "expiresAtMillis" to maxExpiry,
+                        "neonLimit" to neon.limit,
+                        "neonUsed" to neon.used,
+                        "neonExpiresAtMillis" to neon.expiresAtMillis,
+                        "hydrogenLimit" to hydrogen.limit,
+                        "hydrogenUsed" to hydrogen.used,
+                        "hydrogenExpiresAtMillis" to hydrogen.expiresAtMillis,
+                        "flashLimit" to flash.limit,
+                        "flashUsed" to flash.used,
+                        "flashExpiresAtMillis" to flash.expiresAtMillis,
+                        "approvedBy" to adminEmail.take(200),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+
+                val reqRef = aiPaymentRequestDocRef(studentUid)
+                if (reqRef.get(Source.SERVER).await().exists()) {
+                    reqRef.update(
+                        mapOf(
+                            "status" to "APPROVED",
+                            "requestedPlan" to AiPaymentOption.TOPUP_100.cloudValue,
+                            "amountHkd" to AiPaymentOption.TOPUP_100.priceHkd.toLong(),
+                            "adminNote" to adminNote.trim().take(200),
+                            "needsAdminReview" to false,
+                            "updatedAtMillis" to nowMs,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Unit
+        }
+    }
+
+    suspend fun resetStudentUsageAdmin(studentUid: String): Result<Unit> {
+        val path = "users/$studentUid/ai_access/subscription"
+        return executeAdminOperation(OperationType.UPDATE, path) { _ ->
+            val subRef = aiSubscriptionDocRef(studentUid)
+            if (!docExistsResilient(subRef)) {
+                throw IOException("Student has no active AI plan yet.")
+            }
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                subRef.update(
+                    mapOf(
+                        "requestsUsed" to 0L,
+                        "neonUsed" to 0L,
+                        "hydrogenUsed" to 0L,
+                        "flashUsed" to 0L,
+                        "freeLiteUsed" to 0L,
+                        "circleTrialUsed" to 0L,
+                        "cycleKey" to currentAiCycleKey(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Unit
+        }
+    }
+
+    suspend fun revokeAiAccessAdmin(
+        studentUid: String,
+        studentEmail: String,
+        studentDisplayName: String,
+        adminNote: String = ""
+    ): Result<Unit> {
+        val path = "users/$studentUid/ai_access/subscription"
+        return executeAdminOperation(OperationType.WRITE, path) { adminEmail ->
+            val nowMs = System.currentTimeMillis()
+            val subRef = aiSubscriptionDocRef(studentUid)
+            val subExists = withServerReadRetry { subRef.get(Source.SERVER).await().exists() }
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                if (subExists) {
+                    subRef.update(
+                        mapOf(
+                            "email" to studentEmail.trim().take(200),
+                            "displayName" to studentDisplayName.trim().take(120),
+                            "plan" to "NONE",
+                            "monthlyLimit" to 0L,
+                            "requestsUsed" to 0L,
+                            "cycleKey" to currentAiCycleKey(nowMs),
+                            "expiresAtMillis" to 0L,
+                            "neonLimit" to 0L,
+                            "neonUsed" to 0L,
+                            "neonExpiresAtMillis" to 0L,
+                            "hydrogenLimit" to 0L,
+                            "hydrogenUsed" to 0L,
+                            "hydrogenExpiresAtMillis" to 0L,
+                            "flashLimit" to 0L,
+                            "flashUsed" to 0L,
+                            "flashExpiresAtMillis" to 0L,
+                            "approvedBy" to adminEmail.take(200),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                val reqRef = aiPaymentRequestDocRef(studentUid)
+                if (reqRef.get(Source.SERVER).await().exists()) {
+                    reqRef.update(
+                        mapOf(
+                            "status" to "REJECTED",
+                            "adminNote" to adminNote.trim().take(200),
+                            "needsAdminReview" to false,
+                            "updatedAtMillis" to nowMs,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Unit
+        }
+    }
+
+    suspend fun deleteAiPaymentRequestAdmin(studentUid: String): Result<Unit> {
+        val cleanUid = studentUid.trim()
+        if (cleanUid.isBlank()) {
+            return Result.failure(IOException("Missing student ID."))
+        }
+        val path = "ai_payment_requests/$cleanUid"
+        return executeAdminOperation(OperationType.DELETE, path) { _ ->
+            withTimeout(CLOUD_WRITE_TIMEOUT_MS) {
+                aiPaymentRequestDocRef(cleanUid).delete().await()
+            }
+            Unit
+        }
+    }
+
     /**
      * Event-driven online/offline presence write.
      * Called strictly on foreground/background/sign-out transitions (no polling/heartbeats).
@@ -1828,7 +2960,7 @@ class CloudSyncRepository(
     }
 
     /**
-     * Admin-only on-demand fetch of all user presence records, ordered by effective online freshness.
+     * Admin-only on-demand fetch of all user presence records (no constant live syncing).
      */
     suspend fun fetchAllUserPresenceAdmin(): Result<List<CloudUserPresence>> {
         val path = "user_presence"
@@ -1836,14 +2968,25 @@ class CloudSyncRepository(
             withTimeout(20_000L) {
                 withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
                     val snap = userPresenceCollection().get(Source.SERVER).await()
-                    val docs = snap.toObjects(
+                    snap.toObjects(
                         CloudUserPresence::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareByDescending<CloudUserPresence> { it.online }
+                            .thenByDescending { it.lastChangedAtMillis }
                     )
-                    PresencePolicy.partitionAndSort(docs).sortedUsers
                 }
             }
         }
+    }
+
+    private fun normalizeAlipayPhone(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val hasLeadingPlus = trimmed.startsWith("+")
+        val digitsOnly = trimmed.filter { it.isDigit() }
+        if (digitsOnly.isEmpty()) return trimmed.take(40)
+        return (if (hasLeadingPlus) "+$digitsOnly" else digitsOnly).take(40)
     }
 
     private fun unwrapFirestoreException(error: Throwable): FirebaseFirestoreException? =

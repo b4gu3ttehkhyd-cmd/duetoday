@@ -68,32 +68,21 @@ object GradeFormatter {
 
     /**
      * Matches a weekly scheduled class session (from Alma/manual entry) to its corresponding
-     * graded Canvas course so its live grade can be surfaced on Today's Classes and Class Schedule.
+     * Canvas course so its live grade can be surfaced on Today's Classes and Class Schedule.
      */
     fun findMatchingCourseForSession(
         session: ClassSessionEntity,
         courses: List<CourseEntity>
     ): CourseEntity? {
         val gradedCourses = courses.filter { it.currentScore != null || !it.currentGrade.isNullOrBlank() }
-        return findMatchingCourseForSessionAny(session, gradedCourses)
-    }
-
-    /**
-     * Matches a weekly scheduled class session against ALL synced Canvas courses (including
-     * courses without a posted grade yet) so tapping a class jumps directly to its assignments.
-     */
-    fun findMatchingCourseForSessionAny(
-        session: ClassSessionEntity,
-        courses: List<CourseEntity>
-    ): CourseEntity? {
-        if (courses.isEmpty()) return null
+        if (gradedCourses.isEmpty()) return null
 
         val sessionNameNorm = normalize(session.className)
         val sessionCodeNorm = normalize(session.courseCode)
         if (sessionNameNorm.isEmpty() && sessionCodeNorm.isEmpty()) return null
 
         // 1. Exact normalized match on name or course code
-        courses.firstOrNull { c ->
+        gradedCourses.firstOrNull { c ->
             val cn = normalize(c.name)
             val cc = normalize(c.courseCode)
             (sessionNameNorm.isNotEmpty() && (cn == sessionNameNorm || cc == sessionNameNorm)) ||
@@ -101,19 +90,18 @@ object GradeFormatter {
         }?.let { return it }
 
         // 2. Substring match (e.g., "Biology B" <-> "Biology B (S1/S2)" or "AP Chinese I" <-> "AP Chinese")
-        courses.firstOrNull { c ->
+        gradedCourses.firstOrNull { c ->
             val cn = normalize(c.name)
             val cc = normalize(c.courseCode)
             (sessionNameNorm.length >= 4 && (cn.contains(sessionNameNorm) || sessionNameNorm.contains(cn))) ||
-                (sessionCodeNorm.length >= 3 && (cc.contains(sessionCodeNorm) || sessionCodeNorm.contains(cc) || cn.contains(sessionCodeNorm))) ||
                 (cc.length >= 4 && sessionNameNorm.length >= 4 && (cc.contains(sessionNameNorm) || sessionNameNorm.contains(cc)))
         }?.let { return it }
 
         // 3. Token overlap (at least 2 meaningful tokens or 1 distinctive subject token >= 5 chars)
-        val sessionTokens = tokenize(session.className) + tokenize(session.courseCode)
+        val sessionTokens = tokenize(session.className)
         if (sessionTokens.isEmpty()) return null
 
-        return courses
+        return gradedCourses
             .map { c ->
                 val courseTokens = tokenize(c.name) + tokenize(c.courseCode)
                 val overlap = sessionTokens.intersect(courseTokens)

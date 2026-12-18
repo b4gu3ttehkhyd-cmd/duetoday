@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -60,11 +59,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.ClassSessionEntity
@@ -125,7 +119,6 @@ fun AddEditClassSheet(
     var pickingStartTime by remember { mutableStateOf(false) }
     var pickingEndTime by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
-    var errorShakeTick by remember { mutableIntStateOf(0) }
 
     val leadOptions = listOf(5, 10, 15, 30, 60)
 
@@ -327,52 +320,39 @@ fun AddEditClassSheet(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                FlowRow(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     CourseAccentPalette.forEachIndexed { idx, swatch ->
                         val selected = idx == colorIndex
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
-                                .semantics {
-                                    this.selected = selected
-                                    role = Role.RadioButton
-                                    contentDescription = "Color ${idx + 1}"
-                                }
+                                .background(swatch)
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(
+                                            width = 2.5.dp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            shape = CircleShape
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .clickable { colorIndex = idx }
                                 .testTag("color_swatch_$idx"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(swatch)
-                                    .then(
-                                        if (selected) {
-                                            Modifier.border(
-                                                width = 2.5.dp,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                shape = CircleShape
-                                            )
-                                        } else {
-                                            Modifier
-                                        }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Check,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
@@ -447,8 +427,7 @@ fun AddEditClassSheet(
                 Text(
                     text = validationError.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.errorShake(errorShakeTick)
+                    color = MaterialTheme.colorScheme.error
                 )
             }
 
@@ -457,16 +436,24 @@ fun AddEditClassSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (editingSession != null) {
-                    HoldToConfirmDestructiveButton(
-                        label = "Hold to Delete",
-                        holdingLabel = "Keep holding…",
-                        holdDurationMs = 1000L,
-                        icon = Icons.Outlined.Delete,
-                        minHeight = 50.dp,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        onConfirm = { onDelete(editingSession) },
-                        modifier = Modifier.testTag("class_delete_button")
-                    )
+                    OutlinedButton(
+                        onClick = { onDelete(editingSession) },
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .height(50.dp)
+                            .testTag("class_delete_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = stringResource(R.string.cd_delete_class),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.class_sheet_delete))
+                    }
                 }
 
                 Button(
@@ -474,11 +461,9 @@ fun AddEditClassSheet(
                         when {
                             className.trim().isEmpty() -> {
                                 validationError = "Enter a class name (e.g., Biology 101)."
-                                errorShakeTick += 1
                             }
                             endMinute <= startMinute -> {
                                 validationError = "End time must be after start time."
-                                errorShakeTick += 1
                             }
                             else -> {
                                 onSave(
@@ -500,19 +485,10 @@ fun AddEditClassSheet(
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
-                        .errorShake(errorShakeTick)
                         .testTag("class_save_button")
                 ) {
                     Text(stringResource(R.string.class_sheet_save))
                 }
-            }
-
-            if (editingSession != null) {
-                Text(
-                    text = "Press and hold Delete (or hold Space/Enter) to remove this class. Release early to cancel.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }

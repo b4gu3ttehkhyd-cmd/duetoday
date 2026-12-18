@@ -96,7 +96,7 @@ private class WorkerAppCheckProvider(
             val tcs = TaskCompletionSource<AppCheckToken>()
             tcs.setException(
                 IllegalStateException(
-                    "Sign in with Google first so DueToday can verify your session."
+                    "Sign in with Google first so DueToday can verify your session for Gemini AI."
                 )
             )
             return tcs.task
@@ -117,7 +117,7 @@ private class WorkerAppCheckProvider(
             try {
                 val user = FirebaseAuth.getInstance(firebaseApp).currentUser
                     ?: throw IllegalStateException(
-                        "Sign in with Google first so DueToday can verify your session."
+                        "Sign in with Google first so DueToday can verify your session for Gemini AI."
                     )
 
                 val appId = firebaseApp.options.applicationId

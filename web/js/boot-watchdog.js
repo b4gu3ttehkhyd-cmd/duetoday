@@ -9,7 +9,7 @@
  * Security & privacy invariants:
  * - Zero inline scripts or innerHTML injection (CSP script-src 'self' compliant).
  * - Never reads or displays previous-user data, Canvas tokens, or cached workspace items.
- * - Never grants account or admin access; only offers safe reload/cache-reset
+ * - Never grants unpaid, paid, or admin access; only offers safe reload/cache-reset
  *   recovery and links to static Privacy / Accessibility pages.
  */
 (function initDueTodayBootWatchdog(globalObj) {
@@ -265,29 +265,21 @@
       }, fastErrorMs);
     }
 
-    function isBootScreenOrEmpty() {
-      if (!doc || typeof doc.getElementById !== 'function') return true;
-      var appRoot = doc.getElementById('app-root');
-      if (!appRoot) return true;
-      if (!appRoot.children || appRoot.children.length === 0) return true;
-      return Boolean(typeof appRoot.querySelector === 'function' && appRoot.querySelector('.boot-screen'));
-    }
-
     function handleWindowError(event) {
-      if (settled || (started && !isBootScreenOrEmpty())) return;
+      if (settled || started) return;
       var msg = String((event && (event.message || (event.error && event.error.message))) || '');
       var src = String((event && event.filename) || '');
       if (
         !src ||
         src.indexOf('/js/') !== -1 ||
-        /export|import|module|syntaxerror|typeerror|failed to fetch|load/i.test(msg)
+        /export|import|module|syntaxerror|failed to fetch|load/i.test(msg)
       ) {
         scheduleFastFallback('module_error');
       }
     }
 
     function handleUnhandledRejection() {
-      if (settled || (started && !isBootScreenOrEmpty())) return;
+      if (settled || started) return;
       scheduleFastFallback('module_error');
     }
 

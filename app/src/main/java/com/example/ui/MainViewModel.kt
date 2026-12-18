@@ -10,14 +10,39 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.R
+import com.example.ai.AlipayReceiptVerifier
+import com.example.ai.ChatRole
 import com.example.ai.ExtractedClassDraft
+import com.example.ai.GeminiAttachment
+import com.example.ai.GeminiChatCodec
+import com.example.ai.GeminiChatMessage
+import com.example.ai.GeminiStudyAssistant
+import com.example.ai.MAX_GEMINI_ATTACHMENTS
+import com.example.ai.ReceiptVerificationResult
+import com.example.ai.SavedGeminiChat
 import com.example.ai.ScheduleScreenshotExtractor
+import com.example.ai.ScreenAssistService
+import com.example.ai.ScreenAssistStateHolder
 import com.example.ai.StudyContextBuilder
 import com.example.auth.GoogleWorkspaceAuthHelper
+import com.example.data.cloud.AdminAiRequestItem
 import com.example.data.cloud.AdminEmailUnverifiedException
+import com.example.data.cloud.AiAccessStatus
+import com.example.data.cloud.AiModelChoice
+import com.example.data.cloud.AiPaymentOption
+import com.example.data.cloud.AiPlanTier
+import com.example.data.cloud.AiSourceMode
+import com.example.data.cloud.CloudAiPaymentRequest
+import com.example.data.cloud.CloudAiSubscription
 import com.example.data.cloud.CloudUserPresence
+import com.example.data.cloud.TOPUP_REQUESTS_AMOUNT
+import com.example.data.cloud.evaluateAiAccess
+import com.example.data.cloud.isAdminAiEmail
 import com.example.data.cloud.isConfiguredAdminEmailCandidate
-import com.example.data.cloud.isVerifiedAdminEmail
+import com.example.data.cloud.loadSelectedAiModel
+import com.example.data.cloud.loadSelectedAiSourceMode
+import com.example.data.cloud.saveSelectedAiModel
+import com.example.data.cloud.saveSelectedAiSourceMode
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.AnnouncementEntity
 import com.example.data.local.ClassSessionEntity
@@ -37,7 +62,6 @@ import com.example.data.workspace.WorkspaceAuthExpiredException
 import com.example.reminders.ClassReminderScheduler
 import com.example.ui.focus.FocusMode
 import com.example.ui.focus.FocusTimerUiState
-import com.example.ui.theme.shouldTriggerCompletionConfetti
 import com.example.ui.util.DueBucket
 import com.example.ui.util.DueDateFormatter
 import com.example.ui.util.GradeFormatter
@@ -45,11 +69,9 @@ import com.example.widgets.DueTodayWidgetUpdater
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,7 +79,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -96,7 +117,29 @@ sealed interface ScreenshotImportUiState {
 data class GeminiStudyUiState(
     val isOpen: Boolean = false,
     val draftPrompt: String = "",
-    val showAdminPresenceDialog: Boolean = false,
+    val openToTopUp: Boolean = false,
+    val paywallPreselectOption: AiPaymentOption? = null,
+    val isStreaming: Boolean = false,
+    val activeChatId: String? = null,
+    val activeChatTitle: String = "",
+    val savedChats: List<SavedGeminiChat> = emptyList(),
+    val messages: List<GeminiChatMessage> = emptyList(),
+    val pendingAttachments: List<GeminiAttachment> = emptyList(),
+    val aiSubscription: CloudAiSubscription? = null,
+    val aiPaymentRequest: CloudAiPaymentRequest? = null,
+    val aiAccessStatus: AiAccessStatus = evaluateAiAccess(email = null, subscription = null),
+    val selectedAiModel: AiModelChoice = AiModelChoice.AUTO,
+    val selectedSourceMode: AiSourceMode = AiSourceMode.STANDARD,
+    val isSubmittingPaymentRequest: Boolean = false,
+    val isScanningReceipt: Boolean = false,
+    val isClaimingCircleTrial: Boolean = false,
+    val receiptScanError: String? = null,
+    val receiptScanSummary: String? = null,
+    val showAdminAiDialog: Boolean = false,
+    val adminAiRequests: List<AdminAiRequestItem> = emptyList(),
+    val adminAiLoading: Boolean = false,
+    val adminAiBusyUid: String? = null,
+    val adminAiError: String? = null,
     val adminNeedsEmailVerification: Boolean = false,
     val adminVerificationEmailSent: Boolean = false,
     val adminSendingVerificationEmail: Boolean = false,
@@ -104,6 +147,9 @@ data class GeminiStudyUiState(
     val adminPresenceLoading: Boolean = false,
     val adminPresenceError: String? = null
 ) {
+    val pendingAdminRequestsCount: Int
+        get() = adminAiRequests.count { it.request.needsAdminAttention() }
+
     val onlineUsersCount: Int
         get() = adminPresenceUsers.count { it.online }
 }
@@ -147,95 +193,6 @@ enum class NotesFilter {
     REMINDERS,
     PINNED,
     DONE
-}
-
-enum class DueSortOrder {
-    DUE_DATE,
-    NAME,
-    STATUS
-}
-
-enum class NotesSortOrder {
-    CUSTOM,
-    NAME,
-    STATUS
-}
-
-enum class ClassesSortOrder {
-    TIME,
-    NAME
-}
-
-internal fun sortAcademicItems(
-    items: List<AcademicItemEntity>,
-    order: DueSortOrder
-): List<AcademicItemEntity> = when (order) {
-    DueSortOrder.DUE_DATE -> items.sortedWith(
-        compareBy<AcademicItemEntity> { it.dueAtMillis ?: Long.MAX_VALUE }
-            .thenBy { it.title.lowercase() }
-    )
-    DueSortOrder.NAME -> items.sortedWith(
-        compareBy<AcademicItemEntity> { it.title.lowercase() }
-            .thenBy { it.dueAtMillis ?: Long.MAX_VALUE }
-    )
-    DueSortOrder.STATUS -> items.sortedWith(
-        compareBy<AcademicItemEntity> {
-            when {
-                !it.isDone && it.canvasMissing -> 0
-                !it.isDone -> 1
-                else -> 2
-            }
-        }
-            .thenBy { it.dueAtMillis ?: Long.MAX_VALUE }
-            .thenBy { it.title.lowercase() }
-    )
-}
-
-internal fun sortClassSessions(
-    sessions: List<ClassSessionEntity>,
-    order: ClassesSortOrder
-): List<ClassSessionEntity> = when (order) {
-    ClassesSortOrder.TIME -> sessions.sortedWith(
-        compareBy<ClassSessionEntity> { it.startMinuteOfDay }
-            .thenBy { it.className.lowercase() }
-    )
-    ClassesSortOrder.NAME -> sessions.sortedWith(
-        compareBy<ClassSessionEntity> { it.className.lowercase() }
-            .thenBy { it.startMinuteOfDay }
-    )
-}
-
-internal fun sortPersonalNotes(
-    notes: List<PersonalNoteEntity>,
-    order: NotesSortOrder,
-    customOrder: List<Long>
-): List<PersonalNoteEntity> = when (order) {
-    NotesSortOrder.CUSTOM -> {
-        if (customOrder.isEmpty()) {
-            notes
-        } else {
-            val rankMap = customOrder.withIndex().associate { (idx, id) -> id to idx }
-            notes.sortedWith(
-                compareBy<PersonalNoteEntity> { !it.isPinned }
-                    .thenBy { rankMap[it.id] ?: Int.MAX_VALUE }
-                    .thenByDescending { it.updatedAtMillis }
-            )
-        }
-    }
-    NotesSortOrder.NAME -> notes.sortedWith(
-        compareBy<PersonalNoteEntity> { it.title.lowercase() }
-            .thenByDescending { it.updatedAtMillis }
-    )
-    NotesSortOrder.STATUS -> notes.sortedWith(
-        compareBy<PersonalNoteEntity> {
-            when {
-                !it.isCompleted && it.isPinned -> 0
-                !it.isCompleted -> 1
-                else -> 2
-            }
-        }
-            .thenBy { it.title.lowercase() }
-    )
 }
 
 @Immutable
@@ -287,10 +244,6 @@ private sealed interface PendingUndoAction {
         val noteId: Long,
         val completed: Boolean
     ) : PendingUndoAction
-
-    data class RestoreDeletedNote(
-        val note: PersonalNoteEntity
-    ) : PendingUndoAction
 }
 
 private data class UiControlState(
@@ -299,26 +252,18 @@ private data class UiControlState(
     val showConnectOverlay: Boolean = false,
     val isSyncing: Boolean = false,
     val connectError: String? = null,
-    val syncError: String? = null,
     val snackbarMessage: String? = null,
     val snackbarActionLabel: String? = null,
     val snackbarEventId: Long = 0L,
-    val confettiBurstEventId: Long = 0L,
     val pendingUndoAction: PendingUndoAction? = null,
-    val pendingDeletedNoteIds: Set<Long> = emptySet(),
     val searchQuery: String = "",
     val selectedCourseId: String? = null,
     val statusFilter: ScheduleStatusFilter = ScheduleStatusFilter.PENDING,
     val dueAttentionFilter: DueAttentionFilter = DueAttentionFilter.ALL,
-    val dueSortOrder: DueSortOrder = DueSortOrder.DUE_DATE,
-    val notesSortOrder: NotesSortOrder = NotesSortOrder.CUSTOM,
-    val classesSortOrder: ClassesSortOrder = ClassesSortOrder.TIME,
-    val noteCustomOrder: List<Long> = emptyList(),
     val selectedItemIdForDetail: String? = null,
     val isLoadingSubmissionDetail: Boolean = false,
     val selectedAnnouncementIdForDetail: String? = null,
     val showAllAnnouncementsSheet: Boolean = false,
-    val isAnnouncementsCollapsed: Boolean = false,
     val showCourseVisibilitySheet: Boolean = false,
     val courseVisibilityTab: CourseVisibilityTab = CourseVisibilityTab.DUE_DATES,
     val showAddEditClassSheet: Boolean = false,
@@ -342,7 +287,6 @@ data class MainUiState(
     val allItems: List<AcademicItemEntity> = emptyList(),
     val announcements: List<AnnouncementEntity> = emptyList(),
     val unreadAnnouncementsCount: Int = 0,
-    val isAnnouncementsCollapsed: Boolean = false,
     val allClassSessions: List<ClassSessionEntity> = emptyList(),
     val todayClasses: List<ClassSessionEntity> = emptyList(),
     val selectedDayClasses: List<ClassSessionEntity> = emptyList(),
@@ -364,18 +308,13 @@ data class MainUiState(
     val canDismissConnectScreen: Boolean = false,
     val isSyncing: Boolean = false,
     val connectError: String? = null,
-    val syncError: String? = null,
     val snackbarMessage: String? = null,
     val snackbarActionLabel: String? = null,
     val snackbarEventId: Long = 0L,
-    val confettiBurstEventId: Long = 0L,
     val searchQuery: String = "",
     val selectedCourseId: String? = null,
     val statusFilter: ScheduleStatusFilter = ScheduleStatusFilter.PENDING,
     val dueAttentionFilter: DueAttentionFilter = DueAttentionFilter.ALL,
-    val dueSortOrder: DueSortOrder = DueSortOrder.DUE_DATE,
-    val notesSortOrder: NotesSortOrder = NotesSortOrder.CUSTOM,
-    val classesSortOrder: ClassesSortOrder = ClassesSortOrder.TIME,
     val dueMissingCount: Int = 0,
     val dueGradedMissingCount: Int = 0,
     val dueLateCount: Int = 0,
@@ -404,6 +343,7 @@ class MainViewModel(
     private val credentialsStore: SecureCredentialsStore,
     private val workspaceSyncManager: GoogleWorkspaceSyncManager,
     private val scheduleExtractor: ScheduleScreenshotExtractor,
+    private val studyAssistant: GeminiStudyAssistant,
     private val appUpdateChecker: AppUpdateChecker = AppUpdateChecker(appContext)
 ) : ViewModel() {
 
@@ -411,56 +351,27 @@ class MainViewModel(
         runCatching { Firebase.auth.currentUser?.isEmailVerified }.getOrNull() ?: signedInEmailVerified
 
     private fun isVerifiedAdminSession(): Boolean =
-        isVerifiedAdminEmail(signedInEmail, isEmailVerified = currentEmailVerified())
-
-    private val noteOrderPrefs by lazy {
-        appContext.getSharedPreferences("duetoday_ui_order_prefs", Context.MODE_PRIVATE)
-    }
-
-    private fun noteOrderPrefKey(): String =
-        "note_order_v1_${signedInEmail.lowercase().hashCode()}"
-
-    private fun loadPersistedNoteOrder(): List<Long> = runCatching {
-        val raw = noteOrderPrefs.getString(noteOrderPrefKey(), "").orEmpty()
-        if (raw.isBlank()) emptyList()
-        else raw.split(",").mapNotNull { it.trim().toLongOrNull() }.distinct()
-    }.getOrDefault(emptyList())
-
-    private fun persistNoteOrder(order: List<Long>) {
-        runCatching {
-            noteOrderPrefs.edit()
-                .putString(noteOrderPrefKey(), order.distinct().joinToString(","))
-                .apply()
-        }
-    }
-
-    private fun announcementsCollapsedPrefKey(): String =
-        "announcements_collapsed_v1_${signedInEmail.lowercase().hashCode()}"
-
-    private fun loadPersistedAnnouncementsCollapsed(): Boolean = runCatching {
-        noteOrderPrefs.getBoolean(announcementsCollapsedPrefKey(), false)
-    }.getOrDefault(false)
-
-    private fun persistAnnouncementsCollapsed(collapsed: Boolean) {
-        runCatching {
-            noteOrderPrefs.edit()
-                .putBoolean(announcementsCollapsedPrefKey(), collapsed)
-                .apply()
-        }
-    }
+        isAdminAiEmail(signedInEmail, isEmailVerified = currentEmailVerified())
 
     private val accountIsolated = MutableStateFlow(false)
-    private val controls = MutableStateFlow(
-        UiControlState(
-            noteCustomOrder = loadPersistedNoteOrder(),
-            isAnnouncementsCollapsed = loadPersistedAnnouncementsCollapsed()
-        )
-    )
+    private val controls = MutableStateFlow(UiControlState())
 
     private val _screenshotImportState = MutableStateFlow<ScreenshotImportUiState>(ScreenshotImportUiState.Idle)
     val screenshotImportState: StateFlow<ScreenshotImportUiState> = _screenshotImportState.asStateFlow()
 
-    private val _geminiState = MutableStateFlow(GeminiStudyUiState())
+    private val _geminiState = MutableStateFlow(
+        GeminiStudyUiState(
+            aiAccessStatus = evaluateAiAccess(
+                email = signedInEmail,
+                subscription = null,
+                isEmailVerified = signedInEmailVerified
+            ),
+            selectedAiModel = loadSelectedAiModel(appContext).also {
+                ScreenAssistStateHolder.setSelectedModel(it)
+            },
+            selectedSourceMode = loadSelectedAiSourceMode(appContext)
+        )
+    )
     val geminiState: StateFlow<GeminiStudyUiState> = _geminiState.asStateFlow()
 
     private val _appUpdateState = MutableStateFlow(
@@ -470,15 +381,16 @@ class MainViewModel(
 
     @Volatile
     private var lastPublishedPresenceOnline: Boolean? = null
-    @Volatile
-    private var lastPresenceWriteAtMillis: Long = 0L
     private var presenceWriteJob: Job? = null
-    private var presenceHeartbeatJob: Job? = null
 
     private val focusTimerStore = FocusTimerStore(appContext)
     private val _focusState = MutableStateFlow(FocusTimerUiState())
     val focusState: StateFlow<FocusTimerUiState> = _focusState.asStateFlow()
 
+    private val alipayReceiptVerifier = AlipayReceiptVerifier(appContext)
+    private var lastAdminAlertedTsMillis: Long = 0L
+
+    private var geminiStreamJob: Job? = null
     private var workspaceAutoSyncJob: Job? = null
     private var focusTickerJob: Job? = null
     private var lastImportUris: List<Uri> = emptyList()
@@ -508,12 +420,7 @@ class MainViewModel(
             )
         }
         val (courses, announcements) = coursesAndAnnouncements
-        val (classSessions, rawPersonalNotes) = sessionsAndNotes
-        val personalNotes = if (ctrl.pendingDeletedNoteIds.isEmpty()) {
-            rawPersonalNotes
-        } else {
-            rawPersonalNotes.filterNot { it.id in ctrl.pendingDeletedNoteIds }
-        }
+        val (classSessions, personalNotes) = sessionsAndNotes
         val now = System.currentTimeMillis()
         val todayIso = DueDateFormatter.currentIsoDayOfWeek(now)
 
@@ -521,16 +428,15 @@ class MainViewModel(
             .filter { it.dayOfWeek == todayIso }
             .sortedBy { it.startMinuteOfDay }
 
-        val selectedDayClasses = sortClassSessions(
-            classSessions.filter { it.dayOfWeek == ctrl.selectedClassDayIso },
-            ctrl.classesSortOrder
-        )
+        val selectedDayClasses = classSessions
+            .filter { it.dayOfWeek == ctrl.selectedClassDayIso }
+            .sortedBy { it.startMinuteOfDay }
 
         val activeNotes = personalNotes.filter { !it.isCompleted }
         val activeNotesRemindersCount = activeNotes.count {
             it.remindAtMillis != null || com.example.reminders.NoteReminderSchedule.isDailyRecurring(it)
         }
-        val rawFilteredNotes = when (ctrl.notesFilter) {
+        val filteredNotes = when (ctrl.notesFilter) {
             NotesFilter.ACTIVE -> activeNotes
             NotesFilter.REMINDERS -> activeNotes.filter {
                 it.remindAtMillis != null || com.example.reminders.NoteReminderSchedule.isDailyRecurring(it)
@@ -538,16 +444,7 @@ class MainViewModel(
             NotesFilter.PINNED -> activeNotes.filter { it.isPinned }
             NotesFilter.DONE -> personalNotes.filter { it.isCompleted }
         }
-        val filteredNotes = sortPersonalNotes(
-            notes = rawFilteredNotes,
-            order = ctrl.notesSortOrder,
-            customOrder = ctrl.noteCustomOrder
-        )
-        val todayPreviewNotes = sortPersonalNotes(
-            notes = activeNotes,
-            order = NotesSortOrder.CUSTOM,
-            customOrder = ctrl.noteCustomOrder
-        ).take(4)
+        val todayPreviewNotes = activeNotes.take(4)
 
         val overdue = items.filter { item ->
             !item.isDone && (
@@ -664,7 +561,7 @@ class MainViewModel(
         )
 
         val dueGroups = bucketOrder.mapNotNull { bucket ->
-            val list = sortAcademicItems(groupedMap[bucket].orEmpty(), ctrl.dueSortOrder)
+            val list = groupedMap[bucket].orEmpty()
             if (list.isEmpty()) null else DueGroup(bucket, list)
         }
 
@@ -705,7 +602,6 @@ class MainViewModel(
             allItems = items,
             announcements = announcements,
             unreadAnnouncementsCount = unreadAnnouncementsCount,
-            isAnnouncementsCollapsed = ctrl.isAnnouncementsCollapsed,
             allClassSessions = classSessions,
             todayClasses = todayClasses,
             selectedDayClasses = selectedDayClasses,
@@ -727,18 +623,13 @@ class MainViewModel(
             canDismissConnectScreen = hasEnteredApp,
             isSyncing = ctrl.isSyncing,
             connectError = ctrl.connectError,
-            syncError = ctrl.syncError,
             snackbarMessage = ctrl.snackbarMessage,
             snackbarActionLabel = ctrl.snackbarActionLabel,
             snackbarEventId = ctrl.snackbarEventId,
-            confettiBurstEventId = ctrl.confettiBurstEventId,
             searchQuery = ctrl.searchQuery,
             selectedCourseId = ctrl.selectedCourseId,
             statusFilter = ctrl.statusFilter,
             dueAttentionFilter = ctrl.dueAttentionFilter,
-            dueSortOrder = ctrl.dueSortOrder,
-            notesSortOrder = ctrl.notesSortOrder,
-            classesSortOrder = ctrl.classesSortOrder,
             dueMissingCount = dueMissingCount,
             dueGradedMissingCount = dueGradedMissingCount,
             dueLateCount = dueLateCount,
@@ -791,30 +682,59 @@ class MainViewModel(
                 refreshAdminPresence(silent = true)
             }
         }
+        viewModelScope.launch {
+            repository.geminiChats.collect { chats ->
+                _geminiState.update { current ->
+                    val matchingActive = current.activeChatId?.let { id ->
+                        chats.firstOrNull { it.chatId == id }
+                    }
+                    current.copy(
+                        savedChats = chats,
+                        activeChatTitle = matchingActive?.title ?: current.activeChatTitle
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            ScreenAssistStateHolder.state.collect { screenState ->
+                if (_geminiState.value.selectedAiModel != screenState.selectedModel) {
+                    _geminiState.update { it.copy(selectedAiModel = screenState.selectedModel) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            repository.aiSubscription.collect { sub ->
+                val access = evaluateAiAccess(
+                    email = signedInEmail,
+                    subscription = sub,
+                    isEmailVerified = currentEmailVerified()
+                )
+                ScreenAssistStateHolder.latestAiSubscription = sub
+                ScreenAssistStateHolder.latestAiAccessStatus = access
+                _geminiState.update { current ->
+                    current.copy(
+                        aiSubscription = sub,
+                        aiAccessStatus = access
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            repository.aiPaymentRequest.collect { req ->
+                _geminiState.update { current ->
+                    current.copy(aiPaymentRequest = req)
+                }
+            }
+        }
     }
 
     /**
-     * Updates signed-in user presence on foreground/background transitions and maintains a
-     * lightweight foreground-only heartbeat so genuinely active sessions stay fresh while
-     * stale/killed sessions expire cleanly.
+     * Event-driven presence update called strictly on ON_START (online=true) and ON_STOP (online=false).
+     * Deduplicated in memory so there is never constant syncing or polling.
      */
-    fun setPresenceOnline(online: Boolean, forceRefresh: Boolean = false) {
-        val now = System.currentTimeMillis()
-        val sameState = lastPublishedPresenceOnline == online
-        val heartbeatDue = online &&
-            lastPresenceWriteAtMillis > 0L &&
-            (now - lastPresenceWriteAtMillis) >= (com.example.data.cloud.PresencePolicy.HEARTBEAT_INTERVAL_MS - 10_000L)
-
-        if (!online) {
-            presenceHeartbeatJob?.cancel()
-            presenceHeartbeatJob = null
-        } else {
-            ensurePresenceHeartbeatRunning()
-        }
-
-        if (sameState && !forceRefresh && !heartbeatDue) return
+    fun setPresenceOnline(online: Boolean) {
+        if (lastPublishedPresenceOnline == online) return
         lastPublishedPresenceOnline = online
-        lastPresenceWriteAtMillis = now
         presenceWriteJob?.cancel()
         presenceWriteJob = viewModelScope.launch(Dispatchers.IO) {
             val result = withContext(NonCancellable) {
@@ -822,27 +742,12 @@ class MainViewModel(
             }
             if (result.isFailure && lastPublishedPresenceOnline == online) {
                 lastPublishedPresenceOnline = null
-                lastPresenceWriteAtMillis = 0L
-            }
-        }
-    }
-
-    private fun ensurePresenceHeartbeatRunning() {
-        if (presenceHeartbeatJob?.isActive == true) return
-        presenceHeartbeatJob = viewModelScope.launch(Dispatchers.IO) {
-            while (true) {
-                delay(com.example.data.cloud.PresencePolicy.HEARTBEAT_INTERVAL_MS)
-                if (lastPublishedPresenceOnline != true) break
-                val result = repository.updateUserPresence(online = true)
-                if (result.isSuccess) {
-                    lastPresenceWriteAtMillis = System.currentTimeMillis()
-                }
             }
         }
     }
 
     fun onAppResumed() {
-        setPresenceOnline(online = true, forceRefresh = true)
+        setPresenceOnline(true)
         if (!accountIsolated.value) return
         reconcileFocusTimer()
         DueTodayWidgetUpdater.refreshAllAsync(appContext)
@@ -1122,32 +1027,23 @@ class MainViewModel(
     }
 
     suspend fun prepareForSignOut() {
-        flushPendingNoteDeletesNow()
         accountIsolated.value = false
         lastPublishedPresenceOnline = false
-        lastPresenceWriteAtMillis = 0L
-        presenceHeartbeatJob?.cancel()
-        presenceHeartbeatJob = null
         presenceWriteJob?.cancel()
         workspaceAutoSyncJob?.cancel()
         focusTickerJob?.cancel()
+        geminiStreamJob?.cancel()
+        ScreenAssistService.stop(appContext)
+        ScreenAssistStateHolder.clearForSignOut()
         _focusState.value = FocusTimerUiState()
         repository.prepareForSignOutCleanup()
     }
 
     override fun onCleared() {
-        val pendingIds = controls.value.pendingDeletedNoteIds
-        if (pendingIds.isNotEmpty()) {
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                pendingIds.forEach { id ->
-                    runCatching { repository.deletePersonalNote(id) }
-                }
-            }
-        }
-        presenceHeartbeatJob?.cancel()
         presenceWriteJob?.cancel()
         workspaceAutoSyncJob?.cancel()
         focusTickerJob?.cancel()
+        geminiStreamJob?.cancel()
         repository.dispose()
         super.onCleared()
     }
@@ -1158,40 +1054,6 @@ class MainViewModel(
 
     fun selectClassDay(isoDay: Int) {
         controls.update { it.copy(selectedClassDayIso = isoDay.coerceIn(1, 7)) }
-    }
-
-    fun setDueSortOrder(order: DueSortOrder) {
-        controls.update { it.copy(dueSortOrder = order) }
-    }
-
-    fun setNotesSortOrder(order: NotesSortOrder) {
-        controls.update { it.copy(notesSortOrder = order) }
-    }
-
-    fun setClassesSortOrder(order: ClassesSortOrder) {
-        controls.update { it.copy(classesSortOrder = order) }
-    }
-
-    fun movePersonalNote(fromId: Long, toId: Long) {
-        if (fromId == toId) return
-        val visibleIds = uiState.value.filteredNotes.map { it.id }
-        val existingOrder = controls.value.noteCustomOrder.toMutableList()
-        // Ensure all currently visible notes are represented in customOrder
-        visibleIds.forEach { id ->
-            if (id !in existingOrder) existingOrder.add(id)
-        }
-        val fromIdx = existingOrder.indexOf(fromId)
-        val toIdx = existingOrder.indexOf(toId)
-        if (fromIdx == -1 || toIdx == -1 || fromIdx == toIdx) return
-        val moved = existingOrder.removeAt(fromIdx)
-        existingOrder.add(toIdx, moved)
-        controls.update {
-            it.copy(
-                notesSortOrder = NotesSortOrder.CUSTOM,
-                noteCustomOrder = existingOrder.toList()
-            )
-        }
-        persistNoteOrder(existingOrder)
     }
 
     fun openConnectScreen() {
@@ -1216,7 +1078,7 @@ class MainViewModel(
     fun connectWithToken(rawDomain: String, rawToken: String) {
         if (controls.value.isSyncing) return
         viewModelScope.launch {
-            controls.update { it.copy(isSyncing = true, connectError = null, syncError = null) }
+            controls.update { it.copy(isSyncing = true, connectError = null) }
             try {
                 val result = withTimeout(45_000L) {
                     repository.connectWithAccessToken(rawDomain, rawToken)
@@ -1228,7 +1090,6 @@ class MainViewModel(
                                 isSyncing = false,
                                 showConnectOverlay = false,
                                 connectError = null,
-                                syncError = null,
                                 selectedTab = AppTab.TODAY,
                                 snackbarMessage = "Synced ${summary.itemCount} items across ${summary.courseCount} courses"
                             )
@@ -1259,91 +1120,88 @@ class MainViewModel(
         }
     }
 
+    fun connectWithIcs(rawIcsUrl: String) {
+        if (controls.value.isSyncing) return
+        viewModelScope.launch {
+            controls.update { it.copy(isSyncing = true, connectError = null) }
+            try {
+                val result = withTimeout(45_000L) {
+                    repository.connectWithIcsFeed(rawIcsUrl)
+                }
+                result.fold(
+                    onSuccess = { summary ->
+                        controls.update {
+                            it.copy(
+                                isSyncing = false,
+                                showConnectOverlay = false,
+                                connectError = null,
+                                selectedTab = AppTab.TODAY,
+                                snackbarMessage = "Synced ${summary.itemCount} calendar items"
+                            )
+                        }
+                        scheduleWorkspaceAutoSync()
+                    },
+                    onFailure = { error ->
+                        controls.update {
+                            it.copy(
+                                isSyncing = false,
+                                connectError = error.message ?: "Could not load Canvas calendar feed."
+                            )
+                        }
+                    }
+                )
+            } catch (e: TimeoutCancellationException) {
+                controls.update {
+                    it.copy(
+                        isSyncing = false,
+                        connectError = "Calendar feed sync timed out. Check your connection and try again."
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                controls.update { it.copy(isSyncing = false) }
+            }
+        }
+    }
+
     fun syncCanvas(silentOnSuccess: Boolean = false) {
         if (controls.value.isSyncing || !repository.accountMetadata.value.isConnected) return
         viewModelScope.launch {
-            val syncNowMillis = System.currentTimeMillis()
-            val priorItems = runCatching { repository.academicItems.first() }.getOrDefault(uiState.value.allItems)
-            val prevUnsubmittedDueTodayIds = if (priorItems.isNotEmpty()) {
-                priorItems
-                    .filter { !it.canvasSubmitted && DueDateFormatter.isDueTodayCalendarDay(it.dueAtMillis, syncNowMillis) }
-                    .map { it.id }
-                    .toSet()
-            } else {
-                emptySet()
-            }
-            controls.update { it.copy(isSyncing = true, connectError = null, syncError = null) }
+            controls.update { it.copy(isSyncing = true) }
             try {
                 val result = withTimeout(45_000L) {
                     repository.syncNow()
                 }
                 result.fold(
                     onSuccess = { summary ->
-                        val newlySubmittedDueToday = if (prevUnsubmittedDueTodayIds.isNotEmpty()) {
-                            val updatedItems = runCatching { repository.academicItems.first() }.getOrDefault(emptyList())
-                            updatedItems.any { nextIt ->
-                                nextIt.id in prevUnsubmittedDueTodayIds &&
-                                    nextIt.canvasSubmitted &&
-                                    DueDateFormatter.isDueTodayCalendarDay(nextIt.dueAtMillis, syncNowMillis)
-                            }
-                        } else {
-                            false
-                        }
-                        val fireConfetti = shouldTriggerCompletionConfetti(
-                            prevPendingDueToday = 0,
-                            nextPendingDueToday = 0,
-                            nextTotalDueToday = 0,
-                            newlySubmittedDueToday = newlySubmittedDueToday
-                        )
                         controls.update {
-                            val nextConfettiId = if (fireConfetti) it.confettiBurstEventId + 1L else it.confettiBurstEventId
-                            if (silentOnSuccess) {
-                                it.copy(
-                                    isSyncing = false,
-                                    connectError = null,
-                                    syncError = null,
-                                    confettiBurstEventId = nextConfettiId
-                                )
-                            } else {
-                                it.copy(
-                                    isSyncing = false,
-                                    connectError = null,
-                                    syncError = null,
-                                    snackbarMessage = "Canvas up to date (${summary.itemCount} items)",
-                                    snackbarActionLabel = null,
-                                    snackbarEventId = it.snackbarEventId + 1L,
-                                    confettiBurstEventId = nextConfettiId,
-                                    pendingUndoAction = null
-                                )
-                            }
+                            it.copy(
+                                isSyncing = false,
+                                snackbarMessage = if (silentOnSuccess) {
+                                    it.snackbarMessage
+                                } else {
+                                    "Canvas up to date (${summary.itemCount} items)"
+                                }
+                            )
                         }
                         scheduleWorkspaceAutoSync()
                         DueTodayWidgetUpdater.refreshAllAsync(appContext)
                     },
                     onFailure = { error ->
-                        val message = error.message ?: "Sync failed. Showing cached data."
                         controls.update {
                             it.copy(
                                 isSyncing = false,
-                                syncError = message,
-                                snackbarMessage = message,
-                                snackbarActionLabel = null,
-                                snackbarEventId = it.snackbarEventId + 1L,
-                                pendingUndoAction = null
+                                snackbarMessage = error.message ?: "Sync failed. Showing cached data."
                             )
                         }
                     }
                 )
             } catch (e: TimeoutCancellationException) {
-                val timeoutMessage = "Sync timed out. Showing your saved data."
                 controls.update {
                     it.copy(
                         isSyncing = false,
-                        syncError = timeoutMessage,
-                        snackbarMessage = timeoutMessage,
-                        snackbarActionLabel = null,
-                        snackbarEventId = it.snackbarEventId + 1L,
-                        pendingUndoAction = null
+                        snackbarMessage = "Sync timed out. Showing your saved data."
                     )
                 }
             } catch (e: CancellationException) {
@@ -1358,11 +1216,6 @@ class MainViewModel(
         if (!inFlightItemToggleIds.add(item.id)) return
         viewModelScope.launch {
             try {
-                val nowMillis = System.currentTimeMillis()
-                val currentItems = runCatching { repository.academicItems.first() }.getOrDefault(uiState.value.allItems)
-                val prevDueToday = currentItems.filter { DueDateFormatter.isDueTodayCalendarDay(it.dueAtMillis, nowMillis) }
-                val prevPendingDueToday = prevDueToday.count { !it.isDone }
-
                 val prevAction = PendingUndoAction.RestoreAcademicItem(
                     itemId = item.id,
                     localCompleted = item.localCompleted,
@@ -1385,25 +1238,11 @@ class MainViewModel(
                         canvasGraded = item.canvasGraded
                     )
                 }
-                val isItemDueToday = DueDateFormatter.isDueTodayCalendarDay(item.dueAtMillis, nowMillis)
-                val nextPendingDueToday = when {
-                    !isItemDueToday -> prevPendingDueToday
-                    markAsDue -> prevPendingDueToday + 1
-                    else -> (prevPendingDueToday - 1).coerceAtLeast(0)
-                }
-                val fireConfetti = shouldTriggerCompletionConfetti(
-                    prevPendingDueToday = prevPendingDueToday,
-                    nextPendingDueToday = nextPendingDueToday,
-                    nextTotalDueToday = prevDueToday.size,
-                    isUndoOrMarkDue = markAsDue
-                )
-                flushPendingNoteDeletesNow()
                 controls.update {
                     it.copy(
                         snackbarMessage = if (markAsDue) "Marked as due" else "Marked as done",
                         snackbarActionLabel = "Undo",
                         snackbarEventId = it.snackbarEventId + 1L,
-                        confettiBurstEventId = if (fireConfetti) it.confettiBurstEventId + 1L else it.confettiBurstEventId,
                         pendingUndoAction = prevAction
                     )
                 }
@@ -1435,27 +1274,9 @@ class MainViewModel(
 
         submissionDetailRefreshJob?.cancel()
         submissionDetailRefreshJob = viewModelScope.launch {
-            val wasUnsubmittedDueToday = !item.canvasSubmitted &&
-                DueDateFormatter.isDueTodayCalendarDay(item.dueAtMillis, System.currentTimeMillis())
             controls.update { it.copy(isLoadingSubmissionDetail = true) }
             try {
                 repository.refreshAssignmentSubmissionDetails(item)
-                if (wasUnsubmittedDueToday) {
-                    val refreshed = runCatching {
-                        repository.academicItems.first().firstOrNull { it.id == item.id }
-                    }.getOrNull()
-                    if (
-                        refreshed != null &&
-                        shouldTriggerCompletionConfetti(
-                            prevPendingDueToday = 0,
-                            nextPendingDueToday = 0,
-                            nextTotalDueToday = 0,
-                            newlySubmittedDueToday = refreshed.canvasSubmitted
-                        )
-                    ) {
-                        controls.update { it.copy(confettiBurstEventId = it.confettiBurstEventId + 1L) }
-                    }
-                }
             } finally {
                 controls.update {
                     if (it.selectedItemIdForDetail == item.id || it.selectedItemIdForDetail == null) {
@@ -1519,41 +1340,10 @@ class MainViewModel(
         controls.update {
             it.copy(
                 selectedCourseId = courseId,
-                searchQuery = "",
                 statusFilter = ScheduleStatusFilter.ALL,
                 selectedTab = AppTab.DUE_DATES
             )
         }
-    }
-
-    fun openClassAssignmentsInDueDates(session: ClassSessionEntity) {
-        val matchedCourse = com.example.ui.util.GradeFormatter.findMatchingCourseForSessionAny(
-            session = session,
-            courses = uiState.value.courses
-        )
-        controls.update {
-            if (matchedCourse != null) {
-                it.copy(
-                    selectedCourseId = matchedCourse.id,
-                    searchQuery = "",
-                    statusFilter = ScheduleStatusFilter.ALL,
-                    selectedTab = AppTab.DUE_DATES
-                )
-            } else {
-                it.copy(
-                    selectedCourseId = null,
-                    searchQuery = session.courseCode.ifBlank { session.className }.trim(),
-                    statusFilter = ScheduleStatusFilter.ALL,
-                    selectedTab = AppTab.DUE_DATES
-                )
-            }
-        }
-    }
-
-    fun toggleAnnouncementsCollapsed() {
-        val next = !controls.value.isAnnouncementsCollapsed
-        persistAnnouncementsCollapsed(next)
-        controls.update { it.copy(isAnnouncementsCollapsed = next) }
     }
 
     fun selectStatusFilter(filter: ScheduleStatusFilter) {
@@ -1630,14 +1420,9 @@ class MainViewModel(
             repository.disconnectCanvas()
             controls.update {
                 it.copy(
-                    connectError = null,
-                    syncError = null,
                     selectedCourseId = null,
                     selectedItemIdForDetail = null,
-                    snackbarMessage = "Disconnected Canvas account",
-                    snackbarActionLabel = null,
-                    snackbarEventId = it.snackbarEventId + 1L,
-                    pendingUndoAction = null
+                    snackbarMessage = "Disconnected Canvas account"
                 )
             }
             scheduleWorkspaceAutoSync()
@@ -2096,7 +1881,6 @@ class MainViewModel(
             try {
                 val wasCompleted = note.isCompleted
                 repository.setNoteCompleted(note.id, !wasCompleted)
-                flushPendingNoteDeletesNow()
                 controls.update {
                     it.copy(
                         snackbarMessage = if (wasCompleted) "Marked as due" else "Marked as done",
@@ -2129,38 +1913,24 @@ class MainViewModel(
         }
     }
 
-    private suspend fun flushPendingNoteDeletesNow(excludingNoteId: Long? = null) {
-        val idsToCommit = controls.value.pendingDeletedNoteIds.filter { it != excludingNoteId }
-        if (idsToCommit.isEmpty()) return
-        controls.update {
-            it.copy(pendingDeletedNoteIds = it.pendingDeletedNoteIds - idsToCommit.toSet())
-        }
-        idsToCommit.forEach { id ->
-            runCatching { repository.deletePersonalNote(id) }
-        }
-        scheduleWorkspaceAutoSync()
-        DueTodayWidgetUpdater.refreshAllAsync(appContext)
-    }
-
     fun deletePersonalNote(note: PersonalNoteEntity) {
         if (!inFlightNoteMutationIds.add(note.id)) return
         viewModelScope.launch {
             try {
-                // Commit any earlier deferred deletion so rapid repeated deletes never drop commits
-                flushPendingNoteDeletesNow(excludingNoteId = note.id)
-                val shortTitle = note.title.trim().take(28).ifBlank { "note" }
+                repository.deletePersonalNote(note.id)
                 controls.update {
                     it.copy(
                         selectedNoteIdForDetail = if (it.selectedNoteIdForDetail == note.id) null else it.selectedNoteIdForDetail,
                         showAddEditNoteSheet = false,
                         editingNote = null,
-                        pendingDeletedNoteIds = it.pendingDeletedNoteIds + note.id,
-                        snackbarMessage = "Deleted \"$shortTitle\"",
-                        snackbarActionLabel = "Undo",
+                        snackbarMessage = "Deleted note",
+                        snackbarActionLabel = null,
                         snackbarEventId = it.snackbarEventId + 1L,
-                        pendingUndoAction = PendingUndoAction.RestoreDeletedNote(note)
+                        pendingUndoAction = null
                     )
                 }
+                scheduleWorkspaceAutoSync()
+                DueTodayWidgetUpdater.refreshAllAsync(appContext)
             } finally {
                 inFlightNoteMutationIds.remove(note.id)
             }
@@ -2189,15 +1959,10 @@ class MainViewModel(
                 is PendingUndoAction.RestorePersonalNote -> {
                     repository.setNoteCompleted(action.noteId, action.completed)
                 }
-                is PendingUndoAction.RestoreDeletedNote -> {
-                    controls.update {
-                        it.copy(pendingDeletedNoteIds = it.pendingDeletedNoteIds - action.note.id)
-                    }
-                }
             }
             controls.update {
                 it.copy(
-                    snackbarMessage = "Restored",
+                    snackbarMessage = "Undone",
                     snackbarActionLabel = null,
                     snackbarEventId = it.snackbarEventId + 1L,
                     pendingUndoAction = null
@@ -2208,7 +1973,6 @@ class MainViewModel(
     }
 
     fun clearSnackbar() {
-        val pendingIds = controls.value.pendingDeletedNoteIds
         controls.update {
             it.copy(
                 snackbarMessage = null,
@@ -2216,21 +1980,35 @@ class MainViewModel(
                 pendingUndoAction = null
             )
         }
-        if (pendingIds.isNotEmpty()) {
-            viewModelScope.launch {
-                flushPendingNoteDeletesNow()
-            }
+    }
+
+    // --- Gemini Study Helper (Live Synced with Courses, Grades, Deadlines, Classes & Notes) ---
+
+    fun openGeminiHelper(
+        openTopUp: Boolean = false,
+        preselectOption: AiPaymentOption? = null
+    ) {
+        _geminiState.update {
+            it.copy(
+                isOpen = true,
+                openToTopUp = openTopUp,
+                paywallPreselectOption = preselectOption
+            )
         }
     }
 
-    // --- Free Gemini Study Handoff (Prompt Prep + Official gemini.google.com) ---
-
-    fun openGeminiHelper() {
-        _geminiState.update { it.copy(isOpen = true) }
+    fun consumeGeminiTopUpFlag() {
+        _geminiState.update { it.copy(openToTopUp = false) }
     }
 
     fun closeGeminiHelper() {
-        _geminiState.update { it.copy(isOpen = false) }
+        _geminiState.update {
+            it.copy(
+                isOpen = false,
+                openToTopUp = false,
+                paywallPreselectOption = null
+            )
+        }
     }
 
     fun updateGeminiDraftPrompt(prompt: String) {
@@ -2249,7 +2027,9 @@ class MainViewModel(
         _geminiState.update {
             it.copy(
                 isOpen = true,
-                draftPrompt = prompt
+                openToTopUp = false,
+                draftPrompt = prompt,
+                activeChatTitle = item.title.trim().take(64)
             )
         }
     }
@@ -2265,7 +2045,9 @@ class MainViewModel(
         _geminiState.update {
             it.copy(
                 isOpen = true,
-                draftPrompt = prompt
+                openToTopUp = false,
+                draftPrompt = prompt,
+                activeChatTitle = announcement.title.trim().take(64)
             )
         }
     }
@@ -2276,16 +2058,204 @@ class MainViewModel(
         _geminiState.update {
             it.copy(
                 isOpen = true,
-                draftPrompt = prompt
+                openToTopUp = false,
+                draftPrompt = prompt,
+                activeChatTitle = note.title.trim().take(64)
             )
         }
     }
 
-    // --- Admin Console (Active Users Presence) ---
+    fun clearReceiptScanFeedback() {
+        _geminiState.update { it.copy(receiptScanError = null, receiptScanSummary = null) }
+    }
 
-    fun openAdminPresenceDialog() {
+    fun verifyReceiptAndUnlock(
+        option: AiPaymentOption,
+        alipayNote: String,
+        alipayPhone: String,
+        receiptUri: Uri
+    ) {
+        if (_geminiState.value.isSubmittingPaymentRequest || _geminiState.value.isScanningReceipt) return
+        val cleanNote = alipayNote.trim()
+        val cleanPhone = alipayPhone.trim()
+        if (cleanNote.isEmpty()) {
+            showSnackbar(appContext.getString(R.string.ai_alipay_name_required_error))
+            return
+        }
+        if (cleanPhone.count { it.isDigit() } < 6) {
+            showSnackbar(appContext.getString(R.string.ai_alipay_phone_required_error))
+            return
+        }
+        viewModelScope.launch {
+            _geminiState.update {
+                it.copy(
+                    isScanningReceipt = true,
+                    isSubmittingPaymentRequest = true,
+                    receiptScanError = null,
+                    receiptScanSummary = null
+                )
+            }
+            try {
+                val prepared = alipayReceiptVerifier.prepareReceiptImage(receiptUri).getOrElse { err ->
+                    _geminiState.update {
+                        it.copy(
+                            receiptScanError = err.localizedMessage ?: "Could not load receipt screenshot."
+                        )
+                    }
+                    return@launch
+                }
+                val verification = try {
+                    alipayReceiptVerifier.verifyReceipt(prepared, option).getOrElse { err ->
+                        _geminiState.update {
+                            it.copy(
+                                receiptScanError = err.localizedMessage
+                                    ?: "Gemini couldn't scan the receipt right now. You can try again or submit for manual review."
+                            )
+                        }
+                        return@launch
+                    }
+                } finally {
+                    if (!prepared.scanBitmap.isRecycled) prepared.scanBitmap.recycle()
+                }
+
+                if (!verification.verified) {
+                    _geminiState.update {
+                        it.copy(
+                            receiptScanError = verification.reason,
+                            receiptScanSummary = verification.summary
+                        )
+                    }
+                    return@launch
+                }
+
+                // Verified by Gemini! Immediately unlock access and queue receipt for Jeffrey's audit
+                _geminiState.update { it.copy(isScanningReceipt = false) }
+                val unlockRes = repository.submitAutoVerifiedAiPayment(
+                    option = option,
+                    alipayNote = cleanNote,
+                    alipayPhone = cleanPhone,
+                    receiptImageBase64 = verification.previewBase64DataUrl,
+                    receiptHash = verification.receiptHash,
+                    aiSummary = verification.summary,
+                    aiExtractedAmountHkd = verification.extractedAmountHkd
+                )
+                unlockRes.fold(
+                    onSuccess = {
+                        _geminiState.update {
+                            it.copy(
+                                openToTopUp = false,
+                                paywallPreselectOption = null,
+                                receiptScanError = null,
+                                receiptScanSummary = verification.summary
+                            )
+                        }
+                        showSnackbar("Receipt verified and submitted for admin activation.")
+                    },
+                    onFailure = { err ->
+                        _geminiState.update {
+                            it.copy(
+                                receiptScanError = err.localizedMessage ?: "Could not unlock access right now."
+                            )
+                        }
+                        showSnackbar(err.localizedMessage ?: "Could not unlock access right now.")
+                    }
+                )
+            } finally {
+                _geminiState.update {
+                    it.copy(
+                        isScanningReceipt = false,
+                        isSubmittingPaymentRequest = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun submitAiPaymentRequest(
+        option: AiPaymentOption,
+        alipayNote: String,
+        alipayPhone: String,
+        receiptUri: Uri? = null,
+        paidWithCash: Boolean = false
+    ) {
+        if (_geminiState.value.isSubmittingPaymentRequest || _geminiState.value.isScanningReceipt) return
+        val cleanNote = alipayNote.trim()
+        val cleanPhone = alipayPhone.trim()
+        if (cleanNote.isEmpty()) {
+            showSnackbar(appContext.getString(R.string.ai_alipay_name_required_error))
+            return
+        }
+        if (!paidWithCash && cleanPhone.count { it.isDigit() } < 6) {
+            showSnackbar(appContext.getString(R.string.ai_alipay_phone_required_error))
+            return
+        }
+        viewModelScope.launch {
+            _geminiState.update { it.copy(isSubmittingPaymentRequest = true, receiptScanError = null) }
+            try {
+                var previewBase64 = ""
+                var receiptHash = ""
+                if (receiptUri != null) {
+                    alipayReceiptVerifier.prepareReceiptImage(receiptUri).onSuccess { prep ->
+                        previewBase64 = prep.previewBase64DataUrl
+                        receiptHash = prep.receiptHash
+                        if (!prep.scanBitmap.isRecycled) prep.scanBitmap.recycle()
+                    }
+                }
+                val result = repository.submitAiPaymentRequest(
+                    option = option,
+                    alipayNote = cleanNote,
+                    alipayPhone = cleanPhone,
+                    receiptImageBase64 = previewBase64,
+                    receiptHash = receiptHash,
+                    aiVerified = false,
+                    aiSummary = _geminiState.value.receiptScanSummary.orEmpty(),
+                    aiExtractedAmountHkd = 0.0,
+                    paidWithCash = paidWithCash
+                )
+                result.fold(
+                    onSuccess = {
+                        val msg = when (option) {
+                            AiPaymentOption.TOPUP_100 ->
+                                "Top-up request (+100 requests · HK$5) sent for admin review!"
+                            AiPaymentOption.BUNDLE_ALL ->
+                                "All-in-One Bundle (HK$50) request sent for admin review!"
+                            else ->
+                                "${option.displayName} (HK$${option.priceHkd}) request sent for admin review!"
+                        }
+                        showSnackbar(msg)
+                    },
+                    onFailure = { err ->
+                        showSnackbar(err.localizedMessage ?: "Could not submit payment request.")
+                    }
+                )
+            } finally {
+                _geminiState.update { it.copy(isSubmittingPaymentRequest = false) }
+            }
+        }
+    }
+
+    fun claimCircleToSearchTrial() {
+        if (_geminiState.value.isClaimingCircleTrial) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(isClaimingCircleTrial = true) }
+            try {
+                repository.claimCircleToSearchTrial().fold(
+                    onSuccess = {
+                        showSnackbar("Circle to Search trial unlocked!")
+                    },
+                    onFailure = { err ->
+                        showSnackbar(err.localizedMessage ?: "Could not claim Circle to Search trial.")
+                    }
+                )
+            } finally {
+                _geminiState.update { it.copy(isClaimingCircleTrial = false) }
+            }
+        }
+    }
+
+    fun openAdminAiDialog() {
         if (!isVerifiedAdminSession()) return
-        _geminiState.update { it.copy(showAdminPresenceDialog = true) }
+        _geminiState.update { it.copy(showAdminAiDialog = true) }
         refreshAdminPanel()
     }
 
@@ -2308,9 +2278,7 @@ class MainViewModel(
                             it.copy(
                                 adminPresenceUsers = users,
                                 adminPresenceLoading = false,
-                                adminPresenceError = null,
-                                adminNeedsEmailVerification = false,
-                                adminVerificationEmailSent = false
+                                adminPresenceError = null
                             )
                         }
                     },
@@ -2335,8 +2303,8 @@ class MainViewModel(
         }
     }
 
-    fun closeAdminPresenceDialog() {
-        _geminiState.update { it.copy(showAdminPresenceDialog = false) }
+    fun closeAdminAiDialog() {
+        _geminiState.update { it.copy(showAdminAiDialog = false) }
     }
 
     fun sendAdminVerificationEmail() {
@@ -2358,11 +2326,288 @@ class MainViewModel(
                     _geminiState.update {
                         it.copy(
                             adminSendingVerificationEmail = false,
-                            adminPresenceError = err.localizedMessage ?: "Could not send verification email."
+                            adminAiError = err.localizedMessage ?: "Could not send verification email."
                         )
                     }
                 }
             )
+        }
+    }
+
+    fun refreshAdminAiRequests(silent: Boolean = false) {
+        if (!isVerifiedAdminSession()) return
+        viewModelScope.launch {
+            if (!silent) {
+                _geminiState.update { it.copy(adminAiLoading = true, adminAiError = null) }
+            }
+            try {
+                val result = repository.fetchAllAiPaymentRequestsAdmin()
+                result.fold(
+                    onSuccess = { items ->
+                        _geminiState.update {
+                            it.copy(
+                                adminAiRequests = items,
+                                adminAiLoading = false,
+                                adminAiError = null,
+                                adminNeedsEmailVerification = false,
+                                adminVerificationEmailSent = false
+                            )
+                        }
+                        if (silent) {
+                            val attentionItems = items.filter { it.request.needsAdminAttention() }
+                            val newestTs = attentionItems.maxOfOrNull { it.request.updatedAtMillis.coerceAtLeast(it.request.createdAtMillis) } ?: 0L
+                            if (attentionItems.isNotEmpty() && newestTs > lastAdminAlertedTsMillis) {
+                                lastAdminAlertedTsMillis = newestTs
+                                val autoCount = attentionItems.count { it.request.isAutoApproved() }
+                                val pendingCount = attentionItems.count { it.request.isPending() }
+                                val alertText = when {
+                                    autoCount > 0 && pendingCount > 0 ->
+                                        "AlipayHK Admin: $autoCount auto-unlocked receipt(s) & $pendingCount pending to check."
+                                    autoCount > 0 ->
+                                        "AlipayHK Admin: $autoCount auto-unlocked receipt(s) ready to review."
+                                    else ->
+                                        "AlipayHK Admin: $pendingCount payment request(s) waiting for review."
+                                }
+                                showSnackbar(alertText)
+                            }
+                        }
+                    },
+                    onFailure = { err ->
+                        val needsVerify = err is AdminEmailUnverifiedException
+                        _geminiState.update {
+                            it.copy(
+                                adminAiLoading = false,
+                                adminNeedsEmailVerification = needsVerify,
+                                adminAiError = if (silent && !needsVerify) {
+                                    it.adminAiError
+                                } else {
+                                    err.localizedMessage ?: "Could not load requests."
+                                }
+                            )
+                        }
+                    }
+                )
+            } finally {
+                _geminiState.update { it.copy(adminAiLoading = false) }
+            }
+        }
+    }
+
+    fun markStudentPaymentReviewed(item: AdminAiRequestItem) {
+        if (!isVerifiedAdminSession()) return
+        val studentUid = item.request.userId.ifBlank { item.request.id }
+        if (studentUid.isBlank()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = studentUid, adminAiError = null) }
+            val res = repository.markAiPaymentReviewedAdmin(studentUid)
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            res.fold(
+                onSuccess = {
+                    showSnackbar("Marked receipt as checked")
+                    refreshAdminAiRequests(silent = true)
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(
+                            adminNeedsEmailVerification = err is AdminEmailUnverifiedException,
+                            adminAiError = err.localizedMessage ?: "Failed to mark checked."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun approveStudentAiAccess(item: AdminAiRequestItem, plan: AiPlanTier) {
+        if (!isVerifiedAdminSession()) return
+        val studentUid = item.request.userId.ifBlank { item.request.id }
+        if (studentUid.isBlank()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = studentUid, adminAiError = null) }
+            val res = repository.approveAiAccessAdmin(
+                studentUid = studentUid,
+                studentEmail = item.request.email,
+                studentDisplayName = item.request.displayName,
+                plan = plan,
+                durationDays = 30,
+                resetUsage = false
+            )
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            res.fold(
+                onSuccess = {
+                    val detail = when (plan) {
+                        AiPlanTier.BUNDLE_ALL -> "80 Neon + 100 Hydrogen + 100 Flash 3.8 · 30d"
+                        AiPlanTier.NEON -> "50 Neon req · 30d"
+                        AiPlanTier.HYDROGEN -> "100 Hydrogen req · 30d"
+                        AiPlanTier.FLASH_38 -> "100 Flash 3.8 req · 30d"
+                        AiPlanTier.NONE -> "30d"
+                    }
+                    showSnackbar("Approved ${plan.displayName} ($detail)")
+                    refreshAdminAiRequests(silent = true)
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(
+                            adminNeedsEmailVerification = err is AdminEmailUnverifiedException,
+                            adminAiError = err.localizedMessage ?: "Failed to approve request."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun approveStudentAiTopUp(item: AdminAiRequestItem) {
+        if (!isVerifiedAdminSession()) return
+        val studentUid = item.request.userId.ifBlank { item.request.id }
+        if (studentUid.isBlank()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = studentUid, adminAiError = null) }
+            val res = repository.approveAiTopUpAdmin(
+                studentUid = studentUid,
+                studentEmail = item.request.email,
+                studentDisplayName = item.request.displayName,
+                bonusRequests = TOPUP_REQUESTS_AMOUNT,
+                durationDays = 30
+            )
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            res.fold(
+                onSuccess = {
+                    showSnackbar("Approved +$TOPUP_REQUESTS_AMOUNT requests (HK$5 · resets in 30 days)")
+                    refreshAdminAiRequests(silent = true)
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(
+                            adminNeedsEmailVerification = err is AdminEmailUnverifiedException,
+                            adminAiError = err.localizedMessage ?: "Failed to approve top-up."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun resetStudentAiUsage(item: AdminAiRequestItem) {
+        if (!isVerifiedAdminSession()) return
+        val studentUid = item.request.userId.ifBlank { item.request.id }
+        if (studentUid.isBlank()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = studentUid, adminAiError = null) }
+            val res = repository.resetStudentUsageAdmin(studentUid)
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            res.fold(
+                onSuccess = {
+                    showSnackbar("Reset all active usage counters to 0")
+                    refreshAdminAiRequests(silent = true)
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(
+                            adminNeedsEmailVerification = err is AdminEmailUnverifiedException,
+                            adminAiError = err.localizedMessage ?: "Failed to reset usage."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun revokeStudentAiAccess(item: AdminAiRequestItem) {
+        if (!isVerifiedAdminSession()) return
+        val studentUid = item.request.userId.ifBlank { item.request.id }
+        if (studentUid.isBlank()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = studentUid, adminAiError = null) }
+            val res = repository.revokeAiAccessAdmin(
+                studentUid = studentUid,
+                studentEmail = item.request.email,
+                studentDisplayName = item.request.displayName
+            )
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            res.fold(
+                onSuccess = {
+                    showSnackbar("Access revoked")
+                    refreshAdminAiRequests(silent = true)
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(
+                            adminNeedsEmailVerification = err is AdminEmailUnverifiedException,
+                            adminAiError = err.localizedMessage ?: "Failed to revoke access."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun deleteStudentAiRequest(item: AdminAiRequestItem) {
+        if (!isVerifiedAdminSession()) return
+        val studentUid = item.request.userId.ifBlank { item.request.id }
+        if (studentUid.isBlank()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = studentUid, adminAiError = null) }
+            val res = repository.deleteAiPaymentRequestAdmin(studentUid)
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            res.fold(
+                onSuccess = {
+                    _geminiState.update { state ->
+                        state.copy(
+                            adminAiRequests = state.adminAiRequests.filterNot {
+                                it.request.userId.ifBlank { it.request.id } == studentUid
+                            }
+                        )
+                    }
+                    showSnackbar("Deleted rejected AI request")
+                    refreshAdminAiRequests(silent = true)
+                },
+                onFailure = { err ->
+                    _geminiState.update {
+                        it.copy(
+                            adminNeedsEmailVerification = err is AdminEmailUnverifiedException,
+                            adminAiError = err.localizedMessage ?: "Failed to delete request."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun deleteAllRejectedAiRequests() {
+        if (!isVerifiedAdminSession()) return
+        val rejected = _geminiState.value.adminAiRequests.filter {
+            it.request.status.equals("REJECTED", ignoreCase = true)
+        }
+        if (rejected.isEmpty()) return
+        viewModelScope.launch {
+            _geminiState.update { it.copy(adminAiBusyUid = "__bulk_rejected__", adminAiError = null) }
+            var deletedCount = 0
+            var firstError: Throwable? = null
+            for (item in rejected) {
+                val uid = item.request.userId.ifBlank { item.request.id }
+                if (uid.isBlank()) continue
+                val res = repository.deleteAiPaymentRequestAdmin(uid)
+                if (res.isSuccess) {
+                    deletedCount++
+                } else if (firstError == null) {
+                    firstError = res.exceptionOrNull()
+                    if (firstError is AdminEmailUnverifiedException) break
+                }
+            }
+            _geminiState.update { it.copy(adminAiBusyUid = null) }
+            if (deletedCount > 0) {
+                showSnackbar("Cleared $deletedCount rejected AI request(s)")
+                refreshAdminAiRequests(silent = true)
+            }
+            if (firstError != null) {
+                _geminiState.update {
+                    it.copy(
+                        adminNeedsEmailVerification = firstError is AdminEmailUnverifiedException,
+                        adminAiError = firstError.localizedMessage ?: "Failed to delete some requests."
+                    )
+                }
+            }
         }
     }
 
@@ -2742,6 +2987,476 @@ class MainViewModel(
                 delay(650L)
                 runCatching { toneGen.release() }
             }
+        }
+    }
+
+    fun clearGeminiChat() {
+        geminiStreamJob?.cancel()
+        _geminiState.update {
+            it.copy(
+                isStreaming = false,
+                activeChatId = null,
+                activeChatTitle = "",
+                messages = emptyList(),
+                pendingAttachments = emptyList()
+            )
+        }
+    }
+
+    fun openSavedGeminiChat(chatId: String) {
+        val target = _geminiState.value.savedChats.firstOrNull { it.chatId == chatId } ?: return
+        geminiStreamJob?.cancel()
+        _geminiState.update {
+            it.copy(
+                isOpen = true,
+                isStreaming = false,
+                activeChatId = target.chatId,
+                activeChatTitle = target.title,
+                messages = target.messages,
+                pendingAttachments = emptyList()
+            )
+        }
+    }
+
+    fun renameSavedGeminiChat(chatId: String, newTitle: String) {
+        val cleanTitle = newTitle.trim().take(160)
+        if (cleanTitle.isEmpty()) return
+        val existing = _geminiState.value.savedChats.firstOrNull { it.chatId == chatId } ?: return
+        val updated = existing.copy(
+            title = cleanTitle,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        if (_geminiState.value.activeChatId == chatId) {
+            _geminiState.update { it.copy(activeChatTitle = cleanTitle) }
+        }
+        viewModelScope.launch {
+            repository.saveGeminiChat(updated)
+        }
+    }
+
+    fun deleteSavedGeminiChat(chatId: String) {
+        val wasActive = _geminiState.value.activeChatId == chatId
+        if (wasActive) {
+            clearGeminiChat()
+        }
+        viewModelScope.launch {
+            val res = repository.deleteGeminiChat(chatId)
+            res.onSuccess {
+                controls.update { it.copy(snackbarMessage = "Deleted chat") }
+            }.onFailure { err ->
+                controls.update { it.copy(snackbarMessage = err.message ?: "Could not delete chat") }
+            }
+        }
+    }
+
+    private fun persistActiveGeminiChat(chatId: String, messagesSnapshot: List<GeminiChatMessage>, preferredTitle: String = "") {
+        val savable = messagesSnapshot.filter {
+            !it.isStreaming && !it.isError && (it.text.isNotBlank() || it.attachments.isNotEmpty())
+        }
+        if (savable.isEmpty()) return
+        val existing = _geminiState.value.savedChats.firstOrNull { it.chatId == chatId }
+        val now = System.currentTimeMillis()
+        val resolvedTitle = existing?.title?.takeIf { it.isNotBlank() }
+            ?: preferredTitle.trim().takeIf { it.isNotBlank() }
+            ?: GeminiChatCodec.generateTitle(savable)
+        val savedChat = SavedGeminiChat(
+            chatId = chatId,
+            title = resolvedTitle.take(160),
+            preview = GeminiChatCodec.generatePreview(savable),
+            messages = savable,
+            createdAtMillis = existing?.createdAtMillis ?: now,
+            updatedAtMillis = now
+        )
+        if (_geminiState.value.activeChatId == chatId && _geminiState.value.activeChatTitle.isBlank()) {
+            _geminiState.update { it.copy(activeChatTitle = savedChat.title) }
+        }
+        viewModelScope.launch {
+            repository.saveGeminiChat(savedChat)
+        }
+    }
+
+    fun attachGeminiFiles(uris: List<Uri>, onComplete: () -> Unit = {}) {
+        if (uris.isEmpty()) {
+            onComplete()
+            return
+        }
+        val currentCount = _geminiState.value.pendingAttachments.size
+        val slotsLeft = (MAX_GEMINI_ATTACHMENTS - currentCount).coerceAtLeast(0)
+        if (slotsLeft == 0) {
+            onComplete()
+            controls.update {
+                it.copy(snackbarMessage = "You can attach up to $MAX_GEMINI_ATTACHMENTS files per message.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val hasPaidAccess = _geminiState.value.aiAccessStatus.hasPaidOrAdminAccess
+                val result = studyAssistant.decodeAttachments(uris, maxCount = slotsLeft)
+                val acceptedAttachments = if (hasPaidAccess) {
+                    result.attachments
+                } else {
+                    result.attachments.filter { it.isImage }
+                }
+                val blockedNonPhotoCount = if (hasPaidAccess) {
+                    0
+                } else {
+                    result.attachments.count { !it.isImage }
+                }
+                if (acceptedAttachments.isNotEmpty()) {
+                    _geminiState.update { state ->
+                        state.copy(
+                            pendingAttachments = (state.pendingAttachments + acceptedAttachments)
+                                .take(MAX_GEMINI_ATTACHMENTS)
+                        )
+                    }
+                }
+                if (blockedNonPhotoCount > 0) {
+                    controls.update {
+                        it.copy(snackbarMessage = "Free Gemini 3.5 Lite supports photos only. Upgrade to upload PDFs & other files.")
+                    }
+                } else if (result.rejectedReasons.isNotEmpty()) {
+                    controls.update {
+                        it.copy(snackbarMessage = result.rejectedReasons.first())
+                    }
+                } else if (uris.size > slotsLeft) {
+                    controls.update {
+                        it.copy(snackbarMessage = "Added the first $slotsLeft files (max $MAX_GEMINI_ATTACHMENTS per message).")
+                    }
+                } else if (acceptedAttachments.isEmpty()) {
+                    controls.update {
+                        it.copy(
+                            snackbarMessage = if (hasPaidAccess) {
+                                "Couldn't read the selected file. Try an image, PDF, text/code file, or audio."
+                            } else {
+                                "Free Gemini 3.5 Lite supports photos only. Please select an image."
+                            }
+                        )
+                    }
+                }
+            } finally {
+                onComplete()
+            }
+        }
+    }
+
+    fun removeGeminiPendingAttachment(index: Int) {
+        _geminiState.update { state ->
+            if (index in state.pendingAttachments.indices) {
+                val updated = state.pendingAttachments.toMutableList().apply { removeAt(index) }
+                state.copy(pendingAttachments = updated)
+            } else {
+                state
+            }
+        }
+    }
+
+    fun selectAiModel(choice: AiModelChoice) {
+        val currentAccess = _geminiState.value.aiAccessStatus
+        if (!choice.isAllowedFor(currentAccess)) {
+            val requiredOption = choice.requiredPaymentOption()
+            showSnackbar(
+                appContext.getString(
+                    R.string.ai_model_locked_message,
+                    choice.fullLabel,
+                    requiredOption.displayName,
+                    requiredOption.priceHkd
+                )
+            )
+            _geminiState.update {
+                it.copy(
+                    openToTopUp = true,
+                    paywallPreselectOption = requiredOption
+                )
+            }
+            return
+        }
+        saveSelectedAiModel(appContext, choice)
+        ScreenAssistStateHolder.setSelectedModel(choice)
+        _geminiState.update { it.copy(selectedAiModel = choice) }
+    }
+
+    fun selectAiSourceMode(mode: AiSourceMode) {
+        saveSelectedAiSourceMode(appContext, mode)
+        _geminiState.update { it.copy(selectedSourceMode = mode) }
+    }
+
+    fun sendGeminiMessage(rawPrompt: String) {
+        val prompt = rawPrompt.trim()
+        val currentState = _geminiState.value
+        val liveAccess = evaluateAiAccess(
+            email = signedInEmail,
+            subscription = currentState.aiSubscription,
+            isEmailVerified = currentEmailVerified()
+        )
+        val rawAttachedFiles = currentState.pendingAttachments
+        val attachedFiles = if (liveAccess.hasPaidOrAdminAccess) {
+            rawAttachedFiles
+        } else {
+            rawAttachedFiles.filter { it.isImage }
+        }
+        if ((prompt.isEmpty() && attachedFiles.isEmpty()) || currentState.isStreaming) {
+            if (!liveAccess.hasPaidOrAdminAccess && rawAttachedFiles.any { !it.isImage }) {
+                showSnackbar("Free Gemini 3.5 Lite supports photos only. Upgrade to upload PDFs & other files.")
+            }
+            return
+        }
+        if (!liveAccess.canChat) {
+            _geminiState.update { it.copy(isOpen = true, openToTopUp = true, aiAccessStatus = liveAccess) }
+            showSnackbar("You used all ${liveAccess.freeLiteLimit} free Gemini 3.5 Lite requests. Unlock an AlipayHK pack to continue.")
+            return
+        }
+
+        val priorHistory = currentState.messages
+        val targetChatId = currentState.activeChatId ?: GeminiChatCodec.newChatId()
+        val userMessage = GeminiChatMessage(
+            role = ChatRole.USER,
+            text = prompt,
+            attachments = attachedFiles
+        )
+        val resolvedTitle = currentState.activeChatTitle.ifBlank {
+            GeminiChatCodec.generateTitle(priorHistory + userMessage)
+        }
+        val assistantPlaceholderId = UUID.randomUUID().toString()
+        val assistantPlaceholder = GeminiChatMessage(
+            id = assistantPlaceholderId,
+            role = ChatRole.ASSISTANT,
+            text = "",
+            isStreaming = true
+        )
+
+        _geminiState.update {
+            it.copy(
+                isOpen = true,
+                isStreaming = true,
+                activeChatId = targetChatId,
+                activeChatTitle = resolvedTitle,
+                pendingAttachments = emptyList(),
+                messages = priorHistory + userMessage + assistantPlaceholder
+            )
+        }
+
+        launchGeminiStream(
+            chatId = targetChatId,
+            preferredTitle = resolvedTitle,
+            priorHistory = priorHistory,
+            userPrompt = prompt,
+            attachedFiles = attachedFiles,
+            assistantMessageId = assistantPlaceholderId
+        )
+    }
+
+    fun retryLastGeminiMessage() {
+        val currentState = _geminiState.value
+        if (currentState.isStreaming) return
+        val liveAccess = evaluateAiAccess(
+            email = signedInEmail,
+            subscription = currentState.aiSubscription,
+            isEmailVerified = currentEmailVerified()
+        )
+        if (!liveAccess.canChat) {
+            _geminiState.update { it.copy(openToTopUp = true, aiAccessStatus = liveAccess) }
+            showSnackbar("You used all ${liveAccess.freeLiteLimit} free Gemini 3.5 Lite requests. Unlock an AlipayHK pack to continue.")
+            return
+        }
+        val lastUserIdx = currentState.messages.indexOfLast { it.role == ChatRole.USER }
+        if (lastUserIdx == -1) return
+
+        val lastUserMsg = currentState.messages[lastUserIdx]
+        val priorHistory = currentState.messages.take(lastUserIdx)
+        val targetChatId = currentState.activeChatId ?: GeminiChatCodec.newChatId()
+        val resolvedTitle = currentState.activeChatTitle.ifBlank {
+            GeminiChatCodec.generateTitle(priorHistory + lastUserMsg)
+        }
+        val assistantPlaceholderId = UUID.randomUUID().toString()
+        val assistantPlaceholder = GeminiChatMessage(
+            id = assistantPlaceholderId,
+            role = ChatRole.ASSISTANT,
+            text = "",
+            isStreaming = true
+        )
+
+        _geminiState.update {
+            it.copy(
+                isStreaming = true,
+                activeChatId = targetChatId,
+                activeChatTitle = resolvedTitle,
+                messages = priorHistory + lastUserMsg + assistantPlaceholder
+            )
+        }
+
+        launchGeminiStream(
+            chatId = targetChatId,
+            preferredTitle = resolvedTitle,
+            priorHistory = priorHistory,
+            userPrompt = lastUserMsg.text,
+            attachedFiles = lastUserMsg.attachments,
+            assistantMessageId = assistantPlaceholderId
+        )
+    }
+
+    private fun launchGeminiStream(
+        chatId: String,
+        preferredTitle: String,
+        priorHistory: List<GeminiChatMessage>,
+        userPrompt: String,
+        attachedFiles: List<GeminiAttachment>,
+        assistantMessageId: String
+    ) {
+        geminiStreamJob?.cancel()
+        val snapshotContext = StudyContextBuilder.buildWorkspaceSnapshot(uiState.value)
+        val accessAtSend = evaluateAiAccess(
+            email = signedInEmail,
+            subscription = _geminiState.value.aiSubscription,
+            isEmailVerified = currentEmailVerified()
+        )
+        if (!accessAtSend.canChat) {
+            updateAssistantError(
+                assistantMessageId,
+                "You used all ${accessAtSend.freeLiteLimit} free Gemini 3.5 Lite requests. Unlock a monthly AlipayHK pack to continue."
+            )
+            return
+        }
+
+        geminiStreamJob = viewModelScope.launch {
+            try {
+                val selectedModel = _geminiState.value.selectedAiModel.effectiveFor(accessAtSend)
+                val selectedSourceMode = _geminiState.value.selectedSourceMode
+                val streamResult = studyAssistant.streamReply(
+                    syncedWorkspaceContext = snapshotContext,
+                    priorMessages = priorHistory,
+                    userPrompt = userPrompt,
+                    attachedFiles = attachedFiles,
+                    accessStatus = accessAtSend,
+                    preferredModel = selectedModel,
+                    sourceMode = selectedSourceMode,
+                    onStreamingText = { partialText ->
+                        _geminiState.update { state ->
+                            state.copy(
+                                messages = state.messages.map { msg ->
+                                    if (msg.id == assistantMessageId) {
+                                        msg.copy(text = partialText, isStreaming = true)
+                                    } else {
+                                        msg
+                                    }
+                                }
+                            )
+                        }
+                    }
+                )
+                val finalReply = streamResult.text
+                val usedModel = streamResult.usedModel
+
+                var settledMessages: List<GeminiChatMessage> = emptyList()
+                _geminiState.update { state ->
+                    val nextMsgs = state.messages.map { msg ->
+                        if (msg.id == assistantMessageId) {
+                            if (finalReply.isNotBlank()) {
+                                msg.copy(
+                                    text = finalReply,
+                                    isStreaming = false,
+                                    isError = false,
+                                    webSources = streamResult.webSources,
+                                    searchQueries = streamResult.searchQueries
+                                )
+                            } else {
+                                msg.copy(
+                                    text = "Gemini returned an empty response. Please try again.",
+                                    isStreaming = false,
+                                    isError = true
+                                )
+                            }
+                        } else {
+                            msg
+                        }
+                    }
+                    settledMessages = nextMsgs
+                    state.copy(
+                        isStreaming = false,
+                        messages = nextMsgs
+                    )
+                }
+                if (finalReply.isNotBlank() && !accessAtSend.isAdmin) {
+                    if (usedModel != null && accessAtSend.allowed) {
+                        repository.consumeAiRequestQuota(usedModel)
+                    } else {
+                        repository.consumeFreeLiteQuota()
+                    }
+                }
+                persistActiveGeminiChat(chatId, settledMessages, preferredTitle)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Gemini Study Helper timed out", e)
+                updateAssistantError(
+                    assistantMessageId,
+                    "Gemini timed out while reviewing your work. Please try again."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Gemini Study Helper failed", e)
+                updateAssistantError(
+                    assistantMessageId,
+                    e.localizedMessage ?: "Couldn't reach Gemini right now. Please try again."
+                )
+            }
+        }
+    }
+
+    private fun updateAssistantError(messageId: String, errorText: String) {
+        _geminiState.update { state ->
+            state.copy(
+                isStreaming = false,
+                messages = state.messages.map { msg ->
+                    if (msg.id == messageId) {
+                        msg.copy(text = errorText, isStreaming = false, isError = true)
+                    } else {
+                        msg
+                    }
+                }
+            )
+        }
+    }
+
+    fun saveGeminiReplyAsNote(message: GeminiChatMessage) {
+        if (message.savedAsNote || message.text.isBlank()) return
+        val lines = message.text.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val rawTitle = lines.firstOrNull()
+            ?.trimStart('#', '-', '*', ' ')
+            ?.replace("**", "")
+            ?.replace("`", "")
+            ?.take(80)
+            ?.ifBlank { "Gemini Study Plan" }
+            ?: "Gemini Study Plan"
+        val bodyText = message.text.replace("**", "").trim()
+
+        viewModelScope.launch {
+            repository.savePersonalNote(
+                editingId = null,
+                title = rawTitle,
+                body = bodyText,
+                remindAtMillis = null,
+                isPinned = true,
+                colorIndex = 0
+            )
+            var updatedMessages: List<GeminiChatMessage> = emptyList()
+            var currentChatId: String? = null
+            var currentTitle = ""
+            _geminiState.update { state ->
+                val next = state.messages.map { msg ->
+                    if (msg.id == message.id) msg.copy(savedAsNote = true) else msg
+                }
+                updatedMessages = next
+                currentChatId = state.activeChatId
+                currentTitle = state.activeChatTitle
+                state.copy(messages = next)
+            }
+            currentChatId?.let { id ->
+                persistActiveGeminiChat(id, updatedMessages, currentTitle)
+            }
+            controls.update { it.copy(snackbarMessage = "Saved Gemini plan to Notes") }
+            scheduleWorkspaceAutoSync()
         }
     }
 }

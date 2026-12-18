@@ -1,16 +1,9 @@
 import { el, icon } from './dom.js?v=86';
-import { formatFileSize } from './formatters.js?v=34';
-import { markScrollReveal } from './scroll-reveal.js?v=6';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=7';
-import { handleTermsLinkClick } from './terms-modal.js?v=4';
-import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=7';
-import {
-  animatedScrollToTarget,
-  createBorderBeamNode,
-  createButtonSpinnerNode,
-  createDueTodayLogoSvg,
-  createMorphIconSvg
-} from './motion-effects.js?v=10';
+import { formatFileSize } from './formatters.js?v=32';
+import { markScrollReveal } from './scroll-reveal.js?v=1';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=2';
+import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=2';
+import { createDueTodayLogoSvg } from './motion-effects.js?v=1';
 
 function resolveApkDownload(buildInfo) {
   const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';
@@ -46,9 +39,7 @@ export function renderLandingHub({
   onOpenIosGuide,
   onOpenFeedback,
   onOpenPrivacy,
-  onOpenTerms,
   onOpenAccessibility,
-  onLayoutMotion,
   animateEnter = false
 }) {
   const handleSignInChooser = onOpenSignIn || onSignInEmail;
@@ -75,13 +66,7 @@ export function renderLandingHub({
     heroCtas.push(
       el(
         'button',
-        {
-          type: 'button',
-          className: 'btn hero-btn-primary dt-border-beam',
-          dataset: { magnetic: 'primary' },
-          onClick: onOpenWorkspace
-        },
-        createBorderBeamNode(),
+        { type: 'button', className: 'btn hero-btn-primary', onClick: onOpenWorkspace },
         icon('today', 18),
         'Open My Workspace'
       )
@@ -120,14 +105,7 @@ export function renderLandingHub({
     heroCtas.push(
       el(
         'button',
-        {
-          type: 'button',
-          className: 'btn hero-btn-primary dt-border-beam',
-          dataset: { magnetic: 'primary' },
-          disabled: !firebaseReady,
-          onClick: handleGetStarted
-        },
-        createBorderBeamNode(),
+        { type: 'button', className: 'btn hero-btn-primary', disabled: !firebaseReady, onClick: handleGetStarted },
         'Get started',
         icon('arrowRight', 17)
       )
@@ -168,19 +146,14 @@ export function renderLandingHub({
         title: theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
         onClick: (e) => onToggleTheme?.(e)
       },
-      createMorphIconSvg('theme', theme === 'dark', 19)
+      icon(theme === 'dark' ? 'sun' : 'moon', 19)
     )
   ];
   if (user) {
     navActions.push(
       el(
         'button',
-        {
-          type: 'button',
-          className: 'btn btn-primary btn-sm',
-          dataset: { magnetic: 'primary' },
-          onClick: onOpenWorkspace
-        },
+        { type: 'button', className: 'btn btn-primary btn-sm', onClick: onOpenWorkspace },
         'Open Workspace'
       )
     );
@@ -190,13 +163,10 @@ export function renderLandingHub({
         'button',
         {
           type: 'button',
-          className: `btn btn-primary btn-sm${authBusy ? ' dt-btn-busy' : ''}`,
-          dataset: { magnetic: 'primary' },
-          disabled: !firebaseReady || Boolean(authBusy),
-          'aria-busy': authBusy ? 'true' : null,
+          className: 'btn btn-primary btn-sm',
+          disabled: !firebaseReady,
           onClick: handleSignInChooser
         },
-        authBusy ? createButtonSpinnerNode(14) : null,
         authBusy ? 'Signing in…' : 'Sign In'
       )
     );
@@ -247,7 +217,7 @@ export function renderLandingHub({
           'div',
           { className: 'row-wrap', style: { gap: '8px', marginTop: '4px' } },
           onRetrySignIn
-            ? el('button', { type: 'button', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' }, onClick: onRetrySignIn }, 'Try Again')
+            ? el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onRetrySignIn }, 'Try Again')
             : null,
           onSignInEmail
             ? el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: onSignInEmail }, 'Sign in with Email')
@@ -266,7 +236,7 @@ export function renderLandingHub({
           'div',
           { className: 'row-wrap', style: { gap: '8px', marginTop: '4px' } },
           onRetryBoot
-            ? el('button', { type: 'button', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' }, onClick: onRetryBoot }, 'Retry Connection')
+            ? el('button', { type: 'button', className: 'btn btn-primary btn-sm', onClick: onRetryBoot }, 'Retry Connection')
             : null,
           firebaseReady && handleSignInChooser
             ? el('button', { type: 'button', className: 'btn btn-outline btn-sm', onClick: handleSignInChooser }, 'Sign In')
@@ -289,7 +259,7 @@ export function renderLandingHub({
     );
   }
 
-  const shell = el(
+  return el(
     'div',
     { className: 'landing-shell', id: 'top' },
     el('a', { href: '#main-content', className: 'skip-link' }, 'Skip to main content'),
@@ -334,10 +304,10 @@ export function renderLandingHub({
       'main',
       { id: 'main-content', tabIndex: '-1', className: 'landing-inner' },
       ...callouts,
-      el(
-        'div',
-        { className: 'hero-stage' },
-        markScrollReveal(
+      markScrollReveal(
+        el(
+          'div',
+          { className: 'hero-stage' },
           el(
             'section',
             { className: 'hero-card', 'aria-label': 'Product overview' },
@@ -367,7 +337,7 @@ export function renderLandingHub({
               el(
                 'p',
                 { className: 'hero-eligibility-note' },
-                'Free to use with no ads. Live Canvas API sync is currently configured for Hong Kong Adventist Academy (hkaa.instructure.com); students at other schools can still use timetable scanning, focus sessions, and notes.'
+                'Free to use with no ads. Live Canvas API sync is currently configured for Hong Kong Adventist Academy (hkaa.instructure.com); students at other Canvas schools can still use local .ics calendar import, timetable scanning, focus sessions, and notes.'
               ),
               heroSecondaryInstall.length
                 ? el(
@@ -385,9 +355,9 @@ export function renderLandingHub({
             renderHeroPreviewWindow({ onOpenDemo })
           )
         ),
-          'landing:hero'
-        ),
-        markScrollReveal(renderHeroTrustStrip(), 'landing:hero-trust')
+        renderHeroTrustStrip()
+      ),
+      'landing:hero'
       ),
       renderFeaturesSection(),
       renderInteractiveMotionShowcase({ onOpenDemo }),
@@ -425,9 +395,9 @@ export function renderLandingHub({
         )
       ),
       renderCommunityAndChangelogSection({ buildInfo, appVersion, onOpenFeedback }),
-      renderFaqSection({ onLayoutMotion }),
+      renderFaqSection(),
       renderAboutSection(),
-      renderTrustBanner({ onOpenPrivacy, onOpenTerms, onOpenAccessibility }),
+      renderTrustBanner({ onOpenPrivacy, onOpenAccessibility }),
       renderClosingCtaSection({
         user,
         firebaseReady,
@@ -435,10 +405,7 @@ export function renderLandingHub({
         onOpenDemo,
         onOpenWorkspace
       }),
-      markScrollReveal(
-        renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy, onOpenTerms, onOpenAccessibility }),
-        'landing:footer'
-      )
+      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy, onOpenAccessibility })
     ),
     !user
       ? el(
@@ -462,40 +429,13 @@ export function renderLandingHub({
               : null,
             el(
               'button',
-              { type: 'button', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' }, disabled: !firebaseReady, onClick: handleGetStarted },
+              { type: 'button', className: 'btn btn-primary btn-sm', disabled: !firebaseReady, onClick: handleGetStarted },
               'Get started'
             )
           )
         )
       : null
   );
-
-  // Smooth, distance-scaled, interruptible click-to-jump for landing anchor links (#features, #faq, etc.)
-  shell.addEventListener('click', (e) => {
-    const anchor = e.target && typeof e.target.closest === 'function' ? e.target.closest('a[href^="#"]') : null;
-    if (!anchor) return;
-    const href = anchor.getAttribute('href') || '';
-    if (href.length < 2) return;
-    const targetId = href.slice(1);
-    const targetEl = document.getElementById(targetId);
-    if (!targetEl) return;
-    e.preventDefault();
-    animatedScrollToTarget(targetEl, {
-      scrollContainer: window,
-      offsetPx: 76,
-      highlight: targetId !== 'top',
-      focus: true
-    });
-    if (typeof history !== 'undefined' && typeof history.replaceState === 'function') {
-      try {
-        history.replaceState(null, '', href);
-      } catch {
-        // Ignore history restriction in sandboxed frames
-      }
-    }
-  });
-
-  return shell;
 }
 
 function renderHeroTrustStrip() {
@@ -503,7 +443,7 @@ function renderHeroTrustStrip() {
     { iconName: 'shield', label: 'Read-only Canvas access' },
     { iconName: 'lock', label: 'Token stays on your device' },
     { iconName: 'screen', label: 'Session-only mode for shared computers' },
-    { iconName: 'check', label: 'Free & zero ads — export or delete anytime' }
+    { iconName: 'today', label: 'No-token calendar-feed option' }
   ];
 
   return el(
@@ -602,7 +542,7 @@ function heroPreviewItem(accentColor, title, subtitle, pillText, pillType, statu
 function renderFeaturesSection() {
   const leadFeature = {
     title: 'Canvas LMS Sync & Live Grades',
-    desc: 'Connect via a strictly read-only, device-only Canvas API token to keep assignments, course grades, announcements, and teacher comments in one clean place.'
+    desc: 'Connect via read-only Canvas API token or no-token .ics calendar feed to keep assignments, course grades, announcements, and teacher comments in one clean place.'
   };
 
   const features = [
@@ -622,7 +562,7 @@ function renderFeaturesSection() {
       iconName: 'scan',
       tone: '',
       title: 'Free Local Timetable Scan',
-      desc: 'Upload a screenshot of your weekly timetable (or paste schedule text) and extract classes privately in your browser — no paid OCR or external upload required.'
+      desc: 'Upload a screenshot of your weekly timetable (or paste text / .ics) and extract classes privately in your browser — no paid OCR or external upload required.'
     },
     {
       iconName: 'bell',
@@ -677,7 +617,7 @@ function renderFeaturesSection() {
             el(
               'div',
               { className: 'feature-lead-meta' },
-              el('span', { className: 'badge badge-neutral' }, 'Device-Only Access Token'),
+              el('span', { className: 'badge badge-neutral' }, 'Access Token or .ics Feed'),
               el('span', { className: 'badge badge-neutral' }, 'Courses, Grades, Announcements')
             )
           ),
@@ -784,7 +724,7 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
             el(
               'p',
               { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.6' } },
-              'Your device sends read-only GET requests through the allowlisted proxy to fetch courses, assignments, grades, and teacher feedback. Your Canvas token stays strictly on your device (with Session-Only Mode for shared computers).'
+              'Your device sends read-only GET requests through the allowlisted proxy to fetch courses, assignments, grades, and teacher feedback. Your Canvas token stays on your device, and you can also switch to a no-token .ics calendar feed.'
             ),
             onOpenDemo
               ? el(
@@ -792,7 +732,7 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
                   { style: { marginTop: '6px' } },
                   el(
                     'button',
-                    { type: 'button', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' }, onClick: onOpenDemo },
+                    { type: 'button', className: 'btn btn-primary btn-sm', onClick: onOpenDemo },
                     icon('play', 15),
                     'Try Interactive Demo Workspace'
                   )
@@ -831,7 +771,7 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
             el(
               'p',
               { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.6' } },
-              'Upload a screenshot of your weekly timetable (or paste schedule text). DueToday parses period times, class names, and rooms locally in your browser so you never have to type every period by hand.'
+              'Upload a screenshot of your weekly timetable (or paste schedule text / upload a .ics file). DueToday parses period times, class names, and rooms locally in your browser so you never have to type every period by hand.'
             ),
             onOpenDemo
               ? el(
@@ -839,7 +779,7 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
                   { style: { marginTop: '6px' } },
                   el(
                     'button',
-                    { type: 'button', className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' }, onClick: onOpenDemo },
+                    { type: 'button', className: 'btn btn-primary btn-sm', onClick: onOpenDemo },
                     icon('play', 15),
                     'Try Timetable Scan in Demo'
                   )
@@ -876,17 +816,7 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
             { className: 'stack-sm', style: { gap: '2px' } },
             el('h2', { className: 'heading-md' }, 'See Canvas sync & timetable scanning in action')
           ),
-          el(
-            'div',
-            {
-              className: 'segmented',
-              role: 'tablist',
-              'aria-label': 'Interactive preview mode',
-              dataset: { tabGlideId: 'landing-showcase-tabs' }
-            },
-            tabSyncBtn,
-            tabScanBtn
-          )
+          el('div', { className: 'segmented', role: 'tablist', 'aria-label': 'Interactive preview mode' }, tabSyncBtn, tabScanBtn)
         ),
         stageHost
       ),
@@ -905,7 +835,7 @@ function renderWorkflowSection() {
     {
       num: '02',
       title: 'Follow the Guided Setup',
-      desc: 'Connect your read-only Canvas Access Token (with optional Session-Only Mode), scan your timetable screenshot, and set reminder preferences — or skip for now.'
+      desc: 'Choose Canvas Access Token (full sync) or Calendar Feed (.ics, no token), scan your timetable screenshot, and set reminder preferences — or skip for now.'
     },
     {
       num: '03',
@@ -977,6 +907,37 @@ function renderCanvasWalkthroughSection() {
     }
   ];
 
+  const icsSteps = [
+    {
+      num: '01',
+      iconName: 'today',
+      title: 'Open Canvas Calendar',
+      path: 'Canvas Sidebar → Calendar',
+      desc: 'Sign into Canvas and click Calendar in the left navigation bar to see all your class deadlines.'
+    },
+    {
+      num: '02',
+      iconName: 'external',
+      title: 'Open Calendar Feed',
+      path: 'Right Sidebar → Calendar Feed',
+      desc: 'Scroll down the right sidebar (or bottom on smaller screens) and click "Calendar Feed" to reveal your private .ics link.'
+    },
+    {
+      num: '03',
+      iconName: 'copy',
+      title: 'Copy the .ics link (or download file)',
+      path: 'Copy URL or click "Download .ics"',
+      desc: 'Copy the link ending in .ics — or download the .ics file directly if you want a completely local, offline import.'
+    },
+    {
+      num: '04',
+      iconName: 'cloud',
+      title: 'Paste or upload in DueToday',
+      path: 'DueToday → Connect Canvas → Calendar Feed (.ics)',
+      desc: 'Switch to the Calendar Feed (.ics) tab in DueToday, paste your URL (or upload the .ics file), and sync deadlines with zero token.'
+    }
+  ];
+
   const safetyPoints = [
     {
       iconName: 'shield',
@@ -1000,11 +961,19 @@ function renderCanvasWalkthroughSection() {
     }
   ];
 
-  const stepsHost = el(
-    'div',
-    { className: 'canvas-steps-grid' },
-    ...tokenSteps.map((step) =>
-      markScrollReveal(
+  let walkthroughTab = 'token';
+  const stepsHost = el('div', { className: 'canvas-steps-grid' });
+  const tokenTabBtn = el('button', { type: 'button', role: 'tab', 'aria-selected': 'true', className: 'seg-btn active' }, icon('lock', 14), 'Option 1: Access Token (Full Sync)');
+  const icsTabBtn = el('button', { type: 'button', role: 'tab', 'aria-selected': 'false', className: 'seg-btn' }, icon('today', 14), 'Option 2: Calendar Feed (.ics, No Token)');
+
+  function renderStepsList() {
+    tokenTabBtn.className = `seg-btn${walkthroughTab === 'token' ? ' active' : ''}`;
+    tokenTabBtn.setAttribute('aria-selected', walkthroughTab === 'token' ? 'true' : 'false');
+    icsTabBtn.className = `seg-btn${walkthroughTab === 'ics' ? ' active' : ''}`;
+    icsTabBtn.setAttribute('aria-selected', walkthroughTab === 'ics' ? 'true' : 'false');
+    const list = walkthroughTab === 'token' ? tokenSteps : icsSteps;
+    stepsHost.replaceChildren(
+      ...list.map((step) =>
         el(
           'article',
           { className: 'workflow-step canvas-step-card' },
@@ -1012,11 +981,20 @@ function renderCanvasWalkthroughSection() {
           el('h3', { className: 'heading-md' }, step.title),
           el('div', { className: 'canvas-path-chip mono' }, step.path),
           el('p', {}, step.desc)
-        ),
-        `landing:canvas-step:${step.num}`
+        )
       )
-    )
-  );
+    );
+  }
+
+  tokenTabBtn.addEventListener('click', () => {
+    walkthroughTab = 'token';
+    renderStepsList();
+  });
+  icsTabBtn.addEventListener('click', () => {
+    walkthroughTab = 'ics';
+    renderStepsList();
+  });
+  renderStepsList();
 
   return el(
     'section',
@@ -1030,17 +1008,21 @@ function renderCanvasWalkthroughSection() {
         el(
           'p',
           { className: 'section-intro-desc' },
-          'See the exact steps before you create an account — strictly read-only sync with a device-only Canvas Access Token.'
+          'See the exact steps before you create an account — both the full-sync Access Token option and the no-token Calendar Feed (.ics) option.'
         )
       ),
       'landing:canvas-intro'
     ),
-    stepsHost,
     markScrollReveal(
-      el(
-        'div',
-        { className: 'canvas-safety-grid' },
-        ...safetyPoints.map((pt) =>
+      el('div', { className: 'canvas-walkthrough-tabs' }, el('div', { className: 'segmented', role: 'tablist', 'aria-label': 'Canvas setup walkthrough options' }, tokenTabBtn, icsTabBtn)),
+      'landing:canvas-tabs'
+    ),
+    markScrollReveal(stepsHost, 'landing:canvas-steps'),
+    el(
+      'div',
+      { className: 'canvas-safety-grid' },
+      ...safetyPoints.map((pt, idx) =>
+        markScrollReveal(
           el(
             'div',
             { className: 'canvas-safety-item' },
@@ -1051,41 +1033,76 @@ function renderCanvasWalkthroughSection() {
               el('strong', { className: 'canvas-safety-title' }, pt.title),
               el('p', { className: 'canvas-safety-desc' }, pt.desc)
             )
-          )
+          ),
+          `landing:canvas-safety:${idx}`
         )
-      ),
-      'landing:canvas-safety-grid'
+      )
     ),
-    markScrollReveal(
-      el(
-        'article',
-        { className: 'canvas-compare-card recommended' },
+    el(
+      'div',
+      { className: 'canvas-compare-grid', 'aria-label': 'Comparison of Canvas connection options' },
+      markScrollReveal(
         el(
-          'div',
-          { className: 'row-between' },
+          'article',
+          { className: 'canvas-compare-card recommended' },
           el(
             'div',
-            { className: 'row-gap', style: { gap: '10px' } },
-            el('div', { className: 'platform-icon-box sage' }, icon('lock', 20)),
+            { className: 'row-between' },
             el(
               'div',
-              { className: 'stack-sm', style: { gap: '2px' } },
-              el('h3', { className: 'heading-md' }, 'Canvas Access Token'),
-              el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Full sync, read-only, device-only')
-            )
+              { className: 'row-gap', style: { gap: '10px' } },
+              el('div', { className: 'platform-icon-box sage' }, icon('lock', 20)),
+              el(
+                'div',
+                { className: 'stack-sm', style: { gap: '2px' } },
+                el('h3', { className: 'heading-md' }, 'Canvas Access Token'),
+                el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Full sync, read-only, device-only')
+              )
+            ),
+            el('span', { className: 'badge badge-tertiary' }, icon('check', 12), 'Full Sync')
           ),
-          el('span', { className: 'badge badge-tertiary' }, icon('check', 12), 'Full Sync')
+          el(
+            'ul',
+            { className: 'canvas-compare-list' },
+            el('li', {}, icon('check', 15), el('span', {}, 'Syncs Canvas assignments, live grades, teacher feedback, and announcements')),
+            el('li', {}, icon('check', 15), el('span', {}, 'Read-only access — cannot submit work or change grades')),
+            el('li', {}, icon('check', 15), el('span', {}, 'Token stays on your device, with Session-Only Mode for shared/school computers')),
+            el('li', {}, icon('check', 15), el('span', {}, 'Revoke anytime in Canvas (Profile → Settings → Approved Integrations)'))
+          )
         ),
-        el(
-          'ul',
-          { className: 'canvas-compare-list' },
-          el('li', {}, icon('check', 15), el('span', {}, 'Syncs Canvas assignments, live grades, teacher feedback, and announcements')),
-          el('li', {}, icon('check', 15), el('span', {}, 'Read-only access — cannot submit work or change grades')),
-          el('li', {}, icon('check', 15), el('span', {}, 'Token stays on your device, with Session-Only Mode for shared/school computers')),
-          el('li', {}, icon('check', 15), el('span', {}, 'Revoke anytime in Canvas (Profile → Settings → Approved Integrations)'))
-        )
+        'landing:canvas-compare:token'
       ),
-      'landing:canvas-compare:token'
+      markScrollReveal(
+        el(
+          'article',
+          { className: 'canvas-compare-card' },
+          el(
+            'div',
+            { className: 'row-between' },
+            el(
+              'div',
+              { className: 'row-gap', style: { gap: '10px' } },
+              el('div', { className: 'platform-icon-box' }, icon('today', 20)),
+              el(
+                'div',
+                { className: 'stack-sm', style: { gap: '2px' } },
+                el('h3', { className: 'heading-md' }, 'Calendar Feed (.ics)'),
+                el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'No token needed, deadlines only')
+              )
+            ),
+            el('span', { className: 'badge badge-neutral' }, icon('today', 12), 'No Token')
+          ),
+          el(
+            'ul',
+            { className: 'canvas-compare-list' },
+            el('li', {}, icon('check', 15), el('span', {}, 'Connect via Canvas Calendar Feed URL or local .ics file — no access token required')),
+            el('li', {}, icon('check', 15), el('span', {}, 'Syncs upcoming assignment deadlines into your planner (works for other Canvas schools via local .ics file too)')),
+            el('li', { className: 'is-muted' }, icon('close', 15), el('span', {}, 'Does not include live course grades or teacher feedback')),
+            el('li', {}, icon('check', 15), el('span', {}, 'You can still scan or add your weekly timetable separately'))
+          )
+        ),
+        'landing:canvas-compare:ics'
+      )
     )
   );
 }
@@ -1106,12 +1123,12 @@ function renderCommunityAndChangelogSection({ buildInfo, appVersion = '', onOpen
     {
       date: 'Dec 2026',
       title: 'Free On-Device Timetable Scanner & Recurring Note Reminders',
-      desc: 'Scan timetable screenshots or paste schedule text locally in your browser without paid OCR, and pin daily recurring study notes.'
+      desc: 'Scan timetable screenshots or .ics files locally in your browser without paid OCR, and pin daily recurring study notes.'
     },
     {
       date: 'Dec 2026',
-      title: 'Session-Only Mode for Shared Computers',
-      desc: 'Added shared-computer Session-Only Mode so Canvas tokens clear automatically when you close the tab.'
+      title: 'Session-Only Mode & No-Token Calendar Feed (.ics)',
+      desc: 'Added shared-computer Session-Only Mode for Canvas tokens plus a no-token .ics calendar feed option.'
     }
   ];
 
@@ -1180,19 +1197,18 @@ function renderCommunityAndChangelogSection({ buildInfo, appVersion = '', onOpen
             el(
               'p',
               { className: 'muted', style: { margin: '0', fontSize: '13px', lineHeight: '1.5' } },
-              'Found a bug, want a feature for exam week, or willing to share a short quote for this section? Send feedback directly to DueToday.'
+              'Found a bug, want a feature for exam week, or willing to share a short quote for this section? Send feedback directly to Jeffrey.'
             ),
             el(
               'button',
               {
                 type: 'button',
                 className: 'btn btn-outline btn-sm',
-                dataset: { magnetic: 'primary' },
                 onClick: () => {
                   if (typeof onOpenFeedback === 'function') {
                     onOpenFeedback({ category: 'feature' });
                   } else {
-                    window.location.href = 'mailto:duetodaysupport@gmail.com?subject=DueToday%20Student%20Feedback';
+                    window.location.href = 'mailto:b4gu3ttehkhyd@gmail.com?subject=DueToday%20Student%20Feedback';
                   }
                 }
               },
@@ -1207,7 +1223,7 @@ function renderCommunityAndChangelogSection({ buildInfo, appVersion = '', onOpen
   );
 }
 
-function renderFaqSection({ onLayoutMotion } = {}) {
+function renderFaqSection() {
   const faqs = [
     {
       q: 'My Canvas access token isn’t working — what should I check?',
@@ -1215,7 +1231,7 @@ function renderFaqSection({ onLayoutMotion } = {}) {
     },
     {
       q: 'Why aren’t my grades syncing?',
-      a: 'Make sure your Canvas Access Token is connected on this device and tap Sync Now. If a specific class still has no grade shown, check Account → Synced Courses → Grades & Avg to make sure the course isn’t toggled off, or note that some teachers hide overall totals in Canvas.'
+      a: 'Live course grades require a Canvas Access Token — the Calendar Feed (.ics) option only carries assignment due dates, not grades. If you already use a token and a specific class has no grade shown, check Account → Synced Courses → Grades & Avg to make sure the course isn’t toggled off, or note that some teachers hide overall totals in Canvas.'
     },
     {
       q: 'My school Google account or Chromebook blocks the Google sign-in popup. Can I still sign in?',
@@ -1231,7 +1247,7 @@ function renderFaqSection({ onLayoutMotion } = {}) {
     },
     {
       q: 'Is DueToday free, and does it work outside Hong Kong Adventist Academy?',
-      a: 'Yes, DueToday is free for HKAA students with no ads. The hosted read-only Canvas API proxy is currently allowlisted for hkaa.instructure.com. Students at other schools can still create a free account to scan timetables, use the focus timer, and save study notes.'
+      a: 'Yes, DueToday is free for HKAA students with no ads. The hosted read-only Canvas API proxy is currently allowlisted for hkaa.instructure.com. Students at other Canvas schools can still create a free account and import deadlines using a local Canvas .ics file, scan timetables, use the focus timer, and save notes.'
     }
   ];
 
@@ -1254,56 +1270,22 @@ function renderFaqSection({ onLayoutMotion } = {}) {
     el(
       'div',
       { className: 'faq-list' },
-      ...faqs.map((item, idx) => {
-        const initiallyOpen = idx === 0;
-        const triggerId = `faq-trigger-${idx}`;
-        const panelId = `faq-panel-${idx}`;
-        const triggerBtn = el(
-          'button',
-          {
-            type: 'button',
-            id: triggerId,
-            className: 'faq-summary',
-            'aria-expanded': String(initiallyOpen),
-            'aria-controls': panelId
-          },
-          el('span', { className: 'faq-question-text' }, item.q),
-          el('span', { className: 'faq-chevron', 'aria-hidden': 'true' }, icon('plus', 16))
-        );
-        const panelEl = el(
-          'div',
-          {
-            id: panelId,
-            className: 'faq-panel',
-            role: 'region',
-            'aria-labelledby': triggerId,
-            'aria-hidden': String(!initiallyOpen)
-          },
-          el('div', { className: 'faq-panel-inner' }, el('p', { className: 'faq-answer' }, item.a))
-        );
-        const faqCard = el(
-          'article',
-          {
-            className: `faq-item${initiallyOpen ? ' is-open' : ''}`,
-            dataset: { faqOpen: String(initiallyOpen) }
-          },
-          el('h3', { className: 'faq-heading' }, triggerBtn),
-          panelEl
-        );
-
-        triggerBtn.addEventListener('click', () => {
-          const nextOpen = !faqCard.classList.contains('is-open');
-          faqCard.classList.toggle('is-open', nextOpen);
-          faqCard.dataset.faqOpen = String(nextOpen);
-          triggerBtn.setAttribute('aria-expanded', String(nextOpen));
-          panelEl.setAttribute('aria-hidden', String(!nextOpen));
-          if (typeof onLayoutMotion === 'function') {
-            onLayoutMotion(360);
-          }
-        });
-
-        return markScrollReveal(faqCard, `landing:faq:${idx}`);
-      })
+      ...faqs.map((item, idx) =>
+        markScrollReveal(
+          el(
+            'details',
+            { className: 'faq-item', open: idx === 0 },
+            el(
+              'summary',
+              { className: 'faq-summary' },
+              el('span', {}, item.q),
+              el('span', { className: 'faq-chevron', 'aria-hidden': 'true' }, icon('plus', 16))
+            ),
+            el('p', { className: 'faq-answer' }, item.a)
+          ),
+          `landing:faq:${idx}`
+        )
+      )
     )
   );
 }
@@ -1339,7 +1321,7 @@ function renderAboutSection() {
   );
 }
 
-function renderTrustBanner({ onOpenPrivacy, onOpenTerms, onOpenAccessibility } = {}) {
+function renderTrustBanner({ onOpenPrivacy, onOpenAccessibility } = {}) {
   return markScrollReveal(
     el(
       'section',
@@ -1381,15 +1363,7 @@ function renderTrustBanner({ onOpenPrivacy, onOpenTerms, onOpenAccessibility } =
             },
             'Read Privacy Policy'
           ),
-          el(
-            'a',
-            {
-              href: './terms.html',
-              className: 'btn btn-outline btn-sm',
-              onClick: (e) => handleTermsLinkClick(e, onOpenTerms)
-            },
-            'Terms of Use'
-          ),
+          el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Terms of Use'),
           el(
             'a',
             {
@@ -1433,7 +1407,7 @@ function renderClosingCtaSection({
         el('span', { className: 'hero-highlight-item' }, icon('shield', 15), 'Read-only Canvas access'),
         el('span', { className: 'hero-highlight-item' }, icon('lock', 15), 'Token stays on your device'),
         el('span', { className: 'hero-highlight-item' }, icon('screen', 15), 'Session-only mode for shared computers'),
-        el('span', { className: 'hero-highlight-item' }, icon('check', 15), 'Free & zero ads — export or delete anytime')
+        el('span', { className: 'hero-highlight-item' }, icon('today', 15), 'No-token calendar-feed option')
       )
     ),
     el(
@@ -1442,12 +1416,7 @@ function renderClosingCtaSection({
       user
         ? el(
             'button',
-            {
-              type: 'button',
-              className: 'btn hero-btn-primary',
-              dataset: { magnetic: 'primary' },
-              onClick: onOpenWorkspace
-            },
+            { type: 'button', className: 'btn hero-btn-primary', onClick: onOpenWorkspace },
             icon('today', 18),
             'Open My Workspace'
           )
@@ -1457,7 +1426,6 @@ function renderClosingCtaSection({
               {
                 type: 'button',
                 className: 'btn hero-btn-primary',
-                dataset: { magnetic: 'primary' },
                 disabled: !firebaseReady,
                 onClick: onGetStarted
               },
@@ -1483,7 +1451,7 @@ function renderClosingCtaSection({
   );
 }
 
-function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onOpenFeedback, onOpenPrivacy, onOpenTerms, onOpenAccessibility }) {
+function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onOpenFeedback, onOpenPrivacy, onOpenAccessibility }) {
   const versionParts = [];
   if (appVersion) versionParts.push(`Web ${appVersion}`);
   if (buildInfo?.versionName) {
@@ -1539,15 +1507,7 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
           },
           'Privacy Policy'
         ),
-        el(
-          'a',
-          {
-            href: './terms.html',
-            className: 'site-footer-link',
-            onClick: (e) => handleTermsLinkClick(e, onOpenTerms)
-          },
-          'Terms of Use'
-        ),
+        el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use'),
         el(
           'a',
           {
@@ -1567,7 +1527,7 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
               if (typeof onOpenFeedback === 'function') {
                 onOpenFeedback({ category: 'bug' });
               } else {
-                window.location.href = 'mailto:duetodaysupport@gmail.com?subject=DueToday%20Support';
+                window.location.href = 'mailto:b4gu3ttehkhyd@gmail.com?subject=DueToday%20Support';
               }
             }
           },
@@ -1584,13 +1544,18 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
   );
 }
 
+const GITHUB_RELEASES_URL = 'https://github.com/b4gu3ttehkhyd-cmd/duetoday/releases';
+
 function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo }) {
-  const hasReleaseMeta = Boolean(versionLabel || sizeLabel || builtDate);
+  const releasesUrl = buildInfo?.releasesUrl || GITHUB_RELEASES_URL;
+  const sha256 = typeof buildInfo?.sha256 === 'string' && buildInfo.sha256.trim() ? buildInfo.sha256.trim() : '';
+  const hasReleaseMeta = Boolean(versionLabel || sizeLabel || builtDate || sha256);
 
   const metaItems = [];
   if (versionLabel) metaItems.push(versionLabel);
   if (builtDate) metaItems.push(`Released ${builtDate}`);
   if (sizeLabel) metaItems.push(sizeLabel);
+  if (sha256) metaItems.push(`SHA-256 ${sha256.slice(0, 10)}…`);
 
   return el(
     'article',
@@ -1616,7 +1581,13 @@ function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLa
       : el(
           'div',
           { className: 'apk-fallback-note' },
-          el('span', { className: 'muted' }, 'Latest APK version, release date, and file size appear automatically whenever Android updates.')
+          el('span', { className: 'muted' }, 'Latest APK version, size, and SHA-256 publish automatically whenever Android updates. You can also check builds directly on '),
+          el(
+            'a',
+            { href: releasesUrl, target: '_blank', rel: 'noopener noreferrer', className: 'site-footer-link', style: { fontWeight: '600', textDecoration: 'underline' } },
+            'GitHub Releases'
+          ),
+          '.'
         ),
     el(
       'ol',
@@ -1642,17 +1613,30 @@ function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLa
         ' before downloading. ',
         buildInfo?.commitSha
           ? `Published build tag: ${String(buildInfo.commitSha).slice(0, 7)}.`
-          : 'Version, release date, and file size appear automatically above once deployed.'
-      )
+          : 'Version, release date, file size, and SHA-256 appear automatically above once deployed.'
+      ),
+      sha256
+        ? el(
+            'p',
+            { className: 'apk-trust-text mono', style: { fontSize: '11px', wordBreak: 'break-all' } },
+            `SHA-256: ${sha256}`
+          )
+        : null
     ),
     el(
       'div',
       { className: 'platform-card-cta stack-sm', style: { gap: '8px' } },
       el(
         'a',
-        { href: apkUrl, download: apkFilename, className: 'btn btn-primary btn-block', dataset: { magnetic: 'primary' } },
+        { href: apkUrl, download: apkFilename, className: 'btn btn-primary btn-block' },
         icon('download', 18),
         `Download ${apkFilename}`
+      ),
+      el(
+        'a',
+        { href: releasesUrl, target: '_blank', rel: 'noopener noreferrer', className: 'btn btn-outline btn-sm btn-block' },
+        icon('external', 15),
+        'View GitHub Releases'
       )
     )
   );
@@ -1744,7 +1728,7 @@ function renderWebCard({ platform, user, firebaseReady, onOpenSignIn, onOpenWork
       user
         ? el(
             'button',
-            { type: 'button', className: 'btn btn-primary btn-block', dataset: { magnetic: 'primary' }, onClick: onOpenWorkspace },
+            { type: 'button', className: 'btn btn-primary btn-block', onClick: onOpenWorkspace },
             icon('today', 18),
             'Open My Workspace'
           )
@@ -1756,7 +1740,6 @@ function renderWebCard({ platform, user, firebaseReady, onOpenSignIn, onOpenWork
               {
                 type: 'button',
                 className: 'btn btn-primary btn-block',
-                dataset: { magnetic: 'primary' },
                 disabled: !firebaseReady,
                 onClick: onOpenSignIn
               },
@@ -1805,7 +1788,7 @@ export function renderEmbeddedGetAppCard({ buildInfo, onOpenIosGuide }) {
       { className: 'row-wrap' },
       el(
         'a',
-        { href: apkUrl, download: apkFilename, className: 'btn btn-primary btn-sm', dataset: { magnetic: 'primary' } },
+        { href: apkUrl, download: apkFilename, className: 'btn btn-primary btn-sm' },
         icon('download', 16),
         `Download ${apkFilename}`
       ),

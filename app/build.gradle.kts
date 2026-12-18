@@ -17,8 +17,8 @@ android {
     minSdk = 24
     targetSdk = 36
     val ghRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()
-    versionCode = ghRunNumber?.plus(100) ?: 4
-    versionName = ghRunNumber?.let { "1.0.$it" } ?: "1.0.3"
+    versionCode = ghRunNumber?.plus(100) ?: 287
+    versionName = ghRunNumber?.let { "1.0.$it" } ?: "1.0.187"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -115,6 +115,7 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   // implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
+  implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
   implementation(libs.androidx.credentials)

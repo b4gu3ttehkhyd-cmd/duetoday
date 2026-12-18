@@ -1,11 +1,6 @@
 import { el, icon } from './dom.js?v=86';
-import { PRIVACY_POLICY_CONTENT, buildPrivacyContentNodes } from './privacy-content.js?v=3';
-import {
-  animateSheetBackToTrigger,
-  animateSheetFromTrigger,
-  syncStageFocus
-} from './motion-effects.js?v=10';
-import { applyRubberBandContainers } from './rubber-band.js?v=5';
+import { PRIVACY_POLICY_CONTENT, buildPrivacyContentNodes } from './privacy-content.js?v=2';
+import { applyTriggerOriginToElement } from './motion-effects.js?v=1';
 
 /**
  * Instant in-page Privacy & Security dialog mounted on a dedicated top-layer root
@@ -125,7 +120,7 @@ export function isPrivacyModalOpen() {
   return Boolean(overlayBackdrop && overlayBackdrop.isConnected && !overlayBackdrop.classList.contains('closing'));
 }
 
-export function openPrivacyModal({ triggerEl = null, onOpenTerms = null } = {}) {
+export function openPrivacyModal({ triggerEl = null } = {}) {
   ensureGlobalListeners();
 
   if (closingTimer) {
@@ -197,15 +192,6 @@ export function openPrivacyModal({ triggerEl = null, onOpenTerms = null } = {}) 
     ...bodyNodes
   );
 
-  const handleSwitchToTerms =
-    typeof onOpenTerms === 'function'
-      ? () => {
-          const restoreEl = previousActiveElement;
-          closePrivacyModal({ immediate: true, restoreFocus: false });
-          onOpenTerms({ triggerEl: restoreEl });
-        }
-      : null;
-
   const footer = el(
     'div',
     { className: 'privacy-modal-footer' },
@@ -223,24 +209,6 @@ export function openPrivacyModal({ triggerEl = null, onOpenTerms = null } = {}) 
         icon('external', 14),
         'Open standalone page'
       ),
-      handleSwitchToTerms
-        ? el(
-            'a',
-            {
-              href: './terms.html',
-              className: 'privacy-standalone-link',
-              onClick: (e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (typeof e.button === 'number' && e.button !== 0)) {
-                  return;
-                }
-                e.preventDefault();
-                handleSwitchToTerms();
-              }
-            },
-            icon('notes', 14),
-            'Terms of Use'
-          )
-        : null,
       el(
         'a',
         {
@@ -291,10 +259,8 @@ export function openPrivacyModal({ triggerEl = null, onOpenTerms = null } = {}) 
     overlaySheet
   );
 
+  applyTriggerOriginToElement(overlaySheet, previousActiveElement);
   root.replaceChildren(overlayBackdrop);
-  animateSheetFromTrigger(overlayBackdrop, overlaySheet, previousActiveElement);
-  syncStageFocus(true);
-  applyRubberBandContainers(root);
 
   // Support sensible Browser Back behavior without changing URL or reloading the page
   try {
@@ -324,11 +290,11 @@ export function openPrivacyModal({ triggerEl = null, onOpenTerms = null } = {}) 
   });
 }
 
-export function closePrivacyModal({ fromPopState = false, immediate = false, restoreFocus = true } = {}) {
+export function closePrivacyModal({ fromPopState = false } = {}) {
   const backdrop = overlayBackdrop;
   if (!backdrop) return;
 
-  const restoreTarget = restoreFocus ? previousActiveElement : null;
+  const restoreTarget = previousActiveElement;
   previousActiveElement = null;
 
   const shouldPopHistory = !fromPopState && historyPushed;
@@ -360,7 +326,6 @@ export function closePrivacyModal({ fromPopState = false, immediate = false, res
       backdrop.parentNode.removeChild(backdrop);
     }
     unlockBackgroundScroll();
-    syncStageFocus(false);
     if (restoreTarget && restoreTarget.isConnected && typeof restoreTarget.focus === 'function') {
       try {
         restoreTarget.focus();
@@ -373,18 +338,13 @@ export function closePrivacyModal({ fromPopState = false, immediate = false, res
   const prefersReducedMotion =
     typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  if (immediate || prefersReducedMotion) {
+  if (prefersReducedMotion) {
     finishClose();
     return;
   }
 
-  const sheet = overlaySheet || backdrop.querySelector('.modal-sheet');
-  if (sheet instanceof HTMLElement) {
-    animateSheetBackToTrigger(backdrop, sheet, restoreTarget, { onDone: finishClose });
-  } else {
-    backdrop.classList.add('closing');
-    closingTimer = setTimeout(finishClose, 145);
-  }
+  backdrop.classList.add('closing');
+  closingTimer = setTimeout(finishClose, 150);
 }
 
 /**

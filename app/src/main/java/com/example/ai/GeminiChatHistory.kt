@@ -1,6 +1,5 @@
 package com.example.ai
 
-import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
 import org.json.JSONArray
 import org.json.JSONObject
@@ -9,50 +8,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-import kotlin.math.roundToInt
-
-enum class ChatRole {
-    USER,
-    ASSISTANT
-}
-
-data class GeminiAttachment(
-    val id: String = UUID.randomUUID().toString(),
-    val name: String,
-    val mimeType: String,
-    val sizeBytes: Long = 0L,
-    val badge: String,
-    val previewBitmap: Bitmap? = null,
-    val inlineBytes: ByteArray? = null,
-    val textContent: String? = null
-) {
-    val isImage: Boolean get() = previewBitmap != null
-
-    val formattedSize: String
-        get() = when {
-            sizeBytes <= 0L -> ""
-            sizeBytes < 1024L -> "$sizeBytes B"
-            sizeBytes < 1024L * 1024L -> "${(sizeBytes / 1024.0).roundToInt()} KB"
-            else -> String.format(Locale.US, "%.1f MB", sizeBytes / (1024.0 * 1024.0))
-        }
-}
-
-data class GeminiWebSource(
-    val title: String,
-    val uri: String
-)
-
-data class GeminiChatMessage(
-    val id: String = UUID.randomUUID().toString(),
-    val role: ChatRole,
-    val text: String,
-    val attachments: List<GeminiAttachment> = emptyList(),
-    val isStreaming: Boolean = false,
-    val isError: Boolean = false,
-    val savedAsNote: Boolean = false,
-    val webSources: List<GeminiWebSource> = emptyList(),
-    val searchQueries: List<String> = emptyList()
-)
 
 @Immutable
 data class SavedGeminiChat(
@@ -68,7 +23,6 @@ object GeminiChatCodec {
     private const val MAX_MESSAGES_JSON_CHARS = 190_000
     private const val MAX_SAVED_MESSAGES = 200
     private const val MAX_SINGLE_MESSAGE_CHARS = 24_000
-    private const val MAX_SAVED_ATTACHMENTS = 5
 
     fun newChatId(): String {
         val rand = UUID.randomUUID().toString().replace("-", "").take(8)
@@ -129,7 +83,7 @@ object GeminiChatCodec {
                 }
                 if (msg.attachments.isNotEmpty()) {
                     val attArr = JSONArray()
-                    msg.attachments.take(MAX_SAVED_ATTACHMENTS).forEach { att ->
+                    msg.attachments.take(MAX_GEMINI_ATTACHMENTS).forEach { att ->
                         val attObj = JSONObject()
                         attObj.put("name", att.name.take(120))
                         attObj.put("badge", att.badge.take(12))

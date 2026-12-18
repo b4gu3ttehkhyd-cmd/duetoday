@@ -74,10 +74,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.PersonalNoteEntity
-import com.example.ui.components.CopyFeedbackContent
-import com.example.ui.components.HoldToConfirmDestructiveButton
 import com.example.ui.theme.CourseAccentPalette
-import com.example.ui.theme.CrossfadeIcon
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.ui.theme.LiquidGlassButton
@@ -85,9 +82,7 @@ import com.example.ui.theme.LiquidGlassIconButton
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.detailSectionEntrance
-import com.example.ui.theme.dueTodayRubberBandOverscroll
 import com.example.ui.theme.liquidGlassSurface
-import androidx.compose.foundation.gestures.Orientation
 import com.example.ui.util.DueDateFormatter
 import kotlinx.coroutines.delay
 
@@ -232,7 +227,7 @@ fun NoteDetailScreen(
                                 accentColor = if (note.isPinned) MaterialTheme.colorScheme.secondary else null,
                                 modifier = Modifier.testTag("note_detail_pin_button")
                             ) {
-                                CrossfadeIcon(
+                                Icon(
                                     imageVector = if (note.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                                     contentDescription = stringResource(R.string.cd_pin_note),
                                     tint = if (note.isPinned) {
@@ -279,7 +274,6 @@ fun NoteDetailScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .dueTodayRubberBandOverscroll(Orientation.Vertical)
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp)
                             .padding(top = 4.dp, bottom = 28.dp)
@@ -469,11 +463,17 @@ fun NoteDetailScreen(
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                         modifier = Modifier.testTag("note_detail_copy_button")
                                     ) {
-                                        CopyFeedbackContent(
-                                            copied = copiedJustNow,
-                                            idleLabel = stringResource(R.string.note_detail_copy),
-                                            copiedLabel = stringResource(R.string.gemini_copied),
-                                            iconSize = 15.dp
+                                        Icon(
+                                            imageVector = if (copiedJustNow) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (copiedJustNow) {
+                                                stringResource(R.string.gemini_copied)
+                                            } else {
+                                                stringResource(R.string.note_detail_copy)
+                                            }
                                         )
                                     }
                                 }
@@ -717,33 +717,27 @@ fun NoteDetailScreen(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text(stringResource(R.string.note_detail_delete_confirm_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        stringResource(
-                            R.string.note_detail_delete_confirm_body,
-                            note.title.ifBlank { "this note" }
-                        )
+                Text(
+                    stringResource(
+                        R.string.note_detail_delete_confirm_body,
+                        note.title.ifBlank { "this note" }
                     )
-                    Text(
-                        text = "Press and hold the button below (or hold Space/Enter) to delete. Release early or tap Cancel to keep it.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                )
             },
             confirmButton = {
-                HoldToConfirmDestructiveButton(
-                    label = "Hold to Delete",
-                    holdingLabel = "Keep holding…",
-                    holdDurationMs = 1000L,
-                    minHeight = 44.dp,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    onConfirm = {
+                Button(
+                    onClick = {
                         showDeleteConfirm = false
                         onDelete()
                     },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
                     modifier = Modifier.testTag("note_detail_confirm_delete_button")
-                )
+                ) {
+                    Text(stringResource(R.string.note_sheet_delete))
+                }
             },
             dismissButton = {
                 TextButton(

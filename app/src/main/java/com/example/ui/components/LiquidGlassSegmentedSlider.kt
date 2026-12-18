@@ -58,11 +58,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LocalAppThemeConfig
-import com.example.ui.theme.computeLeadingEdgeStretchBounds
 import com.example.ui.theme.liquidGlassSurface
-import com.example.ui.theme.rememberReducedMotionEnabled
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Draggable & tappable Liquid Glass sliding segmented control with real optical lens
@@ -101,7 +101,6 @@ fun <T> LiquidGlassSegmentedSlider(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val reducedMotion = rememberReducedMotionEnabled()
 
     val innerPad = 4.dp
     val innerPadPx = with(density) { innerPad.toPx() }
@@ -119,17 +118,13 @@ fun <T> LiquidGlassSegmentedSlider(
         )
     }
 
-    LaunchedEffect(safeSelectedIndex, items.size, reducedMotion) {
+    LaunchedEffect(safeSelectedIndex, items.size) {
         if (!isDragging) {
             lastHapticIndex = safeSelectedIndex
-            if (reducedMotion) {
-                thumbIndexAnim.snapTo(safeSelectedIndex.toFloat())
-            } else {
-                thumbIndexAnim.animateTo(
-                    targetValue = safeSelectedIndex.toFloat(),
-                    animationSpec = slideSpring
-                )
-            }
+            thumbIndexAnim.animateTo(
+                targetValue = safeSelectedIndex.toFloat(),
+                animationSpec = slideSpring
+            )
         }
     }
 
@@ -251,24 +246,24 @@ fun <T> LiquidGlassSegmentedSlider(
 
         val currentFraction = thumbIndexAnim.value.coerceIn(0f, items.lastIndex.toFloat())
 
-        // Front-edge-leading liquid stretch/squash matching LiquidGlassBottomNav
+        // Area-preserving liquid stretch/squash matching LiquidGlassBottomNav
         val effectiveVelocityPx = if (isDragging) {
             dragVelocityPx
         } else {
             thumbIndexAnim.velocity * slotWidthPx
         }
-        val leadingBounds = computeLeadingEdgeStretchBounds(
-            baseStartPx = innerPadPx + currentFraction * slotWidthPx,
-            baseLengthPx = slotWidthPx,
-            minTrackPx = innerPadPx,
-            maxTrackPx = (totalWidthPx - innerPadPx).coerceAtLeast(innerPadPx + 1f),
-            velocityPxPerSec = effectiveVelocityPx,
-            maxStretchFraction = 0.22f,
-            reducedMotion = reducedMotion
+        val stretchGain = (abs(effectiveVelocityPx) * 0.00028f).coerceIn(0f, 0.22f)
+        val scaleXStretch = 1f + stretchGain
+        val scaleYSquash = 1f / sqrt(scaleXStretch)
+
+        val bubbleCurrentWidthPx = (slotWidthPx * scaleXStretch).coerceAtMost(trackWidthPx)
+        val bubbleCurrentHeightPx = baseBubbleHeightPx * scaleYSquash
+        val rawBubbleLeftPx = innerPadPx + currentFraction * slotWidthPx +
+            (slotWidthPx - bubbleCurrentWidthPx) * 0.5f
+        val bubbleLeftPx = rawBubbleLeftPx.coerceIn(
+            innerPadPx,
+            (totalWidthPx - innerPadPx - bubbleCurrentWidthPx).coerceAtLeast(innerPadPx)
         )
-        val bubbleCurrentWidthPx = leadingBounds.lengthPx
-        val bubbleCurrentHeightPx = baseBubbleHeightPx * leadingBounds.crossScale
-        val bubbleLeftPx = leadingBounds.startPx
         val bubbleTopPx = innerPadPx + (baseBubbleHeightPx - bubbleCurrentHeightPx) * 0.5f
         val bubbleTrackLeftPx = bubbleLeftPx - innerPadPx
 

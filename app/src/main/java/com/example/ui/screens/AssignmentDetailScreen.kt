@@ -77,21 +77,14 @@ import com.example.data.local.CourseEntity
 import com.example.data.local.SubmissionComment
 import com.example.data.local.SubmissionCommentCodec
 import com.example.data.security.UrlSecurityValidator
-import com.example.ui.components.AsyncButtonPhase
-import com.example.ui.components.CopyFeedbackContent
-import com.example.ui.components.rememberAsyncButtonPhase
-import com.example.ui.theme.DueTodaySkeletonList
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.ui.theme.LiquidGlassButton
 import com.example.ui.theme.LiquidGlassIconButton
 import com.example.ui.theme.MonoBadgeStyle
-import com.example.ui.theme.SkeletonHandoffHost
 import com.example.ui.theme.courseAccentColor
-import com.example.ui.theme.dueTodayRubberBandOverscroll
+import com.example.ui.theme.detailSectionEntrance
 import com.example.ui.theme.liquidGlassSurface
-import com.example.ui.theme.resolveSkeletonHandoffMode
-import androidx.compose.foundation.gestures.Orientation
 import com.example.ui.util.DueDateFormatter
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -113,7 +106,6 @@ fun AssignmentDetailScreen(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     var copiedJustNow by remember { mutableStateOf(false) }
-    val refreshPhase = rememberAsyncButtonPhase(isBusy = isRefreshingSubmission)
 
     LaunchedEffect(copiedJustNow) {
         if (copiedJustNow) {
@@ -214,6 +206,7 @@ fun AssignmentDetailScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .detailSectionEntrance(index = 0, key = item.id, offsetYDp = 14f)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -260,23 +253,18 @@ fun AssignmentDetailScreen(
                         ) {
                             if (canRefreshSubmission) {
                                 LiquidGlassIconButton(
-                                    onClick = { if (!isRefreshingSubmission) onRefreshSubmission() },
+                                    onClick = onRefreshSubmission,
                                     enabled = !isRefreshingSubmission,
                                     modifier = Modifier.testTag("detail_refresh_submission_button")
                                 ) {
-                                    when (refreshPhase) {
-                                        AsyncButtonPhase.BUSY -> CircularProgressIndicator(
+                                    if (isRefreshingSubmission) {
+                                        CircularProgressIndicator(
                                             modifier = Modifier.size(18.dp),
                                             strokeWidth = 2.dp,
                                             color = MaterialTheme.colorScheme.primary
                                         )
-                                        AsyncButtonPhase.SUCCESS -> Icon(
-                                            imageVector = Icons.Outlined.Check,
-                                            contentDescription = "Refreshed",
-                                            tint = MaterialTheme.colorScheme.tertiary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        AsyncButtonPhase.IDLE -> Icon(
+                                    } else {
+                                        Icon(
                                             imageVector = Icons.Outlined.Refresh,
                                             contentDescription = stringResource(R.string.detail_comments_refresh_cd),
                                             tint = MaterialTheme.colorScheme.primary,
@@ -310,7 +298,6 @@ fun AssignmentDetailScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .dueTodayRubberBandOverscroll(Orientation.Vertical)
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp)
                             .padding(top = 4.dp, bottom = 28.dp)
@@ -325,6 +312,7 @@ fun AssignmentDetailScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .detailSectionEntrance(index = 1, key = item.id)
                                 .liquidGlassSurface(
                                     shape = RoundedCornerShape(26.dp),
                                     style = GlassSurfaceStyle.CARD,
@@ -456,6 +444,7 @@ fun AssignmentDetailScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .detailSectionEntrance(index = 2, key = item.id)
                                     .liquidGlassSurface(
                                         shape = RoundedCornerShape(24.dp),
                                         style = GlassSurfaceStyle.ACCENT_CARD,
@@ -545,6 +534,7 @@ fun AssignmentDetailScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .detailSectionEntrance(index = instructionsSectionIndex, key = item.id)
                                 .liquidGlassSurface(
                                     shape = RoundedCornerShape(24.dp),
                                     style = GlassSurfaceStyle.CARD,
@@ -592,11 +582,17 @@ fun AssignmentDetailScreen(
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                         modifier = Modifier.testTag("assignment_detail_copy_button")
                                     ) {
-                                        CopyFeedbackContent(
-                                            copied = copiedJustNow,
-                                            idleLabel = stringResource(R.string.note_detail_copy),
-                                            copiedLabel = stringResource(R.string.gemini_copied),
-                                            iconSize = 15.dp
+                                        Icon(
+                                            imageVector = if (copiedJustNow) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (copiedJustNow) {
+                                                stringResource(R.string.gemini_copied)
+                                            } else {
+                                                stringResource(R.string.note_detail_copy)
+                                            }
                                         )
                                     }
                                 }
@@ -626,6 +622,7 @@ fun AssignmentDetailScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .detailSectionEntrance(index = commentsSectionIndex, key = item.id)
                                     .liquidGlassSurface(
                                         shape = RoundedCornerShape(24.dp),
                                         style = GlassSurfaceStyle.CARD,
@@ -667,23 +664,18 @@ fun AssignmentDetailScreen(
 
                                         if (canRefreshSubmission) {
                                             LiquidGlassIconButton(
-                                                onClick = { if (!isRefreshingSubmission) onRefreshSubmission() },
+                                                onClick = onRefreshSubmission,
                                                 enabled = !isRefreshingSubmission,
                                                 modifier = Modifier.testTag("detail_comments_refresh_button")
                                             ) {
-                                                when (refreshPhase) {
-                                                    AsyncButtonPhase.BUSY -> CircularProgressIndicator(
+                                                if (isRefreshingSubmission) {
+                                                    CircularProgressIndicator(
                                                         modifier = Modifier.size(18.dp),
                                                         strokeWidth = 2.dp,
                                                         color = MaterialTheme.colorScheme.primary
                                                     )
-                                                    AsyncButtonPhase.SUCCESS -> Icon(
-                                                        imageVector = Icons.Outlined.Check,
-                                                        contentDescription = "Refreshed",
-                                                        tint = MaterialTheme.colorScheme.tertiary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    AsyncButtonPhase.IDLE -> Icon(
+                                                } else {
+                                                    Icon(
                                                         imageVector = Icons.Outlined.Refresh,
                                                         contentDescription = stringResource(R.string.detail_comments_refresh_cd),
                                                         tint = MaterialTheme.colorScheme.primary,
@@ -694,46 +686,47 @@ fun AssignmentDetailScreen(
                                         }
                                     }
 
-                                    val commentsHandoffMode = resolveSkeletonHandoffMode(
-                                        isLoading = isRefreshingSubmission,
-                                        hasData = teacherComments.isNotEmpty(),
-                                        hasError = false
-                                    )
-                                    SkeletonHandoffHost(
-                                        mode = commentsHandoffMode,
-                                        skeletonContent = {
-                                            DueTodaySkeletonList(
-                                                count = 2,
-                                                compact = true,
-                                                contentDescriptionLabel = stringResource(R.string.detail_comments_loading)
-                                            )
-                                        },
-                                        emptyContent = {
-                                            Text(
-                                                text = stringResource(R.string.detail_comments_empty),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.testTag("detail_comments_empty")
-                                            )
-                                        },
-                                        content = {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .testTag("detail_comments_list")
-                                            ) {
-                                                teacherComments.forEachIndexed { index, comment ->
-                                                    if (index > 0) {
-                                                        HorizontalDivider(
-                                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
-                                                            modifier = Modifier.padding(vertical = 10.dp)
-                                                        )
-                                                    }
-                                                    TeacherCommentCard(comment = comment)
+                                    if (teacherComments.isNotEmpty()) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("detail_comments_list")
+                                        ) {
+                                            teacherComments.forEachIndexed { index, comment ->
+                                                if (index > 0) {
+                                                    HorizontalDivider(
+                                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                                        modifier = Modifier.padding(vertical = 10.dp)
+                                                    )
                                                 }
+                                                TeacherCommentCard(comment = comment)
                                             }
                                         }
-                                    )
+                                    } else if (isRefreshingSubmission) {
+                                        Row(
+                                            modifier = Modifier.padding(vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.detail_comments_loading),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = stringResource(R.string.detail_comments_empty),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.testTag("detail_comments_empty")
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -742,6 +735,7 @@ fun AssignmentDetailScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .detailSectionEntrance(index = infoSectionIndex, key = item.id)
                                 .liquidGlassSurface(
                                     shape = RoundedCornerShape(24.dp),
                                     style = GlassSurfaceStyle.SUBTLE_CARD,
@@ -920,7 +914,8 @@ fun AssignmentDetailScreen(
                         // Primary Action Row: Mark Done / Due + Open in Canvas
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth(),
+                                .fillMaxWidth()
+                                .detailSectionEntrance(index = infoSectionIndex + 1, key = item.id),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             LiquidGlassButton(
@@ -972,7 +967,8 @@ fun AssignmentDetailScreen(
                         // Secondary Integration Row: Focus
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth(),
+                                .fillMaxWidth()
+                                .detailSectionEntrance(index = infoSectionIndex + 2, key = item.id),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             LiquidGlassButton(

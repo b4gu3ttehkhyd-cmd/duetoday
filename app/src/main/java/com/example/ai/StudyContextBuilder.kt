@@ -5,7 +5,6 @@ import com.example.data.local.AnnouncementEntity
 import com.example.data.local.CourseEntity
 import com.example.data.local.PersonalNoteEntity
 import com.example.ui.MainUiState
-import com.example.ui.util.DisplayNameParser
 import com.example.ui.util.DueDateFormatter
 import com.example.ui.util.GradeFormatter
 import java.text.SimpleDateFormat
@@ -153,10 +152,7 @@ object StudyContextBuilder {
         val nowFormat = SimpleDateFormat("EEEE, MMM d, yyyy 'at' h:mm a", Locale.US)
         val dateFormat = SimpleDateFormat("EEE, MMM d h:mm a", Locale.US)
         val tzName = TimeZone.getDefault().id
-        val studentName = DisplayNameParser.resolveGreetingName(
-            displayName = uiState.signedInDisplayName,
-            studentName = uiState.account.studentName
-        ).ifBlank { "Student" }
+        val studentName = uiState.account.studentName.ifBlank { uiState.signedInDisplayName }.ifBlank { "Student" }
         val nowMinute = DueDateFormatter.currentMinuteOfDay(nowMillis)
         val todayIso = DueDateFormatter.currentIsoDayOfWeek(nowMillis)
 

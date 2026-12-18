@@ -1,5 +1,4 @@
 import { el, icon } from './dom.js?v=86';
-import { isReducedMotion, MOTION_EASE_OUT, setButtonAsyncFeedback } from './motion-effects.js?v=10';
 
 /**
  * Guided Onboarding Wizard for first-time (or returning) students.
@@ -18,56 +17,9 @@ export function renderOnboardingWizardModal({
   onSaveReminders
 }) {
   let step = 0; // 0: Canvas choice, 1: Timetable, 2: Reminders, 3: Ready
-  let lastRenderedStep = 0;
   let savingReminders = false;
   let reminderSavedMsg = '';
   let reminderErrorMsg = '';
-  let pushedHistoryDepth = 0;
-  let closed = false;
-
-  const cleanupHistory = () => {
-    if (closed) return;
-    closed = true;
-    window.removeEventListener('popstate', onPopState);
-  };
-
-  const closeWizard = () => {
-    cleanupHistory();
-    onClose?.();
-  };
-
-  const goToStep = (nextStep, { fromPopState = false } = {}) => {
-    const clamped = Math.max(0, Math.min(3, Number(nextStep) || 0));
-    if (clamped === step) {
-      renderStep(0);
-      return;
-    }
-    const direction = clamped > step ? 1 : -1;
-    lastRenderedStep = step;
-    step = clamped;
-    if (!fromPopState && typeof history !== 'undefined' && typeof history.pushState === 'function') {
-      try {
-        history.pushState({ dueTodayOnboardingStep: step }, '');
-        pushedHistoryDepth += 1;
-      } catch {
-        // Ignore restricted history APIs
-      }
-    }
-    renderStep(direction);
-  };
-
-  const onPopState = (e) => {
-    if (closed) return;
-    const stateStep = e?.state?.dueTodayOnboardingStep;
-    if (typeof stateStep === 'number' && stateStep >= 0 && stateStep <= 3) {
-      goToStep(stateStep, { fromPopState: true });
-    } else if (step > 0) {
-      goToStep(step - 1, { fromPopState: true });
-    }
-  };
-  if (typeof window !== 'undefined') {
-    window.addEventListener('popstate', onPopState);
-  }
 
   const prefs = {
     morningSummaryEnabled: profile?.morningSummaryEnabled !== false,
@@ -81,40 +33,13 @@ export function renderOnboardingWizardModal({
   };
 
   const stepLabels = ['Connect Canvas', 'Timetable', 'Reminders', 'Ready'];
-  const contentHost = el('div', { className: 'stack-md onboarding-step-stage' });
+  const contentHost = el('div', { className: 'stack-md' });
   const footerHost = el('div', { className: 'row-between', style: { width: '100%', flexWrap: 'wrap', gap: '8px' } });
   const progressHost = el('div', { className: 'onboarding-progress', role: 'progressbar', 'aria-valuemin': '1', 'aria-valuemax': '4' });
 
-  function animateStepSlide(direction) {
-    if (!direction || isReducedMotion() || typeof contentHost.animate !== 'function') return;
-    try {
-      contentHost.getAnimations?.().forEach((a) => a.cancel());
-      const startX = direction > 0 ? 28 : -28;
-      contentHost.animate(
-        [
-          { opacity: 0.15, transform: `translate3d(${startX}px, 0, 0)` },
-          { opacity: 1, transform: 'translate3d(0, 0, 0)' }
-        ],
-        {
-          duration: 240,
-          easing: MOTION_EASE_OUT,
-          fill: 'none'
-        }
-      );
-    } catch {
-      // Ignore unsupported WAAPI
-    }
-  }
-
-  function renderStep(direction = 0) {
+  function renderStep() {
     progressHost.setAttribute('aria-valuenow', String(step + 1));
-    const pct = Math.round(((step + 1) / stepLabels.length) * 100);
     progressHost.replaceChildren(
-      el(
-        'div',
-        { className: 'onboarding-progress-track', 'aria-hidden': 'true' },
-        el('div', { className: 'onboarding-progress-fill', style: { width: `${pct}%` } })
-      ),
       el(
         'div',
         { className: 'onboarding-step-pills' },
@@ -124,8 +49,10 @@ export function renderOnboardingWizardModal({
             {
               type: 'button',
               className: `onboarding-step-pill${idx === step ? ' active' : idx < step ? ' done' : ''}`,
-              'aria-current': idx === step ? 'step' : null,
-              onClick: () => goToStep(idx)
+              onClick: () => {
+                step = idx;
+                renderStep();
+              }
             },
             el('span', { className: 'mono' }, `${idx + 1}`),
             el('span', {}, lbl)
@@ -139,43 +66,75 @@ export function renderOnboardingWizardModal({
         el(
           'div',
           { className: 'stack-sm', style: { gap: '4px' } },
-          el('h3', { className: 'heading-md' }, 'Step 1 of 4 · Connect Canvas'),
+          el('h3', { className: 'heading-md' }, 'Step 1 of 4 · Choose how to connect Canvas'),
           el(
             'p',
             { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
             isCanvasConnected
               ? 'Canvas is already connected! You can adjust your connection or move straight to your timetable.'
-              : 'Connect with a strictly read-only Canvas Access Token — DueToday never changes anything in Canvas.'
+              : 'Pick whichever method feels comfortable — both are strictly read-only and never change anything in Canvas.'
           )
         ),
         el(
           'div',
-          { className: 'card-subtle stack-sm onboarding-option-card' },
-          el('span', { className: 'badge badge-tertiary' }, icon('lock', 13), 'Read-Only · Device-Only Token'),
-          el('strong', { style: { fontSize: '14.5px' } }, 'Canvas Access Token'),
+          { className: 'onboarding-option-grid' },
           el(
-            'p',
-            { className: 'muted', style: { margin: '0', fontSize: '12.5px', lineHeight: '1.48' } },
-            'Syncs assignments, live grades, announcements, and teacher feedback. Your token stays on this device only (supports Session-Only Mode for shared computers).'
+            'div',
+            { className: 'card-subtle stack-sm onboarding-option-card' },
+            el('span', { className: 'badge badge-tertiary' }, icon('lock', 13), 'Full Sync · Recommended'),
+            el('strong', { style: { fontSize: '14.5px' } }, 'Canvas Access Token'),
+            el(
+              'p',
+              { className: 'muted', style: { margin: '0', fontSize: '12.5px', lineHeight: '1.48' } },
+              'Syncs assignments, live grades, and teacher feedback. Token stays on your device only (supports Session-Only Mode for shared computers).'
+            ),
+            el(
+              'div',
+              { className: 'canvas-path-chip mono' },
+              'Canvas → Profile → Settings → Approved Integrations → + New Access Token'
+            ),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                onClick: () => {
+                  onClose();
+                  onOpenCanvasConnect?.('token');
+                }
+              },
+              icon('cloud', 15),
+              'Connect with Access Token'
+            )
           ),
           el(
             'div',
-            { className: 'canvas-path-chip mono' },
-            'Canvas → Profile → Settings → Approved Integrations → + New Access Token'
-          ),
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-primary btn-sm',
-              dataset: { magnetic: 'primary' },
-              onClick: () => {
-                closeWizard();
-                onOpenCanvasConnect?.();
-              }
-            },
-            icon('cloud', 15),
-            'Connect with Access Token'
+            { className: 'card-subtle stack-sm onboarding-option-card' },
+            el('span', { className: 'badge badge-neutral' }, icon('today', 13), 'No Token Needed'),
+            el('strong', { style: { fontSize: '14.5px' } }, 'Calendar Feed (.ics)'),
+            el(
+              'p',
+              { className: 'muted', style: { margin: '0', fontSize: '12.5px', lineHeight: '1.48' } },
+              'Syncs upcoming deadlines without creating an access token (grades are not included in Canvas .ics feeds).'
+            ),
+            el(
+              'div',
+              { className: 'canvas-path-chip mono' },
+              'Canvas → Calendar → Calendar Feed → Copy .ics link'
+            ),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-outline btn-sm',
+                onClick: () => {
+                  onClose();
+                  onOpenCanvasConnect?.('ics');
+                }
+              },
+              icon('today', 15),
+              'Connect with .ics Feed'
+            )
           )
         )
       );
@@ -190,13 +149,13 @@ export function renderOnboardingWizardModal({
             { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
             classesCount > 0
               ? `You already have ${classesCount} class period${classesCount === 1 ? '' : 's'} saved. You can add more or continue to reminders.`
-              : 'Import your HKAA class schedule using our free on-device screenshot scanner or plain-text paste, or add periods manually.'
+              : 'Import your HKAA class schedule using our free on-device screenshot / .ics scanner, or add periods manually.'
           )
         ),
         el(
           'div',
           { className: 'card-subtle stack-sm' },
-          el('strong', { style: { fontSize: '14px' } }, 'Fastest way: Upload a timetable screenshot or paste text'),
+          el('strong', { style: { fontSize: '14px' } }, 'Fastest way: Upload a timetable screenshot or .ics file'),
           el(
             'p',
             { className: 'muted', style: { margin: '0', fontSize: '13px' } },
@@ -210,9 +169,8 @@ export function renderOnboardingWizardModal({
               {
                 type: 'button',
                 className: 'btn btn-primary btn-sm',
-                dataset: { magnetic: 'primary' },
                 onClick: () => {
-                  closeWizard();
+                  onClose();
                   onOpenScheduleScan?.();
                 }
               },
@@ -225,7 +183,7 @@ export function renderOnboardingWizardModal({
                 type: 'button',
                 className: 'btn btn-outline btn-sm',
                 onClick: () => {
-                  closeWizard();
+                  onClose();
                   onOpenAddClass?.();
                 }
               },
@@ -319,7 +277,7 @@ export function renderOnboardingWizardModal({
           el(
             'p',
             { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.55' } },
-            'You can connect or manage Canvas, scan your timetable, export your data, or rerun this setup guide anytime from the Account tab.'
+            'You can connect or switch Canvas modes, scan your timetable, export your data, or rerun this setup guide anytime from the Account tab.'
           )
         )
       );
@@ -334,7 +292,10 @@ export function renderOnboardingWizardModal({
             {
               type: 'button',
               className: 'btn btn-outline btn-sm',
-              onClick: () => goToStep(step - 1)
+              onClick: () => {
+                step -= 1;
+                renderStep();
+              }
             },
             'Back'
           )
@@ -346,84 +307,70 @@ export function renderOnboardingWizardModal({
           className: 'btn btn-ghost btn-sm',
           onClick: () => {
             onSkipAll?.();
-            closeWizard();
+            onClose();
           }
         },
         'Skip for now'
       )
     );
 
-    let rightAction;
-    if (step === 2) {
-      const saveRemindersBtn = el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-primary btn-sm',
-          dataset: { magnetic: 'primary' },
-          disabled: savingReminders,
-          onClick: async () => {
-            if (savingReminders) return;
-            savingReminders = true;
-            reminderErrorMsg = '';
-            reminderSavedMsg = '';
-            setButtonAsyncFeedback(saveRemindersBtn, 'busy', { busyLabel: 'Saving…', spinnerSize: 15 });
-            try {
-              await onSaveReminders?.(prefs);
-              reminderSavedMsg = 'Preferences saved.';
-              setButtonAsyncFeedback(saveRemindersBtn, 'success', {
-                successLabel: 'Saved',
-                spinnerSize: 15,
-                successDurationMs: 0
-              });
-              await new Promise((r) => setTimeout(r, 300));
-              savingReminders = false;
-              goToStep(3);
-            } catch (err) {
-              savingReminders = false;
-              reminderErrorMsg = err?.message || 'Could not save reminder preferences right now.';
-              setButtonAsyncFeedback(saveRemindersBtn, 'error', {
-                idleNodes: [document.createTextNode('Save & Continue'), icon('arrowRight', 15)]
-              });
-              renderStep(0);
-            }
-          }
-        },
-        savingReminders ? 'Saving…' : 'Save & Continue',
-        icon('arrowRight', 15)
-      );
-      rightAction = saveRemindersBtn;
-    } else if (step < 3) {
-      rightAction = el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-primary btn-sm',
-          dataset: { magnetic: 'primary' },
-          onClick: () => goToStep(step + 1)
-        },
-        'Next',
-        icon('arrowRight', 15)
-      );
-    } else {
-      rightAction = el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-primary btn-sm',
-          dataset: { magnetic: 'primary' },
-          onClick: () => {
-            onSkipAll?.();
-            closeWizard();
-          }
-        },
-        'Go to Today',
-        icon('arrowRight', 15)
-      );
-    }
+    const rightAction =
+      step === 2
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary btn-sm',
+              disabled: savingReminders,
+              onClick: async () => {
+                savingReminders = true;
+                reminderErrorMsg = '';
+                reminderSavedMsg = '';
+                renderStep();
+                try {
+                  await onSaveReminders?.(prefs);
+                  reminderSavedMsg = 'Preferences saved.';
+                  step = 3;
+                } catch (err) {
+                  reminderErrorMsg = err?.message || 'Could not save reminder preferences right now.';
+                } finally {
+                  savingReminders = false;
+                  renderStep();
+                }
+              }
+            },
+            savingReminders ? 'Saving…' : 'Save & Continue',
+            icon('arrowRight', 15)
+          )
+        : step < 3
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                onClick: () => {
+                  step += 1;
+                  renderStep();
+                }
+              },
+              'Next',
+              icon('arrowRight', 15)
+            )
+          : el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                onClick: () => {
+                  onSkipAll?.();
+                  onClose();
+                }
+              },
+              'Go to Today',
+              icon('arrowRight', 15)
+            );
 
     footerHost.replaceChildren(leftActions, rightAction);
-    animateStepSlide(direction);
   }
 
   renderStep();
@@ -438,7 +385,7 @@ export function renderOnboardingWizardModal({
       onClick: (e) => {
         if (e.target === backdrop) {
           onSkipAll?.();
-          closeWizard();
+          onClose();
         }
       }
     },
@@ -457,7 +404,7 @@ export function renderOnboardingWizardModal({
             'aria-label': 'Close setup guide',
             onClick: () => {
               onSkipAll?.();
-              closeWizard();
+              onClose();
             }
           },
           icon('close', 18)

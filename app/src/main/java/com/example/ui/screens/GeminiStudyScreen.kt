@@ -53,13 +53,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -70,14 +68,16 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ai.GeminiChatMessage
+import com.example.ai.ScreenAssistUiState
 import com.example.ai.StudyContextBuilder
+import com.example.data.cloud.AiModelChoice
+import com.example.data.cloud.AiPaymentOption
+import com.example.data.cloud.AiSourceMode
 import com.example.ui.GeminiStudyUiState
 import com.example.ui.MainUiState
-import com.example.ui.components.CopyFeedbackContent
-import com.example.ui.components.DisabledReasonHelper
 import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.LiquidGlassBackdrop
-import com.example.ui.theme.LiquidGlassToggle
 import com.example.ui.theme.liquidGlassSurface
 
 const val GEMINI_OFFICIAL_URL = "https://gemini.google.com/app"
@@ -167,8 +167,35 @@ private fun Context.findActivity(): Activity? {
 fun GeminiStudyScreen(
     mainUiState: MainUiState,
     geminiState: GeminiStudyUiState,
+    screenAssistState: ScreenAssistUiState = ScreenAssistUiState(),
     onDismiss: () -> Unit,
     onDraftPromptChange: (String) -> Unit = {},
+    onSendPrompt: (String) -> Unit = {},
+    onPickImages: () -> Unit = {},
+    onPickFiles: () -> Unit = {},
+    onDropUris: (List<Uri>, () -> Unit) -> Unit = { _, _ -> },
+    onRemovePendingAttachment: (Int) -> Unit = {},
+    onRetryLast: () -> Unit = {},
+    onClearChat: () -> Unit = {},
+    onSelectSavedChat: (String) -> Unit = {},
+    onRenameSavedChat: (String, String) -> Unit = { _, _ -> },
+    onDeleteSavedChat: (String) -> Unit = {},
+    onSaveReplyAsNote: (GeminiChatMessage) -> Unit = {},
+    onRefreshSync: () -> Unit = {},
+    onSyncWorkspace: () -> Unit = {},
+    onOpenConnect: () -> Unit = {},
+    onToggleLiveScreen: () -> Unit = {},
+    onScanLiveScreenNow: () -> Unit = {},
+    onCancelLiveScreenSolve: () -> Unit = {},
+    onCircleLiveScreenArea: () -> Unit = {},
+    onVerifyReceiptAndUnlock: (AiPaymentOption, String, String, Uri) -> Unit = { _, _, _, _ -> },
+    onClearReceiptScanError: () -> Unit = {},
+    onSubmitAiPaymentRequest: (AiPaymentOption, String, String, Uri?, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onClaimCircleTrial: () -> Unit = {},
+    onConsumeOpenToTopUp: () -> Unit = {},
+    onOpenAdminAiDialog: () -> Unit = {},
+    onSelectModel: (AiModelChoice) -> Unit = {},
+    onSelectSourceMode: (AiSourceMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -450,7 +477,7 @@ fun GeminiStudyScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            LiquidGlassToggle(
+                            Switch(
                                 checked = includeCourseworkContext,
                                 onCheckedChange = { includeCourseworkContext = it }
                             )
@@ -484,13 +511,6 @@ fun GeminiStudyScreen(
                         }
 
                         val hasPrompt = geminiState.draftPrompt.isNotBlank() || includeCourseworkContext
-                        var copiedJustNow by remember { mutableStateOf(false) }
-                        LaunchedEffect(copiedJustNow) {
-                            if (copiedJustNow) {
-                                delay(1600L)
-                                copiedJustNow = false
-                            }
-                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -500,7 +520,6 @@ fun GeminiStudyScreen(
                                     val text = buildFinalPrompt()
                                     if (text.isNotBlank()) {
                                         clipboard.setText(AnnotatedString(text))
-                                        copiedJustNow = true
                                         Toast.makeText(
                                             context,
                                             "Prompt copied! Paste it into Gemini.",
@@ -512,12 +531,13 @@ fun GeminiStudyScreen(
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
-                                CopyFeedbackContent(
-                                    copied = copiedJustNow,
-                                    idleLabel = "Copy",
-                                    copiedLabel = "Copied",
-                                    iconSize = 16.dp
+                                Icon(
+                                    imageVector = Icons.Outlined.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Copy")
                             }
 
                             Button(
@@ -525,7 +545,6 @@ fun GeminiStudyScreen(
                                     val text = buildFinalPrompt()
                                     if (text.isNotBlank()) {
                                         clipboard.setText(AnnotatedString(text))
-                                        copiedJustNow = true
                                         Toast.makeText(
                                             context,
                                             "Prompt copied! Paste it in Gemini.",
@@ -546,11 +565,6 @@ fun GeminiStudyScreen(
                                 Text(if (hasPrompt) "Copy & Open Gemini" else "Open Gemini")
                             }
                         }
-
-                        DisabledReasonHelper(
-                            visible = !hasPrompt,
-                            reason = "Type a prompt, pick a suggestion, or attach coursework to enable Copy."
-                        )
                     }
                 }
 

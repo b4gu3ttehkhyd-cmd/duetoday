@@ -15,7 +15,6 @@ import {
   jsonResponse as workerJsonResponse
 } from './worker.js';
 
-import { readFileSync } from 'node:fs';
 import {
   buildSafeCanonicalServerRedirect,
   extractClientIp as serverExtractClientIp,
@@ -25,9 +24,9 @@ import {
   isAllowedCanvasHost as serverIsAllowedCanvasHost,
   isAllowedFirebaseAppId as serverIsAllowedFirebaseAppId,
   verifyFirebaseIdToken as serverVerifyFirebaseIdToken,
-  verifyServerAppCheckAttestation
+  verifyServerAppCheckAttestation,
+  evaluateServerAiEntitlement
 } from '../server.mjs';
-import * as serverExports from '../server.mjs';
 
 import {
   buildSafeAuthContinueUrl,
@@ -41,7 +40,7 @@ import {
   splitCanvasBracketSummary
 } from '../web/js/security-utils.js';
 
-import { normalizeCanvasConnectionRecord } from '../web/js/canvas.js';
+import { parseCanvasIcsText } from '../web/js/canvas.js';
 import {
   parseScheduleFromPlainText,
   cleanCardTitle,
@@ -291,7 +290,11 @@ test('safeJsonParse blocks prototype pollution and parsers resist ReDoS / oversi
   assert.ok(elapsedMs < 50, `Expected linear-time parsing (<50ms), got ${elapsedMs.toFixed(1)}ms`);
   assert.ok(split.title.length <= 500);
 
-  // Oversized plain text input is bounded without throwing or hanging
+  // Oversized ICS & plain text inputs bounded without throwing or hanging
+  const hugeIcs = 'BEGIN:VCALENDAR\n' + 'SUMMARY:Test\n'.repeat(50_000) + 'END:VCALENDAR';
+  const icsRes = parseCanvasIcsText(hugeIcs, 'hkaa.instructure.com');
+  assert.ok(Array.isArray(icsRes.items));
+
   const hugePlain = 'Monday 9:00 AM - 10:00 AM Physics\n'.repeat(10_000);
   const plainRes = parseScheduleFromPlainText(hugePlain);
   assert.ok(Array.isArray(plainRes.classes));
@@ -574,48 +577,123 @@ test('M4: App Check minting rejects unattested requests, bad origins, and unconf
   }
 });
 
-test('Retired paid AI proxy: server.mjs no longer exports entitlement gating or exposes /api/ai/generate routes', () => {
-  assert.equal('evaluateServerAiEntitlement' in serverExports, false);
-  const serverSource = readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
-  assert.equal(serverSource.includes('/api/ai/generate'), false);
-  assert.equal(serverSource.includes('/canvas-proxy/ai/generate'), false);
-});
+test('L13 & L3: Server AI entitlement blocks unpaid paid-tier requests, exhausted free tier, expired buckets, and unverified admin claims', () => {
+  const nowMs = Date.UTC(2026, 11, 17, 12, 0, 0);
 
-test('Retired .ics calendar feed: proxy allowlists drop /feeds/calendars/*.ics and legacy local ICS records degrade safely', () => {
-  const workerSource = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
-  const serverSource = readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
-  assert.equal(workerSource.includes('/feeds/calendars/'), false);
-  assert.equal(serverSource.includes('/feeds/calendars/'), false);
-
-  // Legacy ICS-only record in browser storage returns null instead of crashing or enabling ICS sync
-  assert.equal(
-    normalizeCanvasConnectionRecord({
-      schoolHost: 'hkaa.instructure.com',
-      accessToken: '',
-      icsFeedUrl: 'https://hkaa.instructure.com/feeds/calendars/user_legacy.ics'
-    }),
-    null
-  );
-
-  // Access-token record strips any leftover icsFeedUrl field
-  const tokenRec = normalizeCanvasConnectionRecord({
-    schoolHost: 'hkaa.instructure.com',
-    accessToken: 'sample_token_value',
-    icsFeedUrl: 'https://hkaa.instructure.com/feeds/calendars/user_legacy.ics'
+  // Unpaid user requesting NEON denied
+  const unpaidNeon = evaluateServerAiEntitlement({
+    email: 'student@gmail.com',
+    emailVerified: true,
+    requestedModel: 'NEON',
+    subscription: null,
+    nowMs
   });
-  assert.ok(tokenRec);
-  assert.equal(tokenRec.accessToken, 'sample_token_value');
-  assert.equal(tokenRec.icsFeedUrl, '');
+  assert.equal(unpaidNeon.allowed, false);
+  assert.equal(unpaidNeon.statusCode, 403);
+
+  // Exhausted free-lite user denied
+  const exhaustedFree = evaluateServerAiEntitlement({
+    email: 'student@gmail.com',
+    emailVerified: true,
+    requestedModel: 'FREE_LITE',
+    subscription: { freeLiteUsed: 100 },
+    nowMs
+  });
+  assert.equal(exhaustedFree.allowed, false);
+  assert.equal(exhaustedFree.statusCode, 403);
+
+  // Active free-lite allowed + returns +1 consume patch
+  const freeOk = evaluateServerAiEntitlement({
+    email: 'student@gmail.com',
+    emailVerified: true,
+    requestedModel: 'FREE_LITE',
+    subscription: { freeLiteUsed: 12 },
+    nowMs
+  });
+  assert.equal(freeOk.allowed, true);
+  assert.equal(freeOk.consumePatch.mode, 'freeLite');
+  assert.equal(freeOk.consumePatch.nextFreeLiteUsed, 13);
+
+  // Expired paid bucket denied even if other tier or legacy limit looks non-zero
+  const expiredNeon = evaluateServerAiEntitlement({
+    email: 'student@gmail.com',
+    emailVerified: true,
+    requestedModel: 'NEON',
+    subscription: {
+      plan: 'BUNDLE_ALL',
+      monthlyLimit: 180,
+      expiresAtMillis: nowMs + 86_400_000,
+      neonLimit: 80,
+      neonUsed: 0,
+      neonExpiresAtMillis: nowMs - 1000,
+      flashLimit: 100,
+      flashUsed: 0,
+      flashExpiresAtMillis: nowMs + 86_400_000
+    },
+    nowMs
+  });
+  assert.equal(expiredNeon.allowed, false);
+  assert.equal(expiredNeon.statusCode, 403);
+
+  // Unexpired Flash bucket allowed
+  const flashOk = evaluateServerAiEntitlement({
+    email: 'student@gmail.com',
+    emailVerified: true,
+    requestedModel: 'FLASH_38',
+    subscription: {
+      plan: 'BUNDLE_ALL',
+      monthlyLimit: 180,
+      requestsUsed: 5,
+      flashLimit: 100,
+      flashUsed: 5,
+      flashExpiresAtMillis: nowMs + 86_400_000
+    },
+    nowMs
+  });
+  assert.equal(flashOk.allowed, true);
+  assert.equal(flashOk.consumePatch.mode, 'bucket');
+  assert.equal(flashOk.consumePatch.nextUsed, 6);
+
+  // L3: Admin email with emailVerified=false gets NO admin bypass
+  const unverifiedAdmin = evaluateServerAiEntitlement({
+    email: 'jeffreythepie@gmail.com',
+    emailVerified: false,
+    requestedModel: 'NEON',
+    subscription: null,
+    nowMs
+  });
+  assert.equal(unverifiedAdmin.allowed, false);
+  assert.equal(Boolean(unverifiedAdmin.isAdmin), false);
+
+  // Verified admin gets bypass
+  const verifiedAdmin = evaluateServerAiEntitlement({
+    email: 'jeffreythepie@gmail.com',
+    emailVerified: true,
+    requestedModel: 'NEON',
+    subscription: null,
+    nowMs
+  });
+  assert.equal(verifiedAdmin.allowed, true);
+  assert.equal(verifiedAdmin.isAdmin, true);
 });
 
-test('L14, L15, L16: splitCanvasBracketSummary, cleanCardTitle punctuation, and computeSafeOcrDimensions bounds are linear and capped', () => {
-  // L14: Pathological bracket SUMMARY through linear-time bracket splitter
-  const evilSummary = `${'['.repeat(20_000)}Problem Set [MATH-201]`;
-  const tSplitStart = performance.now();
-  const splitRes = splitCanvasBracketSummary(evilSummary);
-  const splitElapsed = performance.now() - tSplitStart;
-  assert.ok(splitElapsed < 50, `Expected splitCanvasBracketSummary < 50ms, got ${splitElapsed.toFixed(1)}ms`);
-  assert.ok(splitRes.title.length <= 500);
+test('L14, L15, L16: parseCanvasIcsText pathological brackets, cleanCardTitle punctuation, and computeSafeOcrDimensions bounds are linear and capped', () => {
+  // L14: Pathological bracket SUMMARY through full parseCanvasIcsText pipeline
+  const pathologicalIcs = [
+    'BEGIN:VCALENDAR',
+    'BEGIN:VEVENT',
+    'UID:evt_bracket_1',
+    `SUMMARY:${'['.repeat(20_000)}Problem Set [MATH-201]`,
+    'DTSTART:20261220T120000Z',
+    'END:VEVENT',
+    'END:VCALENDAR'
+  ].join('\n');
+  const tIcsStart = performance.now();
+  const parsedIcs = parseCanvasIcsText(pathologicalIcs, 'hkaa.instructure.com');
+  const icsElapsed = performance.now() - tIcsStart;
+  assert.ok(icsElapsed < 50, `Expected parseCanvasIcsText < 50ms, got ${icsElapsed.toFixed(1)}ms`);
+  assert.equal(parsedIcs.items.length, 1);
+  assert.ok(parsedIcs.items[0].title.length <= 400);
 
   // L15: Pathological trailing/leading punctuation in cleanCardTitle
   assert.equal(cleanCardTitle('•• -- Biology B | -- '), 'Biology B');

@@ -520,12 +520,13 @@ object CloudPayloadMappers {
         studentName: String,
         lastSyncMillis: Long
     ): Map<String, Any> {
+        val safeMode = if (mode == "ICS_FEED") "ICS_FEED" else "CANVAS_API"
         return mapOf(
             "userId" to userId,
-            "mode" to "CANVAS_API",
+            "mode" to safeMode,
             "schoolHost" to schoolHost.trim().take(200),
             "accessToken" to accessToken.trim().take(2000),
-            "icsFeedUrl" to "",
+            "icsFeedUrl" to icsFeedUrl.trim().take(2000),
             "proxyUrl" to "",
             "studentName" to studentName.trim().take(160),
             "lastSyncMillis" to lastSyncMillis.coerceAtLeast(0L),
@@ -543,11 +544,12 @@ object CloudPayloadMappers {
         studentName: String,
         lastSyncMillis: Long
     ): Map<String, Any> {
+        val safeMode = if (mode == "ICS_FEED") "ICS_FEED" else "CANVAS_API"
         return mapOf(
-            "mode" to "CANVAS_API",
+            "mode" to safeMode,
             "schoolHost" to schoolHost.trim().take(200),
             "accessToken" to accessToken.trim().take(2000),
-            "icsFeedUrl" to "",
+            "icsFeedUrl" to icsFeedUrl.trim().take(2000),
             "studentName" to studentName.trim().take(160),
             "lastSyncMillis" to lastSyncMillis.coerceAtLeast(0L),
             "autoSyncEnabled" to true,

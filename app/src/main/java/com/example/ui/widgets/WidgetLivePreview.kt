@@ -1,7 +1,5 @@
 package com.example.ui.widgets
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -37,7 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,9 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.focus.FocusMode
-import com.example.ui.theme.DueTodayMotion
 import com.example.ui.theme.courseAccentColor
-import com.example.ui.theme.rememberReducedMotionEnabled
 import com.example.ui.util.ClassLiveStatus
 import com.example.ui.util.DueBucket
 import com.example.ui.util.DueDateFormatter
@@ -474,13 +469,7 @@ private fun PreviewTodayOverview(
     val scale = config.textScale.multiplier
     val isNarrow = size == WidgetPreviewSize.COMPACT_2X2
     val isShort = size == WidgetPreviewSize.STRIP_4X1
-    val reducedMotion = rememberReducedMotionEnabled()
     val progress = snapshot.todayCompletionProgress
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress,
-        animationSpec = if (reducedMotion) snap() else DueTodayMotion.ringSpring(visibilityThreshold = 0.001f),
-        label = "widget_preview_today_ring"
-    )
     val pct = (progress * 100f).roundToInt()
 
     Column(
@@ -507,7 +496,7 @@ private fun PreviewTodayOverview(
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val stroke = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
                     drawArc(track, 0f, 360f, false, style = stroke)
-                    drawArc(active, -90f, (animatedProgress * 360f).coerceAtLeast(12f), false, style = stroke)
+                    drawArc(active, -90f, (progress * 360f).coerceAtLeast(12f), false, style = stroke)
                 }
                 Text(
                     text = "$pct%",
@@ -872,18 +861,12 @@ private fun PreviewFocusTimer(
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (!isNarrow) {
-            val reducedMotion = rememberReducedMotionEnabled()
-            val animatedFocusProgress by animateFloatAsState(
-                targetValue = focus.progressFraction,
-                animationSpec = if (reducedMotion) snap() else DueTodayMotion.ringSpring(visibilityThreshold = 0.001f),
-                label = "widget_preview_focus_ring"
-            )
             Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                 val track = Color(palette.dividerColor)
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val stroke = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
                     drawArc(track, 0f, 360f, false, style = stroke)
-                    drawArc(ringColor, -90f, (animatedFocusProgress * 360f).coerceAtLeast(24f), false, style = stroke)
+                    drawArc(ringColor, -90f, (focus.progressFraction * 360f).coerceAtLeast(24f), false, style = stroke)
                 }
                 Text(
                     text = "${focus.completedFocusSessionsToday}",

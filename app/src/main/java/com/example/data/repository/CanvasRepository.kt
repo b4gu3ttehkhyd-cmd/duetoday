@@ -7,8 +7,15 @@ import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import com.example.ai.SavedGeminiChat
+import com.example.data.cloud.AdminAiRequestItem
+import com.example.data.cloud.AiModelChoice
+import com.example.data.cloud.AiPaymentOption
+import com.example.data.cloud.AiPlanTier
+import com.example.data.cloud.CloudAiPaymentRequest
+import com.example.data.cloud.CloudAiSubscription
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.cloud.CloudUserPresence
+import com.example.data.cloud.TOPUP_REQUESTS_AMOUNT
 import com.example.data.local.AcademicItemEntity
 import com.example.data.local.AnnouncementEntity
 import com.example.data.local.ClassSessionEntity
@@ -25,13 +32,13 @@ import com.example.data.remote.CanvasEnrollmentGradesDto
 import com.example.data.remote.CanvasPlannerItemDto
 import com.example.data.remote.CanvasUserDto
 import com.example.data.remote.FlexiblePlannerSubmissionAdapter
+import com.example.data.remote.IcsFeedParser
 import com.example.data.focus.FocusTimerStore
 import com.example.data.security.AccountMetadata
 import com.example.data.security.ConnectionMode
 import com.example.data.security.SecureCredentialsStore
 import com.example.data.security.UrlSecurityValidator
 import com.example.reminders.ClassReminderScheduler
-import com.example.ui.util.DisplayNameParser
 import com.example.widgets.DueTodayWidgetUpdater
 import com.example.widgets.WidgetActionAuth
 import com.example.widgets.WidgetConfigStore
@@ -67,6 +74,7 @@ import okhttp3.CacheControl
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
@@ -118,6 +126,12 @@ class CanvasRepository(
     private val _geminiChats = MutableStateFlow<List<SavedGeminiChat>>(emptyList())
     val geminiChats: StateFlow<List<SavedGeminiChat>> = _geminiChats.asStateFlow()
 
+    private val _aiSubscription = MutableStateFlow<CloudAiSubscription?>(null)
+    val aiSubscription: StateFlow<CloudAiSubscription?> = _aiSubscription.asStateFlow()
+
+    private val _aiPaymentRequest = MutableStateFlow<CloudAiPaymentRequest?>(null)
+    val aiPaymentRequest: StateFlow<CloudAiPaymentRequest?> = _aiPaymentRequest.asStateFlow()
+
     private var cloudSyncJob: Job? = null
     private var cloudMirrorJob: Job? = null
     private var cloudSyncScopeRef: CoroutineScope? = null
@@ -150,6 +164,8 @@ class CanvasRepository(
                 classScheduleDao.deleteAllSessions()
                 personalNoteDao.deleteAllNotes()
                 _geminiChats.value = emptyList()
+                _aiSubscription.value = null
+                _aiPaymentRequest.value = null
                 credentialsStore.resetForAccountSwitch(newOwnerUid = uid)
                 FocusTimerStore(appContext).clearForAccountSwitch()
                 WidgetActionAuth.rotateSecret(appContext)
@@ -184,6 +200,8 @@ class CanvasRepository(
             classScheduleDao.deleteAllSessions()
             personalNoteDao.deleteAllNotes()
             _geminiChats.value = emptyList()
+            _aiSubscription.value = null
+            _aiPaymentRequest.value = null
             credentialsStore.resetForAccountSwitch(newOwnerUid = null)
             FocusTimerStore(appContext).clearForAccountSwitch()
             WidgetActionAuth.rotateSecret(appContext)
@@ -425,6 +443,34 @@ class CanvasRepository(
                 }
             }
 
+            launch {
+                try {
+                    syncRepo.observeAiSubscription(uid).collect { sub ->
+                        _aiSubscription.value = sub
+                    }
+                } catch (e: CancellationException) {
+                    val firestoreErr = unwrapFirestoreException(e)
+                    if (firestoreErr == null) throw e
+                    Log.w(TAG, "AI subscription sync listener warning: ${firestoreErr.message}")
+                } catch (e: Exception) {
+                    Log.w(TAG, "AI subscription sync listener warning: ${e.message}")
+                }
+            }
+
+            launch {
+                try {
+                    syncRepo.observeAiPaymentRequest(uid).collect { req ->
+                        _aiPaymentRequest.value = req
+                    }
+                } catch (e: CancellationException) {
+                    val firestoreErr = unwrapFirestoreException(e)
+                    if (firestoreErr == null) throw e
+                    Log.w(TAG, "AI payment request listener warning: ${firestoreErr.message}")
+                } catch (e: Exception) {
+                    Log.w(TAG, "AI payment request listener warning: ${e.message}")
+                }
+            }
+
             // Concurrent bootstrap: if cloud has no data yet, seed from on-device cache
             launch {
                 val inventoryResult = syncRepo.getCloudInventorySummary(uid)
@@ -480,6 +526,16 @@ class CanvasRepository(
                                             schoolHost = UrlSecurityValidator.extractHostDisplay(baseUrl),
                                             accessToken = cloudCanvas.accessToken,
                                             studentName = cloudCanvas.studentName,
+                                            syncTimeMillis = cloudCanvas.lastSyncMillis
+                                        )
+                                    }
+                                } else if (cloudCanvas.mode == "ICS_FEED" && cloudCanvas.icsFeedUrl.isNotBlank()) {
+                                    val validIcs = UrlSecurityValidator.normalizeAndValidateIcsUrl(cloudCanvas.icsFeedUrl)
+                                        .getOrNull()
+                                    if (validIcs != null) {
+                                        credentialsStore.saveIcsConnection(
+                                            icsUrl = validIcs,
+                                            schoolHost = UrlSecurityValidator.extractHostDisplay(validIcs),
                                             syncTimeMillis = cloudCanvas.lastSyncMillis
                                         )
                                     }
@@ -718,6 +774,15 @@ class CanvasRepository(
                 studentName = meta.studentName,
                 lastSyncMillis = meta.lastSyncEpochMillis
             )
+            ConnectionMode.ICS_FEED -> syncRepo.upsertCanvasIntegration(
+                userId = uid,
+                mode = "ICS_FEED",
+                schoolHost = meta.schoolHost,
+                accessToken = "",
+                icsFeedUrl = secret,
+                studentName = meta.studentName,
+                lastSyncMillis = meta.lastSyncEpochMillis
+            )
             ConnectionMode.NONE -> Result.success(Unit)
         }
     }
@@ -859,6 +924,13 @@ class CanvasRepository(
         return fetchAndCacheCanvasApi(baseUrl = baseUrl, accessToken = token, persistCredentials = true)
     }
 
+    suspend fun connectWithIcsFeed(rawIcsUrl: String): Result<SyncSummary> {
+        val validUrl = UrlSecurityValidator.normalizeAndValidateIcsUrl(rawIcsUrl)
+            .getOrElse { return Result.failure(it) }
+
+        return fetchAndCacheIcsFeed(icsUrl = validUrl, persistCredentials = true)
+    }
+
     suspend fun syncNow(): Result<SyncSummary> {
         val meta = accountMetadata.value
         val secret = credentialsStore.readSecret()
@@ -868,6 +940,13 @@ class CanvasRepository(
                     Result.failure(IllegalStateException("Canvas credentials are missing. Re-link your account."))
                 } else {
                     fetchAndCacheCanvasApi(baseUrl = meta.baseUrl, accessToken = secret, persistCredentials = false)
+                }
+            }
+            ConnectionMode.ICS_FEED -> {
+                if (secret.isNullOrBlank()) {
+                    Result.failure(IllegalStateException("Canvas calendar link is missing. Re-link your account."))
+                } else {
+                    fetchAndCacheIcsFeed(icsUrl = secret, persistCredentials = false)
                 }
             }
             ConnectionMode.NONE -> {
@@ -1478,15 +1557,9 @@ class CanvasRepository(
             if (authHttpErr != null) throw authHttpErr
 
             val userDto = wave1.user?.getOrNull()
-            val rawCanvasName = userDto?.name?.trim().orEmpty()
-            val rawCanvasShortName = userDto?.shortName?.trim().orEmpty()
-            val studentName = when {
-                DisplayNameParser.extractParenthesizedPreferredName(rawCanvasName) != null -> rawCanvasName
-                DisplayNameParser.extractParenthesizedPreferredName(rawCanvasShortName) != null -> rawCanvasShortName
-                rawCanvasShortName.isNotBlank() -> rawCanvasShortName
-                rawCanvasName.isNotBlank() -> rawCanvasName
-                else -> existingStudentName
-            }.trim()
+            val studentName = (userDto?.shortName?.takeIf { it.isNotBlank() }
+                ?: userDto?.name?.takeIf { it.isNotBlank() }
+                ?: existingStudentName).trim()
 
             val rawCourses = wave1.courses.getOrDefault(emptyList())
             val rawPlanner = wave1.planner.getOrDefault(emptyList())
@@ -1996,7 +2069,7 @@ class CanvasRepository(
             val suggestion = UrlSecurityValidator.suggestCanvasHostCorrection(baseUrl)
             val friendly = when (e.code()) {
                 401 -> "Canvas rejected that Access Token (401). Double-check the token or generate a new one in Canvas Settings."
-                403 -> "Access denied (403). Your Canvas Access Token may be expired or lack permissions — try generating a fresh token in Canvas Settings."
+                403 -> "Access denied (403). Your school may restrict API access — try linking with the Calendar Feed (.ics) tab instead."
                 404 -> if (suggestion != null) {
                     "Canvas wasn't found at that URL (404). Did you mean $suggestion?"
                 } else {
@@ -2010,7 +2083,7 @@ class CanvasRepository(
             val friendly = if (suggestion != null) {
                 "That address returned a webpage instead of Canvas. Check the spelling — did you mean $suggestion?"
             } else {
-                "That URL didn't return a Canvas API response (got a webpage instead of JSON). Double-check your school's Canvas domain."
+                "That URL didn't return a Canvas API response (got a webpage instead of JSON). Double-check your school's Canvas domain or try the Calendar Link tab."
             }
             Result.failure(IOException(friendly, e))
         } catch (e: JsonDataException) {
@@ -2018,7 +2091,7 @@ class CanvasRepository(
             val friendly = if (suggestion != null) {
                 "Unexpected response from that URL. Check the spelling — did you mean $suggestion?"
             } else {
-                "Canvas returned an unexpected response format. Double-check your school's Canvas URL and Access Token."
+                "Canvas returned an unexpected response format. Double-check your school's Canvas URL or try the Calendar Link tab."
             }
             Result.failure(IOException(friendly, e))
         } catch (e: UnknownHostException) {
@@ -2062,6 +2135,141 @@ class CanvasRepository(
             ?.takeIf { it.isNotEmpty() }
 
         return score to grade
+    }
+
+    // --- Real Canvas Calendar Feed (.ics) Sync ---
+
+    private suspend fun fetchAndCacheIcsFeed(
+        icsUrl: String,
+        persistCredentials: Boolean
+    ): Result<SyncSummary> = withContext(Dispatchers.IO) {
+        try {
+            ensureLocalAccountIsolation()
+            val validatedIcsUrl = UrlSecurityValidator.normalizeAndValidateIcsUrl(icsUrl).getOrElse {
+                throw IOException(it.message ?: "Only public HTTPS Canvas calendar feed links are allowed.")
+            }
+            val client = sharedOkHttpClient.newBuilder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .dns(UrlSecurityValidator.safePublicDns)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+
+            val request = Request.Builder()
+                .url(validatedIcsUrl)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Cache-Control", "no-cache, no-store")
+                .header("Accept", "text/calendar, text/plain;q=0.9")
+                .build()
+
+            val bodyText = UrlSecurityValidator.executeWithSafeRedirects(
+                client = client,
+                initialRequest = request,
+                allowCrossOriginRedirects = true
+            ).use { response ->
+                if (!response.isSuccessful) {
+                    val msg = when (response.code) {
+                        401, 403 -> "Calendar feed access denied (${response.code}). Copy a fresh Calendar Feed link from Canvas."
+                        404 -> "Calendar feed not found (404). Check that you copied the full .ics link."
+                        else -> "Server returned HTTP ${response.code} for the calendar feed."
+                    }
+                    throw IOException(msg)
+                }
+                val body = response.body ?: throw IOException("Calendar feed response was empty.")
+                val bytes = body.source().use { source ->
+                    source.request(5L * 1024L * 1024L)
+                    val buffer = source.buffer
+                    val readLen = minOf(buffer.size, 5L * 1024L * 1024L)
+                    buffer.readByteArray(readLen)
+                }
+                String(bytes, Charsets.UTF_8)
+            }
+
+            if (!bodyText.contains("BEGIN:VCALENDAR", ignoreCase = true)) {
+                throw IOException("That link didn't return a valid Canvas .ics calendar feed. Make sure you copied the Calendar Feed URL from Canvas Calendar.")
+            }
+
+            val now = System.currentTimeMillis()
+            val preservedLocalDone = if (persistCredentials) {
+                emptySet()
+            } else {
+                canvasDao.getLocallyCompletedIds().toSet()
+            }
+            val parsedEvents = IcsFeedParser.parse(bodyText)
+
+            val cutoffMillis = now - TimeUnit.DAYS.toMillis(14)
+            val relevantEvents = parsedEvents.filter { it.dueAtMillis == null || it.dueAtMillis >= cutoffMillis }
+
+            val coursesByName = LinkedHashMap<String, CourseEntity>()
+            val items = relevantEvents.map { ev ->
+                val course = coursesByName.getOrPut(ev.courseName) {
+                    val cid = "ics_course_${abs(ev.courseName.hashCode())}"
+                    CourseEntity(
+                        id = cid,
+                        name = ev.courseName,
+                        courseCode = ev.courseName,
+                        colorIndex = stableColorIndex(cid, coursesByName.size)
+                    )
+                }
+                AcademicItemEntity(
+                    id = ev.uid,
+                    courseId = course.id,
+                    courseName = course.name,
+                    courseColorIndex = course.colorIndex,
+                    title = ev.title,
+                    itemType = ev.itemType,
+                    dueAtMillis = ev.dueAtMillis,
+                    isAllDay = ev.isAllDay,
+                    pointsPossible = null,
+                    descriptionPlain = ev.descriptionPlain,
+                    htmlUrl = ev.htmlUrl,
+                    canvasSubmitted = false,
+                    canvasGraded = false,
+                    canvasMissing = false,
+                    localCompleted = preservedLocalDone.contains(ev.uid),
+                    syncedAtMillis = now
+                )
+            }
+
+            val finalCourses = coursesByName.values.sortedBy { it.name.lowercase() }
+            canvasDao.replaceCache(finalCourses, items)
+            rescheduleRemindersInternal()
+
+            val schoolHost = UrlSecurityValidator.extractHostDisplay(icsUrl)
+            if (persistCredentials) {
+                credentialsStore.saveIcsConnection(
+                    icsUrl = icsUrl,
+                    schoolHost = schoolHost,
+                    syncTimeMillis = now
+                )
+            } else {
+                credentialsStore.updateLastSync(now)
+            }
+
+            // Mirror ICS feed courses & items to Firestore asynchronously so sync finishes immediately
+            launchCloudMirrorAfterCanvasSync(
+                mode = "ICS_FEED",
+                schoolHost = schoolHost,
+                accessToken = "",
+                icsFeedUrl = icsUrl,
+                studentName = "",
+                lastSyncMillis = now,
+                courses = finalCourses,
+                items = items,
+                pruneCourses = persistCredentials || finalCourses.isNotEmpty(),
+                syncItems = true,
+                pruneItems = persistCredentials || items.isNotEmpty()
+            )
+
+            Result.success(SyncSummary(courseCount = finalCourses.size, itemCount = items.size))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: UnknownHostException) {
+            Result.failure(IOException("Couldn't reach the Canvas calendar server. Check your internet connection.", e))
+        } catch (e: Exception) {
+            Result.failure(IOException(e.message ?: "Unable to fetch Canvas calendar feed.", e))
+        }
     }
 
     private inline fun <T> runCatchingNonCancellation(block: () -> T): Result<T> =
@@ -2141,6 +2349,194 @@ class CanvasRepository(
         val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
         val syncRepo = cloudSync ?: return Result.success(Unit)
         return syncRepo.deleteGeminiChat(uid, chatId)
+    }
+
+    suspend fun consumeAiRequestQuota(usedModel: AiModelChoice = AiModelChoice.FLASH_38): Result<Unit> {
+        val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
+        val syncRepo = cloudSync ?: return Result.success(Unit)
+        return syncRepo.consumeAiRequestQuota(uid, usedModel, _aiSubscription.value).map { updated ->
+            if (updated != null) {
+                _aiSubscription.value = updated
+            }
+        }
+    }
+
+    suspend fun consumeFreeLiteQuota(): Result<Unit> {
+        val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
+        val syncRepo = cloudSync ?: return Result.success(Unit)
+        return syncRepo.consumeFreeLiteQuota(
+            userId = uid,
+            email = signedInEmail,
+            displayName = effectiveDisplayName(),
+            cachedSubscription = _aiSubscription.value
+        ).map { updated ->
+            if (updated != null) {
+                _aiSubscription.value = updated
+            }
+        }
+    }
+
+    suspend fun claimCircleToSearchTrial(): Result<CloudAiSubscription> {
+        val uid = signedInUserId?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IOException("Please sign in first."))
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.claimCircleToSearchTrial(
+            userId = uid,
+            email = signedInEmail,
+            displayName = effectiveDisplayName(),
+            cachedSubscription = _aiSubscription.value
+        ).onSuccess { updated ->
+            _aiSubscription.value = updated
+        }
+    }
+
+    suspend fun consumeCircleToSearchTrialQuota(): Result<Unit> {
+        val uid = signedInUserId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
+        val syncRepo = cloudSync ?: return Result.success(Unit)
+        return syncRepo.consumeCircleToSearchTrialQuota(uid, _aiSubscription.value).map { updated ->
+            if (updated != null) {
+                _aiSubscription.value = updated
+            }
+        }
+    }
+
+    suspend fun submitAiPaymentRequest(
+        option: AiPaymentOption,
+        alipayNote: String,
+        alipayPhone: String,
+        receiptImageBase64: String = "",
+        receiptHash: String = "",
+        aiVerified: Boolean = false,
+        aiSummary: String = "",
+        aiExtractedAmountHkd: Double = 0.0,
+        paidWithCash: Boolean = false
+    ): Result<Unit> {
+        val uid = signedInUserId?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IOException("Please sign in first."))
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.submitAiPaymentRequest(
+            userId = uid,
+            email = signedInEmail,
+            displayName = effectiveDisplayName(),
+            requestedOption = option,
+            alipayNote = alipayNote,
+            alipayPhone = alipayPhone,
+            receiptImageBase64 = receiptImageBase64,
+            receiptHash = receiptHash,
+            aiVerified = aiVerified,
+            aiSummary = aiSummary,
+            aiExtractedAmountHkd = aiExtractedAmountHkd,
+            paidWithCash = paidWithCash
+        )
+    }
+
+    suspend fun submitAutoVerifiedAiPayment(
+        option: AiPaymentOption,
+        alipayNote: String,
+        alipayPhone: String,
+        receiptImageBase64: String,
+        receiptHash: String,
+        aiSummary: String,
+        aiExtractedAmountHkd: Double
+    ): Result<CloudAiSubscription?> {
+        val uid = signedInUserId?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IOException("Please sign in first."))
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.submitAutoVerifiedAiPayment(
+            userId = uid,
+            email = signedInEmail,
+            displayName = effectiveDisplayName(),
+            requestedOption = option,
+            alipayNote = alipayNote,
+            alipayPhone = alipayPhone,
+            receiptImageBase64 = receiptImageBase64,
+            receiptHash = receiptHash,
+            aiSummary = aiSummary,
+            aiExtractedAmountHkd = aiExtractedAmountHkd
+        ).onSuccess { updatedSub ->
+            if (updatedSub != null) {
+                _aiSubscription.value = updatedSub
+            }
+        }
+    }
+
+    suspend fun markAiPaymentReviewedAdmin(studentUid: String): Result<Unit> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.markAiPaymentReviewedAdmin(studentUid)
+    }
+
+    suspend fun fetchAllAiPaymentRequestsAdmin(): Result<List<AdminAiRequestItem>> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.fetchAllAiPaymentRequestsAdmin()
+    }
+
+    suspend fun approveAiAccessAdmin(
+        studentUid: String,
+        studentEmail: String,
+        studentDisplayName: String,
+        plan: AiPlanTier,
+        durationDays: Int = 30,
+        resetUsage: Boolean = false
+    ): Result<Unit> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.approveAiAccessAdmin(
+            studentUid = studentUid,
+            studentEmail = studentEmail,
+            studentDisplayName = studentDisplayName,
+            plan = plan,
+            durationDays = durationDays,
+            resetUsage = resetUsage
+        )
+    }
+
+    suspend fun approveAiTopUpAdmin(
+        studentUid: String,
+        studentEmail: String,
+        studentDisplayName: String,
+        bonusRequests: Int = TOPUP_REQUESTS_AMOUNT,
+        durationDays: Int = 30
+    ): Result<Unit> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.approveAiTopUpAdmin(
+            studentUid = studentUid,
+            studentEmail = studentEmail,
+            studentDisplayName = studentDisplayName,
+            bonusRequests = bonusRequests,
+            durationDays = durationDays
+        )
+    }
+
+    suspend fun resetStudentUsageAdmin(studentUid: String): Result<Unit> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.resetStudentUsageAdmin(studentUid)
+    }
+
+    suspend fun revokeAiAccessAdmin(
+        studentUid: String,
+        studentEmail: String,
+        studentDisplayName: String
+    ): Result<Unit> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.revokeAiAccessAdmin(
+            studentUid = studentUid,
+            studentEmail = studentEmail,
+            studentDisplayName = studentDisplayName
+        )
+    }
+
+    suspend fun deleteAiPaymentRequestAdmin(studentUid: String): Result<Unit> {
+        val syncRepo = cloudSync
+            ?: return Result.failure(IOException("Cloud sync unavailable."))
+        return syncRepo.deleteAiPaymentRequestAdmin(studentUid)
     }
 
     suspend fun sendAdminVerificationEmail(): Result<Unit> {

@@ -2,13 +2,8 @@ import { el, icon } from './dom.js?v=86';
 import {
   ACCESSIBILITY_STATEMENT_CONTENT,
   buildAccessibilityContentNodes
-} from './accessibility-content.js?v=3';
-import {
-  animateSheetBackToTrigger,
-  animateSheetFromTrigger,
-  syncStageFocus
-} from './motion-effects.js?v=10';
-import { applyRubberBandContainers } from './rubber-band.js?v=5';
+} from './accessibility-content.js?v=1';
+import { applyTriggerOriginToElement } from './motion-effects.js?v=1';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -87,7 +82,6 @@ export function openAccessibilityModal({
   triggerEl = null,
   onClose = null,
   onOpenPrivacy = null,
-  onOpenTerms = null,
   onOpenFeedback = null
 } = {}) {
   const root = getAccessibilityModalRoot();
@@ -143,13 +137,6 @@ export function openAccessibilityModal({
               onOpenPrivacy();
             }
           : null,
-      onOpenTerms:
-        typeof onOpenTerms === 'function'
-          ? () => {
-              closeAccessibilityModal({ immediate: true, restoreFocus: false });
-              onOpenTerms();
-            }
-          : null,
       onOpenFeedback:
         typeof onOpenFeedback === 'function'
           ? (opts) => {
@@ -173,7 +160,7 @@ export function openAccessibilityModal({
   const sheet = el(
     'div',
     {
-      className: 'modal-sheet modal-sheet-privacy privacy-modal-sheet',
+      className: 'modal-sheet privacy-modal-sheet',
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': headingId,
@@ -228,8 +215,9 @@ export function openAccessibilityModal({
     sheet
   );
 
+  applyTriggerOriginToElement(sheet, returnFocusEl);
+
   let closeTimer = null;
-  let cancelCloseAnim = null;
   let closed = false;
 
   const onKeyDown = (e) => {
@@ -267,13 +255,8 @@ export function openAccessibilityModal({
       clearTimeout(closeTimer);
       closeTimer = null;
     }
-    if (cancelCloseAnim) {
-      cancelCloseAnim();
-      cancelCloseAnim = null;
-    }
     document.removeEventListener('keydown', onKeyDown, true);
     document.body.style.overflow = prevOverflow;
-    syncStageFocus(false);
     if (backdrop.parentNode === root) {
       root.removeChild(backdrop);
     }
@@ -315,36 +298,27 @@ export function openAccessibilityModal({
         cleanupDom(restoreFocus);
         return;
       }
-      const restoreTarget = restoreFocus ? returnFocusEl : null;
-      if (sheet instanceof HTMLElement) {
-        cancelCloseAnim = animateSheetBackToTrigger(backdrop, sheet, restoreTarget, {
-          onDone: () => {
-            cancelCloseAnim = null;
-            cleanupDom(restoreFocus);
-          }
-        });
-      } else {
-        backdrop.classList.add('closing');
-        closeTimer = window.setTimeout(() => {
-          cleanupDom(restoreFocus);
-        }, CLOSE_ANIMATION_MS);
-      }
+      backdrop.classList.remove('is-open');
+      backdrop.classList.add('is-closing');
+      closeTimer = window.setTimeout(() => {
+        cleanupDom(restoreFocus);
+      }, CLOSE_ANIMATION_MS);
     }
   };
 
   activeController = controller;
   root.replaceChildren(backdrop);
-  animateSheetFromTrigger(backdrop, sheet, returnFocusEl);
-  syncStageFocus(true);
-  applyRubberBandContainers(root);
   document.body.style.overflow = 'hidden';
   document.addEventListener('keydown', onKeyDown, true);
 
   if (isReducedMotionPreferred()) {
+    backdrop.classList.add('is-open');
     controller.focusDialog();
   } else {
+    void backdrop.offsetWidth;
     requestAnimationFrame(() => {
       if (!closed) {
+        backdrop.classList.add('is-open');
         controller.focusDialog();
       }
     });

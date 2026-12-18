@@ -5,7 +5,6 @@ import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -58,7 +57,6 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -789,21 +787,14 @@ fun LiquidGlassToggle(
     val onColor = accentColor ?: themeConfig.accentColor
     val offDotColor = if (isLight) Color(0xFF0E0E12).copy(alpha = 0.28f) else Color.White.copy(alpha = 0.28f)
     val haptic = LocalHapticFeedback.current
-    val reducedMotion = rememberReducedMotionEnabled()
 
     val progress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = if (reducedMotion) {
-            tween(durationMillis = 1)
-        } else {
-            spring(dampingRatio = 0.64f, stiffness = 380f)
-        },
+        animationSpec = spring(dampingRatio = 0.64f, stiffness = 380f),
         label = "lg_toggle_progress"
     )
-    val squash = computeToggleSquashFactors(progress = progress, reducedMotion = reducedMotion)
     val dotColor by animateColorAsState(
         targetValue = if (checked) onColor else offDotColor,
-        animationSpec = if (reducedMotion) tween(durationMillis = 1) else spring(),
         label = "lg_toggle_dot"
     )
 
@@ -867,10 +858,6 @@ fun LiquidGlassToggle(
                     .align(Alignment.CenterStart)
                     .padding(start = 4.dp)
                     .offset { IntOffset((travelPx * progress).roundToInt(), 0) }
-                    .graphicsLayer {
-                        scaleX = squash.scaleX
-                        scaleY = squash.scaleY
-                    }
                     .size(width = knobW, height = knobH)
                     .shadow(
                         elevation = 2.dp,

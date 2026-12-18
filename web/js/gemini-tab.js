@@ -4,7 +4,6 @@ import {
   buildSuggestedPrompts,
   buildWorkspaceSnapshot
 } from './ai.js?v=94';
-import { flashButtonCopied, triggerErrorShake } from './motion-effects.js?v=10';
 
 export const GEMINI_WEB_URL = 'https://gemini.google.com/app';
 
@@ -81,38 +80,19 @@ export function renderGeminiTab(
     return `${base}\n\n--- My DueToday Coursework Context ---\n${snapshot}`;
   };
 
-  const copyDisabledHint = el(
-    'span',
-    {
-      id: 'gemini-copy-disabled-reason',
-      className: 'dt-disabled-reason',
-      role: 'status',
-      'aria-live': 'polite'
-    },
-    'Type a prompt, pick a quick prompt, or attach coursework context to enable Copy.'
-  );
-
   const copyOnlyBtn = el(
     'button',
     {
       type: 'button',
       className: 'btn btn-tonal btn-sm',
-      'aria-describedby': 'gemini-copy-disabled-reason',
       onClick: async () => {
         const text = buildFinalPrompt();
         if (!text) {
-          triggerErrorShake(textarea);
           onToast?.('Type a prompt or pick a suggestion first.');
           return;
         }
         const ok = await copyTextToClipboard(text);
-        if (ok) {
-          flashButtonCopied(copyOnlyBtn, { copiedLabel: 'Copied', iconSize: 15 });
-          onToast?.('Prompt copied! Paste it in Gemini.');
-        } else {
-          triggerErrorShake(copyOnlyBtn);
-          onToast?.('Could not access clipboard — please copy manually.');
-        }
+        onToast?.(ok ? 'Prompt copied! Paste it in Gemini.' : 'Could not access clipboard — please copy manually.');
       }
     },
     icon('copy', 15),
@@ -126,15 +106,11 @@ export function renderGeminiTab(
       target: '_blank',
       rel: 'noopener noreferrer',
       className: 'btn btn-primary btn-sm',
-      dataset: { magnetic: 'primary' },
       onClick: () => {
         const text = buildFinalPrompt();
         if (text) {
           copyTextToClipboard(text).then((ok) => {
-            if (ok) {
-              flashButtonCopied(copyAndOpenLink, { copiedLabel: 'Copied', iconSize: 15 });
-              onToast?.('Prompt copied! Paste it into gemini.google.com.');
-            }
+            if (ok) onToast?.('Prompt copied! Paste it into gemini.google.com.');
           });
         }
       }
@@ -162,10 +138,6 @@ export function renderGeminiTab(
   const syncActionState = () => {
     const hasPrompt = Boolean(textarea.value.trim() || includeContext);
     copyOnlyBtn.disabled = !hasPrompt;
-    copyOnlyBtn.title = hasPrompt
-      ? 'Copy prompt to clipboard'
-      : 'Type a prompt, pick a quick prompt, or attach coursework context first';
-    copyDisabledHint.style.display = hasPrompt ? 'none' : 'inline-flex';
     clearBtn.style.visibility = hasPrompt ? 'visible' : 'hidden';
     copyAndOpenLink.replaceChildren(
       icon('external', 15),
@@ -218,8 +190,7 @@ export function renderGeminiTab(
         href: GEMINI_WEB_URL,
         target: '_blank',
         rel: 'noopener noreferrer',
-        className: 'btn btn-primary btn-sm',
-        dataset: { magnetic: 'primary' }
+        className: 'btn btn-primary btn-sm'
       },
       icon('external', 15),
       'Open Gemini'
@@ -261,8 +232,7 @@ export function renderGeminiTab(
           href: GEMINI_WEB_URL,
           target: '_blank',
           rel: 'noopener noreferrer',
-          className: 'btn btn-primary',
-          dataset: { magnetic: 'primary' }
+          className: 'btn btn-primary'
         },
         icon('external', 16),
         'Open gemini.google.com'
@@ -330,8 +300,7 @@ export function renderGeminiTab(
       { className: 'row-wrap', style: { gap: '8px', justifyContent: 'flex-end' } },
       copyOnlyBtn,
       copyAndOpenLink
-    ),
-    copyDisabledHint
+    )
   );
 
   const body = el(

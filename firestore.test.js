@@ -4,7 +4,6 @@ const {
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
-const assert = require("node:assert/strict");
 const fs = require("node:fs");
 
 let testEnv;
@@ -601,15 +600,9 @@ test("CanvasIntegration: owner CRUD succeeds on doc 'canvas'; list, invalid payl
     aliceDb.collection("users").doc(ALICE_UID).collection("integrations").doc("other").set(validIntegration)
   );
 
-  // Raw Canvas access tokens and retired .ics feed URLs/modes must never be accepted in Firestore
+  // Raw Canvas access tokens must never be accepted in Firestore
   await assertFails(
     canvasRef.set({ ...validIntegration, accessToken: "secret_canvas_token" })
-  );
-  await assertFails(
-    canvasRef.set({ ...validIntegration, mode: "ICS_FEED" })
-  );
-  await assertFails(
-    canvasRef.set({ ...validIntegration, icsFeedUrl: "https://hkaa.instructure.com/feeds/calendars/user_123.ics" })
   );
 
   // Owner create & get succeed
@@ -624,27 +617,15 @@ test("CanvasIntegration: owner CRUD succeeds on doc 'canvas'; list, invalid payl
     })
   );
 
-  // Reject storing raw access token or .ics feed URL on update
+  // Reject storing raw access token on update
   await assertFails(
     canvasRef.update({
       accessToken: "leaked_token",
       updatedAt: new Date(Date.now() - 450),
     })
   );
-  await assertFails(
-    canvasRef.update({
-      icsFeedUrl: "https://hkaa.instructure.com/feeds/calendars/user_123.ics",
-      updatedAt: new Date(Date.now() - 425),
-    })
-  );
 
-  // Reject invalid or retired mode enum
-  await assertFails(
-    canvasRef.update({
-      mode: "ICS_FEED",
-      updatedAt: new Date(Date.now() - 410),
-    })
-  );
+  // Reject invalid mode enum
   await assertFails(
     canvasRef.update({
       mode: "UNKNOWN_MODE",
@@ -924,94 +905,441 @@ function secondaryAdminDbCtx() {
     .firestore();
 }
 
-test("Retired paid AI collections: ai_access, ai_payment_requests, and ai_receipt_claims deny all creates, updates, and single-doc reads", async () => {
+test("AiSubscription: only admin can grant/revoke/reset; student can only increment requestsUsed +1 or roll over month", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@gmail.com", email_verified: true }).firestore();
+  const fakeAdminDb = testEnv.authenticatedContext("fake_admin", { email: "jeffreythepie@gmail.com", email_verified: false }).firestore();
   const adminDb = adminDbCtx();
+  const created = new Date(Date.now() - 10000);
+  const expires = Date.now() + 30 * 86400000;
+
+  const currentCycle = new Date().toISOString().slice(0, 7);
+
+  const validSub = {
+    userId: ALICE_UID,
+    email: "alice@gmail.com",
+    displayName: "Alice Student",
+    plan: "HYDROGEN",
+    monthlyLimit: 100,
+    requestsUsed: 0,
+    cycleKey: "2025-01",
+    expiresAtMillis: expires,
+    approvedBy: "jeffreythepie@gmail.com",
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Unauthenticated, student, and unverified fake admin cannot self-grant
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set(validSub)
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set(validSub)
+  );
+  await assertFails(
+    fakeAdminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set(validSub)
+  );
+
+  // Verified primary and secondary (@hkaa.edu.hk) admins can create and read Alice's subscription; Bob cannot read
   const hkaaAdminDb = secondaryAdminDbCtx();
-  const ts = new Date(Date.now() - 10000);
-  const receiptHash = "abcdef0123456789abcdef0123456789";
-
-  // Seed legacy documents directly with rules disabled to verify get/update/cross-user denial.
-  await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    const db = ctx.firestore();
-    await db.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set({
-      userId: ALICE_UID,
-      plan: "NONE",
-      updatedAt: ts,
-    });
-    await db.collection("ai_payment_requests").doc(ALICE_UID).set({
-      userId: ALICE_UID,
-      status: "PENDING",
-      updatedAt: ts,
-    });
-    await db.collection("ai_receipt_claims").doc(receiptHash).set({
-      userId: ALICE_UID,
-      receiptHash,
-      createdAt: ts,
-    });
-  });
-
-  // Creates denied for everyone (student, unauth, verified admin)
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("new_doc").set({ userId: ALICE_UID })
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set(validSub)
   );
-  await assertFails(
-    adminDb.collection("users").doc(BOB_UID).collection("ai_access").doc("subscription").set({ userId: BOB_UID })
-  );
-  await assertFails(
-    aliceDb.collection("ai_payment_requests").doc(BOB_UID).set({ userId: BOB_UID })
-  );
-  await assertFails(
-    adminDb.collection("ai_payment_requests").doc(BOB_UID).set({ userId: BOB_UID })
-  );
-  await assertFails(
-    aliceDb.collection("ai_receipt_claims").doc("0123456789abcdef0123456789abcdef").set({ userId: ALICE_UID })
-  );
-  await assertFails(
-    unauthDb.collection("ai_receipt_claims").doc("0123456789abcdef0123456789abcdef").set({ userId: ALICE_UID })
+  await assertSucceeds(
+    hkaaAdminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").get()
   );
 
-  // Updates denied for everyone (owner and verified admins)
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({ plan: "NONE" })
-  );
-  await assertFails(
-    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({ plan: "NONE" })
-  );
-  await assertFails(
-    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({ status: "APPROVED" })
-  );
-  await assertFails(
-    adminDb.collection("ai_payment_requests").doc(ALICE_UID).update({ status: "APPROVED" })
-  );
-  await assertFails(
-    aliceDb.collection("ai_receipt_claims").doc(receiptHash).update({ userId: BOB_UID })
-  );
-  await assertFails(
-    hkaaAdminDb.collection("ai_receipt_claims").doc(receiptHash).update({ userId: BOB_UID })
-  );
-
-  // Single-document get denied for everyone (owner, other student, admin)
-  await assertFails(
+  // Owner and admin can read; Bob cannot read
+  await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").get()
   );
-  await assertFails(
+  await assertSucceeds(
     adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").get()
   );
-  await assertFails(aliceDb.collection("ai_payment_requests").doc(ALICE_UID).get());
-  await assertFails(adminDb.collection("ai_payment_requests").doc(ALICE_UID).get());
-  await assertFails(aliceDb.collection("ai_receipt_claims").doc(receiptHash).get());
-  await assertFails(adminDb.collection("ai_receipt_claims").doc(receiptHash).get());
-
-  // Unscoped or cross-user list denied
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("ai_access").get());
-  await assertFails(adminDb.collection("ai_payment_requests").get());
-  await assertFails(aliceDb.collection("ai_receipt_claims").get());
   await assertFails(
-    bobDb.collection("ai_receipt_claims").where("userId", "==", ALICE_UID).get()
+    bobDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").get()
   );
+
+  // Student cannot jump directly into an arbitrary future cycleKey (M7)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 1,
+      cycleKey: "2099-01",
+      updatedAt: new Date(Date.now() - 550),
+    })
+  );
+
+  // Student CAN roll over from an older cycle ("2025-01") strictly to server current UTC cycle with requestsUsed == 1
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 1,
+      cycleKey: currentCycle,
+      updatedAt: new Date(Date.now() - 520),
+    })
+  );
+
+  // Student can increment requestsUsed by +1 within currentCycle & monthlyLimit
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 2,
+      cycleKey: currentCycle,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Student CANNOT jump +2, decrement to 0, extend expiry, or change plan/limit
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 4,
+      cycleKey: currentCycle,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 0,
+      cycleKey: currentCycle,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      monthlyLimit: 500,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      expiresAtMillis: expires + 86400000 * 365,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Student CANNOT roll backwards to an older month
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 1,
+      cycleKey: "2025-01",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Admin can downgrade to FLASH_38, reset usage, or revoke to NONE
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      plan: "FLASH_38",
+      requestsUsed: 0,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Student cannot delete their own subscription doc; admin can
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+});
+
+test("AiPaymentRequests: student submits PENDING request; only admin lists and approves; mismatched price denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@gmail.com", email_verified: true }).firestore();
+  const adminDb = adminDbCtx();
+  const created = new Date(Date.now() - 10000);
+  const nowMs = Date.now() - 10000;
+
+  const validRequest = {
+    userId: ALICE_UID,
+    email: "alice@gmail.com",
+    displayName: "Alice Student",
+    requestedPlan: "HYDROGEN",
+    amountHkd: 15,
+    alipayNote: "Alice W. paid 15 HKD",
+    status: "PENDING",
+    adminNote: "",
+    createdAtMillis: nowMs,
+    updatedAtMillis: nowMs,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Student cannot submit self-approved request or mismatched HKD price
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...validRequest,
+      status: "APPROVED",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...validRequest,
+      requestedPlan: "HYDROGEN",
+      amountHkd: 8,
+    })
+  );
+
+  // Student cannot submit without entering their AlipayHK name
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...validRequest,
+      alipayNote: "",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...validRequest,
+      alipayNote: "   ",
+    })
+  );
+
+  // Valid student submit succeeds
+  await assertSucceeds(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set(validRequest)
+  );
+
+  // Owner and admin can read; Bob cannot read or list
+  await assertSucceeds(aliceDb.collection("ai_payment_requests").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("ai_payment_requests").doc(ALICE_UID).get());
+  await assertFails(aliceDb.collection("ai_payment_requests").get());
+  await assertSucceeds(adminDb.collection("ai_payment_requests").get());
+
+  // Student cannot self-approve via update
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      status: "APPROVED",
+      updatedAtMillis: Date.now() - 500,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Student cannot clear AlipayHK name via update
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "FLASH_38",
+      amountHkd: 8,
+      alipayNote: "   ",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 450,
+      updatedAt: new Date(Date.now() - 450),
+    })
+  );
+
+  // Student can switch plan and resubmit PENDING
+  await assertSucceeds(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "FLASH_38",
+      amountHkd: 8,
+      alipayNote: "Switched to HK$8 Flash 3.8",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 400,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Admin approves request
+  await assertSucceeds(
+    adminDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      status: "APPROVED",
+      adminNote: "Verified AlipayHK HK$8",
+      updatedAtMillis: Date.now() - 200,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Student cannot submit TOPUP_100 with mismatched HKD price
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "TOPUP_100",
+      amountHkd: 1,
+      alipayNote: "Alice W.",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 150,
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+
+  // Student submits valid HK$5 +100 requests top-up
+  await assertSucceeds(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "TOPUP_100",
+      amountHkd: 5,
+      alipayNote: "Alice W. top-up HK$5",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 100,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Admin grants +100 requests top-up (monthlyLimit 100 -> 200, 30-day window) and marks approved
+  const cycle = new Date().toISOString().slice(0, 7);
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set({
+      userId: ALICE_UID,
+      email: "alice@gmail.com",
+      displayName: "Alice Student",
+      plan: "FLASH_38",
+      monthlyLimit: 200,
+      requestsUsed: 100,
+      cycleKey: cycle,
+      expiresAtMillis: Date.now() + 30 * 86400 * 1000,
+      approvedBy: "jeffreythepie@gmail.com",
+      createdAt: created,
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      status: "APPROVED",
+      requestedPlan: "TOPUP_100",
+      amountHkd: 5,
+      adminNote: "Approved +100 requests (HK$5 · resets in 30 days)",
+      updatedAtMillis: Date.now() - 50,
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+
+  // Student can now consume request #101 under the new 200 limit
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 101,
+      cycleKey: cycle,
+      updatedAt: new Date(Date.now() - 10),
+    })
+  );
+
+  // Student cannot submit NEON or BUNDLE_ALL with mismatched HKD price
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "NEON",
+      amountHkd: 10,
+      alipayNote: "Alice W.",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 8,
+      updatedAt: new Date(Date.now() - 8),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "BUNDLE_ALL",
+      amountHkd: 30,
+      alipayNote: "Alice W.",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 7,
+      updatedAt: new Date(Date.now() - 7),
+    })
+  );
+
+  // Student submits valid HK$20 NEON add-on and HK$50 BUNDLE_ALL request
+  await assertSucceeds(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "NEON",
+      amountHkd: 20,
+      alipayNote: "Alice W. Neon HK$20",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 6,
+      updatedAt: new Date(Date.now() - 6),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "BUNDLE_ALL",
+      amountHkd: 50,
+      alipayNote: "Alice W. Bundle HK$50",
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 5,
+      updatedAt: new Date(Date.now() - 5),
+    })
+  );
+
+  // Admin grants All-in-One Bundle (80 Neon + 100 Hydrogen + 100 Flash 3.8 = 280 total, 30 days)
+  const exp30 = Date.now() + 30 * 86400 * 1000;
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set({
+      userId: ALICE_UID,
+      email: "alice@gmail.com",
+      displayName: "Alice Student",
+      plan: "BUNDLE_ALL",
+      monthlyLimit: 280,
+      requestsUsed: 0,
+      cycleKey: cycle,
+      expiresAtMillis: exp30,
+      neonLimit: 80,
+      neonUsed: 0,
+      neonExpiresAtMillis: exp30,
+      hydrogenLimit: 100,
+      hydrogenUsed: 0,
+      hydrogenExpiresAtMillis: exp30,
+      flashLimit: 100,
+      flashUsed: 0,
+      flashExpiresAtMillis: exp30,
+      approvedBy: "jeffreythepie@gmail.com",
+      createdAt: created,
+      updatedAt: new Date(Date.now() - 4),
+    })
+  );
+
+  // Student consumes 1 Neon request independently without touching Hydrogen/Flash
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      neonUsed: 1,
+      requestsUsed: 1,
+      updatedAt: new Date(Date.now() - 3),
+    })
+  );
+
+  // Student consumes 1 Hydrogen request independently
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      hydrogenUsed: 1,
+      requestsUsed: 2,
+      updatedAt: new Date(Date.now() - 2),
+    })
+  );
+
+  // Student CANNOT tamper with neonLimit or increment two buckets at once
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      neonLimit: 500,
+      updatedAt: new Date(Date.now() - 1),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      neonUsed: 2,
+      hydrogenUsed: 2,
+      requestsUsed: 3,
+      updatedAt: new Date(Date.now() - 1),
+    })
+  );
+
+  // Admin rejects Alice's payment request, then deletes the rejected request document
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const fakeAdminDb = testEnv.authenticatedContext("fake_admin", { email: "jeffreythepie@gmail.com", email_verified: false }).firestore();
+  await assertSucceeds(
+    adminDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      status: "REJECTED",
+      adminNote: "Receipt could not be matched",
+      needsAdminReview: false,
+      updatedAtMillis: Date.now() - 1,
+      updatedAt: new Date(Date.now() - 1),
+    })
+  );
+  // Bob, unauthenticated user, and unverified admin cannot delete Alice's rejected request
+  await assertFails(unauthDb.collection("ai_payment_requests").doc(ALICE_UID).delete());
+  await assertFails(bobDb.collection("ai_payment_requests").doc(ALICE_UID).delete());
+  await assertFails(fakeAdminDb.collection("ai_payment_requests").doc(ALICE_UID).delete());
+  // Verified admin can delete the rejected request document
+  await assertSucceeds(adminDb.collection("ai_payment_requests").doc(ALICE_UID).delete());
 });
 
 // --- EVENT-DRIVEN USER PRESENCE (ADMIN ONLINE MONITOR) ---
@@ -1118,9 +1446,8 @@ test("UserPresence: owner toggles online/offline; only verified admins can list;
   await assertSucceeds(aliceDb.collection("user_presence").doc(ALICE_UID).delete());
 });
 
-test("Self-serve account deletion: owner cleans up profile, user_presence, and legacy ai_access/ai_payment_requests/ai_receipt_claims; cross-user denied", async () => {
+test("Self-serve account deletion: owner deletes user_presence and profile, while ai_access/subscription and ai_payment_requests remain protected (M8)", async () => {
   const ts = new Date(Date.now() - 2000);
-  const receiptHash = "fedcba9876543210fedcba9876543210";
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await db.collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID, ts));
@@ -1133,7 +1460,15 @@ test("Self-serve account deletion: owner cleans up profile, user_presence, and l
         userId: ALICE_UID,
         email: "alice@gmail.com",
         displayName: "Alice Student",
-        plan: "NONE",
+        plan: "FREE",
+        monthlyLimit: 0,
+        requestsUsed: 0,
+        freeLiteUsed: 100,
+        circleTrialClaimed: true,
+        circleTrialUsed: 5,
+        cycleKey: new Date().toISOString().slice(0, 7),
+        expiresAtMillis: 0,
+        approvedBy: "system",
         createdAt: ts,
         updatedAt: ts,
       });
@@ -1141,14 +1476,16 @@ test("Self-serve account deletion: owner cleans up profile, user_presence, and l
       userId: ALICE_UID,
       email: "alice@gmail.com",
       displayName: "Alice Student",
+      requestedPlan: "STANDARD",
+      amountHkd: 25,
+      alipayNote: "Alice",
+      alipayPhone: "+852 9123 4567",
       status: "PENDING",
+      adminNote: "",
+      createdAtMillis: Date.now() - 2000,
+      updatedAtMillis: Date.now() - 2000,
       createdAt: ts,
       updatedAt: ts,
-    });
-    await db.collection("ai_receipt_claims").doc(receiptHash).set({
-      userId: ALICE_UID,
-      receiptHash,
-      createdAt: ts,
     });
     await db.collection("user_presence").doc(ALICE_UID).set({
       userId: ALICE_UID,
@@ -1165,11 +1502,19 @@ test("Self-serve account deletion: owner cleans up profile, user_presence, and l
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = adminDbCtx();
 
-  // Cross-user and unauthenticated callers can NEVER delete Alice's records or legacy docs
+  // Active account CANNOT delete ai_access/subscription or ai_payment_requests
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).delete()
+  );
+
+  // Cross-user and unauthenticated callers can NEVER delete Alice's records
   await assertFails(bobDb.collection("user_presence").doc(ALICE_UID).delete());
   await assertFails(bobDb.collection("ai_payment_requests").doc(ALICE_UID).delete());
-  await assertFails(bobDb.collection("ai_receipt_claims").doc(receiptHash).delete());
   await assertFails(
     bobDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
   );
@@ -1177,28 +1522,186 @@ test("Self-serve account deletion: owner cleans up profile, user_presence, and l
     unauthDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
   );
 
-  // Alice CAN enumerate and delete her own legacy ai_access, ai_receipt_claims, and ai_payment_requests docs
-  const legacyAccessSnap = await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").get()
-  );
-  assert.equal(legacyAccessSnap.size, 1);
-  await assertSucceeds(
+  // Alice CAN delete her user_presence and profile document users/{uid}
+  await assertSucceeds(aliceDb.collection("user_presence").doc(ALICE_UID).delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
+
+  // Even AFTER deleting users/{uid}, Alice CANNOT delete ai_access/subscription or ai_payment_requests to reset lifetime allowances or receipt history (M8)
+  await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
   );
-
-  const legacyClaimsSnap = await assertSucceeds(
-    aliceDb.collection("ai_receipt_claims").where("userId", "==", ALICE_UID).get()
-  );
-  assert.equal(legacyClaimsSnap.size, 1);
-  await assertSucceeds(
-    aliceDb.collection("ai_receipt_claims").doc(receiptHash).delete()
-  );
-
-  await assertSucceeds(
+  await assertFails(
     aliceDb.collection("ai_payment_requests").doc(ALICE_UID).delete()
   );
 
-  // Alice CAN also delete her user_presence and root profile document users/{uid}
-  await assertSucceeds(aliceDb.collection("user_presence").doc(ALICE_UID).delete());
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).delete());
+  // Verified admin CAN clean up both documents
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").delete()
+  );
+  await assertSucceeds(
+    adminDb.collection("ai_payment_requests").doc(ALICE_UID).delete()
+  );
+});
+
+test("Hardened AI billing security (M1, M5, M6, M7): receipt claim replay blocked, self-approval blocked, expired buckets & expired legacy blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@gmail.com", email_verified: true }).firestore();
+  const adminDb = adminDbCtx();
+  const ts = new Date(Date.now() - 10000);
+  const nowMs = Date.now() - 10000;
+  const receiptHash = "abcdef0123456789abcdef0123456789";
+
+  // M5: Student cannot submit AUTO_APPROVED, aiVerified=true, or needsAdminReview=false payment requests
+  const basePay = {
+    userId: ALICE_UID,
+    email: "alice@gmail.com",
+    displayName: "Alice Student",
+    requestedPlan: "FLASH_38",
+    amountHkd: 8,
+    alipayNote: "Alice W.",
+    receiptHash,
+    status: "PENDING",
+    adminNote: "",
+    createdAtMillis: nowMs,
+    updatedAtMillis: nowMs,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...basePay,
+      status: "AUTO_APPROVED",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...basePay,
+      aiVerified: true,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set({
+      ...basePay,
+      needsAdminReview: false,
+    })
+  );
+
+  // M1: Payment request referencing an unclaimed receiptHash without creating ai_receipt_claims fails
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).set(basePay)
+  );
+
+  // M1: Atomic batch creating ai_receipt_claims/{hash} + ai_payment_requests/{uid} succeeds once
+  const batch = aliceDb.batch();
+  batch.set(aliceDb.collection("ai_receipt_claims").doc(receiptHash), {
+    userId: ALICE_UID,
+    receiptHash,
+    requestedPlan: "FLASH_38",
+    amountHkd: 8,
+    createdAtMillis: nowMs,
+    createdAt: ts,
+  });
+  batch.set(aliceDb.collection("ai_payment_requests").doc(ALICE_UID), {
+    ...basePay,
+    aiVerified: false,
+    needsAdminReview: true,
+  });
+  await assertSucceeds(batch.commit());
+
+  // M1: Cross-user or same-user replay with same receiptHash fails
+  await assertFails(
+    bobDb.collection("ai_receipt_claims").doc(receiptHash).set({
+      userId: BOB_UID,
+      receiptHash,
+      requestedPlan: "FLASH_38",
+      amountHkd: 8,
+      createdAtMillis: nowMs,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("ai_payment_requests").doc(ALICE_UID).update({
+      requestedPlan: "HYDROGEN",
+      amountHkd: 15,
+      alipayNote: "Replay",
+      receiptHash,
+      status: "PENDING",
+      adminNote: "",
+      updatedAtMillis: Date.now() - 100,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // M1: ai_receipt_claims is strictly immutable (update/delete denied even for admin)
+  await assertFails(
+    adminDb.collection("ai_receipt_claims").doc(receiptHash).update({ amountHkd: 99 })
+  );
+  await assertFails(
+    adminDb.collection("ai_receipt_claims").doc(receiptHash).delete()
+  );
+
+  // M6: Expired Neon bucket CANNOT be consumed even with valid monthlyLimit and active Flash bucket
+  const pastExp = Date.now() - 60_000;
+  const futureExp = Date.now() + 86_400_000;
+  const cycle = new Date().toISOString().slice(0, 7);
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").set({
+      userId: ALICE_UID,
+      email: "alice@gmail.com",
+      displayName: "Alice Student",
+      plan: "BUNDLE_ALL",
+      monthlyLimit: 150,
+      requestsUsed: 0,
+      cycleKey: cycle,
+      expiresAtMillis: futureExp,
+      neonLimit: 50,
+      neonUsed: 0,
+      neonExpiresAtMillis: pastExp,
+      flashLimit: 100,
+      flashUsed: 0,
+      flashExpiresAtMillis: futureExp,
+      approvedBy: "jeffreythepie@gmail.com",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      neonUsed: 1,
+      requestsUsed: 1,
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+  // Active unexpired Flash bucket still succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_access").doc("subscription").update({
+      flashUsed: 1,
+      requestsUsed: 1,
+      updatedAt: new Date(Date.now() - 40),
+    })
+  );
+
+  // M7: Expired legacy subscription CANNOT be consumed
+  await assertSucceeds(
+    adminDb.collection("users").doc(BOB_UID).collection("ai_access").doc("subscription").set({
+      userId: BOB_UID,
+      email: "bob@gmail.com",
+      displayName: "Bob Student",
+      plan: "HYDROGEN",
+      monthlyLimit: 100,
+      requestsUsed: 0,
+      cycleKey: cycle,
+      expiresAtMillis: pastExp,
+      approvedBy: "jeffreythepie@gmail.com",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).collection("ai_access").doc("subscription").update({
+      requestsUsed: 1,
+      cycleKey: cycle,
+      updatedAt: new Date(Date.now() - 20),
+    })
+  );
 });

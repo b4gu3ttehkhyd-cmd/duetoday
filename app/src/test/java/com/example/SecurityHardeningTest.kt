@@ -3,8 +3,12 @@ package com.example
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.ScheduleScreenshotExtractor
-import com.example.data.cloud.isConfiguredAdminEmailCandidate
-import com.example.data.cloud.isVerifiedAdminEmail
+import com.example.ai.ScreenAssistStateHolder
+import com.example.ai.ScreenAssistUiState
+import com.example.data.cloud.AiAccessReason
+import com.example.data.cloud.evaluateAiAccess
+import com.example.data.cloud.isAdminAiEmail
+import com.example.data.remote.IcsFeedParser
 import com.example.data.security.UrlSecurityValidator
 import com.example.data.workspace.GoogleWorkspaceSyncManager
 import com.example.widgets.DueTodayWidgetKind
@@ -35,6 +39,32 @@ import java.net.UnknownHostException
 class SecurityHardeningTest {
 
     @Test
+    fun `M2 ICS unfolding runs linearly on 5000 continuation lines and rejects over-2MB feed`() {
+        val sb = StringBuilder()
+        sb.append("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:evt1\nSUMMARY:Essay [HIST-101]\nDTSTART:20261220T120000Z\nDESCRIPTION:")
+        repeat(5000) { idx ->
+            sb.append("seg").append(idx).append("\r\n ")
+        }
+        sb.append("\nEND:VEVENT\nEND:VCALENDAR\n")
+
+        val t0 = System.nanoTime()
+        val parsed = IcsFeedParser.parse(sb.toString())
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+        assertTrue("Expected linear unfolding (<500ms), got ${elapsedMs}ms", elapsedMs < 500L)
+        assertEquals(1, parsed.size)
+        assertEquals("Essay", parsed.first().title)
+
+        val oversized = "X".repeat(2_050_000)
+        var threw = false
+        try {
+            IcsFeedParser.parse(oversized)
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue("Expected IllegalArgumentException for >2MB feed", threw)
+    }
+
+    @Test
     fun `L1 OCR dimension bounds cap longest edge and total pixel budget`() {
         val (upW, upH) = ScheduleScreenshotExtractor.computeBoundedOcrDimensions(800, 600)
         assertEquals(1600, upW)
@@ -50,19 +80,57 @@ class SecurityHardeningTest {
     }
 
     @Test
-    fun `L3 admin presence access requires verified email`() {
-        assertTrue(isConfiguredAdminEmailCandidate("jeffreythepie@gmail.com"))
-        assertFalse(isConfiguredAdminEmailCandidate("student@gmail.com"))
+    fun `L2 ScreenAssistStateHolder clearForSignOut wipes answers and workspace context`() {
+        ScreenAssistStateHolder.update {
+            ScreenAssistUiState(
+                isRunning = true,
+                latestAnswer = "Confidential solution",
+                statusText = "Ready"
+            )
+        }
+        ScreenAssistStateHolder.latestWorkspaceContext = "Private Course Work"
 
-        assertFalse(isVerifiedAdminEmail("jeffreythepie@gmail.com", isEmailVerified = false))
-        assertTrue(isVerifiedAdminEmail("jeffreythepie@gmail.com", isEmailVerified = true))
-        assertFalse(isVerifiedAdminEmail("student@gmail.com", isEmailVerified = true))
+        ScreenAssistStateHolder.clearForSignOut()
+
+        assertFalse(ScreenAssistStateHolder.state.value.isRunning)
+        assertEquals("", ScreenAssistStateHolder.state.value.latestAnswer)
+        assertEquals("", ScreenAssistStateHolder.latestWorkspaceContext)
+        assertNull(ScreenAssistStateHolder.latestAiSubscription)
+    }
+
+    @Test
+    fun `L3 admin AI access requires verified email`() {
+        assertFalse(isAdminAiEmail("jeffreythepie@gmail.com", isEmailVerified = false))
+        assertTrue(isAdminAiEmail("jeffreythepie@gmail.com", isEmailVerified = true))
+        assertFalse(isAdminAiEmail("student@gmail.com", isEmailVerified = true))
+
+        val unverifiedStatus = evaluateAiAccess(
+            email = "jeffreythepie@gmail.com",
+            subscription = null,
+            isEmailVerified = false
+        )
+        assertFalse(unverifiedStatus.isAdmin)
+        assertFalse(unverifiedStatus.allowed)
+        assertEquals(AiAccessReason.NO_PLAN, unverifiedStatus.reason)
+
+        val verifiedStatus = evaluateAiAccess(
+            email = "jeffreythepie@gmail.com",
+            subscription = null,
+            isEmailVerified = true
+        )
+        assertTrue(verifiedStatus.isAdmin)
+        assertTrue(verifiedStatus.allowed)
+        assertEquals(AiAccessReason.ADMIN, verifiedStatus.reason)
     }
 
     @Test
     fun `L6 and L7 UrlSecurityValidator blocks private hosts, metadata IPs, private DNS, and unsafe or token-leaking redirects while preserving HKAA Canvas`() {
         assertTrue(UrlSecurityValidator.normalizeAndValidateCanvasBaseUrl("hkaa.instructure.com").isSuccess)
-        assertTrue(UrlSecurityValidator.isSafeExternalWebUrl("https://hkaa.instructure.com/profile/settings"))
+        assertTrue(
+            UrlSecurityValidator.normalizeAndValidateIcsUrl(
+                "https://hkaa.instructure.com/feeds/calendars/user_abc.ics"
+            ).isSuccess
+        )
 
         val blockedUrls = listOf(
             "http://hkaa.instructure.com",
@@ -76,8 +144,7 @@ class SecurityHardeningTest {
             "https://[::ffff:127.0.0.1]/"
         )
         for (bad in blockedUrls) {
-            assertTrue("Expected blocked URL: $bad", UrlSecurityValidator.normalizeAndValidateCanvasBaseUrl(bad).isFailure)
-            assertFalse("Expected unsafe external URL: $bad", UrlSecurityValidator.isSafeExternalWebUrl(bad))
+            assertTrue("Expected blocked URL: $bad", UrlSecurityValidator.normalizeAndValidateIcsUrl(bad).isFailure)
         }
 
         // DNS check blocks public domain resolving to metadata IP 169.254.169.254
@@ -113,7 +180,7 @@ class SecurityHardeningTest {
         try {
             UrlSecurityValidator.executeWithSafeRedirects(
                 redirectToPrivateClient,
-                Request.Builder().url("https://hkaa.instructure.com/api/v1/courses".toHttpUrl()).build()
+                Request.Builder().url("https://hkaa.instructure.com/feeds/calendars/test.ics".toHttpUrl()).build()
             ).close()
         } catch (_: IOException) {
             redirectBlocked = true
@@ -133,7 +200,7 @@ class SecurityHardeningTest {
                         .protocol(Protocol.HTTP_1_1)
                         .code(302)
                         .message("Found")
-                        .header("Location", "https://cdn.instructure.com/api/v1/courses")
+                        .header("Location", "https://cdn.instructure.com/calendar.ics")
                         .body("".toResponseBody())
                         .build()
                 } else {
@@ -144,7 +211,7 @@ class SecurityHardeningTest {
                         .protocol(Protocol.HTTP_1_1)
                         .code(200)
                         .message("OK")
-                        .body("[]".toResponseBody())
+                        .body("BEGIN:VCALENDAR\nEND:VCALENDAR".toResponseBody())
                         .build()
                 }
             }
@@ -152,7 +219,7 @@ class SecurityHardeningTest {
         val okRes = UrlSecurityValidator.executeWithSafeRedirects(
             crossOriginClient,
             Request.Builder()
-                .url("https://hkaa.instructure.com/api/v1/courses".toHttpUrl())
+                .url("https://hkaa.instructure.com/calendar.ics".toHttpUrl())
                 .header("Authorization", "Bearer secret_token")
                 .header("Cookie", "session=secret")
                 .build(),

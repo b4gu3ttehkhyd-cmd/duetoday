@@ -176,14 +176,6 @@ fun CourseVisibilitySheet(
                         )
                     }
                 }
-                DisabledReasonHelper(
-                    visible = if (isGradesTab) !hasExcludedGrades else !hasHiddenDue,
-                    reason = if (isGradesTab) {
-                        "All courses are already counted in Grades."
-                    } else {
-                        "All courses are already shown."
-                    }
-                )
             }
 
             Spacer(modifier = Modifier.height(6.dp))
