@@ -96,7 +96,7 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=100';
+import { renderLandingHub } from './landing.js?v=100';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
@@ -179,7 +179,6 @@ import {
   isNoteReminderPast
 } from './note-reminder.js?v=2';
 import { attachRubberBandOverscroll } from './rubber-band.js?v=1';
-import { renderWidgetStudioScreen } from './widget-studio.js?v=1';
 import {
   LOCAL_WORKSPACE_UID,
   isLocalWorkspaceSessionActive,
@@ -271,7 +270,6 @@ const state = {
   showLanding: true,
   demoMode: false,
   isLocalWorkspace: false,
-  widgetStudioOpen: false,
   activeTab: 'today',
   theme: loadSavedTheme(),
   customTheme: loadCustomThemePalette(loadSavedTheme()),
@@ -372,7 +370,6 @@ let onboardingCheckedUid = '';
 let pendingOnboardingTimer = null;
 let activeRubberBandDetach = null;
 let activeOverlayRubberBandDetach = null;
-let activeWidgetStudioRubberBandDetach = null;
 let browserReminderScheduler = null;
 
 const STARTUP_INIT_FIREBASE_TIMEOUT_MS = 8500;
@@ -1242,8 +1239,6 @@ window.addEventListener('keydown', (e) => {
     }
     if (state.modal) {
       closeModal();
-    } else if (state.widgetStudioOpen) {
-      closeWidgetStudio();
     } else if (state.detailNoteDocId) {
       closeNoteDetailScreen();
     } else if (state.detailItemKey) {
@@ -1482,7 +1477,6 @@ function enterLocalWorkspace({ resetEmpty = false, resetSample = false } = {}) {
   state.authError = null;
   state.syncError = null;
   state.cloudSyncing = false;
-  state.widgetStudioOpen = false;
   state.activeTab = 'today';
   state.detailNoteDocId = null;
   clearDetailItemState();
@@ -1523,25 +1517,11 @@ function enterLocalWorkspace({ resetEmpty = false, resetSample = false } = {}) {
   render();
 }
 
-function openWidgetStudio() {
-  state.detailNoteDocId = null;
-  clearDetailItemState();
-  state.widgetStudioOpen = true;
-  render();
-}
-
-function closeWidgetStudio() {
-  if (!state.widgetStudioOpen) return;
-  state.widgetStudioOpen = false;
-  render();
-}
-
 function resetWorkspaceStateForAccountSwitch() {
   stopCanvasAutoSyncLoop();
   stopFocusTicker();
   stopBrowserReminderEngine();
   state.isLocalWorkspace = false;
-  state.widgetStudioOpen = false;
   pendingCloudCanvasMirror = null;
   cloudMirrorInFlight = false;
   inFlightItemToggles.clear();
@@ -2676,7 +2656,6 @@ function handleReturnToMainWebsite() {
     setLocalWorkspaceSessionActive(false);
   }
   landingAnimDone = false;
-  state.widgetStudioOpen = false;
   state.detailNoteDocId = null;
   clearDetailItemState();
   state.showLanding = true;
@@ -3194,10 +3173,6 @@ function render() {
     activeOverlayRubberBandDetach();
     activeOverlayRubberBandDetach = null;
   }
-  if (activeWidgetStudioRubberBandDetach) {
-    activeWidgetStudioRubberBandDetach();
-    activeWidgetStudioRubberBandDetach = null;
-  }
 
   appRoot.appendChild(renderWorkspaceShell(navAnim));
 
@@ -3220,13 +3195,6 @@ function render() {
     const detailInner = detailOverlay.firstElementChild;
     if (detailInner) {
       activeOverlayRubberBandDetach = attachRubberBandOverscroll(detailOverlay, detailInner);
-    }
-  }
-  const widgetStudioScroll = appRoot.querySelector('.widget-studio-scroll');
-  if (widgetStudioScroll) {
-    const widgetStudioInner = widgetStudioScroll.querySelector('.widget-studio-inner');
-    if (widgetStudioInner) {
-      activeWidgetStudioRubberBandDetach = attachRubberBandOverscroll(widgetStudioScroll, widgetStudioInner);
     }
   }
   const newRail = appRoot.querySelector('.desktop-rail');
@@ -3340,8 +3308,15 @@ function renderWorkspaceShell(navAnim) {
       'div',
       {},
       el(
-        'div',
-        { className: 'brand-lockup', style: { padding: '2px 6px' } },
+        'button',
+        {
+          type: 'button',
+          className: 'brand-lockup brand-link brand-btn',
+          'aria-label': 'DueToday — Back to landing page',
+          title: 'Back to landing page',
+          style: { padding: '2px 6px' },
+          onClick: handleReturnToMainWebsite
+        },
         el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'brand-icon', width: '36', height: '36' }),
         el(
           'div',
@@ -3564,28 +3539,6 @@ function renderWorkspaceShell(navAnim) {
     }
   }
 
-  let widgetStudioOverlay = null;
-  if (state.widgetStudioOpen) {
-    const studio = renderWidgetStudioScreen({
-      uid: state.user?.uid || LOCAL_WORKSPACE_UID,
-      courses: state.courses,
-      classes: state.classes,
-      items: state.items,
-      notes: state.notes,
-      focusState: state.focus,
-      excludedGradeCourseIds: state.excludedGradeCourseIds,
-      appTheme: document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light',
-      onBack: closeWidgetStudio,
-      onToggleItemDone: requestToggleItem,
-      onToggleNoteDone: requestToggleNote,
-      onToggleFocusRun: handleToggleFocusRun,
-      onResetFocus: handleResetFocus,
-      onToggleCourseGradeExcluded: toggleCourseGradeExcluded,
-      onToast: showToast
-    });
-    widgetStudioOverlay = studio?.root || studio;
-  }
-
   const skipLink = el('a', { href: '#main-content', className: 'skip-link' }, 'Skip to main content');
   return el(
     'div',
@@ -3596,13 +3549,12 @@ function renderWorkspaceShell(navAnim) {
     fab,
     mobileNav,
     assignmentDetailOverlay,
-    noteDetailOverlay,
-    widgetStudioOverlay
+    noteDetailOverlay
   );
 }
 
 function renderMobileFab() {
-  if (state.detailNoteDocId || state.detailItemKey || state.widgetStudioOpen) return null;
+  if (state.detailNoteDocId || state.detailItemKey) return null;
   if (state.activeTab === 'classes') {
     return el(
       'button',
@@ -3713,16 +3665,6 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
         el(
           'div',
           { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-outline btn-sm',
-              onClick: openWidgetStudio
-            },
-            icon('widgets', 15),
-            'Widgets'
-          ),
           canvasState.mode === 'connected'
             ? el(
                 'button',
@@ -5771,43 +5713,6 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
       ),
       'account:display'
     ),
-    markScrollReveal(
-      el(
-        'div',
-        { className: 'card stack-md' },
-        el(
-          'div',
-          { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
-          el(
-            'div',
-            { className: 'row-gap', style: { gap: '8px' } },
-            icon('widgets', 18),
-            el('h2', { className: 'heading-md' }, 'Samsung & Home Widgets')
-          ),
-          el('span', { className: 'badge badge-primary' }, '6 Live Widgets')
-        ),
-        el(
-          'p',
-          { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
-          'Customize all 6 DueToday widgets with Samsung One UI glass presets, wallpaper previews, opacity, corners, density, and interactive controls.'
-        ),
-        el(
-          'div',
-          { className: 'row-wrap', style: { gap: '8px' } },
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-primary btn-sm',
-              onClick: openWidgetStudio
-            },
-            icon('widgets', 16),
-            'Open Widget Studio'
-          )
-        )
-      ),
-      'account:widget-studio'
-    ),
     markScrollReveal(renderReminderPreferencesCard(), 'account:reminders'),
     markScrollReveal(
       renderThemeStudioCard({
@@ -5896,13 +5801,6 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
             )
       ),
       'account:courses'
-    ),
-    markScrollReveal(
-      renderEmbeddedGetAppCard({
-        buildInfo: state.buildInfo,
-        onOpenIosGuide: () => openModal({ type: 'ios' })
-      }),
-      'account:get-app'
     )
   );
 }
@@ -6245,16 +6143,6 @@ function renderDataAndPrivacyAccountCard() {
             'Delete My Data & Account'
           )
         : null
-    ),
-    el(
-      'div',
-      { className: 'info-callout', style: { fontSize: '12.5px', lineHeight: '1.5' } },
-      el('strong', {}, 'Web & Android Platform Capabilities'),
-      el(
-        'span',
-        { className: 'muted' },
-        'Browser-native equivalents power offline persistence (localStorage), notifications, timetable scanning, and Widget Studio previews. OS Home Screen widget pinning, exact closed-app AlarmManager wakes, system-overlay Screen Assist, and native APK self-updates remain Android-only.'
-      )
     ),
     el(
       'div',
@@ -7360,7 +7248,7 @@ function initMainTabSwipeGesture() {
     while (node && node !== appRoot) {
       if (
         node.matches(
-          '.lg-nav-wrapper, .lg-slider-ready, [data-lg-slider-id], input, textarea, select, [contenteditable="true"], .chip-scroll, .theme-preset-strip, .ws-widget-tabs, .chip-row'
+          '.lg-nav-wrapper, .lg-slider-ready, [data-lg-slider-id], input, textarea, select, [contenteditable="true"], .chip-scroll, .theme-preset-strip, .chip-row'
         )
       ) {
         return true;

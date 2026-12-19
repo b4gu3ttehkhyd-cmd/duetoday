@@ -16,12 +16,6 @@ import {
   buildEmptyLocalWorkspace
 } from '../web/js/local-store.js';
 import { evaluateDueReminders } from '../web/js/reminder-engine.js';
-import {
-  applyWidgetPreset,
-  buildDefaultWidgetConfig,
-  computeWidgetGradesPulse,
-  normalizeWidgetConfig
-} from '../web/js/widget-studio.js';
 
 /* ---------- 1. ANDROID RUBBER-BAND & SPRING PHYSICS ---------- */
 
@@ -163,36 +157,6 @@ test('Local workspace seed and empty reset validate safely', () => {
   assert.equal(empty.courses.length, 0);
   assert.equal(empty.classes.length, 0);
   assert.equal(empty.items.length, 0);
-});
-
-/* ---------- 4. WIDGET STUDIO CONFIG & GRADES PULSE LOGIC ---------- */
-
-test('Widget Studio presets, normalization, and bidirectional grade exclusion average work identically to Android', () => {
-  const def = buildDefaultWidgetConfig('today_overview');
-  assert.equal(def.themeMode, 'samsung_glass');
-  assert.equal(def.opacity, 82);
-
-  const amoled = applyWidgetPreset(def, 'amoled_pure');
-  assert.equal(amoled.themeMode, 'amoled_black');
-  assert.equal(amoled.opacity, 96);
-  assert.equal(amoled.borderStyle, 'hairline');
-
-  const clamped = normalizeWidgetConfig({ opacity: 999, cornerRadius: 999 }, 'today_overview');
-  assert.equal(clamped.opacity, 100);
-  assert.equal(clamped.cornerRadius, 24);
-
-  const courses = [
-    { courseId: 'c1', name: 'Calculus', currentScore: 95, currentGrade: 'A' },
-    { courseId: 'c2', name: 'Physics', currentScore: 85, currentGrade: 'B' },
-    { courseId: 'c3', name: 'PE (Ungraded)', currentScore: 50, currentGrade: 'F' }
-  ];
-  const allPulse = computeWidgetGradesPulse(courses, new Set());
-  assert.equal(allPulse.courses.length, 3);
-  assert.ok(Math.abs(allPulse.overallAverage - 76.7) < 0.1);
-
-  const filteredPulse = computeWidgetGradesPulse(courses, new Set(['c3']));
-  assert.equal(filteredPulse.courses.length, 2);
-  assert.equal(filteredPulse.overallAverage, 90);
 });
 
 /* ---------- 5. BROWSER REMINDER ENGINE ---------- */

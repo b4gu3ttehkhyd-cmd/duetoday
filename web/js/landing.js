@@ -406,7 +406,6 @@ export function renderLandingHub({
       ),
       renderCommunityAndChangelogSection({ buildInfo, appVersion, onOpenFeedback }),
       renderFaqSection(),
-      renderAboutSection(),
       renderTrustBanner({ onOpenPrivacy, onOpenTerms, onOpenAccessibility }),
       renderClosingCtaSection({
         user,
@@ -1229,37 +1228,6 @@ function renderFaqSection() {
   );
 }
 
-function renderAboutSection() {
-  return markScrollReveal(
-    el(
-      'section',
-      { id: 'about', className: 'about-card', 'aria-label': 'About DueToday' },
-      el(
-        'div',
-        { className: 'about-card-main' },
-        el('span', { className: 'section-kicker' }, 'Made by a student at HKAA'),
-        el('h2', { className: 'heading-md' }, 'Built by Jeffrey, Grade 10 at Hong Kong Adventist Academy'),
-        el(
-          'p',
-          { className: 'about-card-body' },
-          'DueToday started as an independent student project to make school weeks calmer — bringing Canvas deadlines, live grades, exam countdowns, and class timetables into one clean place built around how HKAA students actually study.'
-        )
-      ),
-      el(
-        'div',
-        { className: 'about-disclaimer' },
-        el('span', { className: 'about-disclaimer-badge' }, icon('shield', 15), 'Independent student project'),
-        el(
-          'p',
-          { className: 'about-disclaimer-text' },
-          'DueToday is not an official Hong Kong Adventist Academy app and is not affiliated with, endorsed by, or approved by HKAA or Instructure Canvas.'
-        )
-      )
-    ),
-    'landing:about'
-  );
-}
-
 function renderTrustBanner({ onOpenPrivacy, onOpenTerms, onOpenAccessibility } = {}) {
   return markScrollReveal(
     el(
@@ -1416,8 +1384,8 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
         'div',
         { className: 'site-footer-col' },
         el(
-          'div',
-          { className: 'brand-lockup' },
+          'a',
+          { href: '#top', className: 'brand-lockup brand-link' },
           el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'brand-icon', width: '32', height: '32' }),
           el('span', { className: 'brand-name', style: { fontSize: '16px' } }, 'DueToday')
         ),
@@ -1692,41 +1660,3 @@ function renderWebCard({ platform, user, firebaseReady, onOpenSignIn, onOpenWork
   );
 }
 
-export function renderEmbeddedGetAppCard({ buildInfo, onOpenIosGuide }) {
-  const { apkUrl, apkFilename } = resolveApkDownload(buildInfo);
-  const versionText = buildInfo?.versionName
-    ? `v${buildInfo.versionName}${buildInfo.sizeBytes ? ` • ${formatFileSize(buildInfo.sizeBytes)}` : ''}`
-    : 'Direct Android APK';
-
-  return el(
-    'div',
-    { className: 'card stack-md' },
-    el(
-      'div',
-      { className: 'stack-sm', style: { gap: '4px' } },
-      el('span', { className: 'eyebrow' }, 'INSTALL ON OTHER DEVICES'),
-      el('h3', { className: 'heading-md' }, 'Android APK & iPhone Home Screen App (PWA)'),
-      el(
-        'p',
-        { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
-        `Download the native Android app (${versionText}) or add DueToday to your iPhone/iPad Home Screen from Safari.`
-      )
-    ),
-    el(
-      'div',
-      { className: 'row-wrap' },
-      el(
-        'a',
-        { href: apkUrl, download: apkFilename, className: 'btn btn-primary btn-sm' },
-        icon('download', 16),
-        `Download ${apkFilename}`
-      ),
-      el(
-        'button',
-        { type: 'button', className: 'btn btn-outline btn-sm', onClick: onOpenIosGuide },
-        icon('apple', 16),
-        'iPhone Home Screen Guide'
-      )
-    )
-  );
-}

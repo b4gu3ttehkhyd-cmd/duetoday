@@ -44,7 +44,6 @@ const APP_SHELL_ASSETS = [
   './js/rubber-band.js?v=1',
   './js/local-store.js?v=1',
   './js/reminder-engine.js?v=1',
-  './js/widget-studio.js?v=1',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',

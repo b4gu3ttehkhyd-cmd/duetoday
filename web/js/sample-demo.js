@@ -2203,8 +2203,15 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         'div',
         {},
         el(
-          'div',
-          { className: 'brand-lockup', style: { padding: '2px 6px' } },
+          'button',
+          {
+            type: 'button',
+            className: 'brand-lockup brand-link brand-btn',
+            'aria-label': 'DueToday — Back to landing page',
+            title: 'Back to landing page',
+            style: { padding: '2px 6px' },
+            onClick: () => exitDemoSafely(onExitDemo)
+          },
           el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'brand-icon', width: '36', height: '36' }),
           el(
             'div',
