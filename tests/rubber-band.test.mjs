@@ -807,3 +807,155 @@ test('Release bug regression: returns immediately to 0 across ALL release & canc
   hPureTouch.cleanup();
 });
 
+test('Hard trackpad pull down at top produces ONE single gentle bounce back (zero double bounce under jittery OS inertia) with words, pills, and cards locked together', () => {
+  const h = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
+  const webGlFrames = [];
+  const unregisterSync = registerRubberBandSync((y) => {
+    webGlFrames.push({ t: h.getNow(), y, domY: h.listEl.style.getPropertyValue('--y') });
+  });
+
+  try {
+    // 1. Active hard trackpad pull down at top, followed by 1000ms+ of macOS/Windows
+    //    frame-coalesced OS inertia with realistic 2x spikes (e.g. 24 -> 46, 18 -> 34, 10 -> 19)
+    const activePull = [-35, -75, -120, -135, -110, -88, -65, -48];
+    const jitteryInertia = [
+      -36, -18, -34, -15, -28, -12, -22, -10, -19, -8,
+      -15, -6, -11, -5, -9, -4, -7, -3, -6, -2,
+      -4, -2, -3, -1, -2, -1, -1, -1, -1, -1,
+      -2, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+    ];
+    const fullStream = [...activePull, ...jitteryInertia];
+
+    const ySeries = [];
+    for (const dy of fullStream) {
+      const res = h.scrollEl.dispatch('wheel', {
+        deltaX: 0,
+        deltaY: dy,
+        deltaMode: 0,
+        cancelable: true,
+        target: h.cardEl
+      });
+      // Boundary wheel events MUST preventDefault so native browser bounce never double-fires
+      assert.equal(res.defaultPrevented, true, 'Boundary overscroll wheel must prevent native elastic double-bounce');
+      h.stepFrame(16);
+      ySeries.push(h.getCurrentY());
+    }
+
+    // Drain any remaining spring frames after the inertia stream ends
+    for (let i = 0; i < 45; i++) {
+      h.stepFrame(16);
+      ySeries.push(h.getCurrentY());
+    }
+
+    // Verify EXACTLY ONE rise phase and ONE strictly monotonic return to 0 (NO double bounce!)
+    const peakY = Math.max(...ySeries);
+    assert.equal(peakY, 120, 'Hard pull should reach the modest 120px cap cleanly');
+
+    let phase = 'rising'; // 'rising' -> 'returning' -> 'settled'
+    for (let i = 1; i < ySeries.length; i++) {
+      const prev = ySeries[i - 1];
+      const curr = ySeries[i];
+      if (phase === 'rising') {
+        if (curr < prev - 0.01) {
+          phase = 'returning';
+        }
+      } else if (phase === 'returning') {
+        assert.ok(
+          curr <= prev + 0.01,
+          `Double bounce detected at frame ${i}: y jumped back up from ${prev} to ${curr}`
+        );
+        if (curr === 0) {
+          phase = 'settled';
+        }
+      } else {
+        assert.equal(
+          curr,
+          0,
+          `Second bounce detected after settling at frame ${i}: y became ${curr}`
+        );
+      }
+    }
+
+    assert.equal(phase, 'settled', 'Must settle cleanly back to 0');
+    assert.equal(h.getCurrentY(), 0);
+    assert.equal(h.listEl.hasAttribute('data-dragging'), false);
+    assert.equal(h.pendingRafCount(), 0);
+
+    // Words, pills, cards, and WebGL stage stayed 100% locked together on every single frame
+    for (const child of [h.headingEl, h.bodyTextEl, h.pillNavEl, h.pillBtnEl, h.cardEl, h.actionBtnEl, h.toggleEl]) {
+      assert.equal(child.style.getPropertyValue('--y'), '');
+      assert.equal(child.style.translate, '');
+      assert.equal(child.style.transform, '');
+    }
+    assert.ok(webGlFrames.length >= 20);
+    for (const frame of webGlFrames) {
+      const expectedDom = frame.y === 0 ? '' : `${frame.y.toFixed(2)}px`;
+      assert.equal(frame.domY, expectedDom, `WebGL sync diverged from DOM at t=${frame.t}ms`);
+    }
+
+    // 2. After a clean quiet pause (>220ms), a genuinely fresh pull works normally
+    h.advanceMs(300);
+    h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: -80, deltaMode: 0, cancelable: true, target: h.cardEl });
+    h.stepFrame(16);
+    assert.ok(h.getCurrentY() > 20, 'Fresh pull after quiet gap should engage smoothly');
+    h.advanceMs(RUBBER_BAND_WHEEL_IDLE_MS + 500);
+    assert.equal(h.getCurrentY(), 0);
+  } finally {
+    unregisterSync();
+    h.cleanup();
+  }
+});
+
+test('Sustained hard trackpad pull hitting max hold cap still bounces back ONCE, and pure hand-off coasting into top does not bounce', () => {
+  // 1. Sustained hard trackpad pull exceeding 450ms max hold followed by inertia -> ONE bounce only
+  const h = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
+  const ySeries = [];
+  for (let i = 0; i < 45; i++) {
+    const dy = i < 32 ? -95 : -Math.max(4, 90 - (i - 32) * 7);
+    h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: dy, deltaMode: 0, cancelable: true, target: h.cardEl });
+    h.stepFrame(16);
+    ySeries.push(h.getCurrentY());
+  }
+  for (let i = 0; i < 45; i++) {
+    h.stepFrame(16);
+    ySeries.push(h.getCurrentY());
+  }
+
+  let returning = false;
+  let settled = false;
+  for (let i = 1; i < ySeries.length; i++) {
+    const prev = ySeries[i - 1];
+    const curr = ySeries[i];
+    if (!returning && curr < prev - 0.01) returning = true;
+    else if (returning && !settled) {
+      assert.ok(curr <= prev + 0.01, `Double bounce during sustained pull return: ${prev} -> ${curr}`);
+      if (curr === 0) settled = true;
+    } else if (settled) {
+      assert.equal(curr, 0, `Second bounce after settling: ${curr}`);
+    }
+  }
+  assert.equal(settled, true);
+  h.cleanup();
+
+  // 2. Pure decaying OS coasting from mid-page hitting scrollTop === 0 does NOT fire a momentum bounce
+  const hCoast = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 400 });
+  const coastDeltas = [-90, -70, -52, -38, -28, -20, -14];
+  for (const dy of coastDeltas) {
+    const res = hCoast.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: dy, deltaMode: 0, cancelable: true, target: hCoast.cardEl });
+    // Normal mid-page scrolling must NOT be prevented
+    assert.equal(res.defaultPrevented, false);
+    hCoast.scrollEl.scrollTop = Math.max(0, hCoast.scrollEl.scrollTop + dy);
+    hCoast.stepFrame(16);
+  }
+  // Coasting hits top edge (scrollTop === 0) with continuing decaying inertia
+  hCoast.scrollEl.scrollTop = 0;
+  for (const dy of [-10, -8, -6, -4, -2, -1]) {
+    hCoast.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: dy, deltaMode: 0, cancelable: true, target: hCoast.cardEl });
+    hCoast.stepFrame(16);
+    assert.equal(hCoast.getCurrentY(), 0, 'Hand-off coasting inertia hitting top must not trigger a spurious bounce');
+  }
+  hCoast.cleanup();
+});
+
+

@@ -312,27 +312,27 @@ test('D.3 normalizeWheelDelta never hijacks vertical scroll on horizontal contai
 
 /* ---------- A & B & VERSIONS: CLEANUP, COPY, LEGAL, METADATA ---------- */
 
-test('A/B/Versions: monotonic v156 / 1.0.196 versions, clean support email, synchronized Terms, llms.txt, and zero paid-AI/.ics', () => {
+test('A/B/Versions: monotonic v157 / 1.0.196 versions, clean support email, synchronized Terms, llms.txt, and zero paid-AI/.ics', () => {
   const webVer = JSON.parse(readRepoFile('web/web-version.json'));
-  assert.equal(webVer.version, 'v156');
-  assert.equal(webVer.versionNumber, 156);
-  assert.equal(webVer.swCacheName, 'duetoday-shell-v156');
+  assert.equal(webVer.version, 'v157');
+  assert.equal(webVer.versionNumber, 157);
+  assert.equal(webVer.swCacheName, 'duetoday-shell-v157');
 
   const swJs = readRepoFile('web/sw.js');
-  assert.match(swJs, /CACHE_NAME\s*=\s*'duetoday-shell-v156'/);
-  assert.match(swJs, /\.\/js\/rubber-band\.js\?v=4/);
+  assert.match(swJs, /CACHE_NAME\s*=\s*'duetoday-shell-v157'/);
+  assert.match(swJs, /\.\/js\/rubber-band\.js\?v=5/);
   assert.match(swJs, /\.\/js\/scroll-reveal\.js\?v=2/);
   assert.doesNotMatch(swJs, /\/ai\.js/);
 
   const indexHtml = readRepoFile('web/index.html');
-  assert.match(indexHtml, /name="duetoday-web-version"\s+content="v156"/);
+  assert.match(indexHtml, /name="duetoday-web-version"\s+content="v157"/);
   assert.match(indexHtml, /mailto:duetodaysupport@gmail\.com/);
   assert.doesNotMatch(indexHtml, /\.ics/i);
   assert.doesNotMatch(indexHtml, /b4gu3ttehkhyd@/i);
 
   const serverMjs = readRepoFile('server.mjs');
-  assert.match(serverMjs, /version:\s*'v156'/);
-  assert.match(serverMjs, /swCacheName:\s*'duetoday-shell-v156'/);
+  assert.match(serverMjs, /version:\s*'v157'/);
+  assert.match(serverMjs, /swCacheName:\s*'duetoday-shell-v157'/);
 
   const gradle = readRepoFile('app/build.gradle.kts');
   assert.match(gradle, /versionCode\s*=\s*.*:\s*296/);

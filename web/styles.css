@@ -2188,6 +2188,8 @@ a:hover {
   flex: 1;
   width: 100%;
   display: block;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: none;
 }
 
 .workspace-stack {
