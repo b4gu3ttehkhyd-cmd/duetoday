@@ -121,7 +121,7 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=3';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=10';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=11';
 import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -154,7 +154,6 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout,
-  syncLiquidGlassStageNow,
   wakeLiquidGlassStage
 } from './liquid-glass-nav.js?v=119';
 import {
@@ -164,10 +163,6 @@ import {
   resetAllScrollRevealScopes
 } from './scroll-reveal.js?v=2';
 import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=2';
-import {
-  attachRubberBandOverscroll,
-  registerRubberBandSync
-} from './rubber-band.js?v=6';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -184,9 +179,7 @@ import {
   isNoteReminderPast
 } from './note-reminder.js?v=2';
 
-const FALLBACK_WEB_APP_VERSION = 'v158';
-let workspaceRubberBandCleanup = null;
-registerRubberBandSync(syncLiquidGlassStageNow);
+const FALLBACK_WEB_APP_VERSION = 'v159';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -2964,10 +2957,6 @@ function render() {
   } catch {
     // Ignore watchdog handoff errors
   }
-  if (typeof workspaceRubberBandCleanup === 'function') {
-    workspaceRubberBandCleanup();
-    workspaceRubberBandCleanup = null;
-  }
   appRoot.replaceChildren();
 
   if (state.demoMode) {
@@ -3055,10 +3044,6 @@ function render() {
   const newMain = appRoot.querySelector('.workspace-main');
   if (newMain) {
     newMain.scrollTop = switchedTab ? 0 : prevMainScrollTop;
-    const newStack = newMain.querySelector('.workspace-stack');
-    if (newStack) {
-      workspaceRubberBandCleanup = attachRubberBandOverscroll(newMain, newStack);
-    }
     observeScrollReveals(newMain, {
       scope: state.activeTab,
       controllerId: 'workspace-main',

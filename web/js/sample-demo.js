@@ -7,7 +7,6 @@ import {
   enhanceLiquidGlassSliders,
   getLiquidGlassBottomNav,
   notifyLiquidGlassLayout,
-  syncLiquidGlassStageNow,
   wakeLiquidGlassStage
 } from './liquid-glass-nav.js?v=119';
 import {
@@ -16,12 +15,6 @@ import {
   observeScrollReveals,
   resetAllScrollRevealScopes
 } from './scroll-reveal.js?v=2';
-import {
-  attachRubberBandOverscroll,
-  registerRubberBandSync
-} from './rubber-band.js?v=6';
-
-registerRubberBandSync(syncLiquidGlassStageNow);
 
 /**
  * Interactive Sample Workspace Demo — 100% local, clearly labelled example data.
@@ -2103,13 +2096,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
     return null;
   }
 
-  let demoRubberBandCleanup = null;
-
   function render({ resetScroll = false, preserveSearchFocus = false } = {}) {
-    if (typeof demoRubberBandCleanup === 'function') {
-      demoRubberBandCleanup();
-      demoRubberBandCleanup = null;
-    }
     currentTheme = document.documentElement.dataset.theme || currentTheme || 'light';
     const prevMain = root.querySelector('.workspace-main');
     const prevScrollTop = !resetScroll && prevMain ? prevMain.scrollTop : 0;
@@ -2334,7 +2321,6 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
 
     root.replaceChildren(workspaceShell);
     main.scrollTop = prevScrollTop;
-    demoRubberBandCleanup = attachRubberBandOverscroll(main, mainStack);
 
     if (preserveSearchFocus) {
       const nextSearch = root.querySelector('input[type="search"]');
