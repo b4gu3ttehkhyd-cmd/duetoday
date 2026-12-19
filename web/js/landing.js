@@ -1,20 +1,22 @@
 import { el, icon } from './dom.js?v=86';
-import { formatFileSize } from './formatters.js?v=32';
+import { formatFileSize } from './formatters.js?v=33';
 import { markScrollReveal } from './scroll-reveal.js?v=1';
-import { handlePrivacyLinkClick } from './privacy-modal.js?v=2';
-import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=2';
+import { handlePrivacyLinkClick } from './privacy-modal.js?v=3';
+import { handleTermsLinkClick } from './terms-modal.js?v=1';
+import { handleAccessibilityLinkClick } from './accessibility-modal.js?v=3';
 import { createDueTodayLogoSvg } from './motion-effects.js?v=1';
 
+const SUPPORT_EMAIL = 'duetodaysupport@gmail.com';
+
 function resolveApkDownload(buildInfo) {
-  const shortSha = buildInfo?.commitSha ? String(buildInfo.commitSha).slice(0, 7) : '';
-  const apkFilename = buildInfo?.apkFilename || (shortSha ? `DueToday-${shortSha}.apk` : 'DueToday.apk');
+  const apkFilename = 'DueToday.apk';
   const baseUrl = buildInfo?.apkUrl || './downloads/DueToday.apk';
   const params = [];
-  if (shortSha) params.push(`v=${encodeURIComponent(shortSha)}`);
+  if (buildInfo?.versionName) params.push(`v=${encodeURIComponent(String(buildInfo.versionName))}`);
   if (buildInfo?.builtAtMs) params.push(`t=${encodeURIComponent(String(buildInfo.builtAtMs))}`);
   const sep = baseUrl.includes('?') ? '&' : '?';
   const apkUrl = params.length ? `${baseUrl}${sep}${params.join('&')}` : baseUrl;
-  return { apkUrl, apkFilename, shortSha };
+  return { apkUrl, apkFilename };
 }
 
 export function renderLandingHub({
@@ -39,15 +41,14 @@ export function renderLandingHub({
   onOpenIosGuide,
   onOpenFeedback,
   onOpenPrivacy,
+  onOpenTerms,
   onOpenAccessibility,
   animateEnter = false
 }) {
   const handleSignInChooser = onOpenSignIn || onSignInEmail;
   const handleGetStarted = onGetStarted || handleSignInChooser;
-  const { apkUrl, apkFilename, shortSha } = resolveApkDownload(buildInfo);
-  const versionLabel = buildInfo?.versionName
-    ? `v${buildInfo.versionName}${shortSha ? ` (${shortSha})` : ''}`
-    : null;
+  const { apkUrl, apkFilename } = resolveApkDownload(buildInfo);
+  const versionLabel = buildInfo?.versionName ? `v${buildInfo.versionName}` : null;
   const sizeLabel = buildInfo?.sizeBytes ? formatFileSize(buildInfo.sizeBytes) : null;
   const builtDate = buildInfo?.builtAtIso
     ? new Date(buildInfo.builtAtIso).toLocaleDateString(undefined, {
@@ -295,6 +296,15 @@ export function renderLandingHub({
               onClick: (e) => handlePrivacyLinkClick(e, onOpenPrivacy)
             },
             'Privacy'
+          ),
+          el(
+            'a',
+            {
+              href: './terms.html',
+              className: 'landing-nav-link',
+              onClick: (e) => handleTermsLinkClick(e, onOpenTerms)
+            },
+            'Terms'
           )
         ),
         el('div', { className: 'landing-nav-actions' }, ...navActions)
@@ -337,7 +347,7 @@ export function renderLandingHub({
               el(
                 'p',
                 { className: 'hero-eligibility-note' },
-                'Free to use with no ads. Live Canvas API sync is currently configured for Hong Kong Adventist Academy (hkaa.instructure.com); students at other Canvas schools can still use local .ics calendar import, timetable scanning, focus sessions, and notes.'
+                'Free to use with zero ads. Read-only Canvas API sync is built for Hong Kong Adventist Academy (hkaa.instructure.com) using your own device-only Canvas Access Token.'
               ),
               heroSecondaryInstall.length
                 ? el(
@@ -397,7 +407,7 @@ export function renderLandingHub({
       renderCommunityAndChangelogSection({ buildInfo, appVersion, onOpenFeedback }),
       renderFaqSection(),
       renderAboutSection(),
-      renderTrustBanner({ onOpenPrivacy, onOpenAccessibility }),
+      renderTrustBanner({ onOpenPrivacy, onOpenTerms, onOpenAccessibility }),
       renderClosingCtaSection({
         user,
         firebaseReady,
@@ -405,7 +415,7 @@ export function renderLandingHub({
         onOpenDemo,
         onOpenWorkspace
       }),
-      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy, onOpenAccessibility })
+      renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion, onOpenFeedback, onOpenPrivacy, onOpenTerms, onOpenAccessibility })
     ),
     !user
       ? el(
@@ -443,7 +453,7 @@ function renderHeroTrustStrip() {
     { iconName: 'shield', label: 'Read-only Canvas access' },
     { iconName: 'lock', label: 'Token stays on your device' },
     { iconName: 'screen', label: 'Session-only mode for shared computers' },
-    { iconName: 'today', label: 'No-token calendar-feed option' }
+    { iconName: 'check', label: 'Free · Zero ads' }
   ];
 
   return el(
@@ -542,7 +552,7 @@ function heroPreviewItem(accentColor, title, subtitle, pillText, pillType, statu
 function renderFeaturesSection() {
   const leadFeature = {
     title: 'Canvas LMS Sync & Live Grades',
-    desc: 'Connect via read-only Canvas API token or no-token .ics calendar feed to keep assignments, course grades, announcements, and teacher comments in one clean place.'
+    desc: 'Connect via a read-only Canvas Access Token on your device to keep assignments, live course grades, announcements, and teacher comments in one clean place.'
   };
 
   const features = [
@@ -562,7 +572,7 @@ function renderFeaturesSection() {
       iconName: 'scan',
       tone: '',
       title: 'Free Local Timetable Scan',
-      desc: 'Upload a screenshot of your weekly timetable (or paste text / .ics) and extract classes privately in your browser — no paid OCR or external upload required.'
+      desc: 'Upload a screenshot of your weekly timetable (or paste schedule text) and extract classes privately in your browser — no external upload required.'
     },
     {
       iconName: 'bell',
@@ -617,7 +627,7 @@ function renderFeaturesSection() {
             el(
               'div',
               { className: 'feature-lead-meta' },
-              el('span', { className: 'badge badge-neutral' }, 'Access Token or .ics Feed'),
+              el('span', { className: 'badge badge-neutral' }, 'Device-Only Access Token'),
               el('span', { className: 'badge badge-neutral' }, 'Courses, Grades, Announcements')
             )
           ),
@@ -724,7 +734,7 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
             el(
               'p',
               { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.6' } },
-              'Your device sends read-only GET requests through the allowlisted proxy to fetch courses, assignments, grades, and teacher feedback. Your Canvas token stays on your device, and you can also switch to a no-token .ics calendar feed.'
+              'Your device sends read-only GET requests through the allowlisted proxy to fetch courses, assignments, announcements, grades, and teacher feedback. Your Canvas Access Token stays strictly on your device.'
             ),
             onOpenDemo
               ? el(
@@ -771,7 +781,7 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
             el(
               'p',
               { className: 'muted', style: { margin: '0', fontSize: '14px', lineHeight: '1.6' } },
-              'Upload a screenshot of your weekly timetable (or paste schedule text / upload a .ics file). DueToday parses period times, class names, and rooms locally in your browser so you never have to type every period by hand.'
+              'Upload a screenshot of your weekly timetable or paste plain schedule text. DueToday parses period times, class names, and rooms locally in your browser so you never have to type every period by hand.'
             ),
             onOpenDemo
               ? el(
@@ -835,7 +845,7 @@ function renderWorkflowSection() {
     {
       num: '02',
       title: 'Follow the Guided Setup',
-      desc: 'Choose Canvas Access Token (full sync) or Calendar Feed (.ics, no token), scan your timetable screenshot, and set reminder preferences — or skip for now.'
+      desc: 'Connect your read-only Canvas Access Token on your device, scan your timetable screenshot, and set reminder preferences — or skip for now.'
     },
     {
       num: '03',
@@ -907,37 +917,6 @@ function renderCanvasWalkthroughSection() {
     }
   ];
 
-  const icsSteps = [
-    {
-      num: '01',
-      iconName: 'today',
-      title: 'Open Canvas Calendar',
-      path: 'Canvas Sidebar → Calendar',
-      desc: 'Sign into Canvas and click Calendar in the left navigation bar to see all your class deadlines.'
-    },
-    {
-      num: '02',
-      iconName: 'external',
-      title: 'Open Calendar Feed',
-      path: 'Right Sidebar → Calendar Feed',
-      desc: 'Scroll down the right sidebar (or bottom on smaller screens) and click "Calendar Feed" to reveal your private .ics link.'
-    },
-    {
-      num: '03',
-      iconName: 'copy',
-      title: 'Copy the .ics link (or download file)',
-      path: 'Copy URL or click "Download .ics"',
-      desc: 'Copy the link ending in .ics — or download the .ics file directly if you want a completely local, offline import.'
-    },
-    {
-      num: '04',
-      iconName: 'cloud',
-      title: 'Paste or upload in DueToday',
-      path: 'DueToday → Connect Canvas → Calendar Feed (.ics)',
-      desc: 'Switch to the Calendar Feed (.ics) tab in DueToday, paste your URL (or upload the .ics file), and sync deadlines with zero token.'
-    }
-  ];
-
   const safetyPoints = [
     {
       iconName: 'shield',
@@ -961,40 +940,20 @@ function renderCanvasWalkthroughSection() {
     }
   ];
 
-  let walkthroughTab = 'token';
-  const stepsHost = el('div', { className: 'canvas-steps-grid' });
-  const tokenTabBtn = el('button', { type: 'button', role: 'tab', 'aria-selected': 'true', className: 'seg-btn active' }, icon('lock', 14), 'Option 1: Access Token (Full Sync)');
-  const icsTabBtn = el('button', { type: 'button', role: 'tab', 'aria-selected': 'false', className: 'seg-btn' }, icon('today', 14), 'Option 2: Calendar Feed (.ics, No Token)');
-
-  function renderStepsList() {
-    tokenTabBtn.className = `seg-btn${walkthroughTab === 'token' ? ' active' : ''}`;
-    tokenTabBtn.setAttribute('aria-selected', walkthroughTab === 'token' ? 'true' : 'false');
-    icsTabBtn.className = `seg-btn${walkthroughTab === 'ics' ? ' active' : ''}`;
-    icsTabBtn.setAttribute('aria-selected', walkthroughTab === 'ics' ? 'true' : 'false');
-    const list = walkthroughTab === 'token' ? tokenSteps : icsSteps;
-    stepsHost.replaceChildren(
-      ...list.map((step) =>
-        el(
-          'article',
-          { className: 'workflow-step canvas-step-card' },
-          el('span', { className: 'canvas-step-icon', 'aria-hidden': 'true' }, icon(step.iconName, 17)),
-          el('h3', { className: 'heading-md' }, step.title),
-          el('div', { className: 'canvas-path-chip mono' }, step.path),
-          el('p', {}, step.desc)
-        )
+  const stepsHost = el(
+    'div',
+    { className: 'canvas-steps-grid' },
+    ...tokenSteps.map((step) =>
+      el(
+        'article',
+        { className: 'workflow-step canvas-step-card' },
+        el('span', { className: 'canvas-step-icon', 'aria-hidden': 'true' }, icon(step.iconName, 17)),
+        el('h3', { className: 'heading-md' }, step.title),
+        el('div', { className: 'canvas-path-chip mono' }, step.path),
+        el('p', {}, step.desc)
       )
-    );
-  }
-
-  tokenTabBtn.addEventListener('click', () => {
-    walkthroughTab = 'token';
-    renderStepsList();
-  });
-  icsTabBtn.addEventListener('click', () => {
-    walkthroughTab = 'ics';
-    renderStepsList();
-  });
-  renderStepsList();
+    )
+  );
 
   return el(
     'section',
@@ -1008,14 +967,10 @@ function renderCanvasWalkthroughSection() {
         el(
           'p',
           { className: 'section-intro-desc' },
-          'See the exact steps before you create an account — both the full-sync Access Token option and the no-token Calendar Feed (.ics) option.'
+          'See the exact four steps to connect Canvas with a read-only, device-only Access Token before you create an account.'
         )
       ),
       'landing:canvas-intro'
-    ),
-    markScrollReveal(
-      el('div', { className: 'canvas-walkthrough-tabs' }, el('div', { className: 'segmented', role: 'tablist', 'aria-label': 'Canvas setup walkthrough options' }, tokenTabBtn, icsTabBtn)),
-      'landing:canvas-tabs'
     ),
     markScrollReveal(stepsHost, 'landing:canvas-steps'),
     el(
@@ -1038,71 +993,36 @@ function renderCanvasWalkthroughSection() {
         )
       )
     ),
-    el(
-      'div',
-      { className: 'canvas-compare-grid', 'aria-label': 'Comparison of Canvas connection options' },
-      markScrollReveal(
+    markScrollReveal(
+      el(
+        'article',
+        { className: 'canvas-compare-card recommended' },
         el(
-          'article',
-          { className: 'canvas-compare-card recommended' },
+          'div',
+          { className: 'row-between' },
           el(
             'div',
-            { className: 'row-between' },
+            { className: 'row-gap', style: { gap: '10px' } },
+            el('div', { className: 'platform-icon-box sage' }, icon('lock', 20)),
             el(
               'div',
-              { className: 'row-gap', style: { gap: '10px' } },
-              el('div', { className: 'platform-icon-box sage' }, icon('lock', 20)),
-              el(
-                'div',
-                { className: 'stack-sm', style: { gap: '2px' } },
-                el('h3', { className: 'heading-md' }, 'Canvas Access Token'),
-                el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Full sync, read-only, device-only')
-              )
-            ),
-            el('span', { className: 'badge badge-tertiary' }, icon('check', 12), 'Full Sync')
+              { className: 'stack-sm', style: { gap: '2px' } },
+              el('h3', { className: 'heading-md' }, 'Canvas Access Token'),
+              el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Full sync, read-only, device-only')
+            )
           ),
-          el(
-            'ul',
-            { className: 'canvas-compare-list' },
-            el('li', {}, icon('check', 15), el('span', {}, 'Syncs Canvas assignments, live grades, teacher feedback, and announcements')),
-            el('li', {}, icon('check', 15), el('span', {}, 'Read-only access — cannot submit work or change grades')),
-            el('li', {}, icon('check', 15), el('span', {}, 'Token stays on your device, with Session-Only Mode for shared/school computers')),
-            el('li', {}, icon('check', 15), el('span', {}, 'Revoke anytime in Canvas (Profile → Settings → Approved Integrations)'))
-          )
+          el('span', { className: 'badge badge-tertiary' }, icon('check', 12), 'Read-Only Sync')
         ),
-        'landing:canvas-compare:token'
+        el(
+          'ul',
+          { className: 'canvas-compare-list' },
+          el('li', {}, icon('check', 15), el('span', {}, 'Syncs Canvas assignments, live grades, teacher feedback, and announcements')),
+          el('li', {}, icon('check', 15), el('span', {}, 'Read-only access — cannot submit work or change grades')),
+          el('li', {}, icon('check', 15), el('span', {}, 'Token stays on your device, with Session-Only Mode for shared/school computers')),
+          el('li', {}, icon('check', 15), el('span', {}, 'Revoke anytime in Canvas (Profile → Settings → Approved Integrations)'))
+        )
       ),
-      markScrollReveal(
-        el(
-          'article',
-          { className: 'canvas-compare-card' },
-          el(
-            'div',
-            { className: 'row-between' },
-            el(
-              'div',
-              { className: 'row-gap', style: { gap: '10px' } },
-              el('div', { className: 'platform-icon-box' }, icon('today', 20)),
-              el(
-                'div',
-                { className: 'stack-sm', style: { gap: '2px' } },
-                el('h3', { className: 'heading-md' }, 'Calendar Feed (.ics)'),
-                el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'No token needed, deadlines only')
-              )
-            ),
-            el('span', { className: 'badge badge-neutral' }, icon('today', 12), 'No Token')
-          ),
-          el(
-            'ul',
-            { className: 'canvas-compare-list' },
-            el('li', {}, icon('check', 15), el('span', {}, 'Connect via Canvas Calendar Feed URL or local .ics file — no access token required')),
-            el('li', {}, icon('check', 15), el('span', {}, 'Syncs upcoming assignment deadlines into your planner (works for other Canvas schools via local .ics file too)')),
-            el('li', { className: 'is-muted' }, icon('close', 15), el('span', {}, 'Does not include live course grades or teacher feedback')),
-            el('li', {}, icon('check', 15), el('span', {}, 'You can still scan or add your weekly timetable separately'))
-          )
-        ),
-        'landing:canvas-compare:ics'
-      )
+      'landing:canvas-compare:token'
     )
   );
 }
@@ -1118,17 +1038,17 @@ function renderCommunityAndChangelogSection({ buildInfo, appVersion = '', onOpen
     {
       date: 'Dec 2026',
       title: 'Interactive Demo, Guided Setup & Self-Serve Data Controls',
-      desc: 'Added an interactive sample workspace before sign-in, a 4-step guided onboarding wizard, exam countdowns, reminder controls, Terms of Use, and one-click JSON export & account deletion.'
+      desc: 'Added an interactive sample workspace before sign-in, a guided onboarding wizard, exam countdowns, reminder controls, in-page Terms of Use, and one-click JSON export & account deletion.'
     },
     {
       date: 'Dec 2026',
       title: 'Free On-Device Timetable Scanner & Recurring Note Reminders',
-      desc: 'Scan timetable screenshots or .ics files locally in your browser without paid OCR, and pin daily recurring study notes.'
+      desc: 'Scan timetable screenshots or paste schedule text locally in your browser and pin daily recurring study notes.'
     },
     {
       date: 'Dec 2026',
-      title: 'Session-Only Mode & No-Token Calendar Feed (.ics)',
-      desc: 'Added shared-computer Session-Only Mode for Canvas tokens plus a no-token .ics calendar feed option.'
+      title: 'Read-Only Canvas Sync & Session-Only Mode',
+      desc: 'Added shared-computer Session-Only Mode for device-only Canvas Access Tokens plus collapsible course announcements.'
     }
   ];
 
@@ -1197,23 +1117,32 @@ function renderCommunityAndChangelogSection({ buildInfo, appVersion = '', onOpen
             el(
               'p',
               { className: 'muted', style: { margin: '0', fontSize: '13px', lineHeight: '1.5' } },
-              'Found a bug, want a feature for exam week, or willing to share a short quote for this section? Send feedback directly to Jeffrey.'
+              'Found a bug, want a feature for exam week, or have a question? Send feedback directly to DueToday.'
             ),
             el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-outline btn-sm',
-                onClick: () => {
-                  if (typeof onOpenFeedback === 'function') {
-                    onOpenFeedback({ category: 'feature' });
-                  } else {
-                    window.location.href = 'mailto:b4gu3ttehkhyd@gmail.com?subject=DueToday%20Student%20Feedback';
+              'div',
+              { className: 'row-wrap', style: { gap: '8px', alignItems: 'center' } },
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-outline btn-sm',
+                  onClick: () => {
+                    if (typeof onOpenFeedback === 'function') {
+                      onOpenFeedback({ category: 'feature' });
+                    } else {
+                      window.location.href = `mailto:${SUPPORT_EMAIL}?subject=DueToday%20Student%20Feedback`;
+                    }
                   }
-                }
-              },
-              icon('mail', 15),
-              'Share Feedback'
+                },
+                icon('mail', 15),
+                'Send feedback directly to DueToday'
+              ),
+              el(
+                'a',
+                { href: `mailto:${SUPPORT_EMAIL}`, className: 'site-footer-link', style: { fontSize: '13px' } },
+                SUPPORT_EMAIL
+              )
             )
           )
         ),
@@ -1231,7 +1160,7 @@ function renderFaqSection() {
     },
     {
       q: 'Why aren’t my grades syncing?',
-      a: 'Live course grades require a Canvas Access Token — the Calendar Feed (.ics) option only carries assignment due dates, not grades. If you already use a token and a specific class has no grade shown, check Account → Synced Courses → Grades & Avg to make sure the course isn’t toggled off, or note that some teachers hide overall totals in Canvas.'
+      a: 'Check that your Canvas Access Token is active in Account → Manage Canvas and tap Sync Now. If a specific class has no grade shown, check Account → Synced Courses → Grades & Avg to make sure the course isn’t toggled off, or note that some teachers hide overall totals in Canvas.'
     },
     {
       q: 'My school Google account or Chromebook blocks the Google sign-in popup. Can I still sign in?',
@@ -1243,11 +1172,11 @@ function renderFaqSection() {
     },
     {
       q: 'Why does Android show a warning when installing the APK?',
-      a: 'Because DueToday is distributed directly from duetodays.com instead of the Google Play Store, Android automatically shows an "Unknown apps" or Play Protect prompt for every direct APK download. Only download the APK from duetodays.com, verify the filename and build metadata shown on the download card, and cancel if the source does not match.'
+      a: 'Because DueToday is distributed directly from duetodays.com instead of the Google Play Store, Android automatically shows an "Unknown apps" or Play Protect prompt for every direct APK download. Only download the APK directly from https://duetodays.com and cancel if the source does not match.'
     },
     {
-      q: 'Is DueToday free, and does it work outside Hong Kong Adventist Academy?',
-      a: 'Yes, DueToday is free for HKAA students with no ads. The hosted read-only Canvas API proxy is currently allowlisted for hkaa.instructure.com. Students at other Canvas schools can still create a free account and import deadlines using a local Canvas .ics file, scan timetables, use the focus timer, and save notes.'
+      q: 'Is DueToday free, and how can students or school IT reach support?',
+      a: 'Yes, DueToday is completely free for HKAA students with zero ads and no paid features. Read-only Canvas API sync is allowlisted for hkaa.instructure.com. For support or school IT questions, email duetodaysupport@gmail.com.'
     }
   ];
 
@@ -1321,7 +1250,7 @@ function renderAboutSection() {
   );
 }
 
-function renderTrustBanner({ onOpenPrivacy, onOpenAccessibility } = {}) {
+function renderTrustBanner({ onOpenPrivacy, onOpenTerms, onOpenAccessibility } = {}) {
   return markScrollReveal(
     el(
       'section',
@@ -1363,7 +1292,15 @@ function renderTrustBanner({ onOpenPrivacy, onOpenAccessibility } = {}) {
             },
             'Read Privacy Policy'
           ),
-          el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Terms of Use'),
+          el(
+            'a',
+            {
+              href: './terms.html',
+              className: 'btn btn-outline btn-sm',
+              onClick: (e) => handleTermsLinkClick(e, onOpenTerms)
+            },
+            'Terms of Use'
+          ),
           el(
             'a',
             {
@@ -1407,7 +1344,7 @@ function renderClosingCtaSection({
         el('span', { className: 'hero-highlight-item' }, icon('shield', 15), 'Read-only Canvas access'),
         el('span', { className: 'hero-highlight-item' }, icon('lock', 15), 'Token stays on your device'),
         el('span', { className: 'hero-highlight-item' }, icon('screen', 15), 'Session-only mode for shared computers'),
-        el('span', { className: 'hero-highlight-item' }, icon('today', 15), 'No-token calendar-feed option')
+        el('span', { className: 'hero-highlight-item' }, icon('check', 15), 'Zero ads · Free for students')
       )
     ),
     el(
@@ -1451,14 +1388,11 @@ function renderClosingCtaSection({
   );
 }
 
-function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onOpenFeedback, onOpenPrivacy, onOpenAccessibility }) {
+function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onOpenFeedback, onOpenPrivacy, onOpenTerms, onOpenAccessibility }) {
   const versionParts = [];
   if (appVersion) versionParts.push(`Web ${appVersion}`);
   if (buildInfo?.versionName) {
-    const shortSha = buildInfo?.commitSha ? ` (${String(buildInfo.commitSha).slice(0, 7)})` : '';
-    versionParts.push(`Android v${buildInfo.versionName}${shortSha}`);
-  } else if (buildInfo?.commitSha) {
-    versionParts.push(`Build ${String(buildInfo.commitSha).slice(0, 7)}`);
+    versionParts.push(`Android v${buildInfo.versionName}`);
   }
   const buildLabel = versionParts.length ? versionParts.join(' / ') : 'Web App Ready';
   const currentYear = new Date().getFullYear();
@@ -1507,7 +1441,15 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
           },
           'Privacy Policy'
         ),
-        el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use'),
+        el(
+          'a',
+          {
+            href: './terms.html',
+            className: 'site-footer-link',
+            onClick: (e) => handleTermsLinkClick(e, onOpenTerms)
+          },
+          'Terms of Use'
+        ),
         el(
           'a',
           {
@@ -1516,6 +1458,14 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
             onClick: (e) => handleAccessibilityLinkClick(e, onOpenAccessibility)
           },
           'Accessibility'
+        ),
+        el(
+          'a',
+          {
+            href: `mailto:${SUPPORT_EMAIL}`,
+            className: 'site-footer-link'
+          },
+          SUPPORT_EMAIL
         ),
         el(
           'button',
@@ -1527,11 +1477,11 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
               if (typeof onOpenFeedback === 'function') {
                 onOpenFeedback({ category: 'bug' });
               } else {
-                window.location.href = 'mailto:b4gu3ttehkhyd@gmail.com?subject=DueToday%20Support';
+                window.location.href = `mailto:${SUPPORT_EMAIL}?subject=DueToday%20Support`;
               }
             }
           },
-          'Contact Support'
+          'Send feedback directly to DueToday'
         )
       )
     ),
@@ -1544,18 +1494,13 @@ function renderSiteFooter({ buildInfo, apkUrl, apkFilename, appVersion = '', onO
   );
 }
 
-const GITHUB_RELEASES_URL = 'https://github.com/b4gu3ttehkhyd-cmd/duetoday/releases';
-
-function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate, buildInfo }) {
-  const releasesUrl = buildInfo?.releasesUrl || GITHUB_RELEASES_URL;
-  const sha256 = typeof buildInfo?.sha256 === 'string' && buildInfo.sha256.trim() ? buildInfo.sha256.trim() : '';
-  const hasReleaseMeta = Boolean(versionLabel || sizeLabel || builtDate || sha256);
+function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLabel, builtDate }) {
+  const hasReleaseMeta = Boolean(versionLabel || sizeLabel || builtDate);
 
   const metaItems = [];
   if (versionLabel) metaItems.push(versionLabel);
   if (builtDate) metaItems.push(`Released ${builtDate}`);
   if (sizeLabel) metaItems.push(sizeLabel);
-  if (sha256) metaItems.push(`SHA-256 ${sha256.slice(0, 10)}…`);
 
   return el(
     'article',
@@ -1578,17 +1523,7 @@ function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLa
     ),
     hasReleaseMeta
       ? el('div', { className: 'meta-strip' }, ...metaItems.map((m) => el('span', { className: 'badge badge-neutral mono' }, m)))
-      : el(
-          'div',
-          { className: 'apk-fallback-note' },
-          el('span', { className: 'muted' }, 'Latest APK version, size, and SHA-256 publish automatically whenever Android updates. You can also check builds directly on '),
-          el(
-            'a',
-            { href: releasesUrl, target: '_blank', rel: 'noopener noreferrer', className: 'site-footer-link', style: { fontWeight: '600', textDecoration: 'underline' } },
-            'GitHub Releases'
-          ),
-          '.'
-        ),
+      : null,
     el(
       'ol',
       { className: 'step-list' },
@@ -1603,25 +1538,15 @@ function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLa
         'summary',
         { className: 'apk-trust-summary' },
         icon('shield', 14),
-        'Why Android shows a warning & how to verify'
+        'Why Android shows a warning'
       ),
       el(
         'p',
         { className: 'apk-trust-text' },
-        'Android warns on every APK downloaded outside Google Play. Verify you are on ',
+        'Android warns on every APK downloaded outside Google Play. Only download DueToday directly from ',
         el('code', { className: 'mono' }, 'https://duetodays.com'),
-        ' before downloading. ',
-        buildInfo?.commitSha
-          ? `Published build tag: ${String(buildInfo.commitSha).slice(0, 7)}.`
-          : 'Version, release date, file size, and SHA-256 appear automatically above once deployed.'
-      ),
-      sha256
-        ? el(
-            'p',
-            { className: 'apk-trust-text mono', style: { fontSize: '11px', wordBreak: 'break-all' } },
-            `SHA-256: ${sha256}`
-          )
-        : null
+        '.'
+      )
     ),
     el(
       'div',
@@ -1631,12 +1556,6 @@ function renderAndroidCard({ platform, apkUrl, apkFilename, versionLabel, sizeLa
         { href: apkUrl, download: apkFilename, className: 'btn btn-primary btn-block' },
         icon('download', 18),
         `Download ${apkFilename}`
-      ),
-      el(
-        'a',
-        { href: releasesUrl, target: '_blank', rel: 'noopener noreferrer', className: 'btn btn-outline btn-sm btn-block' },
-        icon('external', 15),
-        'View GitHub Releases'
       )
     )
   );
@@ -1764,9 +1683,9 @@ function renderWebCard({ platform, user, firebaseReady, onOpenSignIn, onOpenWork
 }
 
 export function renderEmbeddedGetAppCard({ buildInfo, onOpenIosGuide }) {
-  const { apkUrl, apkFilename, shortSha } = resolveApkDownload(buildInfo);
+  const { apkUrl, apkFilename } = resolveApkDownload(buildInfo);
   const versionText = buildInfo?.versionName
-    ? `v${buildInfo.versionName}${shortSha ? ` (${shortSha})` : ''}${buildInfo.sizeBytes ? ` • ${formatFileSize(buildInfo.sizeBytes)}` : ''}`
+    ? `v${buildInfo.versionName}${buildInfo.sizeBytes ? ` • ${formatFileSize(buildInfo.sizeBytes)}` : ''}`
     : 'Direct Android APK';
 
   return el(

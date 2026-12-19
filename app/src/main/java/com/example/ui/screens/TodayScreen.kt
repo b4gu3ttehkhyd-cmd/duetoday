@@ -151,7 +151,17 @@ fun TodayScreen(
                 ?.let { GradeFormatter.formatCourseGrade(it) }
         }
     }
-    val effectiveName = uiState.account.studentName.ifBlank { uiState.signedInDisplayName }.trim()
+    val greetingFirstName = remember(
+        uiState.signedInDisplayName,
+        uiState.signedInEmail,
+        uiState.account.studentName
+    ) {
+        resolveAndroidGreetingName(
+            signedInDisplayName = uiState.signedInDisplayName,
+            signedInEmail = uiState.signedInEmail,
+            canvasStudentName = uiState.account.studentName
+        )
+    }
 
     LazyColumn(
         state = listState,
@@ -176,14 +186,8 @@ fun TodayScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (effectiveName.isNotBlank()) {
-                            val firstName = if (effectiveName.contains(",")) {
-                                effectiveName.substringAfter(",").trim().substringBefore(" ")
-                                    .ifBlank { effectiveName.substringBefore(",").trim() }
-                            } else {
-                                effectiveName.substringBefore(" ").trimEnd(',')
-                            }
-                            stringResource(R.string.today_greeting_named, firstName)
+                        text = if (greetingFirstName.isNotBlank()) {
+                            stringResource(R.string.today_greeting_named, greetingFirstName)
                         } else {
                             stringResource(R.string.today_greeting_default)
                         },
@@ -1034,4 +1038,94 @@ private fun PulseMetric(
         )
     }
 }
+
+private val GENERIC_GREETING_NAMES = setOf("student", "user", "guest", "demo", "unknown", "account", "admin")
+
+private fun cleanGreetingToken(raw: String): String {
+    val cleaned = raw.trim().replace(Regex("^[^\\p{L}0-9]+|[^\\p{L}0-9'-]+$"), "")
+    if (cleaned.isEmpty()) return ""
+    if (GENERIC_GREETING_NAMES.contains(cleaned.lowercase())) return ""
+    if (cleaned.all { it.isDigit() }) return ""
+    return cleaned
+}
+
+private fun emailPrefixHint(email: String): String {
+    val local = email.trim().substringBefore('@').lowercase()
+    if (local.isEmpty()) return ""
+    val parts = local.split(Regex("[._+-]+")).filter { it.isNotEmpty() }
+    val first = parts.firstOrNull().orEmpty()
+    val alphaOnly = first.replace(Regex("\\d+$"), "")
+    if (alphaOnly.length < 2 || GENERIC_GREETING_NAMES.contains(alphaOnly)) return ""
+    return alphaOnly
+}
+
+private fun extractGreetingFromCandidate(rawName: String, emailHint: String): String {
+    val trimmed = rawName.trim()
+    if (trimmed.isEmpty() || trimmed.contains("@")) return ""
+    val hint = emailHint.lowercase()
+
+    // 1. Parenthetical preferred name, e.g. "Ho, Yue Dung (Jeffrey)" or "Yue Dung (Jeffrey) Ho"
+    Regex("\\(([^()]{1,40})\\)").find(trimmed)?.groupValues?.getOrNull(1)?.let { inside ->
+        val token = cleanGreetingToken(inside.split(Regex("\\s+")).firstOrNull().orEmpty())
+        if (token.isNotEmpty()) return token
+    }
+
+    // 2. Quoted nickname, e.g. Ho "Jeffrey" Yue Dung
+    Regex("[\"“”']([^\"“”']{2,32})[\"“”']").find(trimmed)?.groupValues?.getOrNull(1)?.let { inside ->
+        val token = cleanGreetingToken(inside.split(Regex("\\s+")).firstOrNull().orEmpty())
+        if (token.isNotEmpty()) return token
+    }
+
+    val normalized = trimmed.replace(Regex("\\([^)]*\\)"), " ").replace(Regex("\\s+"), " ").trim()
+    if (normalized.isEmpty()) return ""
+
+    // 3. Comma-separated "Surname, Given1 Given2"
+    if (normalized.contains(",")) {
+        val afterComma = normalized.substringAfter(",").trim()
+        val givenTokens = afterComma.split(Regex("\\s+")).map(::cleanGreetingToken).filter { it.isNotEmpty() }
+        if (givenTokens.isNotEmpty()) {
+            if (hint.isNotEmpty()) {
+                givenTokens.firstOrNull { it.lowercase() == hint }?.let { return it }
+            }
+            if (givenTokens.size == 1) return givenTokens[0]
+            return ""
+        }
+        val beforeComma = cleanGreetingToken(normalized.substringBefore(",").trim())
+        if (beforeComma.isNotEmpty() && hint.isNotEmpty() && beforeComma.lowercase() == hint) {
+            return beforeComma
+        }
+        return ""
+    }
+
+    // 4. Space-separated tokens
+    val tokens = normalized.split(Regex("\\s+")).map(::cleanGreetingToken).filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return ""
+    if (hint.isNotEmpty()) {
+        tokens.firstOrNull { it.lowercase() == hint }?.let { return it }
+    }
+    return tokens[0]
+}
+
+internal fun resolveAndroidGreetingName(
+    signedInDisplayName: String,
+    signedInEmail: String,
+    canvasStudentName: String
+): String {
+    val hint = emailPrefixHint(signedInEmail)
+    val candidates = listOf(signedInDisplayName, canvasStudentName)
+    for (candidate in candidates) {
+        val extracted = extractGreetingFromCandidate(candidate, hint)
+        if (extracted.isNotEmpty()) return extracted
+    }
+    if (hint.length >= 2) {
+        val local = signedInEmail.trim().substringBefore('@')
+        if (local.contains(".") || local.contains("_") || local.contains("-")) {
+            val titled = hint.replaceFirstChar { it.uppercaseChar() }
+            val safe = cleanGreetingToken(titled)
+            if (safe.isNotEmpty()) return safe
+        }
+    }
+    return ""
+}
+
 

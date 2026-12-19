@@ -290,7 +290,20 @@ data class CloudUserPresence(
     val lastChangedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun isEffectivelyOnline(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (!online) return false
+        if (lastChangedAtMillis <= 0L) return false
+        val ageMs = nowMillis - lastChangedAtMillis
+        if (ageMs < -PRESENCE_FUTURE_SKEW_TOLERANCE_MILLIS) return false
+        return ageMs < PRESENCE_EXPIRY_MILLIS
+    }
+
+    companion object {
+        const val PRESENCE_EXPIRY_MILLIS: Long = 24L * 60L * 60L * 1000L
+        const val PRESENCE_FUTURE_SKEW_TOLERANCE_MILLIS: Long = 5L * 60L * 1000L
+    }
+}
 
 internal val ALLOWED_ITEM_TYPES = setOf("ASSIGNMENT", "QUIZ", "DISCUSSION", "EVENT", "TODO")
 

@@ -536,44 +536,379 @@ export function detectPlatform() {
   return { isIOS, isAndroid, isDesktop: !isIOS && !isAndroid, isStandalone, isIOSSafari };
 }
 
-/**
- * Extracts a friendly greeting name from school/Google display names:
- * - 'Ho, Yue Dung (Jeffrey)' -> 'Jeffrey' (preferred name in parentheses)
- * - 'Ho, Yue Dung'           -> 'Yue' (first given name after surname comma, never surname alone)
- * - 'Jeffrey Ho'             -> 'Jeffrey'
- */
-export function extractGreetingName(rawDisplayName) {
-  const cleaned = String(rawDisplayName || '').trim();
-  if (!cleaned) return 'Student';
+const PLACEHOLDER_GREETING_NAMES = new Set([
+  'student',
+  'duetoday',
+  'duetoday student',
+  'user',
+  'guest',
+  'unknown',
+  'anonymous',
+  'account',
+  'admin',
+  'support',
+  'info',
+  'test',
+  'mail',
+  'noreply',
+  'no-reply'
+]);
 
-  // 1. Check for a preferred name in parentheses (ignore non-name labels like "(HKAA)", "(Grade 10)", "(Student)").
+const NON_NAME_PAREN_RE = /^(student|hkaa|grade\s*\d+|g\d+|\d+|canvas|guest|web|android|ios)$/i;
+
+function cleanNameToken(token) {
+  return String(token || '')
+    .trim()
+    .replace(/^[,.;:\-'"`()]+|[,.;:\-'"`()]+$/g, '');
+}
+
+function isPlaceholderName(name) {
+  const normalized = cleanNameToken(name).toLowerCase();
+  if (!normalized || !/[a-z\u4e00-\u9fff]/i.test(normalized)) return true;
+  return PLACEHOLDER_GREETING_NAMES.has(normalized);
+}
+
+function extractParenPreferredName(rawDisplayName) {
+  const cleaned = String(rawDisplayName || '').trim();
+  if (!cleaned) return '';
   const parenMatches = cleaned.matchAll(/\(([^()]+)\)/g);
   for (const m of parenMatches) {
-    const candidate = String(m[1] || '').trim().replace(/^[,.;:\-]+|[,.;:\-]+$/g, '');
+    const candidate = cleanNameToken(m[1]);
     if (
       candidate &&
       /[A-Za-z\u4e00-\u9fff]/.test(candidate) &&
-      !/^(student|hkaa|grade\s*\d+|g\d+|\d+|canvas|guest)$/i.test(candidate)
+      !NON_NAME_PAREN_RE.test(candidate)
     ) {
-      return candidate.split(/\s+/)[0];
+      const firstWord = cleanNameToken(candidate.split(/\s+/)[0]);
+      if (firstWord && !isPlaceholderName(firstWord)) {
+        return firstWord;
+      }
     }
   }
-
-  // Strip parenthetical groups before splitting given/family names.
-  const withoutParens = cleaned.replace(/\([^()]*\)/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!withoutParens) return 'Student';
-
-  // 2. If formatted as "Surname, Given Name(s)", use the first given name after the comma — never the surname alone.
-  if (withoutParens.includes(',')) {
-    const afterComma = withoutParens.split(',').slice(1).join(' ').trim();
-    const givenToken = afterComma.split(/\s+/).find(Boolean);
-    if (givenToken) {
-      return givenToken.replace(/^[,.;:\-]+|[,.;:\-]+$/g, '') || 'Student';
-    }
-  }
-
-  // 3. Standard "First Last" format.
-  const firstToken = withoutParens.split(/\s+/).find(Boolean);
-  return (firstToken || 'Student').replace(/^[,.;:\-]+|[,.;:\-]+$/g, '') || 'Student';
+  return '';
 }
+
+function capitalizeWord(word) {
+  const s = String(word || '').trim();
+  if (!s) return '';
+  return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+}
+
+/**
+ * Extracts `{ first, last }` from structured human emails like `jeffrey.ho@hkaa.edu.hk`.
+ * Ignores numeric student IDs, handles with digits (e.g. `student1234@...`), and generic role addresses.
+ */
+function extractNamePartsFromEmail(emailHint) {
+  const raw = String(emailHint || '').trim().toLowerCase();
+  const atIdx = raw.indexOf('@');
+  if (atIdx <= 0) return null;
+  const local = raw.slice(0, atIdx).split('+')[0];
+  if (!local || /\d/.test(local)) return null;
+  const parts = local.split(/[._-]+/).filter(Boolean);
+  if (parts.length < 2) return null;
+  const firstRaw = parts[0];
+  const lastRaw = parts[parts.length - 1];
+  if (!/^[a-z]{2,24}$/.test(firstRaw) || !/^[a-z]{2,24}$/.test(lastRaw)) return null;
+  if (isPlaceholderName(firstRaw)) return null;
+  return {
+    first: capitalizeWord(firstRaw),
+    last: capitalizeWord(lastRaw)
+  };
+}
+
+/**
+ * Extracts a friendly greeting name from a verified school/Google display name.
+ * Returns '' (never a placeholder like 'Student' or a surname/romanized middle syllable when a preferred name exists)
+ * when no reliable name can be extracted.
+ *
+ * Examples:
+ * - 'Ho, Yue Dung (Jeffrey)'                                -> 'Jeffrey'
+ * - 'Ho, Yue Dung' + 'jeffrey.ho@hkaa.edu.hk'               -> 'Jeffrey'
+ * - 'Ho Yue Dung'  + 'jeffrey.ho@hkaa.edu.hk'               -> 'Jeffrey'
+ * - 'Ho, Yue Dung Jeffrey'                                  -> 'Jeffrey'
+ * - 'Jeffrey Ho'                                            -> 'Jeffrey'
+ * - '' or 'Student'                                         -> ''
+ */
+export function extractGreetingName(rawDisplayName, emailHint = '') {
+  const cleaned = String(rawDisplayName || '').trim();
+  const emailParts = extractNamePartsFromEmail(emailHint);
+
+  if (!cleaned || isPlaceholderName(cleaned)) {
+    return emailParts?.first || '';
+  }
+
+  // 1. Explicit preferred name in parentheses (e.g. "Ho, Yue Dung (Jeffrey)" -> "Jeffrey").
+  const parenName = extractParenPreferredName(cleaned);
+  if (parenName) return parenName;
+
+  // Strip parenthetical groups before inspecting comma/space structure.
+  const withoutParens = cleaned.replace(/\([^()]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!withoutParens || isPlaceholderName(withoutParens)) {
+    return emailParts?.first || '';
+  }
+
+  // 2. Legal "Surname, Given Name(s)" format (common in HKAA school Google/Canvas records).
+  if (withoutParens.includes(',')) {
+    const [rawSurname, ...restParts] = withoutParens.split(',');
+    const surname = cleanNameToken(rawSurname);
+    const givenTokens = restParts
+      .join(' ')
+      .trim()
+      .split(/\s+/)
+      .map(cleanNameToken)
+      .filter((t) => t && !isPlaceholderName(t));
+
+    if (emailParts) {
+      // If a given token matches the user's own email first name, use it directly.
+      const matchedGiven = givenTokens.find((t) => t.toLowerCase() === emailParts.first.toLowerCase());
+      if (matchedGiven) return matchedGiven;
+      // If the legal surname matches the user's own email surname (e.g. "Ho, Yue Dung" + jeffrey.ho@hkaa.edu.hk),
+      // prefer the user's chosen English first name from their email rather than the romanized Chinese syllable.
+      if (surname && surname.toLowerCase() === emailParts.last.toLowerCase()) {
+        return emailParts.first;
+      }
+    }
+
+    // Handle "Ho, Yue Dung Jeffrey" where a Western preferred name follows two short romanized syllables.
+    if (givenTokens.length >= 3) {
+      const lastToken = givenTokens[givenTokens.length - 1];
+      const leadingShort = givenTokens.slice(0, -1).every((t) => /^[A-Za-z]{1,4}$/.test(t));
+      if (
+        leadingShort &&
+        /^[A-Za-z]{4,24}$/.test(lastToken) &&
+        (!surname || lastToken.toLowerCase() !== surname.toLowerCase())
+      ) {
+        return lastToken;
+      }
+    }
+
+    if (givenTokens.length > 0) {
+      return givenTokens[0];
+    }
+    return emailParts?.first || '';
+  }
+
+  // 3. Space-separated format: "Jeffrey Ho", "Ho Yue Dung", or "Ho Yue Dung Jeffrey".
+  const tokens = withoutParens
+    .split(/\s+/)
+    .map(cleanNameToken)
+    .filter((t) => t && !isPlaceholderName(t));
+  if (!tokens.length) {
+    return emailParts?.first || '';
+  }
+
+  if (emailParts) {
+    const matchedToken = tokens.find((t) => t.toLowerCase() === emailParts.first.toLowerCase());
+    if (matchedToken) return matchedToken;
+    // Detect surname-first legal order without comma (e.g. "Ho Yue Dung" with jeffrey.ho@hkaa.edu.hk).
+    if (tokens[0].toLowerCase() === emailParts.last.toLowerCase()) {
+      return emailParts.first;
+    }
+  }
+
+  // Handle "Ho Yue Dung Jeffrey" without comma: leading short surname + romanized syllables followed by English name.
+  if (tokens.length >= 3) {
+    const lastToken = tokens[tokens.length - 1];
+    const leadingShort = tokens.slice(0, -1).every((t) => /^[A-Za-z]{1,4}$/.test(t));
+    if (leadingShort && /^[A-Za-z]{4,24}$/.test(lastToken)) {
+      return lastToken;
+    }
+  }
+
+  return tokens[0] || '';
+}
+
+/**
+ * Resolves the signed-in user's greeting name strictly from their own verified account/profile records.
+ * - Rejects any `profile` record whose `userId` or `email` does not match the signed-in `user`
+ *   so another user's name can never bleed into the greeting.
+ * - Prefers explicit preferred names (parenthetical or non-comma Google/Canvas short_name) over
+ *   comma-formatted legal names ("Ho, Yue Dung").
+ * - Returns '' when no reliable name is available (never falls back to 'Student' or another user's name).
+ */
+export function resolveGreetingName({ user = null, profile = null, canvasStudentName = '' } = {}) {
+  const userUid = String(user?.uid || '').trim();
+  const userEmail = String(user?.email || '').trim().toLowerCase();
+
+  let verifiedProfile = null;
+  if (profile && typeof profile === 'object') {
+    const profileUid = String(profile.userId || profile.uid || '').trim();
+    const profileEmail = String(profile.email || '').trim().toLowerCase();
+    const uidMatches = !userUid || !profileUid || profileUid === userUid;
+    const emailMatches = !userEmail || !profileEmail || profileEmail === userEmail;
+    if (uidMatches && emailMatches) {
+      verifiedProfile = profile;
+    }
+  }
+
+  const rawCandidates = [
+    user?.displayName,
+    verifiedProfile?.displayName,
+    canvasStudentName
+  ]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v && !isPlaceholderName(v));
+
+  // 1. Any candidate carrying an explicit parenthetical preferred name wins immediately.
+  for (const candidate of rawCandidates) {
+    const paren = extractParenPreferredName(candidate);
+    if (paren) return paren;
+  }
+
+  // 2. If the verified email encodes `first.last@...`, prefer any candidate matching it.
+  const emailParts = extractNamePartsFromEmail(userEmail);
+  if (emailParts) {
+    for (const candidate of rawCandidates) {
+      const extracted = extractGreetingName(candidate, userEmail);
+      if (extracted && extracted.toLowerCase() === emailParts.first.toLowerCase()) {
+        return extracted;
+      }
+    }
+  }
+
+  // 3. Prefer a standard non-comma display name (e.g. "Jeffrey Ho") over a comma-formatted legal record ("Ho, Yue Dung").
+  const nonCommaCandidate = rawCandidates.find((c) => !c.includes(','));
+  if (nonCommaCandidate) {
+    const extracted = extractGreetingName(nonCommaCandidate, userEmail);
+    if (extracted) return extracted;
+  }
+
+  // 4. Fall back through remaining verified candidates.
+  for (const candidate of rawCandidates) {
+    const extracted = extractGreetingName(candidate, userEmail);
+    if (extracted) return extracted;
+  }
+
+  // 5. Final graceful fallback to structured `first.last@` email name, or '' (never 'Student').
+  return emailParts?.first || '';
+}
+
+/**
+ * Presence / "Online" status expires after 1 day (24 hours) so stale sessions from
+ * closed tabs, lost networks, or crashed devices never display as falsely "Online".
+ */
+export const PRESENCE_EXPIRY_MS = 24 * 60 * 60 * 1000;
+const PRESENCE_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+
+export function isPresenceRecordOnline(record, nowMs = Date.now()) {
+  if (!record || !record.online) return false;
+  const ts = Number(record.lastChangedAtMillis || 0);
+  if (!Number.isFinite(ts) || ts <= 0) return false;
+  const current = Number(nowMs);
+  if (!Number.isFinite(current) || current <= 0) return false;
+  const ageMs = current - ts;
+  if (ageMs < -PRESENCE_MAX_FUTURE_SKEW_MS) return false;
+  return ageMs < PRESENCE_EXPIRY_MS;
+}
+
+export function normalizePresenceRecord(raw, nowMs = Date.now()) {
+  const lastChangedAtMillis = Number(raw?.lastChangedAtMillis) || 0;
+  const rawOnline = Boolean(raw?.online);
+  const online = isPresenceRecordOnline({ online: rawOnline, lastChangedAtMillis }, nowMs);
+  return {
+    userId: String(raw?.userId || raw?.docId || raw?.id || ''),
+    email: String(raw?.email || ''),
+    displayName: String(raw?.displayName || ''),
+    online,
+    rawOnline,
+    expired: rawOnline && !online,
+    platform: String(raw?.platform || 'WEB').toUpperCase(),
+    lastChangedAtMillis
+  };
+}
+
+function normalizeCourseMatchKey(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/\b(period|block|section|sec|room|rm|lab)\s*[a-z0-9-]+\b/gi, ' ')
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+    .trim();
+}
+
+function normalizeCodeKey(code) {
+  return String(code || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+/**
+ * Finds the best matching Canvas course for a weekly timetable ClassSession
+ * so clicking a class jumps directly to that class's assignments on the Due tab.
+ */
+export function findCourseForClassSession(session, courses = []) {
+  if (!session || !Array.isArray(courses) || !courses.length) return null;
+
+  const sessionCode = normalizeCodeKey(session.courseCode || session.code);
+  const sessionName = normalizeCourseMatchKey(session.className || session.courseName || session.name);
+
+  // 1. Exact course code match
+  if (sessionCode) {
+    const exactCode = courses.find((c) => {
+      const code = normalizeCodeKey(c.courseCode || c.code);
+      return code && code === sessionCode;
+    });
+    if (exactCode) return exactCode;
+  }
+
+  // 2. Exact normalized course name match
+  if (sessionName) {
+    const exactName = courses.find((c) => normalizeCourseMatchKey(c.name) === sessionName);
+    if (exactName) return exactName;
+  }
+
+  // 3. Partial course code or name containment match
+  if (sessionCode && sessionCode.length >= 3) {
+    const partialCode = courses.find((c) => {
+      const code = normalizeCodeKey(c.courseCode || c.code);
+      return code && (code.includes(sessionCode) || sessionCode.includes(code));
+    });
+    if (partialCode) return partialCode;
+  }
+
+  if (sessionName && sessionName.length >= 3) {
+    const partialName = courses.find((c) => {
+      const name = normalizeCourseMatchKey(c.name);
+      return name && name.length >= 3 && (name.includes(sessionName) || sessionName.includes(name));
+    });
+    if (partialName) return partialName;
+  }
+
+  return null;
+}
+
+/**
+ * Formats the collapsible Announcements header title, count badge, and toggle button copy.
+ * Accepts either an options object `{ totalCount, visibleCount, unreadCount, collapsed }`
+ * or positional `(totalCount, unreadCount, collapsed)`.
+ */
+export function formatAnnouncementsHeaderMeta(totalOrOpts, unreadArg = 0, collapsedArg = false) {
+  let totalRaw;
+  let visibleRaw;
+  let unreadRaw;
+  let collapsed;
+  if (totalOrOpts && typeof totalOrOpts === 'object') {
+    totalRaw = totalOrOpts.totalCount;
+    visibleRaw = totalOrOpts.visibleCount ?? totalOrOpts.totalCount;
+    unreadRaw = totalOrOpts.unreadCount;
+    collapsed = Boolean(totalOrOpts.collapsed);
+  } else {
+    totalRaw = totalOrOpts;
+    visibleRaw = totalOrOpts;
+    unreadRaw = unreadArg;
+    collapsed = Boolean(collapsedArg);
+  }
+  const total = Math.max(0, Math.floor(Number(totalRaw) || 0));
+  const visible = Math.max(0, Math.floor(Number(visibleRaw) || 0));
+  const displayCount = visible > 0 ? visible : total;
+  const unread = Math.max(0, Math.min(displayCount, Math.floor(Number(unreadRaw) || 0)));
+  const countText = `${displayCount} ${displayCount === 1 ? 'announcement' : 'announcements'}`;
+  const summary = unread > 0 ? `${countText} · ${unread} unread` : countText;
+  const countBadge = collapsed
+    ? (unread > 0 ? `${displayCount} · ${unread} unread` : `${displayCount}`)
+    : (unread > 0 ? `${unread} unread · ${displayCount}` : `${displayCount}`);
+  const heading = 'Announcements';
+  const toggleLabel = collapsed ? `Show (${displayCount})` : 'Collapse';
+  return { heading, countBadge, countText, summary, toggleLabel, total, visible: displayCount, unread };
+}
+
 

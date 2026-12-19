@@ -27,7 +27,8 @@ import {
   currentIsoDayOfWeek,
   dedupeAcademicItems,
   evaluateClassStatusToday,
-  extractGreetingName,
+  findCourseForClassSession,
+  formatAnnouncementsHeaderMeta,
   formatAssignmentGrade,
   formatCountdownBadge,
   formatCourseGrade,
@@ -42,30 +43,24 @@ import {
   isItemLate,
   isItemMissingOnly,
   isItemOverdue,
+  isPresenceRecordOnline,
   isWithinNextDays,
   isWithinThisWeek,
+  resolveGreetingName,
   shortDayLabel,
   detectPlatform
-} from './formatters.js?v=32';
+} from './formatters.js?v=33';
 import {
-  approveAiAccessAdmin,
-  approveAiTopUpAdmin,
   clearPendingEmailLinkUrl,
   clearPresenceSessionCache,
   completeSignInWithEmailLink,
-  consumeAiRequestQuotaCloud,
-  consumeFreeLiteQuotaCloud,
   createEmailAccount,
   currentUserHasPasswordProvider,
-  deleteAiPaymentRequestAdmin,
   deleteAllUserWorkspaceDataCloud,
   deleteCanvasIntegrationCloud,
   deleteClassSessionCloud,
-  deleteGeminiChatCloud,
   deletePersonalNoteCloud,
   ensureUserProfile,
-  evaluateAiAccess,
-  fetchAllAiPaymentRequestsAdmin,
   fetchAllUserPresenceAdmin,
   friendlyCloudError,
   getCanvasProxyUrl,
@@ -73,21 +68,16 @@ import {
   getPendingEmailLinkAddress,
   initFirebase,
   isAdminUser,
-  isAiAvailable,
   isOfflineFirestoreError,
   isPendingEmailLinkUrl,
   linkPasswordToCurrentUser,
-  markAiPaymentReviewedAdmin,
   markAllAnnouncementsReadCloud,
   onAuthChanged,
   purgeStaleFirestoreIndexedDb,
   reconnectCloudSync,
-  resetStudentUsageAdmin,
-  revokeAiAccessAdmin,
   saveCanvasIntegrationCloud,
   saveClassSessionsCloud,
   saveExtractedClassesBatchCloud,
-  saveGeminiChatCloud,
   savePersonalNoteCloud,
   sendAdminVerificationEmailCloud,
   sendPasswordResetForEmail,
@@ -96,8 +86,6 @@ import {
   signInWithEmailAccount,
   signInWithGoogleAccount,
   signOutAccount,
-  submitAiPaymentRequestCloud,
-  submitAutoVerifiedAiPaymentCloud,
   subscribeUserWorkspace,
   syncCanvasWorkspaceToCloud,
   toggleNoteFieldCloud,
@@ -107,11 +95,11 @@ import {
   updateShowCompletedPref,
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
-} from './firebase.js?v=94';
-import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=99';
+} from './firebase.js?v=95';
+import { renderEmbeddedGetAppCard, renderLandingHub } from './landing.js?v=100';
 import {
   formatRelativePostedTime,
-  renderAdminAiModal,
+  renderAdminPresenceModal,
   renderAllAnnouncementsModal,
   renderAnnouncementDetailModal,
   renderClassModal,
@@ -125,28 +113,23 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=106';
-import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=2';
+} from './modals.js?v=107';
+import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=3';
+import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=1';
 import {
   handleAccessibilityLinkClick,
   isAccessibilityModalOpen,
   openAccessibilityModal
-} from './accessibility-modal.js?v=2';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=3';
-import { renderOnboardingWizardModal } from './onboarding.js?v=1';
+} from './accessibility-modal.js?v=3';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=4';
+import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
   extractScheduleLocallyFromScreenshots,
-  parseScheduleFromIcs,
   parseScheduleFromPlainText
-} from './schedule-scanner.js?v=2';
-import {
-  normalizeAiModelChoice,
-  normalizeAiSourceMode
-} from './ai.js?v=94';
+} from './schedule-scanner.js?v=3';
 import {
   applySubmissionDtoToItem,
   clearCanvasConnection,
-  fetchCanvasIcsViaProxy,
   fetchCanvasSnapshot,
   fetchSingleAssignmentSubmission,
   loadCachedCanvasData,
@@ -154,8 +137,8 @@ import {
   normalizeCanvasConnectionRecord,
   saveCachedCanvasData,
   saveCanvasConnection
-} from './canvas.js?v=55';
-import { renderCanvasConnectModal } from './canvas-modal.js?v=60';
+} from './canvas.js?v=56';
+import { renderCanvasConnectModal } from './canvas-modal.js?v=61';
 import {
   FOCUS_MODES,
   completeFocusSessionIfDue,
@@ -178,7 +161,7 @@ import {
   observeScrollReveals,
   resetScrollRevealScope
 } from './scroll-reveal.js?v=1';
-import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=1';
+import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=2';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -195,7 +178,7 @@ import {
   isNoteReminderPast
 } from './note-reminder.js?v=2';
 
-const FALLBACK_WEB_APP_VERSION = 'v147';
+const FALLBACK_WEB_APP_VERSION = 'v149';
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -255,6 +238,7 @@ function openAccessibilityModalWithLinks(options = {}) {
   openAccessibilityModal({
     ...options,
     onOpenPrivacy: openPrivacyModal,
+    onOpenTerms: openTermsModal,
     onOpenFeedback: ({ category = 'accessibility' } = {}) =>
       openModal({ type: 'feedback', initialCategory: category })
   });
@@ -302,31 +286,10 @@ const state = {
   dueAttentionFilter: 'all', // 'all' | 'missing' | 'graded_missing' | 'late'
   noteFilter: 'todo', // 'todo' | 'reminders' | 'pinned' | 'done'
 
-  // Gemini Study Helper state
-  geminiOpen: false,
-  geminiTopUpOpen: false,
-  geminiPaywallPreselect: null,
-  geminiMessages: [],
-  geminiDraft: '',
-  geminiAttachments: [],
-  geminiStreaming: false,
-  geminiChats: [],
-  activeGeminiChatId: null,
-  activeGeminiChatTitle: '',
-  geminiHistoryOpen: false,
-  selectedAiModel: loadSavedAiModelChoice(),
-  selectedAiSourceMode: loadSavedAiSourceMode(),
-
-  // AlipayHK Gemini Subscription & Admin Console state
-  aiSubscription: null,
-  aiPaymentRequest: null,
-  adminAiRequests: [],
-  adminAiLoading: false,
-  adminAiError: '',
+  // Admin presence console state
   adminPresenceUsers: [],
   adminPresenceLoading: false,
   adminPresenceError: '',
-  adminModalTab: 'presence',
   adminNeedsEmailVerification: false,
   adminVerificationEmailSent: false,
 
@@ -336,6 +299,7 @@ const state = {
   cloudCanvasLoaded: false,
   canvasSyncing: false,
   canvasSyncError: null,
+  announcementsCollapsed: false,
   showOlderAnnouncements: false,
   dismissedAnnouncementIds: new Set(),
   reminderSavedAtMs: 0,
@@ -370,7 +334,6 @@ let swUpdateToastShown = false;
 let swUpdateApplying = false;
 let swReloadTriggered = false;
 let swPromptedWorkers = new WeakSet();
-let icsStaleBootRefreshAttemptedUid = '';
 const inFlightItemToggles = new Set();
 const inFlightNoteMutations = new Set();
 let deleteAccountInFlight = false;
@@ -401,16 +364,13 @@ try {
 
 // UI motion & scroll preservation state (kept separate from background sync renders)
 let pendingNavAnim = null;
-let pendingFocusGeminiInput = false;
 let pendingModalCloseTimer = null;
-let pendingGeminiCloseTimer = null;
 let pendingNoteDetailCloseTimer = null;
 let pendingItemDetailCloseTimer = null;
 let pendingItemDetailPostAnimTimer = null;
 let lastItemDetailOpenedAtMs = 0;
 let lastProgressPct = null;
 let landingAnimDone = false;
-let lastLocalQuotaCommitAtMs = 0;
 
 const CANVAS_AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 const CANVAS_BOOT_STALE_MS = 2 * 60 * 1000;
@@ -418,45 +378,32 @@ const CANVAS_RESUME_STALE_MS = 5 * 60 * 1000;
 const CANVAS_STALE_24H_MS = 24 * 60 * 60 * 1000;
 const SW_UPDATE_THROTTLE_MS = 20 * 1000;
 
-function loadSavedAiModelChoice() {
+function announcementsCollapsedStorageKey(uid) {
+  return uid ? `duetoday_announcements_collapsed_v1_${uid}` : '';
+}
+
+function loadAnnouncementsCollapsed(uid) {
+  const key = announcementsCollapsedStorageKey(uid);
+  if (!key) return false;
   try {
-    return normalizeAiModelChoice(localStorage.getItem('duetoday_ai_model'));
+    return localStorage.getItem(key) === '1';
   } catch {
-    return 'AUTO';
+    return false;
   }
 }
 
-function saveAiModelChoice(choice) {
-  const normalized = normalizeAiModelChoice(choice);
-  try {
-    localStorage.setItem('duetoday_ai_model', normalized);
-  } catch {
-    // Ignore storage errors
+function saveAnnouncementsCollapsed(uid, collapsed) {
+  const next = Boolean(collapsed);
+  state.announcementsCollapsed = next;
+  const key = announcementsCollapsedStorageKey(uid);
+  if (key) {
+    try {
+      localStorage.setItem(key, next ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
   }
-  return normalized;
-}
-
-function loadSavedAiSourceMode() {
-  try {
-    return normalizeAiSourceMode(localStorage.getItem('duetoday_ai_source_mode'));
-  } catch {
-    return 'STANDARD';
-  }
-}
-
-function saveAiSourceMode(mode) {
-  const normalized = normalizeAiSourceMode(mode);
-  try {
-    localStorage.setItem('duetoday_ai_source_mode', normalized);
-  } catch {
-    // Ignore storage errors
-  }
-  return normalized;
-}
-
-function handleSelectAiSourceMode(mode) {
-  state.selectedAiSourceMode = saveAiSourceMode(mode);
-  render();
+  return next;
 }
 
 function hiddenDueCoursesStorageKey(uid) {
@@ -608,33 +555,6 @@ function getCourseVisibilityOptions() {
     });
   }
   return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
-}
-
-function mergeIncomingAiSubscription(prevSub, incomingSub, meta) {
-  if (!incomingSub || !prevSub) return incomingSub;
-  const withinLocalCommitWindow = Date.now() - lastLocalQuotaCommitAtMs < 8000;
-  if (!meta?.fromCache && !withinLocalCommitWindow) {
-    return incomingSub;
-  }
-  const sameShape =
-    String(prevSub.plan || '') === String(incomingSub.plan || '') &&
-    Number(prevSub.monthlyLimit || 0) === Number(incomingSub.monthlyLimit || 0) &&
-    Number(prevSub.expiresAtMillis || 0) === Number(incomingSub.expiresAtMillis || 0) &&
-    Number(prevSub.neonLimit || 0) === Number(incomingSub.neonLimit || 0) &&
-    Number(prevSub.hydrogenLimit || 0) === Number(incomingSub.hydrogenLimit || 0) &&
-    Number(prevSub.flashLimit || 0) === Number(incomingSub.flashLimit || 0) &&
-    Number(prevSub.neonExpiresAtMillis || 0) === Number(incomingSub.neonExpiresAtMillis || 0) &&
-    Number(prevSub.hydrogenExpiresAtMillis || 0) === Number(incomingSub.hydrogenExpiresAtMillis || 0) &&
-    Number(prevSub.flashExpiresAtMillis || 0) === Number(incomingSub.flashExpiresAtMillis || 0);
-  if (!sameShape) return incomingSub;
-  return {
-    ...incomingSub,
-    requestsUsed: Math.max(Number(prevSub.requestsUsed || 0), Number(incomingSub.requestsUsed || 0)),
-    neonUsed: Math.max(Number(prevSub.neonUsed || 0), Number(incomingSub.neonUsed || 0)),
-    hydrogenUsed: Math.max(Number(prevSub.hydrogenUsed || 0), Number(incomingSub.hydrogenUsed || 0)),
-    flashUsed: Math.max(Number(prevSub.flashUsed || 0), Number(incomingSub.flashUsed || 0)),
-    freeLiteUsed: Math.max(Number(prevSub.freeLiteUsed || 0), Number(incomingSub.freeLiteUsed || 0))
-  };
 }
 
 function loadSavedTheme() {
@@ -1210,10 +1130,6 @@ function closeModal() {
 }
 
 function navigateToTab(tabId) {
-  if (pendingGeminiCloseTimer) {
-    clearTimeout(pendingGeminiCloseTimer);
-    pendingGeminiCloseTimer = null;
-  }
   if (pendingNoteDetailCloseTimer) {
     clearTimeout(pendingNoteDetailCloseTimer);
     pendingNoteDetailCloseTimer = null;
@@ -1222,15 +1138,13 @@ function navigateToTab(tabId) {
     clearTimeout(pendingItemDetailCloseTimer);
     pendingItemDetailCloseTimer = null;
   }
-  const wasGemini = state.geminiOpen;
   const wasNoteDetail = Boolean(state.detailNoteDocId);
   const wasItemDetail = Boolean(state.detailItemKey);
   const prevIdx = TABS.findIndex((t) => t.id === state.activeTab);
   const nextIdx = TABS.findIndex((t) => t.id === tabId);
-  state.geminiOpen = false;
   state.detailNoteDocId = null;
   clearDetailItemState();
-  if (wasGemini || wasNoteDetail || wasItemDetail) {
+  if (wasNoteDetail || wasItemDetail) {
     pendingNavAnim = 'tab-fade';
   } else if (prevIdx !== -1 && nextIdx !== -1 && nextIdx !== prevIdx) {
     pendingNavAnim = nextIdx > prevIdx ? 'tab-next' : 'tab-prev';
@@ -1248,63 +1162,6 @@ function selectClassDay(dayIso) {
   }
   state.selectedClassDay = dayIso;
   render();
-}
-
-let geminiHistoryToggledByUser = false;
-
-function openGeminiOverlay({ topUp = false, preselect = null, autoFocus = true } = {}) {
-  if (pendingGeminiCloseTimer) {
-    clearTimeout(pendingGeminiCloseTimer);
-    pendingGeminiCloseTimer = null;
-  }
-  if (pendingNoteDetailCloseTimer) {
-    clearTimeout(pendingNoteDetailCloseTimer);
-    pendingNoteDetailCloseTimer = null;
-  }
-  if (pendingItemDetailCloseTimer) {
-    clearTimeout(pendingItemDetailCloseTimer);
-    pendingItemDetailCloseTimer = null;
-  }
-  state.detailNoteDocId = null;
-  clearDetailItemState();
-  if (!state.geminiOpen) {
-    pendingNavAnim = 'gemini-in';
-    if (!geminiHistoryToggledByUser && window.innerWidth >= 980 && state.geminiChats.length > 0) {
-      state.geminiHistoryOpen = true;
-    }
-  }
-  state.geminiOpen = true;
-  state.geminiTopUpOpen = Boolean(topUp);
-  state.geminiPaywallPreselect = preselect || null;
-  if (!topUp && autoFocus) {
-    pendingFocusGeminiInput = true;
-  }
-  render();
-}
-
-function closeGeminiOverlay() {
-  if (!state.geminiOpen) return;
-  if (pendingGeminiCloseTimer) {
-    clearTimeout(pendingGeminiCloseTimer);
-    pendingGeminiCloseTimer = null;
-  }
-  const overlay = appRoot?.querySelector('.gemini-overlay');
-  if (overlay) {
-    overlay.classList.remove('is-entering');
-    overlay.classList.add('closing');
-    pendingGeminiCloseTimer = setTimeout(() => {
-      pendingGeminiCloseTimer = null;
-      state.geminiOpen = false;
-      state.geminiTopUpOpen = false;
-      state.geminiPaywallPreselect = null;
-      render();
-    }, 155);
-  } else {
-    state.geminiOpen = false;
-    state.geminiTopUpOpen = false;
-    state.geminiPaywallPreselect = null;
-    render();
-  }
 }
 
 function openNoteDetailScreen(note) {
@@ -1348,13 +1205,11 @@ function closeNoteDetailScreen() {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (isPrivacyModalOpen() || isAccessibilityModalOpen()) {
+    if (isPrivacyModalOpen() || isTermsModalOpen() || isAccessibilityModalOpen()) {
       return;
     }
     if (state.modal) {
       closeModal();
-    } else if (state.geminiOpen) {
-      closeGeminiOverlay();
     } else if (state.detailNoteDocId) {
       closeNoteDetailScreen();
     } else if (state.detailItemKey) {
@@ -1468,11 +1323,13 @@ function purgePerUserLocalStorage(uid) {
   if (!uid) return;
   const keys = [
     onboardingSeenKey(uid),
-    geminiChatsCacheKey(uid),
+    announcementsCollapsedStorageKey(uid),
+    dismissedAnnouncementsStorageKey(uid),
+    hiddenDueCoursesStorageKey(uid),
     `duetoday_hidden_due_courses_v1_${uid}`,
     `duetoday_excluded_grade_courses_v1_${uid}`,
     `duetoday_focus_v1_${uid}`
-  ];
+  ].filter(Boolean);
   for (const key of keys) {
     try {
       localStorage.removeItem(key);
@@ -1617,21 +1474,7 @@ function resetWorkspaceStateForAccountSwitch() {
   state.hiddenDueCourseIds = new Set();
   state.excludedGradeCourseIds = new Set();
   state.dueAttentionFilter = 'all';
-  state.geminiOpen = false;
-  state.geminiMessages = [];
-  state.geminiDraft = '';
-  state.geminiAttachments = [];
-  state.geminiStreaming = false;
-  state.geminiChats = [];
-  state.activeGeminiChatId = null;
-  state.activeGeminiChatTitle = '';
-  state.geminiHistoryOpen = false;
-  geminiHistoryToggledByUser = false;
-  state.aiSubscription = null;
-  state.aiPaymentRequest = null;
-  state.adminAiRequests = [];
-  state.adminAiLoading = false;
-  state.adminAiError = '';
+  state.announcementsCollapsed = false;
   state.adminPresenceUsers = [];
   state.adminPresenceLoading = false;
   state.adminPresenceError = '';
@@ -1640,7 +1483,6 @@ function resetWorkspaceStateForAccountSwitch() {
   state.cloudCanvasLoaded = false;
   state.canvasSyncing = false;
   state.canvasSyncError = null;
-  icsStaleBootRefreshAttemptedUid = '';
   state.showOlderAnnouncements = false;
   state.dismissedAnnouncementIds = new Set();
   state.reminderSavedAtMs = 0;
@@ -1698,7 +1540,7 @@ async function handleSignOut() {
 }
 
 function isCanvasConnected() {
-  return Boolean(state.canvasConn && (state.canvasConn.accessToken || state.canvasConn.icsFeedUrl));
+  return Boolean(state.canvasConn && state.canvasConn.accessToken);
 }
 
 function getLatestSyncedCanvasTimestampMs() {
@@ -1742,12 +1584,8 @@ function getCanvasConnectionState(nowMs = Date.now()) {
   const isStale = isCanvasSyncStale(lastSyncMillis, nowMs);
   const exactLastSynced = lastSyncMillis ? formatExactDateTime(lastSyncMillis) : '';
   const hasToken = Boolean(state.canvasConn?.accessToken);
-  const hasIcs = Boolean(state.canvasConn?.icsFeedUrl);
   if (hasToken) {
     return { mode: 'connected', connectionType: 'token', lastSyncMillis, isStale, exactLastSynced };
-  }
-  if (hasIcs) {
-    return { mode: 'connected', connectionType: 'ics', lastSyncMillis, isStale, exactLastSynced };
   }
   const hasSyncedData =
     (state.courses && state.courses.length > 0) ||
@@ -1837,33 +1675,14 @@ function stopCanvasAutoSyncLoop() {
   }
 }
 
-function maybeAutoRefreshStaleIcsOnLoad(uid) {
-  if (!uid || state.user?.uid !== uid) return false;
-  if (!state.canvasConn?.icsFeedUrl || state.canvasConn?.accessToken) return false;
-  if (state.canvasSyncing) return false;
-  if (icsStaleBootRefreshAttemptedUid === uid) return false;
-  const last = getLatestSyncedCanvasTimestampMs();
-  if (!last || isCanvasSyncStale(last) || Date.now() - last > CANVAS_BOOT_STALE_MS) {
-    icsStaleBootRefreshAttemptedUid = uid;
-    runCanvasSync({ silent: true });
-    return true;
-  }
-  return false;
-}
-
 function startCanvasAutoSyncLoop({ triggerIfStale = false } = {}) {
   stopCanvasAutoSyncLoop();
   if (!state.user || !isCanvasConnected()) return;
 
   if (triggerIfStale) {
-    const isIcsOnly = Boolean(state.canvasConn?.icsFeedUrl && !state.canvasConn?.accessToken);
-    if (isIcsOnly) {
-      maybeAutoRefreshStaleIcsOnLoad(state.user.uid);
-    } else {
-      const last = getLatestSyncedCanvasTimestampMs();
-      if (Date.now() - last > CANVAS_BOOT_STALE_MS) {
-        runCanvasSync({ silent: true });
-      }
+    const last = getLatestSyncedCanvasTimestampMs();
+    if (Date.now() - last > CANVAS_BOOT_STALE_MS) {
+      runCanvasSync({ silent: true });
     }
   }
 
@@ -1882,13 +1701,10 @@ function startCanvasAutoSyncLoop({ triggerIfStale = false } = {}) {
 function renderStaleCanvasBanner(canvasState) {
   if (!canvasState?.isStale || state.canvasSyncing) return null;
   const exactText = canvasState.exactLastSynced || formatLastSynced(canvasState.lastSyncMillis);
-  const isIcs = canvasState.mode === 'connected' && canvasState.connectionType === 'ics';
   const isToken = canvasState.mode === 'connected' && canvasState.connectionType === 'token';
-  const bodyCopy = isIcs
-    ? `Calendar feed (.ics) was last synced on ${exactText} (over 24 hours ago). Refresh your feed or reconnect your calendar URL — no access token required.`
-    : isToken
-      ? `Canvas data was last synced on ${exactText} (over 24 hours ago). Sync now or reconnect to refresh your latest assignments and grades.`
-      : `Canvas data was last synced on ${exactText} (over 24 hours ago) and no Canvas token is saved on this device. Reconnect to refresh your latest assignments and grades.`;
+  const bodyCopy = isToken
+    ? `Canvas data was last synced on ${exactText} (over 24 hours ago). Sync now or reconnect to refresh your latest assignments and grades.`
+    : `Canvas data was last synced on ${exactText} (over 24 hours ago) and no Canvas token is saved on this device. Reconnect to refresh your latest assignments and grades.`;
 
   return el(
     'div',
@@ -1907,7 +1723,7 @@ function renderStaleCanvasBanner(canvasState) {
     el(
       'div',
       { className: 'stale-sync-banner-actions' },
-      isIcs || isToken
+      isToken
         ? el(
             'button',
             {
@@ -1917,14 +1733,14 @@ function renderStaleCanvasBanner(canvasState) {
               onClick: () => runCanvasSync({ silent: false })
             },
             icon('refresh', 14),
-            isIcs ? 'Refresh Feed' : 'Sync Now'
+            'Sync Now'
           )
         : null,
       el(
         'button',
         {
           type: 'button',
-          className: isIcs || isToken ? 'btn btn-outline btn-sm' : 'btn btn-tonal btn-sm',
+          className: isToken ? 'btn btn-outline btn-sm' : 'btn btn-tonal btn-sm',
           onClick: () => openModal({ type: 'canvasConnect' })
         },
         icon('refresh', 14),
@@ -2084,6 +1900,10 @@ function attachWorkspaceSubscription(user) {
     },
     onProfile: (profile, meta) => {
       if (state.user?.uid !== user.uid) return;
+      // Only accept a profile record that explicitly belongs to this signed-in user (prevents stale/cross-profile name leakage)
+      if (profile && profile.userId && String(profile.userId) !== String(user.uid)) {
+        return;
+      }
       state.profile = profile;
       state.workspaceLoaded = true;
       if (!profile && meta && !meta.fromCache) {
@@ -2188,22 +2008,12 @@ function attachWorkspaceSubscription(user) {
       }
       render();
     },
-    onAiSubscription: (sub, meta) => {
-      if (state.user?.uid !== user.uid) return;
-      state.aiSubscription = mergeIncomingAiSubscription(state.aiSubscription, sub, meta);
-      render();
-    },
-    onAiPaymentRequest: (req) => {
-      if (state.user?.uid !== user.uid) return;
-      state.aiPaymentRequest = req;
-      render();
-    },
     onCanvasIntegration: (cloudDoc) => {
       if (state.signOutBusy || deleteAccountInFlight || state.user?.uid !== user.uid) return;
       state.dismissedAnnouncementIds = loadDismissedAnnouncementIds(user.uid);
       const wasLoaded = state.cloudCanvasLoaded;
       const localConn = state.canvasConn;
-      // Cloud integration stores only non-secret metadata (and optional read-only ICS feed URL).
+      // Cloud integration stores only non-secret metadata.
       // Raw Canvas access tokens stay strictly on-device and are never overwritten by empty cloud fields.
       if (cloudDoc && typeof cloudDoc === 'object') {
         state.cloudCanvasMeta = {
@@ -2212,15 +2022,13 @@ function attachWorkspaceSubscription(user) {
           lastSyncMillis: Number(cloudDoc.lastSyncMillis) || 0,
           updatedAtMillis: Number(cloudDoc.updatedAtMillis) || 0
         };
-        const cloudIcs = String(cloudDoc.icsFeedUrl || '').trim();
         const localToken = String(localConn?.accessToken || '').trim();
-        const effectiveIcs = localToken ? '' : (cloudIcs || String(localConn?.icsFeedUrl || '').trim());
-        if (localToken || effectiveIcs) {
+        if (localToken) {
           const merged = {
             schoolHost: cloudDoc.schoolHost || localConn?.schoolHost || '',
             accessToken: localToken,
             proxyUrl: '',
-            icsFeedUrl: effectiveIcs,
+            icsFeedUrl: '',
             studentName: cloudDoc.studentName || localConn?.studentName || '',
             lastSyncMillis: Math.max(Number(cloudDoc.lastSyncMillis) || 0, Number(localConn?.lastSyncMillis) || 0),
             autoSyncEnabled: cloudDoc.autoSyncEnabled !== false,
@@ -2250,21 +2058,6 @@ function attachWorkspaceSubscription(user) {
           state.cloudCanvasLoaded = true;
         }
       }
-    },
-    onGeminiChats: (chats, meta) => {
-      if (state.user?.uid !== user.uid) return;
-      if (meta?.fromCache && chats.length === 0 && state.geminiChats.length > 0) {
-        return;
-      }
-      state.geminiChats = chats;
-      saveCachedGeminiChats(user.uid, chats);
-      if (state.activeGeminiChatId) {
-        const active = chats.find((c) => (c.chatId || c.docId) === state.activeGeminiChatId);
-        if (active && active.title) {
-          state.activeGeminiChatTitle = active.title;
-        }
-      }
-      render();
     },
     onError: (msg) => {
       if (state.user?.uid !== user.uid) return;
@@ -2353,19 +2146,13 @@ async function runCanvasSync({ silent = false } = {}) {
 
   try {
     syncedSnapshot = await withFirestoreTimeout(
-      conn.accessToken
-        ? fetchCanvasSnapshot({
-            schoolHost: conn.schoolHost,
-            accessToken: conn.accessToken,
-            proxyUrl: effectiveProxy,
-            skipUserProfile: Boolean(conn.studentName),
-            getFirebaseIdToken: () => getCurrentFirebaseIdToken(false)
-          })
-        : fetchCanvasIcsViaProxy({
-            icsFeedUrl: conn.icsFeedUrl,
-            proxyUrl: effectiveProxy,
-            getFirebaseIdToken: () => getCurrentFirebaseIdToken(false)
-          }),
+      fetchCanvasSnapshot({
+        schoolHost: conn.schoolHost,
+        accessToken: conn.accessToken,
+        proxyUrl: effectiveProxy,
+        skipUserProfile: Boolean(conn.studentName),
+        getFirebaseIdToken: () => getCurrentFirebaseIdToken(false)
+      }),
       22000,
       'Canvas sync'
     );
@@ -2427,7 +2214,7 @@ async function runCanvasSync({ silent = false } = {}) {
   }
 }
 
-async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFeedUrl, sessionOnly = false }) {
+async function handleConnectAndSyncCanvas({ schoolHost, accessToken, sessionOnly = false }) {
   if (!state.user || state.signOutBusy || deleteAccountInFlight) {
     throw new Error('Sign in with Google first to sync Canvas.');
   }
@@ -2439,19 +2226,13 @@ async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFe
   }
 
   const snapshot = await withFirestoreTimeout(
-    mode === 'token'
-      ? fetchCanvasSnapshot({
-          schoolHost,
-          accessToken,
-          proxyUrl: effectiveProxy,
-          skipUserProfile: false,
-          getFirebaseIdToken: () => getCurrentFirebaseIdToken(false)
-        })
-      : fetchCanvasIcsViaProxy({
-          icsFeedUrl,
-          proxyUrl: effectiveProxy,
-          getFirebaseIdToken: () => getCurrentFirebaseIdToken(false)
-        }),
+    fetchCanvasSnapshot({
+      schoolHost,
+      accessToken,
+      proxyUrl: effectiveProxy,
+      skipUserProfile: false,
+      getFirebaseIdToken: () => getCurrentFirebaseIdToken(false)
+    }),
     22000,
     'Canvas connection'
   );
@@ -2471,8 +2252,8 @@ async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFe
 
   const nextConn = {
     schoolHost: snapshot.schoolHost || schoolHost || '',
-    accessToken: mode === 'token' ? accessToken : '',
-    icsFeedUrl: mode === 'ics' ? icsFeedUrl : '',
+    accessToken,
+    icsFeedUrl: '',
     proxyUrl: '',
     studentName: snapshot.studentName || '',
     lastSyncMillis: Date.now(),
@@ -2502,16 +2283,6 @@ async function handleConnectAndSyncCanvas({ mode, schoolHost, accessToken, icsFe
     }
   };
   pendingCloudCanvasMirror = { uid, sessionGen, snapshot: replaceSnapshot, conn: nextConn };
-  flushPendingCanvasCloudMirror({ showFeedback: false });
-}
-
-async function handleImportIcsSnapshot(snapshot) {
-  if (!state.user) throw new Error('Sign in with Google first to import deadlines.');
-  const uid = state.user.uid;
-  applyCanvasSnapshotLocally(uid, snapshot);
-  showToast(`Imported ${snapshot.items.length} deadlines from .ics file`);
-  render();
-  pendingCloudCanvasMirror = { uid, snapshot, conn: state.canvasConn };
   flushPendingCanvasCloudMirror({ showFeedback: false });
 }
 
@@ -2713,325 +2484,12 @@ function makeMsgId(prefix) {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function geminiChatsCacheKey(uid) {
-  return `duetoday_gemini_chats_v1_${uid || 'anon'}`;
-}
-
-function loadCachedGeminiChats(uid) {
-  if (!uid) return [];
-  try {
-    const raw = localStorage.getItem(geminiChatsCacheKey(uid));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveCachedGeminiChats(uid, chats) {
-  if (!uid) return;
-  try {
-    localStorage.setItem(geminiChatsCacheKey(uid), JSON.stringify((chats || []).slice(0, 60)));
-  } catch {
-    // Ignore storage quota warnings
-  }
-}
-
-function makeGeminiChatId() {
-  return `chat_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function generateGeminiChatTitle(messages, fallback = 'New Chat') {
-  const firstUser = (messages || []).find((m) => m.role === 'user' && (m.text || '').trim());
-  const source = (firstUser?.text || (messages || []).find((m) => (m.text || '').trim())?.text || fallback || 'New Chat')
-    .replace(/\r?\n+/g, ' ')
-    .replace(/^[#\-*•>\s]+/, '')
-    .replace(/[*_`]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!source) return 'New Chat';
-  return source.length > 56 ? `${source.slice(0, 55).trim()}…` : source;
-}
-
-function generateGeminiChatPreview(messages) {
-  const candidates = (messages || []).filter((m) => !m.isStreaming && !m.isError && (m.text || '').trim());
-  const last = candidates[candidates.length - 1];
-  if (!last) return '';
-  const cleaned = String(last.text || '')
-    .replace(/\r?\n+/g, ' ')
-    .replace(/[*_`#]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return cleaned.length > 140 ? `${cleaned.slice(0, 139).trim()}…` : cleaned;
-}
-
-function encodeGeminiMessagesJson(messages) {
-  const persistable = (messages || [])
-    .filter((m) => !m.isStreaming && !m.isError && ((m.text || '').trim() || (m.attachments && m.attachments.length)))
-    .slice(-200)
-    .map((m) => {
-      const entry = {
-        id: String(m.id || makeMsgId(m.role === 'user' ? 'user' : 'ai')),
-        role: m.role === 'user' ? 'user' : 'assistant',
-        text: String(m.text || '')
-      };
-      if (m.savedAsNote) entry.savedAsNote = true;
-      if (Array.isArray(m.attachments) && m.attachments.length) {
-        entry.attachments = m.attachments.slice(0, 5).map((att) => ({
-          name: String(att.name || 'Attachment').slice(0, 120),
-          badge: String(att.badge || (att.previewUrl || att.kind === 'image' ? 'IMG' : 'FILE')).slice(0, 12),
-          mimeType: String(att.mimeType || '').slice(0, 80)
-        }));
-      }
-      if (Array.isArray(m.webSources) && m.webSources.length) {
-        entry.webSources = m.webSources.slice(0, 8).map((src) => ({
-          title: String(src.title || 'Web source').slice(0, 80),
-          uri: String(src.uri || '').slice(0, 400)
-        }));
-      }
-      if (Array.isArray(m.searchQueries) && m.searchQueries.length) {
-        entry.searchQueries = m.searchQueries.slice(0, 4).map((q) => String(q || '').slice(0, 120));
-      }
-      return entry;
-    });
-
-  let working = persistable;
-  let json = JSON.stringify(working);
-  while (json.length > 190000 && working.length > 1) {
-    working = working.slice(1);
-    json = JSON.stringify(working);
-  }
-  if (json.length > 190000 && working.length === 1) {
-    working = [{ ...working[0], text: working[0].text.slice(0, 180000) }];
-    json = JSON.stringify(working);
-  }
-  return { messagesJson: json, messageCount: working.length };
-}
-
-function decodeGeminiMessagesJson(rawJson) {
-  if (!rawJson || typeof rawJson !== 'string') return [];
-  try {
-    const parsed = JSON.parse(rawJson);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((m) => m && typeof m === 'object')
-      .map((m, idx) => ({
-        id: String(m.id || `msg_${idx}_${Date.now()}`),
-        role: m.role === 'user' ? 'user' : 'assistant',
-        text: String(m.text || ''),
-        isStreaming: false,
-        isError: false,
-        savedAsNote: Boolean(m.savedAsNote),
-        attachments: Array.isArray(m.attachments)
-          ? m.attachments.map((att, aIdx) => ({
-              id: `att_${idx}_${aIdx}`,
-              name: String(att.name || 'Attachment'),
-              badge: String(att.badge || 'FILE'),
-              mimeType: String(att.mimeType || '')
-            }))
-          : [],
-        webSources: Array.isArray(m.webSources)
-          ? m.webSources
-              .filter((s) => s && typeof s.uri === 'string' && /^https?:\/\//i.test(s.uri))
-              .slice(0, 8)
-              .map((s) => ({ title: String(s.title || 'Web source').slice(0, 80), uri: String(s.uri) }))
-          : [],
-        searchQueries: Array.isArray(m.searchQueries)
-          ? m.searchQueries.map((q) => String(q || '').trim()).filter(Boolean).slice(0, 4)
-          : []
-      }));
-  } catch {
-    return [];
-  }
-}
-
-function persistActiveGeminiChat({ titleOverride = '' } = {}) {
-  const uid = state.user?.uid;
-  const { messagesJson, messageCount } = encodeGeminiMessagesJson(state.geminiMessages);
-  if (messageCount === 0) return;
-
-  const nowMs = Date.now();
-  const chatId = state.activeGeminiChatId || makeGeminiChatId();
-  const existing = state.geminiChats.find((c) => (c.chatId || c.docId) === chatId);
-  const resolvedTitle = (
-    String(titleOverride || '').trim() ||
-    existing?.title?.trim() ||
-    String(state.activeGeminiChatTitle || '').trim() ||
-    generateGeminiChatTitle(state.geminiMessages)
-  ).slice(0, 160);
-
-  const record = {
-    docId: chatId,
-    chatId,
-    userId: uid || '',
-    title: resolvedTitle || 'New Chat',
-    preview: generateGeminiChatPreview(state.geminiMessages),
-    messagesJson,
-    messageCount,
-    createdAtMillis: Number(existing?.createdAtMillis || nowMs),
-    updatedAtMillis: nowMs
-  };
-
-  state.activeGeminiChatId = chatId;
-  state.activeGeminiChatTitle = record.title;
-  state.geminiChats = [
-    record,
-    ...state.geminiChats.filter((c) => (c.chatId || c.docId) !== chatId)
-  ].sort((a, b) => Number(b.updatedAtMillis || 0) - Number(a.updatedAtMillis || 0));
-
-  if (uid) {
-    saveCachedGeminiChats(uid, state.geminiChats);
-    saveGeminiChatCloud(uid, record).catch((err) => {
-      console.warn('Could not sync Gemini chat to cloud:', err?.message || err);
-    });
-  }
-}
-
-function handleNewGeminiChat() {
-  if (state.geminiStreaming) return;
-  state.activeGeminiChatId = null;
-  state.activeGeminiChatTitle = '';
-  state.geminiMessages = [];
-  state.geminiDraft = '';
-  state.geminiAttachments = [];
-  if (window.innerWidth < 980) {
-    state.geminiHistoryOpen = false;
-  }
-  pendingFocusGeminiInput = true;
-  render();
-}
-
-function handleSelectSavedGeminiChat(chatId) {
-  if (state.geminiStreaming || !chatId) return;
-  const target = state.geminiChats.find((c) => (c.chatId || c.docId) === chatId);
-  if (!target) return;
-  state.activeGeminiChatId = target.chatId || target.docId;
-  state.activeGeminiChatTitle = (target.title || '').trim() || 'New Chat';
-  state.geminiMessages = decodeGeminiMessagesJson(target.messagesJson);
-  state.geminiDraft = '';
-  state.geminiAttachments = [];
-  if (window.innerWidth < 980) {
-    state.geminiHistoryOpen = false;
-  }
-  render();
-}
-
-async function handleRenameSavedGeminiChat(chatId, nextTitle) {
-  if (!chatId) return;
-  const cleanTitle = String(nextTitle || '').trim().slice(0, 160);
-  if (!cleanTitle) return;
-  const target = state.geminiChats.find((c) => (c.chatId || c.docId) === chatId);
-  if (!target) return;
-
-  const updated = {
-    ...target,
-    title: cleanTitle,
-    updatedAtMillis: Date.now()
-  };
-
-  state.geminiChats = [
-    updated,
-    ...state.geminiChats.filter((c) => (c.chatId || c.docId) !== chatId)
-  ].sort((a, b) => Number(b.updatedAtMillis || 0) - Number(a.updatedAtMillis || 0));
-
-  if (state.activeGeminiChatId === chatId) {
-    state.activeGeminiChatTitle = cleanTitle;
-  }
-
-  const uid = state.user?.uid;
-  if (uid) {
-    saveCachedGeminiChats(uid, state.geminiChats);
-    try {
-      await saveGeminiChatCloud(uid, updated);
-    } catch (err) {
-      console.warn('Could not rename Gemini chat in cloud:', err?.message || err);
-    }
-  }
-  showToast('Chat renamed');
-  render();
-}
-
-async function handleDeleteSavedGeminiChat(chatId) {
-  if (!chatId || state.geminiStreaming) return;
-  state.geminiChats = state.geminiChats.filter((c) => (c.chatId || c.docId) !== chatId);
-  if (state.activeGeminiChatId === chatId) {
-    state.activeGeminiChatId = null;
-    state.activeGeminiChatTitle = '';
-    state.geminiMessages = [];
-    state.geminiDraft = '';
-    state.geminiAttachments = [];
-  }
-  const uid = state.user?.uid;
-  if (uid) {
-    saveCachedGeminiChats(uid, state.geminiChats);
-    try {
-      await deleteGeminiChatCloud(uid, chatId);
-    } catch (err) {
-      console.warn('Could not delete Gemini chat from cloud:', err?.message || err);
-    }
-  }
-  showToast('Chat deleted');
-  render();
-}
-
-let lastAdminAlertedReceiptTs = 0;
-
-function countAdminAttentionRequests(requests) {
-  return (requests || []).filter((r) => {
-    const st = String(r?.status || '').toUpperCase();
-    return st === 'PENDING' || (st === 'AUTO_APPROVED' && Boolean(r?.needsAdminReview));
-  }).length;
-}
-
-async function refreshAdminAiRequests({ silent = false } = {}) {
-  if (!isAdminUser(state.user)) return;
-  state.adminAiLoading = true;
-  state.adminAiError = '';
-  if (state.modal?.type === 'adminAi') renderModal();
-  try {
-    state.adminAiRequests = await fetchAllAiPaymentRequestsAdmin();
-    state.adminNeedsEmailVerification = false;
-    state.adminVerificationEmailSent = false;
-    if (silent) {
-      const attention = (state.adminAiRequests || []).filter((r) => {
-        const st = String(r?.status || '').toUpperCase();
-        return st === 'PENDING' || (st === 'AUTO_APPROVED' && Boolean(r?.needsAdminReview));
-      });
-      const newestTs = attention.reduce(
-        (mx, r) => Math.max(mx, Number(r?.updatedAtMillis || r?.createdAtMillis || 0)),
-        0
-      );
-      if (attention.length > 0 && newestTs > lastAdminAlertedReceiptTs) {
-        lastAdminAlertedReceiptTs = newestTs;
-        const autoCnt = attention.filter((r) => String(r?.status || '').toUpperCase() === 'AUTO_APPROVED').length;
-        const pendCnt = attention.filter((r) => String(r?.status || '').toUpperCase() === 'PENDING').length;
-        const msg =
-          autoCnt > 0 && pendCnt > 0
-            ? `AlipayHK Admin: ${autoCnt} auto-unlocked receipt(s) & ${pendCnt} pending to check.`
-            : autoCnt > 0
-              ? `AlipayHK Admin: ${autoCnt} auto-unlocked receipt(s) ready for review.`
-              : `AlipayHK Admin: ${pendCnt} payment request(s) waiting for review.`;
-        showToast(msg);
-      }
-    }
-  } catch (err) {
-    state.adminNeedsEmailVerification = err?.code === 'ADMIN_EMAIL_UNVERIFIED';
-    state.adminAiError = err?.message || 'Could not load student payment requests.';
-    if (!silent) showToast(state.adminAiError);
-  } finally {
-    state.adminAiLoading = false;
-    render();
-    if (state.modal?.type === 'adminAi') renderModal();
-  }
-}
-
 async function handleSendAdminVerificationEmail() {
   try {
     await sendAdminVerificationEmailCloud();
     state.adminVerificationEmailSent = true;
     showToast('Verification email sent! Check your inbox, then click I Verified.');
-    if (state.modal?.type === 'adminAi') renderModal();
+    if (state.modal?.type === 'adminPresence') renderModal();
   } catch (err) {
     showToast(err?.message || 'Could not send verification email.');
   }
@@ -3041,7 +2499,7 @@ async function refreshAdminPresence({ silent = false } = {}) {
   if (!isAdminUser(state.user)) return;
   state.adminPresenceLoading = true;
   state.adminPresenceError = '';
-  if (state.modal?.type === 'adminAi') renderModal();
+  if (state.modal?.type === 'adminPresence') renderModal();
   try {
     state.adminPresenceUsers = await fetchAllUserPresenceAdmin();
     state.adminNeedsEmailVerification = false;
@@ -3049,14 +2507,13 @@ async function refreshAdminPresence({ silent = false } = {}) {
   } catch (err) {
     if (err?.code === 'ADMIN_EMAIL_UNVERIFIED') {
       state.adminNeedsEmailVerification = true;
-      state.adminAiError = err?.message || state.adminAiError;
     }
     state.adminPresenceError = err?.message || 'Could not load active users.';
     if (!silent) showToast(state.adminPresenceError);
   } finally {
     state.adminPresenceLoading = false;
     render();
-    if (state.modal?.type === 'adminAi') renderModal();
+    if (state.modal?.type === 'adminPresence') renderModal();
   }
 }
 
@@ -3065,83 +2522,13 @@ async function refreshAdminPanel({ silent = false } = {}) {
   await refreshAdminPresence({ silent });
 }
 
-function openAdminAiModal() {
+function openAdminPresenceModal() {
   if (!isAdminUser(state.user)) return;
-  state.adminModalTab = 'presence';
-  openModal({ type: 'adminAi' });
+  openModal({ type: 'adminPresence' });
   refreshAdminPanel({ silent: false });
 }
 
-async function handleSubmitAiPaymentRequest({
-  requestedPlan,
-  alipayNote,
-  alipayPhone,
-  receiptImageBase64 = '',
-  receiptHash = '',
-  aiVerified = false,
-  aiSummary = '',
-  aiExtractedAmountHkd = 0
-}) {
-  if (!state.user) return;
-  await submitAiPaymentRequestCloud(state.user, {
-    requestedPlan,
-    alipayNote,
-    alipayPhone,
-    receiptImageBase64,
-    receiptHash,
-    aiVerified,
-    aiSummary,
-    aiExtractedAmountHkd
-  });
-  const labelMap = {
-    BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
-    NEON: 'Neon 4 (HK$20 · 50 req / 30d)',
-    HYDROGEN: 'Hydrogen 4 (HK$15 · 100 req / 30d)',
-    FLASH_38: 'Flash 3.8 (HK$8 · 100 req / 30d)',
-    TOPUP_100: '+100 Requests Top-Up (HK$5 · Flash / Hydrogen)'
-  };
-  const label = labelMap[requestedPlan] || 'All-in-One Bundle (HK$50)';
-  showToast(`Payment request sent for ${label}! Waiting for admin review.`);
-  render();
-}
-
-async function handleAutoUnlockWithReceipt({
-  requestedPlan,
-  alipayNote,
-  alipayPhone,
-  verification
-}) {
-  if (!state.user) return;
-  const updatedSub = await submitAutoVerifiedAiPaymentCloud(state.user, {
-    requestedPlan,
-    alipayNote,
-    alipayPhone,
-    receiptImageBase64: verification.previewBase64DataUrl,
-    receiptHash: verification.receiptHash,
-    aiSummary: verification.summary,
-    aiExtractedAmountHkd: verification.extractedAmountHkd
-  });
-  if (updatedSub) {
-    state.aiSubscription = updatedSub;
-  }
-  state.geminiTopUpOpen = false;
-  state.geminiPaywallPreselect = null;
-  const labelMap = {
-    BUNDLE_ALL: 'All-in-One Bundle',
-    NEON: 'Neon 4',
-    HYDROGEN: 'Hydrogen 4',
-    FLASH_38: 'Flash 3.8',
-    TOPUP_100: '+100 Requests Top-Up'
-  };
-  showToast(`Receipt verified & submitted for ${labelMap[requestedPlan] || 'Gemini Study Helper'} admin activation!`);
-  render();
-}
-
 function handleReturnToMainWebsite() {
-  if (pendingGeminiCloseTimer) {
-    clearTimeout(pendingGeminiCloseTimer);
-    pendingGeminiCloseTimer = null;
-  }
   if (pendingNoteDetailCloseTimer) {
     clearTimeout(pendingNoteDetailCloseTimer);
     pendingNoteDetailCloseTimer = null;
@@ -3151,7 +2538,6 @@ function handleReturnToMainWebsite() {
     pendingItemDetailCloseTimer = null;
   }
   landingAnimDone = false;
-  state.geminiOpen = false;
   state.detailNoteDocId = null;
   clearDetailItemState();
   state.showLanding = true;
@@ -3543,15 +2929,9 @@ function render() {
     activeEl &&
     activeEl.tagName === 'INPUT' &&
     activeEl.type === 'search' &&
-    state.activeTab === 'due' &&
-    !state.geminiOpen;
-  const restoreGeminiInput =
-    activeEl &&
-    activeEl.tagName === 'TEXTAREA' &&
-    activeEl.classList.contains('ai-composer-input') &&
-    state.geminiOpen;
-  const selStart = (restoreDueSearch || restoreGeminiInput) ? activeEl.selectionStart : null;
-  const selEnd = (restoreDueSearch || restoreGeminiInput) ? activeEl.selectionEnd : null;
+    state.activeTab === 'due';
+  const selStart = restoreDueSearch ? activeEl.selectionStart : null;
+  const selEnd = restoreDueSearch ? activeEl.selectionEnd : null;
 
   dueAttentionHost = null;
   dueCourseWrapHost = null;
@@ -3641,6 +3021,7 @@ function render() {
         onOpenIosGuide: () => openModal({ type: 'ios' }),
         onOpenFeedback: ({ category = 'bug' } = {}) => openModal({ type: 'feedback', initialCategory: category }),
         onOpenPrivacy: openPrivacyModal,
+        onOpenTerms: openTermsModal,
         onOpenAccessibility: openAccessibilityModalWithLinks
       })
     );
@@ -3676,14 +3057,9 @@ function render() {
     newRail.scrollTop = prevRailScrollTop;
   }
 
-  const shouldFocusGeminiComposer = pendingFocusGeminiInput && state.geminiOpen && !state.geminiTopUpOpen && !state.modal;
-  pendingFocusGeminiInput = false;
-
   const restoreTarget = restoreDueSearch
     ? appRoot.querySelector('input[type="search"]')
-    : restoreGeminiInput
-      ? appRoot.querySelector('textarea.ai-composer-input')
-      : null;
+    : null;
   if (restoreTarget && !restoreTarget.disabled) {
     restoreTarget.focus();
     if (selStart != null && selEnd != null) {
@@ -3692,17 +3068,6 @@ function render() {
       } catch {
         // Ignore unsupported selection APIs
       }
-    }
-  } else if (shouldFocusGeminiComposer) {
-    const geminiTextarea = appRoot.querySelector('textarea.ai-composer-input');
-    if (geminiTextarea && !geminiTextarea.disabled) {
-      requestAnimationFrame(() => {
-        try {
-          geminiTextarea.focus({ preventScroll: true });
-        } catch {
-          geminiTextarea.focus();
-        }
-      });
     }
   }
   notifyLiquidGlassLayout(state.theme);
@@ -3973,7 +3338,7 @@ function renderWorkspaceShell(navAnim) {
   }
 
   let assignmentDetailOverlay = null;
-  if (state.detailItemKey && !state.geminiOpen && !state.detailNoteDocId) {
+  if (state.detailItemKey && !state.detailNoteDocId) {
     const detailItem =
       state.items.find(
         (it) =>
@@ -4023,7 +3388,7 @@ function renderWorkspaceShell(navAnim) {
   }
 
   const skipLink = el('a', { href: '#main-content', className: 'skip-link' }, 'Skip to main content');
-  return el('div', { className: 'workspace-shell' }, skipLink, desktopRail, main, fab, screenDock, mobileNav, assignmentDetailOverlay, noteDetailOverlay, geminiOverlay);
+  return el('div', { className: 'workspace-shell' }, skipLink, desktopRail, main, fab, mobileNav, assignmentDetailOverlay, noteDetailOverlay);
 }
 
 function renderMobileFab() {
@@ -4093,18 +3458,17 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   }
   lastProgressPct = progressPct;
 
-  const firstName = extractGreetingName(state.profile?.displayName || state.user?.displayName || 'Student');
+  const greetingName = resolveGreetingName({
+    user: state.user,
+    profile: state.profile,
+    canvasStudentName: state.canvasConn?.studentName || state.cloudCanvasMeta?.studentName || ''
+  });
   const canvasState = getCanvasConnectionState();
-  const isIcsMode = canvasState.mode === 'connected' && canvasState.connectionType === 'ics';
   const syncSubtitle =
     canvasState.mode === 'connected'
-      ? isIcsMode
-        ? state.canvasSyncing
-          ? 'Calendar feed (.ics) · Refreshing…'
-          : `Calendar feed (.ics) · ${canvasState.isStale ? `Last synced ${canvasState.exactLastSynced}` : `Synced ${formatLastSynced(canvasState.lastSyncMillis)}`}`
-        : canvasState.isStale
-          ? `Last synced ${canvasState.exactLastSynced}`
-          : `Synced ${formatLastSynced(canvasState.lastSyncMillis)}`
+      ? canvasState.isStale
+        ? `Last synced ${canvasState.exactLastSynced}`
+        : `Synced ${formatLastSynced(canvasState.lastSyncMillis)}`
       : canvasState.mode === 'synced_no_local_token'
         ? `Canvas synced • Token not on this device${canvasState.lastSyncMillis ? ` · Last synced ${canvasState.isStale ? canvasState.exactLastSynced : formatLastSynced(canvasState.lastSyncMillis)}` : ''}`
         : 'Canvas not linked yet';
@@ -4122,7 +3486,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
           'div',
           { className: 'stack-sm', style: { gap: '2px', minWidth: '0' } },
           el('span', { className: 'eyebrow' }, formatHeaderDate(nowMs)),
-          el('h1', { className: 'heading-lg' }, `Hi, ${firstName}`),
+          el('h1', { className: 'heading-lg' }, greetingName ? `Hi, ${greetingName}` : 'Hi'),
           el(
             'span',
             { className: 'sync-status-pill' },
@@ -4146,7 +3510,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
                 onClick: () => runCanvasSync({ silent: false })
               },
               icon('refresh', 16),
-              state.canvasSyncing ? 'Syncing…' : isIcsMode ? 'Refresh Feed' : 'Sync Canvas'
+              state.canvasSyncing ? 'Syncing…' : 'Sync Canvas'
             )
           : canvasState.mode === 'synced_no_local_token'
             ? el(
@@ -4412,7 +3776,7 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
   todayGrid.appendChild(tasksBand);
   todayGrid.appendChild(classesBand);
 
-  // Canvas Course Announcements (full-width responsive band so cards never squish)
+  // Canvas Course Announcements (collapsible with persisted preference and visible count)
   if (state.announcements.length) {
     const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
     const nonDismissedAnns = state.announcements.filter((a) => !state.dismissedAnnouncementIds.has(announcementStableKey(a)));
@@ -4421,10 +3785,16 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       ? nonDismissedAnns
       : nonDismissedAnns.filter((a) => !a.postedAtMillis || nowMs - Number(a.postedAtMillis) <= THIRTY_DAYS_MS);
     const unreadAnnCount = visibleAnns.filter((a) => !a.read).length;
-    const annHeading = unreadAnnCount > 0 ? `Announcements (${unreadAnnCount} unread)` : 'Announcements';
+    const isCollapsed = Boolean(state.announcementsCollapsed);
+    const headerMeta = formatAnnouncementsHeaderMeta({
+      totalCount: state.announcements.length,
+      visibleCount: visibleAnns.length,
+      unreadCount: unreadAnnCount,
+      collapsed: isCollapsed
+    });
 
     const announcementsBand = el('section', {
-      className: 'today-band today-band-announcements today-band-full stack-md',
+      className: `today-band today-band-announcements today-band-full stack-md${isCollapsed ? ' is-collapsed' : ''}`,
       'aria-label': 'Course announcements'
     });
     announcementsBand.appendChild(
@@ -4432,11 +3802,30 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
         el(
           'div',
           { className: 'section-header' },
-          el('h2', { className: 'heading-md' }, annHeading),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'announcements-collapse-btn',
+              'aria-expanded': String(!isCollapsed),
+              'aria-controls': 'today-announcements-panel',
+              onClick: () => {
+                saveAnnouncementsCollapsed(state.user?.uid, !isCollapsed);
+                render();
+              }
+            },
+            el('h2', { className: 'heading-md' }, headerMeta.heading),
+            el(
+              'span',
+              { className: unreadAnnCount > 0 ? 'badge badge-primary' : 'badge badge-neutral' },
+              headerMeta.countBadge
+            ),
+            el('span', { className: 'announcements-collapse-label muted' }, headerMeta.toggleLabel)
+          ),
           el(
             'div',
             { className: 'row-gap', style: { gap: '4px' } },
-            olderAnns.length > 0
+            !isCollapsed && olderAnns.length > 0
               ? el(
                   'button',
                   {
@@ -4464,46 +3853,59 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
         'today:ann-header'
       )
     );
-    if (visibleAnns.length) {
-      announcementsBand.appendChild(
-        el(
-          'div',
-          { className: 'announcements-grid' },
-          ...visibleAnns.slice(0, 3).map((ann) => markScrollReveal(renderAnnouncementRowCard(ann), `today:ann:${announcementStableKey(ann)}`))
-        )
-      );
-    } else {
-      announcementsBand.appendChild(
-        markScrollReveal(
+    const panelChildren = [];
+    if (!isCollapsed) {
+      if (visibleAnns.length) {
+        panelChildren.push(
           el(
             'div',
-            { className: 'card-subtle row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+            { className: 'announcements-grid' },
+            ...visibleAnns.slice(0, 3).map((ann) => markScrollReveal(renderAnnouncementRowCard(ann), `today:ann:${announcementStableKey(ann)}`))
+          )
+        );
+      } else {
+        panelChildren.push(
+          markScrollReveal(
             el(
-              'span',
-              { className: 'muted', style: { fontSize: '13.5px' } },
+              'div',
+              { className: 'card-subtle row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+              el(
+                'span',
+                { className: 'muted', style: { fontSize: '13.5px' } },
+                olderAnns.length > 0
+                  ? `No announcements from the last 30 days (${olderAnns.length} older hidden).`
+                  : 'All recent announcements dismissed.'
+              ),
               olderAnns.length > 0
-                ? `No announcements from the last 30 days (${olderAnns.length} older hidden).`
-                : 'All recent announcements dismissed.'
+                ? el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-outline btn-sm',
+                      onClick: () => {
+                        state.showOlderAnnouncements = true;
+                        render();
+                      }
+                    },
+                    `Show older (${olderAnns.length})`
+                  )
+                : null
             ),
-            olderAnns.length > 0
-              ? el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'btn btn-outline btn-sm',
-                    onClick: () => {
-                      state.showOlderAnnouncements = true;
-                      render();
-                    }
-                  },
-                  `Show older (${olderAnns.length})`
-                )
-              : null
-          ),
-          'today:ann-empty'
-        )
-      );
+            'today:ann-empty'
+          )
+        );
+      }
     }
+    announcementsBand.appendChild(
+      el(
+        'div',
+        {
+          id: 'today-announcements-panel',
+          hidden: isCollapsed
+        },
+        ...panelChildren
+      )
+    );
     todayGrid.appendChild(announcementsBand);
   }
 
@@ -4870,6 +4272,21 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
   }
 }
 
+function openAssignmentsForClassSession(session) {
+  if (!session) return;
+  const matchedCourse = findCourseForClassSession(session, state.courses);
+  state.dueFilter = 'todo';
+  state.dueAttentionFilter = 'all';
+  if (matchedCourse) {
+    state.dueCourseId = matchedCourse.courseId ?? matchedCourse.docId ?? null;
+    state.dueSearch = '';
+  } else {
+    state.dueCourseId = null;
+    state.dueSearch = String(session.courseCode || session.className || '').trim();
+  }
+  navigateToTab('due');
+}
+
 function renderClassCard(session, showLiveStatus) {
   const statusInfo = showLiveStatus
     ? evaluateClassStatusToday(session.startMinuteOfDay, session.endMinuteOfDay)
@@ -4883,25 +4300,43 @@ function renderClassCard(session, showLiveStatus) {
   const metaParts = [formatTimeRange(session.startMinuteOfDay, session.endMinuteOfDay)];
   if (session.location) metaParts.push(session.location);
   if (session.instructor) metaParts.push(session.instructor);
+  const classLabel = String(session.className || 'Class').trim() || 'Class';
 
   return el(
     'div',
-    {
-      className: 'item-card',
-      onClick: () => openModal({ type: 'class', session })
-    },
+    { className: 'item-card class-card-row' },
     el('div', { className: 'accent-bar', style: { backgroundColor: courseColor(session.colorIndex) } }),
     el(
-      'div',
-      { className: 'item-body' },
+      'button',
+      {
+        type: 'button',
+        className: 'class-card-main-btn',
+        'aria-label': `View assignments for ${classLabel}`,
+        onClick: () => openAssignmentsForClassSession(session)
+      },
       el(
         'div',
-        { className: 'row-between', style: { alignItems: 'flex-start' } },
-        el('h3', { className: 'item-title' }, session.className),
-        statusInfo ? el('span', { className: `badge ${badgeClass}` }, statusInfo.label) : null
-      ),
-      session.courseCode ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, session.courseCode) : null,
-      el('div', { className: 'item-meta' }, metaParts.join(' • '))
+        { className: 'item-body' },
+        el(
+          'div',
+          { className: 'row-between', style: { alignItems: 'flex-start', gap: '8px' } },
+          el('h3', { className: 'item-title' }, classLabel),
+          statusInfo ? el('span', { className: `badge ${badgeClass}` }, statusInfo.label) : null
+        ),
+        session.courseCode ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, session.courseCode) : null,
+        el('div', { className: 'item-meta' }, metaParts.join(' • '))
+      )
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-ghost btn-sm class-card-edit-btn',
+        'aria-label': `Edit ${classLabel}`,
+        onClick: () => openModal({ type: 'class', session })
+      },
+      icon('edit', 14),
+      'Edit'
     )
   );
 }
@@ -5796,7 +5231,8 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
     isAdminUser(state.user)
       ? markScrollReveal(
           (() => {
-            const onlineCount = (state.adminPresenceUsers || []).filter((u) => Boolean(u.online)).length;
+            const nowMs = Date.now();
+            const onlineCount = (state.adminPresenceUsers || []).filter((u) => isPresenceRecordOnline(u, nowMs)).length;
             const totalTracked = (state.adminPresenceUsers || []).length;
             return el(
               'div',
@@ -5821,7 +5257,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
               el(
                 'p',
                 { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
-                'See who is currently online across Web, iPhone PWA, and Android.'
+                'See who is currently online across Web, iPhone PWA, and Android. Online status expires automatically after 24 hours of inactivity.'
               ),
               el(
                 'div',
@@ -5831,7 +5267,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
                   {
                     type: 'button',
                     className: 'btn btn-primary btn-sm',
-                    onClick: openAdminAiModal
+                    onClick: openAdminPresenceModal
                   },
                   icon('shield', 16),
                   'View Online Users'
@@ -6306,6 +5742,16 @@ function renderDataAndPrivacyAccountCard() {
         'button',
         {
           type: 'button',
+          className: 'btn btn-outline btn-sm',
+          onClick: () => openModal({ type: 'feedback', initialCategory: 'bug' })
+        },
+        icon('mail', 15),
+        'Send feedback directly to DueToday'
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
           className: 'btn btn-danger btn-sm',
           disabled: deleteAccountInFlight,
           onClick: () => openModal({ type: 'deleteAccount' })
@@ -6329,7 +5775,15 @@ function renderDataAndPrivacyAccountCard() {
           },
           'Privacy & Security Policy'
         ),
-        el('a', { href: './terms.html', className: 'site-footer-link' }, 'Terms of Use'),
+        el(
+          'a',
+          {
+            href: './terms.html',
+            className: 'site-footer-link',
+            onClick: (e) => handleTermsLinkClick(e, openTermsModal)
+          },
+          'Terms of Use'
+        ),
         el(
           'a',
           {
@@ -6338,13 +5792,21 @@ function renderDataAndPrivacyAccountCard() {
             onClick: (e) => handleAccessibilityLinkClick(e, openAccessibilityModalWithLinks)
           },
           'Accessibility'
+        ),
+        el(
+          'a',
+          {
+            href: 'mailto:duetodaysupport@gmail.com',
+            className: 'site-footer-link'
+          },
+          'duetodaysupport@gmail.com'
         )
       ),
       el(
         'span',
         { className: 'mono muted', style: { fontSize: '12px' }, title: 'Installed DueToday web and Android versions' },
         state.buildInfo?.versionName
-          ? `DueToday Web ${getDisplayedWebVersion()} · Android v${state.buildInfo.versionName}${state.buildInfo.commitSha ? ` (${String(state.buildInfo.commitSha).slice(0, 7)})` : ''}`
+          ? `DueToday Web ${getDisplayedWebVersion()} · Android v${state.buildInfo.versionName}`
           : `DueToday Web ${getDisplayedWebVersion()}`
       )
     )
@@ -6354,12 +5816,9 @@ function renderDataAndPrivacyAccountCard() {
 function renderCanvasAccountCard() {
   const canvasState = getCanvasConnectionState();
   const connected = canvasState.mode === 'connected';
-  const isIcsOnly = connected && canvasState.connectionType === 'ics';
   const syncedNoLocalToken = canvasState.mode === 'synced_no_local_token';
   const conn = state.canvasConn;
-  const modeLabel = isIcsOnly
-    ? 'Canvas Calendar Feed (.ics · No Token Required)'
-    : 'Full Canvas API (Courses, Grades & Deadlines)';
+  const modeLabel = 'Read-Only Canvas API (Courses, Grades, Announcements & Deadlines)';
   const hostDisplay = conn?.schoolHost || state.cloudCanvasMeta?.schoolHost || state.profile?.canvasSchoolHost || '';
   const lastSyncDisplay = canvasState.isStale
     ? canvasState.exactLastSynced
@@ -6374,11 +5833,9 @@ function renderCanvasAccountCard() {
       el('h2', { className: 'heading-md' }, 'Canvas Auto-Sync'),
       el(
         'span',
-        { className: `badge ${connected ? (isIcsOnly ? 'badge-primary' : 'badge-tertiary') : syncedNoLocalToken ? 'badge-primary' : 'badge-neutral'}` },
+        { className: `badge ${connected ? 'badge-tertiary' : syncedNoLocalToken ? 'badge-primary' : 'badge-neutral'}` },
         connected
-          ? isIcsOnly
-            ? 'Calendar Feed (.ics)'
-            : 'Auto-Sync On'
+          ? 'Auto-Sync On'
           : syncedNoLocalToken
             ? 'Canvas synced • Token not on this device'
             : 'Not Connected'
@@ -6391,22 +5848,16 @@ function renderCanvasAccountCard() {
           el(
             'span',
             { style: { fontSize: '14px', fontWeight: '600' } },
-            isIcsOnly
-              ? hostDisplay
-                ? `${hostDisplay} • Calendar Feed (.ics)`
-                : 'Canvas Calendar Feed (.ics)'
-              : hostDisplay
-                ? `${hostDisplay}${conn.studentName ? ` • ${conn.studentName}` : ''}`
-                : modeLabel
+            hostDisplay
+              ? `${hostDisplay}${conn.studentName ? ` • ${conn.studentName}` : ''}`
+              : modeLabel
           ),
           el(
             'span',
             { className: 'muted', style: { fontSize: '13px', lineHeight: '1.5' } },
-            isIcsOnly
-              ? `${modeLabel} • Last synced: ${lastSyncDisplay} • Auto-refreshes deadlines when stale without requiring an access token.`
-              : conn.sessionOnly
-                ? `${modeLabel} • Last synced: ${lastSyncDisplay} • Session-only mode (token clears when this tab closes and is never stored in the cloud).`
-                : `${modeLabel} • Last synced: ${lastSyncDisplay} • Token stays strictly on this device (never uploaded to the cloud) and wipes automatically on Sign Out.`
+            conn.sessionOnly
+              ? `${modeLabel} • Last synced: ${lastSyncDisplay} • Session-only mode (token clears when this tab closes and is never stored in the cloud).`
+              : `${modeLabel} • Last synced: ${lastSyncDisplay} • Token stays strictly on this device (never uploaded to the cloud) and wipes automatically on Sign Out.`
           )
         )
       : syncedNoLocalToken
@@ -6427,7 +5878,7 @@ function renderCanvasAccountCard() {
         : el(
             'p',
             { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
-            'Connect your Canvas account directly on iPhone or Web to automatically sync courses, live grades, and deadlines in the background — or use a no-token Canvas .ics calendar feed.'
+            'Connect your Canvas account with a read-only device access token to automatically sync courses, announcements, live grades, and deadlines across Web, iPhone, and Android.'
           ),
     canvasState.isStale && !state.canvasSyncing ? renderStaleCanvasBanner(canvasState) : null,
     state.canvasSyncError
@@ -6456,7 +5907,7 @@ function renderCanvasAccountCard() {
               onClick: () => runCanvasSync({ silent: false })
             },
             icon('refresh', 16),
-            state.canvasSyncing ? 'Syncing Canvas…' : isIcsOnly ? 'Refresh Calendar Feed' : 'Sync Now'
+            state.canvasSyncing ? 'Syncing Canvas…' : 'Sync Now'
           )
         : null,
       el(
@@ -6551,7 +6002,6 @@ function renderModal() {
         onClose: closeModal,
         onExtract: extractScheduleLocallyFromScreenshots,
         onParseText: parseScheduleFromPlainText,
-        onParseIcs: parseScheduleFromIcs,
         onSaveDrafts: async (drafts) => {
           const uid = state.user?.uid;
           if (!uid) throw new Error('Please sign in before importing classes.');
@@ -6611,10 +6061,8 @@ function renderModal() {
       renderCanvasConnectModal({
         connection: state.canvasConn,
         defaultProxyUrl: getCanvasProxyUrl(),
-        initialMode: state.modal.initialMode || '',
         onClose: closeModal,
         onConnectAndSync: handleConnectAndSyncCanvas,
-        onImportIcsSnapshot: handleImportIcsSnapshot,
         onDisconnect: handleDisconnectCanvas
       })
     );
@@ -6632,9 +6080,9 @@ function renderModal() {
           markOnboardingSeen(state.user?.uid);
           closeModal();
         },
-        onOpenCanvasConnect: (mode) => {
+        onOpenCanvasConnect: () => {
           markOnboardingSeen(state.user?.uid);
-          openModal({ type: 'canvasConnect', initialMode: mode === 'ics' ? 'ics' : 'token' });
+          openModal({ type: 'canvasConnect' });
         },
         onOpenScheduleScan: () => {
           markOnboardingSeen(state.user?.uid);
@@ -6691,7 +6139,8 @@ function renderModal() {
           state.demoMode = true;
           render();
         },
-        onOpenPrivacy: openPrivacyModal
+        onOpenPrivacy: openPrivacyModal,
+        onOpenTerms: openTermsModal
       })
     );
   } else if (state.modal.type === 'completeEmailLink') {
@@ -6720,131 +6169,16 @@ function renderModal() {
         }
       })
     );
-  } else if (state.modal.type === 'adminAi') {
+  } else if (state.modal.type === 'adminPresence') {
     modalRoot.appendChild(
-      renderAdminAiModal({
-        requests: state.adminAiRequests,
-        loading: state.adminAiLoading,
-        error: state.adminAiError,
+      renderAdminPresenceModal({
         presenceUsers: state.adminPresenceUsers,
         presenceLoading: state.adminPresenceLoading,
         presenceError: state.adminPresenceError,
-        activeTab: state.adminModalTab,
-        onTabChange: (tab) => {
-          state.adminModalTab = tab;
-        },
         needsEmailVerification: state.adminNeedsEmailVerification,
         verificationEmailSent: state.adminVerificationEmailSent,
         onSendVerificationEmail: handleSendAdminVerificationEmail,
         onRefresh: () => refreshAdminPanel({ silent: false }),
-        onApprove: async (req, plan) => {
-          const uid = req.studentUid || req.userId || req.docId;
-          try {
-            await approveAiAccessAdmin({
-              studentUid: uid,
-              email: req.email || '',
-              displayName: req.displayName || '',
-              plan,
-              durationDays: 30,
-              resetUsage: false
-            });
-            const approvedLabels = {
-              BUNDLE_ALL: 'All-in-One Bundle (HK$50 · 80N + 100H + 100F)',
-              NEON: 'Neon 4 (HK$20 · 50 req)',
-              HYDROGEN: 'Hydrogen 4 (HK$15 · 100 req)',
-              FLASH_38: 'Flash 3.8 (HK$8 · 100 req)'
-            };
-            showToast(`Approved ${req.email || uid} for ${approvedLabels[plan] || plan}!`);
-            await refreshAdminAiRequests({ silent: true });
-          } catch (err) {
-            showToast(err?.message || 'Could not approve request.');
-          }
-        },
-        onApproveTopUp: async (req) => {
-          const uid = req.studentUid || req.userId || req.docId;
-          try {
-            await approveAiTopUpAdmin({
-              studentUid: uid,
-              email: req.email || '',
-              displayName: req.displayName || '',
-              bonusRequests: 100,
-              durationDays: 30
-            });
-            showToast(`Approved +100 requests (HK$5 · Flash/Hydrogen) for ${req.email || uid}!`);
-            await refreshAdminAiRequests({ silent: true });
-          } catch (err) {
-            showToast(err?.message || 'Could not approve +100 top-up.');
-          }
-        },
-        onResetUsage: async (req) => {
-          const uid = req.studentUid || req.userId || req.docId;
-          try {
-            await resetStudentUsageAdmin(uid);
-            showToast(`Reset active model request counters for ${req.email || uid}.`);
-            await refreshAdminAiRequests({ silent: true });
-          } catch (err) {
-            showToast(err?.message || 'Could not reset usage.');
-          }
-        },
-        onMarkReviewed: async (req) => {
-          const uid = req.studentUid || req.userId || req.docId;
-          try {
-            await markAiPaymentReviewedAdmin(uid);
-            showToast(`Marked ${req.email || uid}'s receipt as checked.`);
-            await refreshAdminAiRequests({ silent: true });
-          } catch (err) {
-            showToast(err?.message || 'Could not mark receipt as checked.');
-          }
-        },
-        onRevoke: async (req) => {
-          const uid = req.studentUid || req.userId || req.docId;
-          try {
-            await revokeAiAccessAdmin({
-              studentUid: uid,
-              email: req.email || '',
-              displayName: req.displayName || ''
-            });
-            showToast(`Revoked / rejected AI access for ${req.email || uid}.`);
-            await refreshAdminAiRequests({ silent: true });
-          } catch (err) {
-            showToast(err?.message || 'Could not update access.');
-          }
-        },
-        onDeleteRequest: async (req) => {
-          const uid = req.studentUid || req.userId || req.docId;
-          try {
-            await deleteAiPaymentRequestAdmin(uid);
-            state.adminAiRequests = (state.adminAiRequests || []).filter(
-              (r) => (r.studentUid || r.userId || r.docId) !== uid
-            );
-            showToast(`Deleted rejected request from ${req.email || uid}.`);
-            await refreshAdminAiRequests({ silent: true });
-          } catch (err) {
-            showToast(err?.message || 'Could not delete rejected request.');
-          }
-        },
-        onClearRejected: async (rejectedReqs) => {
-          const targets = Array.isArray(rejectedReqs) ? rejectedReqs : [];
-          if (!targets.length) return;
-          let deleted = 0;
-          let firstErr = null;
-          for (const req of targets) {
-            const uid = req.studentUid || req.userId || req.docId;
-            if (!uid) continue;
-            try {
-              await deleteAiPaymentRequestAdmin(uid);
-              deleted++;
-            } catch (err) {
-              if (!firstErr) firstErr = err;
-            }
-          }
-          if (deleted > 0) {
-            showToast(`Cleared ${deleted} rejected request(s).`);
-            await refreshAdminAiRequests({ silent: true });
-          } else if (firstErr) {
-            showToast(firstErr?.message || 'Could not clear rejected requests.');
-          }
-        },
         onClose: closeModal
       })
     );
@@ -7251,6 +6585,8 @@ async function bootstrap() {
       const params = new URLSearchParams(window.location.search || '');
       if (hash === '#privacy' || params.get('privacy') === '1') {
         openPrivacyModal();
+      } else if (hash === '#terms' || params.get('terms') === '1') {
+        openTermsModal();
       } else if (hash === '#accessibility' || params.get('accessibility') === '1') {
         openAccessibilityModalWithLinks();
       }
@@ -7312,15 +6648,12 @@ async function bootstrap() {
           state.canvasConn = loadSavedCanvasConnection(user.uid);
           state.hiddenDueCourseIds = loadHiddenDueCourseIds(user.uid);
           state.excludedGradeCourseIds = loadExcludedGradeCourseIds(user.uid);
+          state.announcementsCollapsed = loadAnnouncementsCollapsed(user.uid);
           const cachedData = loadCachedCanvasData(user.uid);
           if (cachedData) {
             if (cachedData.courses.length) state.courses = cachedData.courses;
             if (cachedData.items.length) state.items = dedupeAcademicItems(cachedData.items);
             if (cachedData.announcements?.length) state.announcements = cachedData.announcements;
-          }
-          const cachedChats = loadCachedGeminiChats(user.uid);
-          if (cachedChats.length) {
-            state.geminiChats = cachedChats;
           }
           reconcileFocusTimer();
           attachWorkspaceSubscription(user);
@@ -7379,11 +6712,11 @@ function initMainTabSwipeGesture() {
         state.booting ||
         state.showLanding ||
         !state.user ||
-        state.geminiOpen ||
         state.detailNoteDocId ||
         state.detailItemKey ||
         state.modal ||
         isPrivacyModalOpen() ||
+        isTermsModalOpen() ||
         isAccessibilityModalOpen() ||
         (modalRoot && modalRoot.children.length > 0)
       ) {

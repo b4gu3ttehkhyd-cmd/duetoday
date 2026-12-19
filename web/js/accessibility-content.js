@@ -10,13 +10,13 @@
  */
 
 export const ACCESSIBILITY_STATEMENT_CONTENT = {
-  revision: '2026-12-17-v1',
+  revision: '2026-12-19-v2',
   kicker: 'ACCESSIBILITY STATEMENT',
   title: 'Accessibility at DueToday',
   subtitle:
     'DueToday is an independent student planner built for Hong Kong Adventist Academy students. Here is what we currently support for keyboard, screen-reader, low-vision, and reduced-motion users, what limitations still exist, and how to report any barrier.',
   meta: [
-    'Last updated: December 17, 2026',
+    'Last updated: December 19, 2026',
     'Applies to: duetodays.com (Web / PWA) & DueToday Android App',
     'Goal: Aiming toward WCAG 2.2 Level AA where practical (not formally audited)'
   ],
@@ -39,7 +39,7 @@ export const ACCESSIBILITY_STATEMENT_CONTENT = {
     {
       icon: 'mail',
       title: 'Report a Barrier',
-      body: 'Hit something hard to read, tap, or navigate? Email b4gu3ttehkhyd@gmail.com or use Feedback → Accessibility Issue.'
+      body: 'Hit something hard to read, tap, or navigate? Email duetodaysupport@gmail.com or send feedback directly to DueToday.'
     }
   ],
   sections: [
@@ -108,7 +108,7 @@ export const ACCESSIBILITY_STATEMENT_CONTENT = {
       bullets: [
         {
           lead: 'Timetable Screenshot Scanning:',
-          text: 'Browser-side OCR works best on crisp, high-contrast timetable screenshots and may misread stylized or low-resolution images. Every user can paste plain schedule text, import a .ics file, or add classes manually instead.'
+          text: 'Browser-side OCR works best on crisp, high-contrast timetable screenshots and may misread stylized or low-resolution images. Every user can paste plain schedule text or add classes manually instead.'
         },
         {
           lead: 'Third-Party Pages & Sign-In Flows:',
@@ -133,11 +133,11 @@ export const ACCESSIBILITY_STATEMENT_CONTENT = {
       bullets: [
         {
           lead: 'Email:',
-          text: 'Send a message to b4gu3ttehkhyd@gmail.com with the subject "DueToday Accessibility Feedback".'
+          text: 'Send a message to duetodaysupport@gmail.com with the subject "DueToday Accessibility Feedback".'
         },
         {
           lead: 'In-App Feedback:',
-          text: 'Open Contact Support / Share Feedback from the landing page footer or Account tab and choose "Accessibility Issue".'
+          text: 'Open Send feedback directly to DueToday from the landing page footer or Account tab and choose "Accessibility Issue".'
         },
         {
           lead: 'Helpful details to include:',
@@ -146,9 +146,9 @@ export const ACCESSIBILITY_STATEMENT_CONTENT = {
       ]
     }
   ],
-  contactEmail: 'b4gu3ttehkhyd@gmail.com',
+  contactEmail: 'duetodaysupport@gmail.com',
   contactNote:
-    'Related pages: read our Privacy & Security Policy or Terms of Use, or email b4gu3ttehkhyd@gmail.com anytime.'
+    'Related pages: read our Privacy & Security Policy or Terms of Use, or email duetodaysupport@gmail.com anytime.'
 };
 
 function escapeHtml(value) {
@@ -171,6 +171,7 @@ export function buildAccessibilityContentNodes({
   headingId = 'accessibility-title',
   subtitleId = 'accessibility-subtitle',
   onOpenPrivacy = null,
+  onOpenTerms = null,
   onOpenFeedback = null
 }) {
   const c = ACCESSIBILITY_STATEMENT_CONTENT;
@@ -287,7 +288,21 @@ export function buildAccessibilityContentNodes({
   } else {
     actions.push(el('a', { href: './privacy.html', className: 'btn btn-outline btn-sm' }, 'Read Privacy Policy'));
   }
-  actions.push(el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Read Terms of Use'));
+  if (typeof onOpenTerms === 'function') {
+    actions.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-outline btn-sm',
+          onClick: onOpenTerms
+        },
+        'Read Terms of Use'
+      )
+    );
+  } else {
+    actions.push(el('a', { href: './terms.html', className: 'btn btn-outline btn-sm' }, 'Read Terms of Use'));
+  }
 
   nodes.push(
     el(

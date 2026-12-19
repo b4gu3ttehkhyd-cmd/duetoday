@@ -66,75 +66,42 @@ export function renderOnboardingWizardModal({
         el(
           'div',
           { className: 'stack-sm', style: { gap: '4px' } },
-          el('h3', { className: 'heading-md' }, 'Step 1 of 4 · Choose how to connect Canvas'),
+          el('h3', { className: 'heading-md' }, 'Step 1 of 4 · Connect Canvas'),
           el(
             'p',
             { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
             isCanvasConnected
               ? 'Canvas is already connected! You can adjust your connection or move straight to your timetable.'
-              : 'Pick whichever method feels comfortable — both are strictly read-only and never change anything in Canvas.'
+              : 'Connect with a read-only Canvas Access Token on your device — DueToday never writes back to Canvas.'
           )
         ),
         el(
           'div',
-          { className: 'onboarding-option-grid' },
+          { className: 'card-subtle stack-sm onboarding-option-card' },
+          el('span', { className: 'badge badge-tertiary' }, icon('lock', 13), 'Read-Only Device Token'),
+          el('strong', { style: { fontSize: '14.5px' } }, 'Canvas Access Token'),
           el(
-            'div',
-            { className: 'card-subtle stack-sm onboarding-option-card' },
-            el('span', { className: 'badge badge-tertiary' }, icon('lock', 13), 'Full Sync · Recommended'),
-            el('strong', { style: { fontSize: '14.5px' } }, 'Canvas Access Token'),
-            el(
-              'p',
-              { className: 'muted', style: { margin: '0', fontSize: '12.5px', lineHeight: '1.48' } },
-              'Syncs assignments, live grades, and teacher feedback. Token stays on your device only (supports Session-Only Mode for shared computers).'
-            ),
-            el(
-              'div',
-              { className: 'canvas-path-chip mono' },
-              'Canvas → Profile → Settings → Approved Integrations → + New Access Token'
-            ),
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-primary btn-sm',
-                onClick: () => {
-                  onClose();
-                  onOpenCanvasConnect?.('token');
-                }
-              },
-              icon('cloud', 15),
-              'Connect with Access Token'
-            )
+            'p',
+            { className: 'muted', style: { margin: '0', fontSize: '12.5px', lineHeight: '1.48' } },
+            'Syncs assignments, announcements, live grades, and teacher feedback. Your token stays on this device only (and supports Session-Only Mode for shared computers).'
           ),
           el(
             'div',
-            { className: 'card-subtle stack-sm onboarding-option-card' },
-            el('span', { className: 'badge badge-neutral' }, icon('today', 13), 'No Token Needed'),
-            el('strong', { style: { fontSize: '14.5px' } }, 'Calendar Feed (.ics)'),
-            el(
-              'p',
-              { className: 'muted', style: { margin: '0', fontSize: '12.5px', lineHeight: '1.48' } },
-              'Syncs upcoming deadlines without creating an access token (grades are not included in Canvas .ics feeds).'
-            ),
-            el(
-              'div',
-              { className: 'canvas-path-chip mono' },
-              'Canvas → Calendar → Calendar Feed → Copy .ics link'
-            ),
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-outline btn-sm',
-                onClick: () => {
-                  onClose();
-                  onOpenCanvasConnect?.('ics');
-                }
-              },
-              icon('today', 15),
-              'Connect with .ics Feed'
-            )
+            { className: 'canvas-path-chip mono' },
+            'Canvas → Profile → Settings → Approved Integrations → + New Access Token'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary btn-sm',
+              onClick: () => {
+                onClose();
+                onOpenCanvasConnect?.('token');
+              }
+            },
+            icon('cloud', 15),
+            'Connect with Access Token'
           )
         )
       );
@@ -149,17 +116,17 @@ export function renderOnboardingWizardModal({
             { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
             classesCount > 0
               ? `You already have ${classesCount} class period${classesCount === 1 ? '' : 's'} saved. You can add more or continue to reminders.`
-              : 'Import your HKAA class schedule using our free on-device screenshot / .ics scanner, or add periods manually.'
+              : 'Import your HKAA class schedule using our free on-device screenshot scanner or schedule text paste, or add periods manually.'
           )
         ),
         el(
           'div',
           { className: 'card-subtle stack-sm' },
-          el('strong', { style: { fontSize: '14px' } }, 'Fastest way: Upload a timetable screenshot or .ics file'),
+          el('strong', { style: { fontSize: '14px' } }, 'Fastest way: Upload a timetable screenshot or paste schedule text'),
           el(
             'p',
             { className: 'muted', style: { margin: '0', fontSize: '13px' } },
-            'Runs locally in your browser (no paid AI required) and lets you review every period before saving.'
+            'Runs locally in your browser and lets you review every period before saving.'
           ),
           el(
             'div',
@@ -277,7 +244,7 @@ export function renderOnboardingWizardModal({
           el(
             'p',
             { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.55' } },
-            'You can connect or switch Canvas modes, scan your timetable, export your data, or rerun this setup guide anytime from the Account tab.'
+            'You can manage your Canvas connection, scan your timetable, export your data, or rerun this setup guide anytime from the Account tab.'
           )
         )
       );

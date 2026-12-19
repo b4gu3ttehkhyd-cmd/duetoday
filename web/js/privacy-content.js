@@ -10,22 +10,22 @@
  */
 
 export const PRIVACY_POLICY_CONTENT = {
-  revision: '2026-12-17-v3',
+  revision: '2026-12-19-v4',
   eyebrow: 'PRIVACY & SECURITY',
   title: 'Privacy & Security Policy',
   subtitle:
     'Plain-language summary first, followed by the full policy verified against DueToday’s code.',
-  updatedDate: 'Updated December 17, 2026',
-  contactEmail: 'b4gu3ttehkhyd@gmail.com',
+  updatedDate: 'Updated December 19, 2026',
+  contactEmail: 'duetodaysupport@gmail.com',
   badges: [
-    { label: 'Updated December 17, 2026', tone: 'neutral' },
+    { label: 'Updated December 19, 2026', tone: 'neutral' },
     { label: 'Zero Ads / Device-Only Canvas Tokens', tone: 'tertiary' },
     { label: 'Self-Serve Export & Delete', tone: 'neutral' }
   ],
   summary: {
     heading: 'How DueToday protects your data',
     intro:
-      'DueToday is built for HKAA students to organize deadlines, grades, classes, and study notes without giving up control of their accounts. Here is how your data is protected in plain language:',
+      'DueToday is a free, independent planner built for HKAA students to organize deadlines, announcements, grades, classes, focus sessions, and study notes without giving up control of their accounts. Here is how your data is protected in plain language:',
     items: [
       {
         icon: 'lock',
@@ -60,9 +60,7 @@ export const PRIVACY_POLICY_CONTENT = {
           { strong: 'Account → Canvas Auto-Sync → Connect Canvas' },
           ' (or ',
           { strong: 'Manage Canvas' },
-          '), choose ',
-          { strong: 'Canvas Access Token (Full + Grades)' },
-          ', and check ',
+          ') and check ',
           { strong: '“Shared / school computer (forget token when tab closes)”' },
           '. Your token is kept only in ',
           { code: 'sessionStorage' },
@@ -70,29 +68,12 @@ export const PRIVACY_POLICY_CONTENT = {
         ]
       },
       {
-        icon: 'today',
-        title: 'No-token Calendar Feed (.ics) option',
-        body: [
-          'Prefer not to create a Canvas Access Token? Connect with your Canvas ',
-          { strong: 'Calendar Feed (.ics) URL' },
-          ' or import a local ',
-          { code: '.ics' },
-          ' file (parsed locally in your browser). Limits: ',
-          { code: '.ics' },
-          ' feeds only include calendar deadlines and course names — not live grades, submission statuses, teacher comments, or course announcements. Treat a Canvas ',
-          { code: '.ics' },
-          ' URL like a private link and do not share it publicly.'
-        ]
-      },
-      {
         icon: 'file',
         title: 'What DueToday stores — and zero ads',
         body: [
-          'DueToday stores only what is needed to run your planner across devices: sign-in identity (display name, email, Firebase user ID), preferences, synced Canvas courses/assignments/grades/announcements, weekly timetable sessions, personal notes, non-secret Canvas sync metadata (plus your ',
-          { code: '.ics' },
-          ' feed URL if you connect a live feed), and basic online/offline presence status. DueToday has ',
+          'DueToday stores only what is needed to run your planner across devices: sign-in identity (display name, email, Firebase user ID), preferences, synced Canvas courses/assignments/grades/announcements, weekly timetable sessions, personal notes, non-secret Canvas sync metadata, and basic online/offline presence status. DueToday is free, has ',
           { strong: 'zero ads' },
-          ' and never sells, rents, or shares student data for advertising or marketing.'
+          ', and never sells, rents, or shares student data for advertising or marketing.'
         ]
       },
       {
@@ -128,7 +109,7 @@ export const PRIVACY_POLICY_CONTENT = {
         [
           'DueToday (',
           { strong: 'duetodays.com' },
-          ') is an independent student project created by Jeffrey, a Grade 10 student at Hong Kong Adventist Academy, to help students organize Canvas assignments, live grades, exam countdowns, timetables, and study notes. DueToday is not an official Hong Kong Adventist Academy, Instructure, or Canvas LMS service.'
+          ') is a free, independent student project created by Jeffrey, a student at Hong Kong Adventist Academy, to help HKAA students organize Canvas assignments, announcements, live grades, exam countdowns, timetables, focus sessions, and study notes. DueToday is not affiliated with, endorsed by, or officially operated by Hong Kong Adventist Academy, Instructure, or Canvas LMS.'
         ]
       ]
     },
@@ -142,9 +123,7 @@ export const PRIVACY_POLICY_CONTENT = {
           ' supporting Google Sign-In, Email & Password, and One-Time Email Sign-In Links. DueToday never sees or stores your Google password, and Firebase Authentication handles email/password credentials (DueToday never stores your password in Cloud Firestore or browser storage).'
         ],
         [
-          'When you use DueToday, your cloud workspace stores only the data needed to run your planner across devices: your account display name, email, and Firebase user ID; reminder and display preferences; synced Canvas courses, assignments, live grades, teacher comments, and course announcements; weekly class timetable sessions; personal study notes and reminders; non-secret Canvas integration metadata (such as your school Canvas host, sync mode, last sync timestamp, and your ',
-          { code: '.ics' },
-          ' feed URL if you connect a live Calendar Feed); and basic online/offline presence status.'
+          'When you use DueToday, your cloud workspace stores only the data needed to run your planner across devices: your account display name, email, and Firebase user ID; reminder and display preferences; synced Canvas courses, assignments, live grades, teacher comments, and course announcements; weekly class timetable sessions; personal study notes and reminders; non-secret Canvas integration metadata (such as your school Canvas host and last sync timestamp); and basic online/offline presence status.'
         ],
         [
           'Every student’s workspace under ',
@@ -155,7 +134,7 @@ export const PRIVACY_POLICY_CONTENT = {
     },
     {
       id: 'canvas-tokens',
-      heading: '3. Canvas LMS Token Protection, Session-Only Mode & No-Token .ics Option',
+      heading: '3. Canvas LMS Token Protection & Session-Only Mode',
       paragraphs: [
         [
           'Canvas Access Tokens are kept strictly on your own device and are ',
@@ -170,33 +149,17 @@ export const PRIVACY_POLICY_CONTENT = {
           { strong: 'Account → Canvas Auto-Sync → Connect Canvas' },
           ' (or ',
           { strong: 'Manage Canvas' },
-          '), select ',
-          { strong: 'Canvas Access Token (Full + Grades)' },
-          ', and check ',
+          ') and check ',
           { strong: '“Shared / school computer (forget token when tab closes)”' },
           '. The token is stored only in ',
           { code: 'sessionStorage' },
           ' and clears automatically when the browser tab closes.'
-        ],
-        [
-          { strong: 'No-Token Calendar Feed (.ics) option: ' },
-          'Students who prefer not to generate a Canvas Access Token can connect using a read-only Canvas ',
-          { code: '.ics' },
-          ' Calendar Feed URL or import a local ',
-          { code: '.ics' },
-          ' file (parsed locally in your browser with no server required). Calendar feeds only include scheduled deadlines/events and course names — they do not include live course grades, submission statuses, teacher comments, or announcements. Because a Canvas ',
-          { code: '.ics' },
-          ' URL contains a private calendar identifier, treat it like a private link and do not share it publicly. Connecting a live ',
-          { code: '.ics' },
-          ' URL stores that URL in your private Firestore integration record so syncing works across sessions; importing a local ',
-          { code: '.ics' },
-          ' file does not store any feed URL.'
         ]
       ]
     },
     {
       id: 'sync-proxy-local',
-      heading: '4. Read-Only Sync Proxy, Timetable Scanner, Gemini Helper & Offline Cache',
+      heading: '4. Read-Only Sync Proxy, Local Timetable Scanner & Offline Cache',
       paragraphs: [
         [
           'Browser Canvas sync traffic passes through a stateless Cloudflare Worker proxy that accepts ',
@@ -208,13 +171,7 @@ export const PRIVACY_POLICY_CONTENT = {
           ' header solely to forward the request to Canvas.'
         ],
         [
-          'The free timetable screenshot scanner runs locally inside your browser so your schedule image stays on your device. In the web ',
-          { strong: 'Gemini' },
-          ' study helper, you can draft or copy a study prompt (optionally including a snapshot of your coursework only if you check that box) and open ',
-          { code: 'gemini.google.com' },
-          ' in your own browser under your own Google account — the web app does not send those prompts to a DueToday AI backend. Any saved chat history stored in your private ',
-          { code: 'gemini_chats' },
-          ' collection from earlier versions or Android stays isolated under your user ID and is removed when you delete your account. To keep your timetable and assignments viewable on weak school Wi-Fi, the web app caches the app shell and your latest synced coursework locally in your browser; signing out removes that local cache.'
+          'The free timetable screenshot scanner runs locally inside your browser so your schedule image stays on your device. To keep your timetable and assignments viewable on weak school Wi-Fi, the web app caches the app shell and your latest synced coursework locally in your browser; signing out removes that local cache.'
         ]
       ]
     },
@@ -227,9 +184,7 @@ export const PRIVACY_POLICY_CONTENT = {
           { strong: 'Disconnect Canvas in DueToday: ' },
           'Open ',
           { strong: 'Account → Canvas Auto-Sync → Manage Canvas → Disconnect' },
-          '. This stops automatic Canvas syncing, removes your saved Canvas token or ',
-          { code: '.ics' },
-          ' URL and local Canvas cache from your browser, and deletes your ',
+          '. This stops automatic Canvas syncing, removes your saved Canvas token and local Canvas cache from your browser, and deletes your ',
           { code: 'integrations/canvas' },
           ' connection record in Cloud Firestore. Disconnecting stops future syncs, ',
           { strong: 'but does not automatically delete' },
@@ -251,7 +206,7 @@ export const PRIVACY_POLICY_CONTENT = {
           { strong: 'Delete your data & account: ' },
           'Open ',
           { strong: 'Account → Your Data & Privacy → Delete My Data & Account' },
-          ' to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, saved Gemini chat history, Canvas connection metadata, user profile, online presence record, and any legacy AI subscription or payment request records), wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.'
+          ' to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, Canvas connection metadata, user profile, online presence record, and any archived workspace records), wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.'
         ]
       ]
     },
@@ -283,8 +238,8 @@ export const PRIVACY_POLICY_CONTENT = {
       heading: '7. Contact & School IT Inquiries',
       paragraphs: [
         [
-          'For school IT review, privacy questions, or manual assistance with data deletion, contact Jeffrey at ',
-          { link: { text: 'b4gu3ttehkhyd@gmail.com', href: 'mailto:b4gu3ttehkhyd@gmail.com' } },
+          'For school IT review, privacy questions, or manual assistance with data deletion, contact DueToday support at ',
+          { link: { text: 'duetodaysupport@gmail.com', href: 'mailto:duetodaysupport@gmail.com' } },
           '.'
         ]
       ]

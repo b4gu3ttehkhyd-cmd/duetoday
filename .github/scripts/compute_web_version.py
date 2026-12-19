@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Tuple
 
 ZERO_SHA = '0' * 40
-DEFAULT_BASELINE_VERSION = 147
+DEFAULT_BASELINE_VERSION = 149
 DEFAULT_CANONICAL_ORIGIN = 'https://duetodays.com'
 
 WEB_AFFECTING_PREFIXES = (

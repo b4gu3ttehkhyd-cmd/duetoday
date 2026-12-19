@@ -1,7 +1,7 @@
 User-agent: *
 Allow: /
 Disallow: /canvas-proxy
+Disallow: /api/
 Disallow: /firebase-config.json
-Disallow: /circle-stage.html
 
 Sitemap: https://duetodays.com/sitemap.xml

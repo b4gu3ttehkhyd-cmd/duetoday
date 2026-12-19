@@ -3,7 +3,7 @@ import {
   computeSliderWheelStepFraction,
   normalizeWheelDelta,
   stepCriticallyDamped
-} from './wheel-scroll.js?v=1';
+} from './wheel-scroll.js?v=2';
 
 /**
  * Liquid Optics Fullscreen WebGL Engine + Persistent Floating Bottom Navigation Dock

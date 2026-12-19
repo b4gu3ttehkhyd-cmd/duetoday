@@ -12903,5 +12903,74 @@ body:not(.no-webgl) #app-root .switch.on {
   }
 }
 
+/* Classes navigation: separate class view button and sibling Edit button (no nested interactive elements, no animation) */
+.class-card-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  padding: 0;
+  cursor: default;
+}
+
+.class-card-main-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: inherit;
+}
+
+.class-card-main-btn:focus-visible {
+  outline: 2px solid var(--accent, #ffffff);
+  outline-offset: -2px;
+}
+
+.class-card-edit-btn {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-right: 12px;
+  white-space: nowrap;
+}
+
+.class-card-edit-btn:focus-visible {
+  outline: 2px solid var(--accent, #ffffff);
+  outline-offset: 2px;
+}
+
+/* Collapsible Today Announcements header button (static, no animation) */
+.announcements-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 6px;
+  margin-left: -6px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.announcements-collapse-btn:focus-visible {
+  outline: 2px solid var(--accent, #ffffff);
+  outline-offset: 2px;
+}
+
+.announcements-collapse-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 
 

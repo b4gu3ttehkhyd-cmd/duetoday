@@ -21,8 +21,9 @@ export function prefersReducedMotion() {
 /**
  * Extracts and normalises wheel delta to pixel-equivalent units for the requested axis.
  * - axis === 'y': uses vertical deltaY; ignores predominantly horizontal gestures.
- * - axis === 'x': uses horizontal deltaX when horizontal dominates, otherwise maps
- *   vertical scroll down (+deltaY) -> right (+) and scroll up (-deltaY) -> left (-).
+ * - axis === 'x': ONLY consumes genuinely horizontal gestures (|deltaX| > |deltaY|) or
+ *   explicit Shift+wheel so normal vertical page scrolling is NEVER trapped by horizontal
+ *   chip strips, segmented controls, or sliders.
  * - Always ignores pinch-zoom gestures (ctrlKey === true).
  */
 export function normalizeWheelDelta(e, axis = 'y') {
@@ -32,10 +33,12 @@ export function normalizeWheelDelta(e, axis = 'y') {
 
   let raw = 0;
   if (axis === 'x') {
-    if (Math.abs(dx) > Math.abs(dy)) {
+    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) >= 0.5) {
       raw = dx;
-    } else {
+    } else if (e.shiftKey && Math.abs(dy) >= 0.5) {
       raw = dy;
+    } else {
+      return 0;
     }
   } else {
     if (Math.abs(dx) > Math.abs(dy) * 1.25 && Math.abs(dy) < 4) {

@@ -40,7 +40,6 @@ import {
   splitCanvasBracketSummary
 } from '../web/js/security-utils.js';
 
-import { parseCanvasIcsText } from '../web/js/canvas.js';
 import {
   parseScheduleFromPlainText,
   cleanCardTitle,
@@ -290,11 +289,7 @@ test('safeJsonParse blocks prototype pollution and parsers resist ReDoS / oversi
   assert.ok(elapsedMs < 50, `Expected linear-time parsing (<50ms), got ${elapsedMs.toFixed(1)}ms`);
   assert.ok(split.title.length <= 500);
 
-  // Oversized ICS & plain text inputs bounded without throwing or hanging
-  const hugeIcs = 'BEGIN:VCALENDAR\n' + 'SUMMARY:Test\n'.repeat(50_000) + 'END:VCALENDAR';
-  const icsRes = parseCanvasIcsText(hugeIcs, 'hkaa.instructure.com');
-  assert.ok(Array.isArray(icsRes.items));
-
+  // Oversized plain text input bounded without throwing or hanging
   const hugePlain = 'Monday 9:00 AM - 10:00 AM Physics\n'.repeat(10_000);
   const plainRes = parseScheduleFromPlainText(hugePlain);
   assert.ok(Array.isArray(plainRes.classes));
@@ -677,23 +672,14 @@ test('L13 & L3: Server AI entitlement blocks unpaid paid-tier requests, exhauste
   assert.equal(verifiedAdmin.isAdmin, true);
 });
 
-test('L14, L15, L16: parseCanvasIcsText pathological brackets, cleanCardTitle punctuation, and computeSafeOcrDimensions bounds are linear and capped', () => {
-  // L14: Pathological bracket SUMMARY through full parseCanvasIcsText pipeline
-  const pathologicalIcs = [
-    'BEGIN:VCALENDAR',
-    'BEGIN:VEVENT',
-    'UID:evt_bracket_1',
-    `SUMMARY:${'['.repeat(20_000)}Problem Set [MATH-201]`,
-    'DTSTART:20261220T120000Z',
-    'END:VEVENT',
-    'END:VCALENDAR'
-  ].join('\n');
-  const tIcsStart = performance.now();
-  const parsedIcs = parseCanvasIcsText(pathologicalIcs, 'hkaa.instructure.com');
-  const icsElapsed = performance.now() - tIcsStart;
-  assert.ok(icsElapsed < 50, `Expected parseCanvasIcsText < 50ms, got ${icsElapsed.toFixed(1)}ms`);
-  assert.equal(parsedIcs.items.length, 1);
-  assert.ok(parsedIcs.items[0].title.length <= 400);
+test('L14, L15, L16: bracket summary parsing, cleanCardTitle punctuation, and computeSafeOcrDimensions bounds are linear and capped', () => {
+  // L14: Pathological bracket summary parsing stays linear-time and bounded
+  const pathologicalSummary = `${'['.repeat(20_000)}Problem Set [MATH-201]`;
+  const tSplitStart = performance.now();
+  const splitRes = splitCanvasBracketSummary(pathologicalSummary);
+  const splitElapsed = performance.now() - tSplitStart;
+  assert.ok(splitElapsed < 50, `Expected splitCanvasBracketSummary < 50ms, got ${splitElapsed.toFixed(1)}ms`);
+  assert.ok(splitRes.title.length <= 500);
 
   // L15: Pathological trailing/leading punctuation in cleanCardTitle
   assert.equal(cleanCardTitle('•• -- Biology B | -- '), 'Biology B');

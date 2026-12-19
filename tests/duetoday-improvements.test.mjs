@@ -1,0 +1,373 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  PRESENCE_EXPIRY_MS,
+  extractGreetingName,
+  resolveGreetingName,
+  isPresenceRecordOnline,
+  normalizePresenceRecord,
+  findCourseForClassSession,
+  formatAnnouncementsHeaderMeta
+} from '../web/js/formatters.js';
+import { normalizeWheelDelta } from '../web/js/wheel-scroll.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..');
+
+function readRepoFile(relPath) {
+  return fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
+}
+
+/* ---------- C.1 GREETING NAME SELECTION & NO-WRONG-NAME ISOLATION ---------- */
+
+test('C.1 greeting resolves Jeffrey and never Yue or Ho for Jeffrey account', () => {
+  // Case 1: Google Auth displayName is "Jeffrey Ho", while Firestore/Canvas profile has legal name "Ho, Yue Dung"
+  assert.equal(
+    resolveGreetingName({
+      user: { uid: 'uid-jeffrey', displayName: 'Jeffrey Ho', email: 'jeffrey.ho@hkaa.edu.hk' },
+      profile: { userId: 'uid-jeffrey', displayName: 'Ho, Yue Dung' },
+      canvasConn: { studentName: 'Ho, Yue Dung' }
+    }),
+    'Jeffrey'
+  );
+
+  // Case 2: User displayName missing, legal name in profile, school email jeffrey.ho@hkaa.edu.hk
+  assert.equal(
+    resolveGreetingName({
+      user: { uid: 'uid-jeffrey', displayName: '', email: 'jeffrey.ho@hkaa.edu.hk' },
+      profile: { userId: 'uid-jeffrey', displayName: 'Ho, Yue Dung' },
+      canvasConn: null
+    }),
+    'Jeffrey'
+  );
+
+  // Case 3: Parenthetical preferred English name inside legal Canvas format
+  assert.equal(
+    resolveGreetingName({
+      user: { uid: 'uid-jeffrey', displayName: '', email: 'jeffreythepie@gmail.com' },
+      profile: { userId: 'uid-jeffrey', displayName: 'Ho, Yue Dung (Jeffrey)' },
+      canvasConn: null
+    }),
+    'Jeffrey'
+  );
+
+  // Case 4: Canvas legal format "Ho, Jeffrey"
+  assert.equal(
+    extractGreetingName('Ho, Jeffrey'),
+    'Jeffrey'
+  );
+
+  // Case 5: Direct email cross-check prefers "Jeffrey" over surname "Ho" or legal middle name "Yue"
+  assert.equal(
+    extractGreetingName('Ho, Yue Dung', 'jeffrey.ho@hkaa.edu.hk'),
+    'Jeffrey'
+  );
+  assert.equal(
+    extractGreetingName('Ho Yue Dung', 'jeffrey.ho@hkaa.edu.hk'),
+    'Jeffrey'
+  );
+  // Case 6: Canvas studentName passed directly
+  assert.equal(
+    resolveGreetingName({
+      user: { uid: 'uid-jeffrey', displayName: '', email: 'jeffrey.ho@hkaa.edu.hk' },
+      profile: { userId: 'uid-jeffrey', displayName: 'Ho, Yue Dung' },
+      canvasStudentName: 'Jeffrey Ho'
+    }),
+    'Jeffrey'
+  );
+});
+
+test('C.1 greeting rejects cross-user profile contamination and never returns placeholder Student', () => {
+  // Mismatched profile.userId must be completely ignored!
+  assert.equal(
+    resolveGreetingName({
+      user: { uid: 'uid-alice', displayName: '', email: 'student9921@hkaa.edu.hk' },
+      profile: { userId: 'uid-other-user', displayName: 'Yue Ho' },
+      canvasConn: null
+    }),
+    ''
+  );
+
+  // Even when a user has no name anywhere, fallback is empty string (no "Student" placeholder)
+  assert.equal(
+    resolveGreetingName({
+      user: { uid: 'uid-anon', displayName: '', email: '20261234@hkaa.edu.hk' },
+      profile: { userId: 'uid-anon', displayName: '' },
+      canvasConn: null
+    }),
+    ''
+  );
+
+  assert.equal(extractGreetingName(''), '');
+  assert.equal(extractGreetingName('Student'), '');
+  assert.equal(extractGreetingName('123456'), '');
+});
+
+/* ---------- C.2 PRESENCE EXPIRY AT 1 DAY (24 HOURS) ---------- */
+
+test('C.2 presence expires strictly after 1 day (86,400,000 ms)', () => {
+  assert.equal(PRESENCE_EXPIRY_MS, 24 * 60 * 60 * 1000);
+  const nowMs = Date.UTC(2026, 11, 19, 12, 0, 0);
+
+  // Fresh online record (5 minutes ago) -> Online
+  assert.equal(
+    isPresenceRecordOnline({ online: true, lastChangedAtMillis: nowMs - 5 * 60 * 1000 }, nowMs),
+    true
+  );
+
+  // Still inside 1-day window (23h 59m ago) -> Online
+  assert.equal(
+    isPresenceRecordOnline({ online: true, lastChangedAtMillis: nowMs - (PRESENCE_EXPIRY_MS - 60_000) }, nowMs),
+    true
+  );
+
+  // Exactly 1 day old -> Expired (NOT Online)
+  assert.equal(
+    isPresenceRecordOnline({ online: true, lastChangedAtMillis: nowMs - PRESENCE_EXPIRY_MS }, nowMs),
+    false
+  );
+
+  // 25 hours old -> Expired (NOT Online)
+  assert.equal(
+    isPresenceRecordOnline({ online: true, lastChangedAtMillis: nowMs - (PRESENCE_EXPIRY_MS + 3_600_000) }, nowMs),
+    false
+  );
+
+  // Explicitly offline even if recent -> Offline
+  assert.equal(
+    isPresenceRecordOnline({ online: false, lastChangedAtMillis: nowMs - 10_000 }, nowMs),
+    false
+  );
+
+  // Missing or zero timestamp -> NOT Online
+  assert.equal(isPresenceRecordOnline({ online: true, lastChangedAtMillis: 0 }, nowMs), false);
+  assert.equal(isPresenceRecordOnline({ online: true }, nowMs), false);
+
+  // Minor client clock skew (+2 min) tolerated; huge future skew (+15 min) rejected
+  assert.equal(
+    isPresenceRecordOnline({ online: true, lastChangedAtMillis: nowMs + 2 * 60 * 1000 }, nowMs),
+    true
+  );
+  assert.equal(
+    isPresenceRecordOnline({ online: true, lastChangedAtMillis: nowMs + 15 * 60 * 1000 }, nowMs),
+    false
+  );
+
+  // normalizePresenceRecord flips stale online records to offline + flags expired
+  const staleNormalized = normalizePresenceRecord(
+    { userId: 'u1', online: true, lastChangedAtMillis: nowMs - PRESENCE_EXPIRY_MS - 1000 },
+    nowMs
+  );
+  assert.equal(staleNormalized.online, false);
+  assert.equal(staleNormalized.expired, true);
+
+  const freshNormalized = normalizePresenceRecord(
+    { userId: 'u2', online: true, lastChangedAtMillis: nowMs - 60_000 },
+    nowMs
+  );
+  assert.equal(freshNormalized.online, true);
+  assert.equal(freshNormalized.expired, false);
+});
+
+/* ---------- D.1 CLASSES NAVIGATION (COURSE MATCHING & CLICK-VS-EDIT) ---------- */
+
+test('D.1 findCourseForClassSession maps class cards to matching Canvas courses', () => {
+  const courses = [
+    { courseId: 'c-math', courseCode: 'MATH 11', name: 'IB Mathematics AA SL' },
+    { courseId: 'c-phys', courseCode: 'PHYS 11', name: 'Physics Higher Level' },
+    { courseId: 'c-eng', courseCode: 'ENG 11', name: 'English Literature' }
+  ];
+
+  // Exact course code match
+  assert.equal(
+    findCourseForClassSession({ courseCode: 'MATH 11', courseName: 'Math' }, courses)?.courseId,
+    'c-math'
+  );
+
+  // Exact normalized course name match
+  assert.equal(
+    findCourseForClassSession({ courseCode: '', courseName: 'English Literature' }, courses)?.courseId,
+    'c-eng'
+  );
+
+  // Partial name match
+  assert.equal(
+    findCourseForClassSession({ courseCode: '', courseName: 'Physics' }, courses)?.courseId,
+    'c-phys'
+  );
+
+  // Unmatched class returns null cleanly
+  assert.equal(
+    findCourseForClassSession({ courseCode: 'ART 10', courseName: 'Ceramics' }, courses),
+    null
+  );
+});
+
+test('D.1 Classes tab label is preserved and class cards use sibling Edit buttons', () => {
+  const appJs = readRepoFile('web/js/app.js');
+  const demoJs = readRepoFile('web/js/sample-demo.js');
+
+  assert.match(appJs, /\{\s*id:\s*'classes',\s*label:\s*'Classes'/);
+  assert.match(demoJs, /\{\s*id:\s*'classes',\s*label:\s*'Classes'/);
+  assert.match(appJs, /className:\s*'class-card-main-btn'/);
+  assert.match(appJs, /className:\s*'btn btn-ghost btn-sm class-card-edit-btn'/);
+  assert.match(demoJs, /className:\s*'class-card-main-btn'/);
+  assert.match(demoJs, /className:\s*'btn btn-ghost btn-sm class-card-edit-btn'/);
+});
+
+/* ---------- D.2 ANNOUNCEMENTS COLLAPSIBLE COUNT & PERSISTENCE ---------- */
+
+test('D.2 formatAnnouncementsHeaderMeta reports counts when collapsed and expanded', () => {
+  const collapsedObj = formatAnnouncementsHeaderMeta({
+    totalCount: 3,
+    visibleCount: 3,
+    unreadCount: 1,
+    collapsed: true
+  });
+  assert.equal(collapsedObj.heading, 'Announcements');
+  assert.equal(collapsedObj.countBadge, '3 · 1 unread');
+  assert.equal(collapsedObj.summary, '3 announcements · 1 unread');
+  assert.equal(collapsedObj.toggleLabel, 'Show (3)');
+
+  const collapsedRead = formatAnnouncementsHeaderMeta({
+    totalCount: 3,
+    visibleCount: 3,
+    unreadCount: 0,
+    collapsed: true
+  });
+  assert.equal(collapsedRead.countBadge, '3');
+  assert.equal(collapsedRead.summary, '3 announcements');
+  assert.equal(collapsedRead.toggleLabel, 'Show (3)');
+
+  const single = formatAnnouncementsHeaderMeta(1, 1, true);
+  assert.equal(single.countText, '1 announcement');
+  assert.equal(single.countBadge, '1 · 1 unread');
+  assert.equal(single.toggleLabel, 'Show (1)');
+
+  const expanded = formatAnnouncementsHeaderMeta({
+    totalCount: 3,
+    visibleCount: 3,
+    unreadCount: 1,
+    collapsed: false
+  });
+  assert.equal(expanded.heading, 'Announcements');
+  assert.equal(expanded.countBadge, '1 unread · 3');
+  assert.equal(expanded.toggleLabel, 'Collapse');
+});
+
+test('D.2 Announcements collapsed preference is persisted per user and cleared on purge', () => {
+  const appJs = readRepoFile('web/js/app.js');
+  assert.match(appJs, /duetoday_announcements_collapsed_v1_/);
+  assert.match(appJs, /loadAnnouncementsCollapsed/);
+  assert.match(appJs, /saveAnnouncementsCollapsed/);
+  assert.match(appJs, /announcementsCollapsedStorageKey\(uid\)/);
+});
+
+/* ---------- D.3 HORIZONTAL CONTAINMENT TRAP FIX ---------- */
+
+test('D.3 normalizeWheelDelta never hijacks vertical scroll on horizontal containers', () => {
+  // Pure vertical wheel scroll must NOT produce horizontal delta
+  assert.equal(normalizeWheelDelta({ deltaX: 0, deltaY: 120, deltaMode: 0, shiftKey: false }, 'x'), 0);
+  assert.equal(normalizeWheelDelta({ deltaX: 0, deltaY: -100, deltaMode: 0, shiftKey: false }, 'x'), 0);
+
+  // Diagonal mostly-vertical trackpad scroll must NOT be hijacked
+  assert.equal(normalizeWheelDelta({ deltaX: 12, deltaY: 90, deltaMode: 0, shiftKey: false }, 'x'), 0);
+
+  // Genuine horizontal swipe IS handled
+  assert.equal(normalizeWheelDelta({ deltaX: 80, deltaY: 5, deltaMode: 0, shiftKey: false }, 'x'), 80);
+
+  // Explicit Shift+wheel horizontal scroll IS handled
+  assert.equal(normalizeWheelDelta({ deltaX: 0, deltaY: 100, deltaMode: 0, shiftKey: true }, 'x'), 100);
+
+  // Vertical axis still works normally
+  assert.equal(normalizeWheelDelta({ deltaX: 0, deltaY: 100, deltaMode: 0, shiftKey: false }, 'y'), 100);
+});
+
+/* ---------- A & B & VERSIONS: CLEANUP, COPY, LEGAL, METADATA ---------- */
+
+test('A/B/Versions: monotonic v149 / 1.0.192 versions, clean support email, synchronized Terms, llms.txt, and zero paid-AI/.ics', () => {
+  const webVer = JSON.parse(readRepoFile('web/web-version.json'));
+  assert.equal(webVer.version, 'v149');
+  assert.equal(webVer.versionNumber, 149);
+  assert.equal(webVer.swCacheName, 'duetoday-shell-v149');
+
+  const swJs = readRepoFile('web/sw.js');
+  assert.match(swJs, /CACHE_NAME\s*=\s*'duetoday-shell-v149'/);
+  assert.doesNotMatch(swJs, /\/ai\.js/);
+
+  const indexHtml = readRepoFile('web/index.html');
+  assert.match(indexHtml, /name="duetoday-web-version"\s+content="v149"/);
+  assert.match(indexHtml, /mailto:duetodaysupport@gmail\.com/);
+  assert.doesNotMatch(indexHtml, /\.ics/i);
+  assert.doesNotMatch(indexHtml, /b4gu3ttehkhyd@/i);
+
+  const gradle = readRepoFile('app/build.gradle.kts');
+  assert.match(gradle, /versionCode\s*=\s*.*:\s*292/);
+  assert.match(gradle, /"1\.0\.192"/);
+
+  // Dead paid-AI files removed
+  for (const removed of [
+    'web/js/ai.js',
+    'web/js/alipayhk-qr-data.js',
+    'web/js/screen-assist.js',
+    'web/js/gemini-tab.js'
+  ]) {
+    assert.equal(fs.existsSync(path.join(REPO_ROOT, removed)), false, `${removed} should be deleted`);
+  }
+
+  // llms.txt requirements
+  const llmsTxt = readRepoFile('web/llms.txt');
+  assert.match(llmsTxt, /duetodaysupport@gmail\.com/);
+  assert.match(llmsTxt, /free/i);
+  assert.match(llmsTxt, /independent/i);
+  assert.match(llmsTxt, /HKAA/);
+  assert.match(llmsTxt, /read-only/i);
+  assert.match(llmsTxt, /device/i);
+  assert.match(llmsTxt, /assignments/i);
+  assert.match(llmsTxt, /announcements/i);
+  assert.match(llmsTxt, /grades/i);
+  assert.match(llmsTxt, /timetable/i);
+  assert.match(llmsTxt, /focus/i);
+  assert.match(llmsTxt, /notes/i);
+  assert.match(llmsTxt, /zero ads/i);
+  assert.match(llmsTxt, /not affiliated/i);
+  assert.doesNotMatch(llmsTxt, /\.ics/i);
+  assert.doesNotMatch(llmsTxt, /Alipay|paywall|paid AI|HK\$/i);
+  assert.doesNotMatch(llmsTxt, /b4gu3ttehkhyd@/i);
+
+  // Synchronized Terms (in-page + standalone), Privacy, Accessibility, robots.txt, sitemap.xml
+  const termsHtml = readRepoFile('web/terms.html');
+  const termsContent = readRepoFile('web/js/terms-content.js');
+  const privacyHtml = readRepoFile('web/privacy.html');
+  const accessibilityHtml = readRepoFile('web/accessibility.html');
+  const robotsTxt = readRepoFile('web/robots.txt');
+  const sitemapXml = readRepoFile('web/sitemap.xml');
+
+  for (const doc of [termsHtml, termsContent, privacyHtml, accessibilityHtml]) {
+    assert.match(doc, /duetodaysupport@gmail\.com/);
+    assert.doesNotMatch(doc, /b4gu3ttehkhyd@/i);
+    assert.doesNotMatch(doc, /\.ics/i);
+    assert.doesNotMatch(doc, /Alipay|HK\$|paid AI/i);
+  }
+
+  assert.match(robotsTxt, /Disallow:\s*\/canvas-proxy/);
+  assert.match(robotsTxt, /Sitemap:\s*https:\/\/duetodays\.com\/sitemap\.xml/);
+  assert.match(sitemapXml, /https:\/\/duetodays\.com\/terms\.html/);
+  assert.match(sitemapXml, /https:\/\/duetodays\.com\/privacy\.html/);
+  assert.match(sitemapXml, /https:\/\/duetodays\.com\/accessibility\.html/);
+  assert.doesNotMatch(sitemapXml, /canvas-proxy|circle-stage/i);
+
+  // Exact feedback entry point wording
+  const landingJs = readRepoFile('web/js/landing.js');
+  const modalsJs = readRepoFile('web/js/modals.js');
+  const appJs = readRepoFile('web/js/app.js');
+  assert.match(landingJs, /Send feedback directly to DueToday/);
+  assert.match(modalsJs, /Send feedback directly to DueToday/);
+  assert.match(appJs, /Send feedback directly to DueToday/);
+  assert.doesNotMatch(landingJs, /View GitHub Releases|View releases|SHA-256/i);
+});

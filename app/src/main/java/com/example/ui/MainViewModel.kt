@@ -151,7 +151,10 @@ data class GeminiStudyUiState(
         get() = adminAiRequests.count { it.request.needsAdminAttention() }
 
     val onlineUsersCount: Int
-        get() = adminPresenceUsers.count { it.online }
+        get() {
+            val nowMs = System.currentTimeMillis()
+            return adminPresenceUsers.count { it.isEffectivelyOnline(nowMs) }
+        }
 }
 
 @Immutable

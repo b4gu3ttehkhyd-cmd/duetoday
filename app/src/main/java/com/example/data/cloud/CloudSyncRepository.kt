@@ -2968,10 +2968,14 @@ class CloudSyncRepository(
             withTimeout(20_000L) {
                 withServerReadRetry(timeoutMs = CLOUD_READ_TIMEOUT_MS) {
                     val snap = userPresenceCollection().get(Source.SERVER).await()
+                    val nowMs = System.currentTimeMillis()
                     snap.toObjects(
                         CloudUserPresence::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedWith(
+                    ).map { record ->
+                        val active = record.isEffectivelyOnline(nowMs)
+                        if (active == record.online) record else record.copy(online = false)
+                    }.sortedWith(
                         compareByDescending<CloudUserPresence> { it.online }
                             .thenByDescending { it.lastChangedAtMillis }
                     )

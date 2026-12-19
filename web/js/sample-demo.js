@@ -1,5 +1,9 @@
 import { el, icon } from './dom.js?v=86';
 import {
+  findCourseForClassSession,
+  formatAnnouncementsHeaderMeta
+} from './formatters.js?v=33';
+import {
   enhanceLiquidGlassSliders,
   getLiquidGlassBottomNav,
   notifyLiquidGlassLayout,
@@ -78,6 +82,26 @@ const DEMO_FOCUS_PRESETS = [
   { id: 'long', label: 'Long Break', minutes: 15 }
 ];
 
+const DEMO_ANNOUNCEMENTS_COLLAPSED_KEY = 'duetoday_demo_announcements_collapsed_v1';
+
+function loadDemoAnnouncementsCollapsed() {
+  try {
+    return localStorage.getItem(DEMO_ANNOUNCEMENTS_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveDemoAnnouncementsCollapsed(collapsed) {
+  const next = Boolean(collapsed);
+  try {
+    localStorage.setItem(DEMO_ANNOUNCEMENTS_COLLAPSED_KEY, next ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
 function createInitialDemoState() {
   return {
     tab: 'today',
@@ -88,6 +112,8 @@ function createInitialDemoState() {
     noteFilter: 'todo',
     selectedItemId: null,
     selectedAnnouncementId: null,
+    editingClassSession: null,
+    announcementsCollapsed: loadDemoAnnouncementsCollapsed(),
     syncSimStep: 0,
     syncBannerMsg: '',
     scanSimDone: false,
@@ -517,27 +543,68 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
     );
   }
 
+  function openDemoAssignmentsForClass(session) {
+    if (!session) return;
+    const matched = findCourseForClassSession(
+      { className: session.name, courseCode: session.code },
+      DEMO_COURSES.map((c) => ({ courseId: c.id, name: c.name, courseCode: c.code }))
+    );
+    demo.dueStatus = 'todo';
+    if (matched) {
+      demo.dueCourseId = matched.courseId;
+      demo.dueSearch = '';
+    } else {
+      demo.dueCourseId = 'all';
+      demo.dueSearch = String(session.code || session.name || '').trim();
+    }
+    selectTab('due');
+  }
+
   function renderDemoClassCard(session, showStatus) {
     const badgeClass = session.status === 'soon'
       ? 'badge-primary'
       : session.status === 'now'
         ? 'badge-secondary'
         : 'badge-neutral';
+    const classLabel = String(session.name || 'Class').trim() || 'Class';
     return el(
       'div',
-      { className: 'item-card' },
+      { className: 'item-card class-card-row' },
       el('div', { className: 'accent-bar', style: { backgroundColor: session.color } }),
       el(
-        'div',
-        { className: 'item-body' },
+        'button',
+        {
+          type: 'button',
+          className: 'class-card-main-btn',
+          'aria-label': `View assignments for ${classLabel}`,
+          onClick: () => openDemoAssignmentsForClass(session)
+        },
         el(
           'div',
-          { className: 'row-between', style: { alignItems: 'flex-start', gap: '8px' } },
-          el('h3', { className: 'item-title' }, session.name),
-          showStatus ? el('span', { className: `badge ${badgeClass}` }, session.statusLabel) : null
-        ),
-        session.code ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, session.code) : null,
-        el('div', { className: 'item-meta' }, `${session.time} • ${session.room} • ${session.teacher}`)
+          { className: 'item-body' },
+          el(
+            'div',
+            { className: 'row-between', style: { alignItems: 'flex-start', gap: '8px' } },
+            el('h3', { className: 'item-title' }, classLabel),
+            showStatus ? el('span', { className: `badge ${badgeClass}` }, session.statusLabel) : null
+          ),
+          session.code ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, session.code) : null,
+          el('div', { className: 'item-meta' }, `${session.time} • ${session.room} • ${session.teacher}`)
+        )
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-ghost btn-sm class-card-edit-btn',
+          'aria-label': `Edit ${classLabel}`,
+          onClick: () => {
+            demo.editingClassSession = session;
+            render();
+          }
+        },
+        icon('edit', 14),
+        'Edit'
       )
     );
   }
@@ -919,11 +986,18 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
     todayGrid.appendChild(tasksBand);
     todayGrid.appendChild(classesBand);
 
-    // 4f. Announcements (Full-width band)
+    // 4f. Announcements (Collapsible full-width band with persisted preference and count)
     const visibleAnns = demo.announcements.filter((a) => !a.dismissed);
     const unreadAnnCount = visibleAnns.filter((a) => !a.read).length;
+    const isCollapsed = Boolean(demo.announcementsCollapsed);
+    const headerMeta = formatAnnouncementsHeaderMeta({
+      totalCount: demo.announcements.length,
+      visibleCount: visibleAnns.length,
+      unreadCount: unreadAnnCount,
+      collapsed: isCollapsed
+    });
     const announcementsBand = el('section', {
-      className: 'today-band today-band-announcements today-band-full stack-md',
+      className: `today-band today-band-announcements today-band-full stack-md${isCollapsed ? ' is-collapsed' : ''}`,
       'aria-label': 'Course announcements'
     });
     announcementsBand.appendChild(
@@ -931,8 +1005,27 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         el(
           'div',
           { className: 'section-header' },
-          el('h2', { className: 'heading-md' }, unreadAnnCount > 0 ? `Announcements (${unreadAnnCount} unread)` : 'Announcements'),
-          visibleAnns.length < demo.announcements.length
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'announcements-collapse-btn',
+              'aria-expanded': String(!isCollapsed),
+              'aria-controls': 'demo-announcements-panel',
+              onClick: () => {
+                demo.announcementsCollapsed = saveDemoAnnouncementsCollapsed(!isCollapsed);
+                render();
+              }
+            },
+            el('h2', { className: 'heading-md' }, headerMeta.heading),
+            el(
+              'span',
+              { className: unreadAnnCount > 0 ? 'badge badge-primary' : 'badge badge-neutral' },
+              headerMeta.countBadge
+            ),
+            el('span', { className: 'announcements-collapse-label muted' }, headerMeta.toggleLabel)
+          ),
+          !isCollapsed && visibleAnns.length < demo.announcements.length
             ? el(
                 'button',
                 {
@@ -952,40 +1045,53 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         'demo:today:ann-header'
       )
     );
-    if (visibleAnns.length) {
-      announcementsBand.appendChild(
-        el(
-          'div',
-          { className: 'announcements-grid' },
-          ...visibleAnns.map((ann) => markScrollReveal(renderDemoAnnouncementCard(ann), `demo:today:ann:${ann.id}`))
-        )
-      );
-    } else {
-      announcementsBand.appendChild(
-        markScrollReveal(
+    const demoPanelChildren = [];
+    if (!isCollapsed) {
+      if (visibleAnns.length) {
+        demoPanelChildren.push(
           el(
             'div',
-            { className: 'card-subtle row-between', style: { flexWrap: 'wrap', gap: '8px' } },
-            el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'All example announcements dismissed.'),
+            { className: 'announcements-grid' },
+            ...visibleAnns.map((ann) => markScrollReveal(renderDemoAnnouncementCard(ann), `demo:today:ann:${ann.id}`))
+          )
+        );
+      } else {
+        demoPanelChildren.push(
+          markScrollReveal(
             el(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-outline btn-sm',
-                onClick: () => {
-                  demo.announcements.forEach((a) => {
-                    a.dismissed = false;
-                  });
-                  render();
-                }
-              },
-              'Restore Example Announcements'
-            )
-          ),
-          'demo:today:ann-empty'
-        )
-      );
+              'div',
+              { className: 'card-subtle row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+              el('span', { className: 'muted', style: { fontSize: '13.5px' } }, 'All example announcements dismissed.'),
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-outline btn-sm',
+                  onClick: () => {
+                    demo.announcements.forEach((a) => {
+                      a.dismissed = false;
+                    });
+                    render();
+                  }
+                },
+                'Restore Example Announcements'
+              )
+            ),
+            'demo:today:ann-empty'
+          )
+        );
+      }
     }
+    announcementsBand.appendChild(
+      el(
+        'div',
+        {
+          id: 'demo-announcements-panel',
+          hidden: isCollapsed
+        },
+        ...demoPanelChildren
+      )
+    );
     todayGrid.appendChild(announcementsBand);
 
     // 4g. Class Grades (Full-width adaptive strip)
@@ -1118,7 +1224,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
             el(
               'span',
               { className: 'muted' },
-              'Extracted 16 weekly periods with rooms and teachers directly in the browser — in your real workspace you can upload a timetable screenshot, paste schedule text, or import an .ics file and review every row before saving.'
+              'Extracted 16 weekly periods with rooms and teachers directly in the browser — in your real workspace you can upload a timetable screenshot or paste schedule text and review every row before saving.'
             )
           ),
           'demo:classes:scan-result'
@@ -1590,7 +1696,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
 
   function renderAccountTab(container) {
     const syncSteps = [
-      { title: '1. Choose Access Token or .ics Calendar Feed', desc: 'Paste a Canvas token on your device for full grades & feedback, or use a no-token .ics feed.' },
+      { title: '1. Paste your read-only Canvas Access Token', desc: 'Paste a Canvas token on your device to sync courses, announcements, live grades, and deadlines.' },
       { title: '2. Read-only GET requests only', desc: 'The allowlisted proxy for hkaa.instructure.com enforces GET only — DueToday can never submit or alter coursework.' },
       { title: '3. Token stays on your device', desc: 'Canvas tokens are never written to cloud Firestore, and Session-Only Mode clears them when the tab closes.' },
       { title: '4. Synced across Today, Due, Grades & Focus', desc: 'Overdue items, due dates, announcements, and course grades appear in one calm dashboard.' }
@@ -1885,6 +1991,101 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
                 }
               },
               'Done'
+            )
+          )
+        )
+      );
+      return backdrop;
+    }
+
+    const editingClass = demo.editingClassSession || null;
+    if (editingClass) {
+      const nameInput = el('input', {
+        className: 'input',
+        type: 'text',
+        value: editingClass.name || '',
+        'aria-label': 'Class name'
+      });
+      const roomInput = el('input', {
+        className: 'input',
+        type: 'text',
+        value: editingClass.room || '',
+        'aria-label': 'Room'
+      });
+      const teacherInput = el('input', {
+        className: 'input',
+        type: 'text',
+        value: editingClass.teacher || '',
+        'aria-label': 'Instructor'
+      });
+      const backdrop = el(
+        'div',
+        {
+          className: 'modal-backdrop',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': `Edit ${editingClass.name}`,
+          onClick: (e) => {
+            if (e.target === backdrop) {
+              demo.editingClassSession = null;
+              render();
+            }
+          }
+        },
+        el(
+          'div',
+          { className: 'modal-sheet' },
+          el(
+            'div',
+            { className: 'row-between' },
+            el('h2', { className: 'heading-md' }, 'Edit Class (Demo)'),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'icon-btn',
+                'aria-label': 'Close edit class modal',
+                onClick: () => {
+                  demo.editingClassSession = null;
+                  render();
+                }
+              },
+              icon('close', 20)
+            )
+          ),
+          el('label', { className: 'field-label' }, 'Class Name', nameInput),
+          el('label', { className: 'field-label' }, 'Room / Location', roomInput),
+          el('label', { className: 'field-label' }, 'Instructor', teacherInput),
+          el(
+            'div',
+            { className: 'row-wrap', style: { justifyContent: 'flex-end', gap: '8px', marginTop: '4px' } },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-outline btn-sm',
+                onClick: () => {
+                  demo.editingClassSession = null;
+                  render();
+                }
+              },
+              'Cancel'
+            ),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                onClick: () => {
+                  const nextName = nameInput.value.trim();
+                  if (nextName) editingClass.name = nextName;
+                  editingClass.room = roomInput.value.trim() || editingClass.room;
+                  editingClass.teacher = teacherInput.value.trim() || editingClass.teacher;
+                  demo.editingClassSession = null;
+                  render();
+                }
+              },
+              'Save Changes'
             )
           )
         )

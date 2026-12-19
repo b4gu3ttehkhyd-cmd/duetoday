@@ -4111,20 +4111,23 @@ private fun AdminPresenceUserCard(
         "WEB" -> "Web"
         else -> user.platform
     }
-    val statusText = remember(user.online, user.lastChangedAtMillis) {
-        formatPresenceStatus(user.online, user.lastChangedAtMillis)
+    val isOnline = remember(user.online, user.lastChangedAtMillis) {
+        user.isEffectivelyOnline()
     }
-    val dotColor = if (user.online) Color(0xFF10B981) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+    val statusText = remember(isOnline, user.lastChangedAtMillis) {
+        formatPresenceStatus(isOnline, user.lastChangedAtMillis)
+    }
+    val dotColor = if (isOnline) Color(0xFF10B981) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
     Surface(
         shape = MaterialTheme.shapes.large,
-        color = if (user.online) {
+        color = if (isOnline) {
             Color(0xFF10B981).copy(alpha = 0.06f)
         } else {
             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
         },
         border = BorderStroke(
             width = 1.dp,
-            color = if (user.online) {
+            color = if (isOnline) {
                 Color(0xFF10B981).copy(alpha = 0.32f)
             } else {
                 MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
@@ -4168,7 +4171,7 @@ private fun AdminPresenceUserCard(
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (user.online) Color(0xFF059669) else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isOnline) Color(0xFF059669) else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Surface(
@@ -4188,16 +4191,21 @@ private fun AdminPresenceUserCard(
 }
 
 private fun formatPresenceStatus(online: Boolean, lastChangedAtMillis: Long): String {
+    val nowMs = System.currentTimeMillis()
+    val effectiveOnline = online &&
+        lastChangedAtMillis > 0L &&
+        (nowMs - lastChangedAtMillis) >= -CloudUserPresence.PRESENCE_FUTURE_SKEW_TOLERANCE_MILLIS &&
+        (nowMs - lastChangedAtMillis) < CloudUserPresence.PRESENCE_EXPIRY_MILLIS
     if (lastChangedAtMillis <= 0L) {
-        return if (online) "Online now" else "Offline"
+        return "Offline"
     }
-    val diffSec = ((System.currentTimeMillis() - lastChangedAtMillis) / 1000L).coerceAtLeast(0L)
+    val diffSec = ((nowMs - lastChangedAtMillis) / 1000L).coerceAtLeast(0L)
     val rel = when {
         diffSec < 60L -> "just now"
         diffSec < 3600L -> "${diffSec / 60L}m ago"
         diffSec < 86400L -> "${diffSec / 3600L}h ago"
         else -> "${diffSec / 86400L}d ago"
     }
-    return if (online) "Online · active $rel" else "Offline · left $rel"
+    return if (effectiveOnline) "Online · active $rel" else "Offline · last active $rel"
 }
 

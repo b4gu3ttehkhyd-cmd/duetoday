@@ -1,39 +1,42 @@
-const CACHE_NAME = 'duetoday-shell-v147';
+const CACHE_NAME = 'duetoday-shell-v149';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './privacy.html',
   './terms.html',
   './accessibility.html',
-  './styles.css?v=137',
+  './styles.css?v=138',
   './js/canonical-redirect.js?v=2',
   './js/boot-watchdog.js?v=1',
-  './js/app.js?v=163',
+  './js/app.js?v=164',
   './js/privacy-theme.js?v=1',
-  './js/privacy-content.js?v=2',
-  './js/privacy-modal.js?v=2',
-  './js/privacy-page.js?v=2',
-  './js/accessibility-content.js?v=1',
-  './js/accessibility-modal.js?v=2',
-  './js/accessibility-page.js?v=1',
-  './js/schedule-scanner.js?v=2',
+  './js/privacy-content.js?v=3',
+  './js/privacy-modal.js?v=3',
+  './js/privacy-page.js?v=3',
+  './js/terms-content.js?v=1',
+  './js/terms-modal.js?v=1',
+  './js/terms-page.js?v=1',
+  './js/accessibility-content.js?v=2',
+  './js/accessibility-modal.js?v=3',
+  './js/accessibility-page.js?v=2',
+  './js/schedule-scanner.js?v=3',
+  './js/image-upload.js?v=1',
   './js/scroll-reveal.js?v=1',
-  './js/wheel-scroll.js?v=1',
+  './js/wheel-scroll.js?v=2',
   './js/liquid-glass-nav.js?v=118',
   './js/theme-studio.js?v=112',
-  './js/ai.js?v=94',
-  './js/canvas.js?v=55',
-  './js/canvas-modal.js?v=60',
+  './js/canvas.js?v=56',
+  './js/canvas-modal.js?v=61',
   './js/focus-tab.js?v=58',
   './js/assignment-detail.js?v=4',
   './js/note-detail.js?v=5',
   './js/note-reminder.js?v=2',
-  './js/landing.js?v=99',
-  './js/sample-demo.js?v=3',
-  './js/onboarding.js?v=1',
-  './js/modals.js?v=106',
-  './js/firebase.js?v=94',
-  './js/formatters.js?v=32',
+  './js/landing.js?v=100',
+  './js/sample-demo.js?v=4',
+  './js/onboarding.js?v=2',
+  './js/modals.js?v=107',
+  './js/firebase.js?v=95',
+  './js/formatters.js?v=33',
   './js/dom.js?v=86',
   './js/security-utils.js?v=2',
   './js/motion-effects.js?v=1',
@@ -108,7 +111,8 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('web-version.json') ||
     url.pathname.endsWith('firebase-config.json') ||
     url.pathname.endsWith('robots.txt') ||
-    url.pathname.endsWith('sitemap.xml')
+    url.pathname.endsWith('sitemap.xml') ||
+    url.pathname.endsWith('llms.txt')
   ) {
     return;
   }
@@ -118,8 +122,7 @@ self.addEventListener('fetch', (event) => {
     const isSubPage =
       url.pathname.endsWith('privacy.html') ||
       url.pathname.endsWith('terms.html') ||
-      url.pathname.endsWith('accessibility.html') ||
-      url.pathname.endsWith('circle-stage.html');
+      url.pathname.endsWith('accessibility.html');
     event.respondWith(
       fetch(request, { cache: 'no-cache' })
         .then((response) => {
