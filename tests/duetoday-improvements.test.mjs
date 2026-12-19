@@ -229,13 +229,16 @@ test('D.1 Classes tab label is preserved, class cards use sibling Edit buttons, 
 
   const classCardRowRule = stylesCss.match(/\.class-card-row\s*\{[\s\S]*?\}/);
   assert.ok(classCardRowRule, '.class-card-row rule must exist');
+  assert.match(classCardRowRule[0], /padding:\s*14px\s+16px/);
+  assert.match(classCardRowRule[0], /gap:\s*12px/);
   assert.match(classCardRowRule[0], /overflow:\s*hidden/);
   assert.match(classCardRowRule[0], /isolation:\s*isolate/);
 
   const classCardBarRule = stylesCss.match(/\.class-card-row\s*>\s*\.accent-bar\s*\{[\s\S]*?\}/);
   assert.ok(classCardBarRule, '.class-card-row > .accent-bar rule must exist');
   assert.match(classCardBarRule[0], /width:\s*4px/);
-  assert.match(classCardBarRule[0], /border-radius:\s*0/);
+  assert.match(classCardBarRule[0], /min-height:\s*38px/);
+  assert.match(classCardBarRule[0], /border-radius:\s*999px/);
   assert.match(classCardBarRule[0], /pointer-events:\s*none/);
 });
 
@@ -309,30 +312,31 @@ test('D.3 normalizeWheelDelta never hijacks vertical scroll on horizontal contai
 
 /* ---------- A & B & VERSIONS: CLEANUP, COPY, LEGAL, METADATA ---------- */
 
-test('A/B/Versions: monotonic v154 / 1.0.194 versions, clean support email, synchronized Terms, llms.txt, and zero paid-AI/.ics', () => {
+test('A/B/Versions: monotonic v156 / 1.0.196 versions, clean support email, synchronized Terms, llms.txt, and zero paid-AI/.ics', () => {
   const webVer = JSON.parse(readRepoFile('web/web-version.json'));
-  assert.equal(webVer.version, 'v154');
-  assert.equal(webVer.versionNumber, 154);
-  assert.equal(webVer.swCacheName, 'duetoday-shell-v154');
+  assert.equal(webVer.version, 'v156');
+  assert.equal(webVer.versionNumber, 156);
+  assert.equal(webVer.swCacheName, 'duetoday-shell-v156');
 
   const swJs = readRepoFile('web/sw.js');
-  assert.match(swJs, /CACHE_NAME\s*=\s*'duetoday-shell-v154'/);
-  assert.match(swJs, /\.\/js\/rubber-band\.js\?v=3/);
+  assert.match(swJs, /CACHE_NAME\s*=\s*'duetoday-shell-v156'/);
+  assert.match(swJs, /\.\/js\/rubber-band\.js\?v=4/);
+  assert.match(swJs, /\.\/js\/scroll-reveal\.js\?v=2/);
   assert.doesNotMatch(swJs, /\/ai\.js/);
 
   const indexHtml = readRepoFile('web/index.html');
-  assert.match(indexHtml, /name="duetoday-web-version"\s+content="v154"/);
+  assert.match(indexHtml, /name="duetoday-web-version"\s+content="v156"/);
   assert.match(indexHtml, /mailto:duetodaysupport@gmail\.com/);
   assert.doesNotMatch(indexHtml, /\.ics/i);
   assert.doesNotMatch(indexHtml, /b4gu3ttehkhyd@/i);
 
   const serverMjs = readRepoFile('server.mjs');
-  assert.match(serverMjs, /version:\s*'v154'/);
-  assert.match(serverMjs, /swCacheName:\s*'duetoday-shell-v154'/);
+  assert.match(serverMjs, /version:\s*'v156'/);
+  assert.match(serverMjs, /swCacheName:\s*'duetoday-shell-v156'/);
 
   const gradle = readRepoFile('app/build.gradle.kts');
-  assert.match(gradle, /versionCode\s*=\s*.*:\s*294/);
-  assert.match(gradle, /"1\.0\.194"/);
+  assert.match(gradle, /versionCode\s*=\s*.*:\s*296/);
+  assert.match(gradle, /"1\.0\.196"/);
 
   // Dead paid-AI files removed
   for (const removed of [

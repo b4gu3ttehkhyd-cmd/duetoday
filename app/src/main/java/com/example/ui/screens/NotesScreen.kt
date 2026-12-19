@@ -66,6 +66,7 @@ import com.example.ui.theme.courseAccentColor
 import androidx.compose.foundation.lazy.itemsIndexed
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.staggerListFadeIn
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueDateFormatter
 
@@ -218,7 +219,12 @@ fun NotesScreen(
                 key = { _, note -> "note_${note.id}" },
                 contentType = { _, _ -> "note_card" }
             ) { idx, note ->
-                Box(modifier = Modifier.tabStaggeredEntrance(2 + idx)) {
+                Box(
+                    modifier = Modifier.staggerListFadeIn(
+                        index1Based = idx + 1,
+                        itemKey = "notes_item_${note.id}"
+                    )
+                ) {
                     PersonalNoteCard(
                         note = note,
                         nowMillis = now,

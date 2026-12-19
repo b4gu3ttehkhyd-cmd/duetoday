@@ -83,6 +83,7 @@ import com.example.ui.theme.SoftCrimson
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.staggerListFadeIn
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.CourseGradeDisplay
@@ -604,7 +605,7 @@ fun TodayScreen(
                     onClick = { onEditClassClick(session) },
                     nowMinute = nowMinute,
                     modifier = Modifier
-                        .tabStaggeredEntrance(4 + idx)
+                        .staggerListFadeIn(index1Based = idx + 1, itemKey = "today_class_${session.id}")
                         .testTag("today_class_card_${session.id}")
                 )
             }
@@ -638,7 +639,12 @@ fun TodayScreen(
                 key = { _, it -> "today_ann_${it.id}" },
                 contentType = { _, _ -> "announcement_card" }
             ) { idx, announcement ->
-                Box(modifier = Modifier.tabStaggeredEntrance(6 + idx)) {
+                Box(
+                    modifier = Modifier.staggerListFadeIn(
+                        index1Based = idx + 1,
+                        itemKey = "today_ann_${announcement.id}"
+                    )
+                ) {
                     AnnouncementRowCard(
                         announcement = announcement,
                         nowMillis = nowMillis,
@@ -666,7 +672,12 @@ fun TodayScreen(
                 key = { _, it -> "overdue_${it.id}" },
                 contentType = { _, _ -> "assignment_card" }
             ) { idx, item ->
-                Box(modifier = Modifier.tabStaggeredEntrance(7 + idx)) {
+                Box(
+                    modifier = Modifier.staggerListFadeIn(
+                        index1Based = idx + 1,
+                        itemKey = "today_overdue_${item.id}"
+                    )
+                ) {
                     AssignmentCard(
                         item = item,
                         onClick = { onItemClick(item) },
@@ -733,7 +744,12 @@ fun TodayScreen(
                 key = { _, it -> "today_${it.id}" },
                 contentType = { _, _ -> "assignment_card" }
             ) { idx, item ->
-                Box(modifier = Modifier.tabStaggeredEntrance(7 + idx)) {
+                Box(
+                    modifier = Modifier.staggerListFadeIn(
+                        index1Based = idx + 1,
+                        itemKey = "today_due_${item.id}"
+                    )
+                ) {
                     AssignmentCard(
                         item = item,
                         onClick = { onItemClick(item) },
@@ -752,18 +768,25 @@ fun TodayScreen(
                 )
             }
 
-            items(
+            itemsIndexed(
                 items = uiState.comingUpItems.take(6),
-                key = { "upcoming_${it.id}" },
-                contentType = { "assignment_card" }
-            ) { item ->
-                AssignmentCard(
-                    item = item,
-                    onClick = { onItemClick(item) },
-                    onToggleComplete = { onToggleComplete(item) },
-                    showFullDate = true,
-                    nowMillis = nowMillis
-                )
+                key = { _, it -> "upcoming_${it.id}" },
+                contentType = { _, _ -> "assignment_card" }
+            ) { idx, item ->
+                Box(
+                    modifier = Modifier.staggerListFadeIn(
+                        index1Based = idx + 1,
+                        itemKey = "today_upcoming_${item.id}"
+                    )
+                ) {
+                    AssignmentCard(
+                        item = item,
+                        onClick = { onItemClick(item) },
+                        onToggleComplete = { onToggleComplete(item) },
+                        showFullDate = true,
+                        nowMillis = nowMillis
+                    )
+                }
             }
         }
 
@@ -775,17 +798,24 @@ fun TodayScreen(
                 )
             }
 
-            items(
+            itemsIndexed(
                 items = uiState.dueTodayCompletedItems,
-                key = { "done_${it.id}" },
-                contentType = { "assignment_card" }
-            ) { item ->
-                AssignmentCard(
-                    item = item,
-                    onClick = { onItemClick(item) },
-                    onToggleComplete = { onToggleComplete(item) },
-                    nowMillis = nowMillis
-                )
+                key = { _, it -> "done_${it.id}" },
+                contentType = { _, _ -> "assignment_card" }
+            ) { idx, item ->
+                Box(
+                    modifier = Modifier.staggerListFadeIn(
+                        index1Based = idx + 1,
+                        itemKey = "today_done_${item.id}"
+                    )
+                ) {
+                    AssignmentCard(
+                        item = item,
+                        onClick = { onItemClick(item) },
+                        onToggleComplete = { onToggleComplete(item) },
+                        nowMillis = nowMillis
+                    )
+                }
             }
         }
 
@@ -891,18 +921,25 @@ fun TodayScreen(
                 }
             }
         } else {
-            items(
+            itemsIndexed(
                 items = uiState.todayPreviewNotes,
-                key = { "today_note_${it.id}" },
-                contentType = { "note_card" }
-            ) { note ->
-                PersonalNoteCard(
-                    note = note,
-                    nowMillis = nowMillis,
-                    onClick = { onNoteClick(note) },
-                    onToggleComplete = { onToggleNoteComplete(note) },
-                    onTogglePin = { onToggleNotePin(note) }
-                )
+                key = { _, it -> "today_note_${it.id}" },
+                contentType = { _, _ -> "note_card" }
+            ) { idx, note ->
+                Box(
+                    modifier = Modifier.staggerListFadeIn(
+                        index1Based = idx + 1,
+                        itemKey = "today_note_${note.id}"
+                    )
+                ) {
+                    PersonalNoteCard(
+                        note = note,
+                        nowMillis = nowMillis,
+                        onClick = { onNoteClick(note) },
+                        onToggleComplete = { onToggleNoteComplete(note) },
+                        onTogglePin = { onToggleNotePin(note) }
+                    )
+                }
             }
         }
 

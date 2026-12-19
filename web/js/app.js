@@ -113,7 +113,7 @@ import {
   renderLinkPasswordModal,
   renderNoteModal,
   renderScheduleScanModal
-} from './modals.js?v=107';
+} from './modals.js?v=108';
 import { handlePrivacyLinkClick, isPrivacyModalOpen, openPrivacyModal } from './privacy-modal.js?v=3';
 import { handleTermsLinkClick, isTermsModalOpen, openTermsModal } from './terms-modal.js?v=1';
 import {
@@ -121,7 +121,7 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=3';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=7';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=8';
 import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -159,14 +159,15 @@ import {
 } from './liquid-glass-nav.js?v=119';
 import {
   markScrollReveal,
+  markStaggerItem,
   observeScrollReveals,
-  resetScrollRevealScope
-} from './scroll-reveal.js?v=1';
+  resetAllScrollRevealScopes
+} from './scroll-reveal.js?v=2';
 import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=2';
 import {
   attachRubberBandOverscroll,
   registerRubberBandSync
-} from './rubber-band.js?v=3';
+} from './rubber-band.js?v=4';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -183,7 +184,7 @@ import {
   isNoteReminderPast
 } from './note-reminder.js?v=2';
 
-const FALLBACK_WEB_APP_VERSION = 'v154';
+const FALLBACK_WEB_APP_VERSION = 'v156';
 let workspaceRubberBandCleanup = null;
 registerRubberBandSync(syncLiquidGlassStageNow);
 
@@ -1533,6 +1534,7 @@ async function handleSignOut() {
     clearPresenceSessionCache();
     broadcastCrossTabAccountEvent('signout', leavingUser?.uid || '');
     resetWorkspaceStateForAccountSwitch();
+    resetAllScrollRevealScopes();
     await signOutAccount();
     await purgeStaleFirestoreIndexedDb().catch(() => {});
     state.user = null;
@@ -3047,9 +3049,6 @@ function render() {
   }
 
   const switchedTab = navAnim === 'tab-next' || navAnim === 'tab-prev' || navAnim === 'tab-fade';
-  if (switchedTab) {
-    resetScrollRevealScope(state.activeTab);
-  }
 
   appRoot.appendChild(renderWorkspaceShell(navAnim));
 
@@ -3681,7 +3680,9 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       el(
         'div',
         { className: 'stack-sm' },
-        ...todayClasses.map((s, idx) => markScrollReveal(renderClassCard(s, true), `today:class:${classStableKey(s, idx)}`))
+        ...todayClasses.map((s, idx) =>
+          markStaggerItem(renderClassCard(s, true), `today:class:${classStableKey(s, idx)}`, { group: 'today-classes' })
+        )
       )
     );
   } else {
@@ -3722,7 +3723,9 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       el(
         'div',
         { className: 'stack-sm' },
-        ...overdueItems.slice(0, 6).map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `today:overdue:${itemStableKey(it, idx)}`))
+        ...overdueItems.slice(0, 6).map((it, idx) =>
+          markStaggerItem(renderAcademicItemCard(it, cMap), `today:overdue:${itemStableKey(it, idx)}`, { group: 'today-overdue' })
+        )
       )
     );
   }
@@ -3741,7 +3744,9 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       el(
         'div',
         { className: 'stack-sm' },
-        ...dueTodayOpen.map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `today:due:${itemStableKey(it, idx)}`))
+        ...dueTodayOpen.map((it, idx) =>
+          markStaggerItem(renderAcademicItemCard(it, cMap), `today:due:${itemStableKey(it, idx)}`, { group: 'today-due' })
+        )
       )
     );
   } else {
@@ -3771,7 +3776,9 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       el(
         'div',
         { className: 'stack-sm' },
-        ...upNextItems.map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `today:upnext:${itemStableKey(it, idx)}`))
+        ...upNextItems.map((it, idx) =>
+          markStaggerItem(renderAcademicItemCard(it, cMap), `today:upnext:${itemStableKey(it, idx)}`, { group: 'today-upnext' })
+        )
       )
     );
   }
@@ -3783,7 +3790,9 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       el(
         'div',
         { className: 'stack-sm' },
-        ...completedToday.map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `today:done:${itemStableKey(it, idx)}`))
+        ...completedToday.map((it, idx) =>
+          markStaggerItem(renderAcademicItemCard(it, cMap), `today:done:${itemStableKey(it, idx)}`, { group: 'today-done' })
+        )
       )
     );
   }
@@ -3875,7 +3884,9 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
           el(
             'div',
             { className: 'announcements-grid' },
-            ...visibleAnns.slice(0, 3).map((ann) => markScrollReveal(renderAnnouncementRowCard(ann), `today:ann:${announcementStableKey(ann)}`))
+            ...visibleAnns.slice(0, 3).map((ann) =>
+              markStaggerItem(renderAnnouncementRowCard(ann), `today:ann:${announcementStableKey(ann)}`, { group: 'today-ann' })
+            )
           )
         );
       } else {
@@ -3994,7 +4005,9 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
       el(
         'div',
         { className: 'notes-preview-grid' },
-        ...activeNotes.map((n, idx) => markScrollReveal(renderNoteCard(n), `today:note:${n.docId || idx}`))
+        ...activeNotes.map((n, idx) =>
+          markStaggerItem(renderNoteCard(n), `today:note:${n.docId || idx}`, { group: 'today-notes' })
+        )
       )
     );
   } else {
@@ -4242,12 +4255,13 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
       el(
         'div',
         { className: `stack-sm day-list-anim${dayAnimClass}` },
-        ...selectedSessions.map((s, idx) => {
-          const card = renderClassCard(s, isToday);
-          return dayAnimClass
-            ? card
-            : markScrollReveal(card, `classes:day-${state.selectedClassDay}:${s.docId || idx}`);
-        })
+        ...selectedSessions.map((s, idx) =>
+          markStaggerItem(
+            renderClassCard(s, isToday),
+            `classes:day-${state.selectedClassDay}:${s.docId || idx}`,
+            { group: `classes-day-${state.selectedClassDay}` }
+          )
+        )
       )
     );
   } else {
@@ -4758,7 +4772,9 @@ function updateDueResultsOnly() {
           ),
           `due:bucket:${key}`
         ),
-        ...list.map((it, idx) => markScrollReveal(renderAcademicItemCard(it, cMap), `due:item:${it.docId || it.itemId || idx}`))
+        ...list.map((it, idx) =>
+          markStaggerItem(renderAcademicItemCard(it, cMap), `due:item:${it.docId || it.itemId || idx}`, { group: `due-bucket-${key}` })
+        )
       )
     );
   }
@@ -5016,7 +5032,7 @@ function renderNotesTab(container, { shouldStagger = false } = {}) {
       'div',
       { className: 'stack-sm notes-reorder-list' },
       ...orderedNotes.map((n, idx) =>
-        markScrollReveal(renderNoteCard(n, { enableDrag: orderedNotes.length > 1 }), `notes:item:${state.noteFilter}:${n.docId || idx}`)
+        markStaggerItem(renderNoteCard(n, { enableDrag: orderedNotes.length > 1 }), `notes:item:${n.docId || idx}`, { group: 'notes-list' })
       )
     );
     if (orderedNotes.length > 1) {

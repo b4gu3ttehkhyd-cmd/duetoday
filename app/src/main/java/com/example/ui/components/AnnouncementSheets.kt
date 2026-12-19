@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,6 +74,7 @@ import com.example.ui.theme.GlassSurfaceStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.staggerListFadeIn
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -563,15 +565,22 @@ fun AllAnnouncementsSheet(
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(
+                    itemsIndexed(
                         items = filtered,
-                        key = { it.id }
-                    ) { announcement ->
-                        AnnouncementRowCard(
-                            announcement = announcement,
-                            nowMillis = nowMillis,
-                            onClick = { onAnnouncementClick(announcement) }
-                        )
+                        key = { _, it -> it.id }
+                    ) { idx, announcement ->
+                        Box(
+                            modifier = Modifier.staggerListFadeIn(
+                                index1Based = idx + 1,
+                                itemKey = "sheet_ann_${announcement.id}"
+                            )
+                        ) {
+                            AnnouncementRowCard(
+                                announcement = announcement,
+                                nowMillis = nowMillis,
+                                onClick = { onAnnouncementClick(announcement) }
+                            )
+                        }
                     }
                 }
             }

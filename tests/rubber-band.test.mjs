@@ -693,3 +693,117 @@ test('Respects prefers-reduced-motion: no rubber-band stretch or bounce initiall
   assert.equal(hDyn.pendingRafCount(), 0);
   hDyn.cleanup();
 });
+
+test('Release bug regression: returns immediately to 0 across ALL release & cancel paths (top, bottom, slow, fast, touchend, touchcancel, pointercancel, mouseup, lostpointercapture, pointerleave, pure touch)', () => {
+  // 1. Slow drag past TOP + release -> returns immediately to 0, card clickable after
+  const hTopSlow = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
+  hTopSlow.scrollEl.dispatch('pointerdown', { pointerId: 11, pointerType: 'touch', clientX: 160, clientY: 180, target: hTopSlow.cardEl });
+  for (let i = 1; i <= 10; i++) {
+    hTopSlow.win.dispatch('pointermove', { pointerId: 11, pointerType: 'touch', clientX: 160, clientY: 180 + i * 12 });
+    hTopSlow.stepFrame(32);
+  }
+  const slowTopPeak = hTopSlow.getCurrentY();
+  assert.ok(slowTopPeak > 40 && slowTopPeak <= 120);
+  hTopSlow.win.dispatch('pointerup', { pointerId: 11 });
+  hTopSlow.stepFrame(16);
+  assert.ok(hTopSlow.getCurrentY() < slowTopPeak, 'Slow top drag must start bouncing back immediately on first frame after release');
+  hTopSlow.advanceMs(450);
+  assert.equal(hTopSlow.getCurrentY(), 0);
+  assert.equal(hTopSlow.listEl.hasAttribute('data-dragging'), false);
+  assert.equal(hTopSlow.scrollEl.dispatch('click', { target: hTopSlow.actionBtnEl, cancelable: true }).defaultPrevented, false);
+  hTopSlow.cleanup();
+
+  // 2. Fast flick past BOTTOM + release -> returns immediately to 0
+  const hBotFast = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 800 });
+  hBotFast.scrollEl.dispatch('pointerdown', { pointerId: 12, pointerType: 'touch', clientX: 160, clientY: 620, target: hBotFast.cardEl });
+  hBotFast.win.dispatch('pointermove', { pointerId: 12, pointerType: 'touch', clientX: 160, clientY: 220 });
+  hBotFast.stepFrame(8);
+  const fastBotPeak = hBotFast.getCurrentY();
+  assert.ok(fastBotPeak < -50 && fastBotPeak >= -120);
+  hBotFast.win.dispatch('pointerup', { pointerId: 12 });
+  hBotFast.stepFrame(16);
+  assert.ok(Math.abs(hBotFast.getCurrentY()) < Math.abs(fastBotPeak), 'Fast bottom flick must immediately bounce back on release');
+  hBotFast.advanceMs(450);
+  assert.equal(hBotFast.getCurrentY(), 0);
+  assert.equal(hBotFast.listEl.hasAttribute('data-dragging'), false);
+  hBotFast.cleanup();
+
+  // 3. Window-level touchend (finger lifted outside scrollEl, pointerup never fires) -> returns immediately to 0
+  const hWinTouchEnd = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
+  hWinTouchEnd.scrollEl.dispatch('pointerdown', { pointerId: 13, pointerType: 'touch', clientX: 160, clientY: 200, target: hWinTouchEnd.cardEl });
+  hWinTouchEnd.win.dispatch('pointermove', { pointerId: 13, pointerType: 'touch', clientX: 160, clientY: 360 });
+  hWinTouchEnd.stepFrame(16);
+  assert.ok(hWinTouchEnd.getCurrentY() > 40);
+  hWinTouchEnd.win.dispatch('touchend', { touches: [] });
+  hWinTouchEnd.stepFrame(16);
+  assert.ok(hWinTouchEnd.getCurrentY() < 120);
+  hWinTouchEnd.advanceMs(450);
+  assert.equal(hWinTouchEnd.getCurrentY(), 0);
+  hWinTouchEnd.cleanup();
+
+  // 4. Window-level touchcancel mid-drag (bottom) -> returns immediately to 0
+  const hTouchCancel = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 800 });
+  hTouchCancel.scrollEl.dispatch('pointerdown', { pointerId: 14, pointerType: 'touch', clientX: 160, clientY: 500, target: hTouchCancel.cardEl });
+  hTouchCancel.win.dispatch('pointermove', { pointerId: 14, pointerType: 'touch', clientX: 160, clientY: 320 });
+  hTouchCancel.stepFrame(16);
+  assert.ok(hTouchCancel.getCurrentY() < -30);
+  hTouchCancel.win.dispatch('touchcancel', { touches: [] });
+  hTouchCancel.advanceMs(450);
+  assert.equal(hTouchCancel.getCurrentY(), 0);
+  hTouchCancel.cleanup();
+
+  // 5. mouseup fallback when pointerup is missed
+  const hMouseUp = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
+  hMouseUp.scrollEl.dispatch('pointerdown', { pointerId: 15, pointerType: 'mouse', button: 0, clientX: 200, clientY: 120, target: hMouseUp.cardEl });
+  hMouseUp.win.dispatch('pointermove', { pointerId: 15, pointerType: 'mouse', buttons: 1, clientX: 200, clientY: 280 });
+  hMouseUp.stepFrame(16);
+  assert.ok(hMouseUp.getCurrentY() > 40);
+  hMouseUp.win.dispatch('mouseup', { button: 0 });
+  hMouseUp.advanceMs(450);
+  assert.equal(hMouseUp.getCurrentY(), 0);
+  hMouseUp.cleanup();
+
+  // 6. lostpointercapture on scrollEl releases immediately
+  const hLostCap = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
+  hLostCap.scrollEl.dispatch('pointerdown', { pointerId: 16, pointerType: 'mouse', button: 0, clientX: 200, clientY: 120, target: hLostCap.cardEl });
+  hLostCap.win.dispatch('pointermove', { pointerId: 16, pointerType: 'mouse', buttons: 1, clientX: 200, clientY: 280 });
+  hLostCap.stepFrame(16);
+  assert.ok(hLostCap.getCurrentY() > 40);
+  hLostCap.scrollEl.dispatch('lostpointercapture', { pointerId: 16 });
+  hLostCap.advanceMs(450);
+  assert.equal(hLostCap.getCurrentY(), 0);
+  hLostCap.cleanup();
+
+  // 7. document pointerleave with buttons === 0 (mouse released outside browser window) releases immediately
+  const hLeave = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
+  hLeave.scrollEl.dispatch('pointerdown', { pointerId: 17, pointerType: 'mouse', button: 0, clientX: 200, clientY: 120, target: hLeave.cardEl });
+  hLeave.win.dispatch('pointermove', { pointerId: 17, pointerType: 'mouse', buttons: 1, clientX: 200, clientY: 280 });
+  hLeave.stepFrame(16);
+  assert.ok(hLeave.getCurrentY() > 40);
+  hLeave.doc.dispatch('pointerleave', { pointerId: 17, buttons: 0 });
+  hLeave.advanceMs(450);
+  assert.equal(hLeave.getCurrentY(), 0);
+  hLeave.cleanup();
+
+  // 8. Pure touch fallback (touchstart -> touchmove -> touchend with NO pointer events, e.g. iOS Safari)
+  const hPureTouch = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
+  hPureTouch.scrollEl.dispatch('touchstart', {
+    touches: [{ identifier: 99, clientX: 160, clientY: 200 }],
+    target: hPureTouch.cardEl
+  });
+  hPureTouch.scrollEl.dispatch('touchmove', {
+    cancelable: true,
+    touches: [{ identifier: 99, clientX: 160, clientY: 360 }],
+    target: hPureTouch.cardEl
+  });
+  hPureTouch.stepFrame(16);
+  const pureTouchPeak = hPureTouch.getCurrentY();
+  assert.ok(pureTouchPeak > 40 && pureTouchPeak <= 120, `Pure touch drag should stretch, got ${pureTouchPeak}`);
+  hPureTouch.win.dispatch('touchend', { touches: [] });
+  hPureTouch.stepFrame(16);
+  assert.ok(hPureTouch.getCurrentY() < pureTouchPeak, 'Pure touch drag must bounce back immediately on touchend');
+  hPureTouch.advanceMs(450);
+  assert.equal(hPureTouch.getCurrentY(), 0);
+  hPureTouch.cleanup();
+});
+

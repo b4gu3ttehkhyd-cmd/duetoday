@@ -12,13 +12,14 @@ import {
 } from './liquid-glass-nav.js?v=119';
 import {
   markScrollReveal,
+  markStaggerItem,
   observeScrollReveals,
-  resetScrollRevealScope
-} from './scroll-reveal.js?v=1';
+  resetAllScrollRevealScopes
+} from './scroll-reveal.js?v=2';
 import {
   attachRubberBandOverscroll,
   registerRubberBandSync
-} from './rubber-band.js?v=3';
+} from './rubber-band.js?v=4';
 
 registerRubberBandSync(syncLiquidGlassStageNow);
 
@@ -405,6 +406,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
   function exitDemoSafely(callback) {
     window.removeEventListener('keydown', onDemoKeyDown);
     clearFocusTimer();
+    resetAllScrollRevealScopes();
     if (typeof callback === 'function') callback();
   }
 
@@ -415,7 +417,6 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
     const nextIdx = DEMO_TABS.findIndex((t) => t.id === nextTabId);
     navAnim = nextIdx > prevIdx ? 'tab-next' : 'tab-prev';
     demo.tab = nextTabId;
-    resetScrollRevealScope(`demo:${nextTabId}`);
     render({ resetScroll: true });
     navAnim = '';
   }
@@ -914,7 +915,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         el(
           'div',
           { className: 'stack-sm' },
-          ...overdueItems.map((it) => markScrollReveal(renderDemoItemCard(it), `demo:today:overdue:${it.id}`))
+          ...overdueItems.map((it) => markStaggerItem(renderDemoItemCard(it), `demo:today:overdue:${it.id}`, { group: 'demo-today-overdue' }))
         )
       );
     }
@@ -931,7 +932,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         el(
           'div',
           { className: 'stack-sm' },
-          ...dueTodayOpen.map((it) => markScrollReveal(renderDemoItemCard(it), `demo:today:due:${it.id}`))
+          ...dueTodayOpen.map((it) => markStaggerItem(renderDemoItemCard(it), `demo:today:due:${it.id}`, { group: 'demo-today-due' }))
         )
       );
     } else {
@@ -955,7 +956,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         el(
           'div',
           { className: 'stack-sm' },
-          ...upNextItems.map((it) => markScrollReveal(renderDemoItemCard(it), `demo:today:upnext:${it.id}`))
+          ...upNextItems.map((it) => markStaggerItem(renderDemoItemCard(it), `demo:today:upnext:${it.id}`, { group: 'demo-today-upnext' }))
         )
       );
     }
@@ -967,7 +968,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         el(
           'div',
           { className: 'stack-sm' },
-          ...completedToday.map((it) => markScrollReveal(renderDemoItemCard(it), `demo:today:done:${it.id}`))
+          ...completedToday.map((it) => markStaggerItem(renderDemoItemCard(it), `demo:today:done:${it.id}`, { group: 'demo-today-done' }))
         )
       );
     }
@@ -986,7 +987,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
       el(
         'div',
         { className: 'stack-sm' },
-        ...todayClasses.map((s) => markScrollReveal(renderDemoClassCard(s, true), `demo:today:class:${s.id}`))
+        ...todayClasses.map((s) => markStaggerItem(renderDemoClassCard(s, true), `demo:today:class:${s.id}`, { group: 'demo-today-classes' }))
       )
     );
 
@@ -1059,7 +1060,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
           el(
             'div',
             { className: 'announcements-grid' },
-            ...visibleAnns.map((ann) => markScrollReveal(renderDemoAnnouncementCard(ann), `demo:today:ann:${ann.id}`))
+            ...visibleAnns.map((ann) => markStaggerItem(renderDemoAnnouncementCard(ann), `demo:today:ann:${ann.id}`, { group: 'demo-today-ann' }))
           )
         );
       } else {
@@ -1162,7 +1163,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         el(
           'div',
           { className: 'notes-preview-grid' },
-          ...activeNotes.map((n) => markScrollReveal(renderDemoNoteCard(n), `demo:today:note:${n.id}`))
+          ...activeNotes.map((n) => markStaggerItem(renderDemoNoteCard(n), `demo:today:note:${n.id}`, { group: 'demo-today-notes' }))
         )
       );
     } else {
@@ -1278,7 +1279,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
       el(
         'div',
         { className: 'stack-sm' },
-        ...daySessions.map((s) => markScrollReveal(renderDemoClassCard(s, demo.day === 1), `demo:classes:item:${s.id}`))
+        ...daySessions.map((s) => markStaggerItem(renderDemoClassCard(s, demo.day === 1), `demo:classes:item:${s.id}`, { group: `demo-classes-day-${demo.day}` }))
       )
     );
   }
@@ -1393,7 +1394,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         el(
           'div',
           { className: 'stack-sm' },
-          ...filtered.map((it) => markScrollReveal(renderDemoItemCard(it), `demo:due:item:${it.id}`))
+          ...filtered.map((it) => markStaggerItem(renderDemoItemCard(it), `demo:due:item:${it.id}`, { group: 'demo-due-list' }))
         )
       );
     } else {
@@ -1688,7 +1689,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
         el(
           'div',
           { className: 'stack-sm' },
-          ...filtered.map((n) => markScrollReveal(renderDemoNoteCard(n), `demo:notes:item:${n.id}`))
+          ...filtered.map((n) => markStaggerItem(renderDemoNoteCard(n), `demo:notes:item:${n.id}`, { group: 'demo-notes-list' }))
         )
       );
     } else {

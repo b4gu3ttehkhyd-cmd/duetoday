@@ -4392,26 +4392,26 @@ a:hover {
 /* --- Cohesive Motion & Keyframes --- */
 
 .workspace-stack.anim-tab-next {
-  animation: tabSlideNext 0.26s var(--ease-expo) both;
+  animation: tabSlideNext 0.26s var(--ease-expo) backwards;
   will-change: transform, opacity;
 }
 
 .workspace-stack.anim-tab-prev {
-  animation: tabSlidePrev 0.26s var(--ease-expo) both;
+  animation: tabSlidePrev 0.26s var(--ease-expo) backwards;
   will-change: transform, opacity;
 }
 
 .workspace-stack.anim-tab-fade {
-  animation: tabFadeSlideIn 0.24s var(--ease-expo) both;
+  animation: tabFadeSlideIn 0.24s var(--ease-expo) backwards;
   will-change: transform, opacity;
 }
 
 .day-list-anim.slide-next {
-  animation: daySlideNext 0.24s var(--ease-expo) both;
+  animation: daySlideNext 0.24s var(--ease-expo) backwards;
 }
 
 .day-list-anim.slide-prev {
-  animation: daySlidePrev 0.24s var(--ease-expo) both;
+  animation: daySlidePrev 0.24s var(--ease-expo) backwards;
 }
 
 .anim-stagger {
@@ -4420,20 +4420,47 @@ a:hover {
   will-change: transform, opacity;
 }
 
-/* Scroll-triggered reveal matching .anim-stagger / staggerFadeUp.
- * Elements stay visible by default; JS only adds .sr-pending when
- * IntersectionObserver is supported and prefers-reduced-motion is off. */
-.scroll-reveal.sr-pending {
-  opacity: 0;
-  transform: translate3d(0, 14px, 0) scale(0.98);
+/* Staggered list fade-in (exact SCSS spec: 500ms ease-out, translateY(-15%) -> 0,
+ * delay = i * sin(45deg) * 100ms ~= i * 70.71ms for 1-based i capped at 5).
+ * Base/no-JS state is opacity: 1, transform: none; .stagger-item is removed on
+ * animationend/safety timeout so zero residual transform or stacking context remains. */
+@keyframes stagger-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(-15%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.stagger-item {
+  animation-name: stagger-fade-in;
+  animation-duration: 500ms;
+  animation-timing-function: ease-out;
+  animation-delay: calc(var(--stagger-index, 1) * 70.71ms);
+  animation-fill-mode: both;
   will-change: transform, opacity;
 }
 
-.scroll-reveal.sr-animating {
+/* Scroll-triggered reveal. Elements stay visible by default; JS only adds .sr-pending
+ * once IntersectionObserver is confirmed active and prefers-reduced-motion is off. */
+.scroll-reveal.sr-pending {
+  opacity: 0;
+  transform: translateY(-15%);
+  will-change: transform, opacity;
+}
+
+.scroll-reveal.sr-animating:not(.stagger-item) {
   transition:
     opacity 0.26s var(--ease-expo) calc(var(--stagger-i, 0) * 28ms),
     transform 0.26s var(--ease-expo) calc(var(--stagger-i, 0) * 28ms);
   will-change: transform, opacity;
+}
+
+.scroll-reveal.sr-animating.stagger-item {
+  transition: none;
 }
 
 .landing-inner.anim-landing-enter > * {
@@ -12335,9 +12362,11 @@ body:not(.no-webgl) #app-root .switch.on {
   }
 
   .scroll-reveal.sr-pending,
-  .scroll-reveal.sr-animating {
+  .scroll-reveal.sr-animating,
+  .stagger-item {
     opacity: 1 !important;
     transform: none !important;
+    animation: none !important;
     transition: none !important;
     will-change: auto !important;
   }
@@ -12925,13 +12954,15 @@ body:not(.no-webgl) #app-root .switch.on {
   }
 }
 
-/* Classes navigation: separate class view button and sibling Edit button (no nested interactive elements, no animation) */
+/* Classes navigation: separate class view button and sibling Edit button (no nested interactive elements).
+ * Matches Due (.item-card + .accent-bar) exactly: color bar sits inside card padding with rounded pill ends,
+ * clipped cleanly by rounded corners and never flush against or protruding from the left edge. */
 .class-card-row {
   position: relative;
   display: flex;
   align-items: stretch;
-  gap: 8px;
-  padding: 0;
+  gap: 12px;
+  padding: 14px 16px;
   cursor: default;
   overflow: hidden;
   isolation: isolate;
@@ -12939,8 +12970,9 @@ body:not(.no-webgl) #app-root .switch.on {
 
 .class-card-row > .accent-bar {
   width: 4px;
+  min-height: 38px;
   align-self: stretch;
-  border-radius: 0;
+  border-radius: 999px;
   flex-shrink: 0;
   pointer-events: none;
 }
@@ -12948,28 +12980,29 @@ body:not(.no-webgl) #app-root .switch.on {
 .class-card-main-btn {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 44px;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 14px;
+  padding: 0;
   background: transparent;
   border: 0;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
-  border-radius: inherit;
+  border-radius: 10px;
 }
 
 .class-card-main-btn:focus-visible {
   outline: 2px solid var(--accent, #ffffff);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 
 .class-card-edit-btn {
   flex: 0 0 auto;
   align-self: center;
-  margin-right: 12px;
+  margin-right: 0;
   white-space: nowrap;
 }
 

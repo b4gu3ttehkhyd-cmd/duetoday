@@ -8,6 +8,7 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -59,6 +60,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -72,8 +75,11 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Collections
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -803,6 +809,20 @@ fun RubberBandOverscrollContainer(
         }
     }
 
+    val releaseOverscroll: () -> Unit = remember(key, reducedMotion) {
+        {
+            if (!reducedMotion && (rawOverscrollPx.floatValue != 0f || abs(offsetAnim.value) > 0.1f)) {
+                rawOverscrollPx.floatValue = 0f
+                scope.launch {
+                    offsetAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = DueTodayRubberBand.settleSpring()
+                    )
+                }
+            }
+        }
+    }
+
     val connection = remember(key, reducedMotion) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -847,13 +867,7 @@ fun RubberBandOverscrollContainer(
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (reducedMotion) return Velocity.Zero
                 if (rawOverscrollPx.floatValue != 0f || abs(offsetAnim.value) > 0.1f) {
-                    rawOverscrollPx.floatValue = 0f
-                    scope.launch {
-                        offsetAnim.animateTo(
-                            targetValue = 0f,
-                            animationSpec = DueTodayRubberBand.settleSpring()
-                        )
-                    }
+                    releaseOverscroll()
                     return Velocity(0f, available.y)
                 }
                 return Velocity.Zero
@@ -862,13 +876,7 @@ fun RubberBandOverscrollContainer(
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 if (reducedMotion) return Velocity.Zero
                 if (rawOverscrollPx.floatValue != 0f || abs(offsetAnim.value) > 0.1f) {
-                    rawOverscrollPx.floatValue = 0f
-                    scope.launch {
-                        offsetAnim.animateTo(
-                            targetValue = 0f,
-                            animationSpec = DueTodayRubberBand.settleSpring()
-                        )
-                    }
+                    releaseOverscroll()
                     return Velocity(0f, available.y)
                 }
                 return Velocity.Zero
@@ -885,6 +893,17 @@ fun RubberBandOverscrollContainer(
                         viewportHeightPx = size.height.toFloat()
                     }
                 }
+                .pointerInput(key, reducedMotion) {
+                    if (reducedMotion) return@pointerInput
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Final)
+                            if (event.changes.none { it.pressed }) {
+                                releaseOverscroll()
+                            }
+                        }
+                    }
+                }
                 .nestedScroll(connection)
                 .graphicsLayer {
                     translationY = if (reducedMotion) 0f else offsetAnim.value
@@ -893,4 +912,86 @@ fun RubberBandOverscrollContainer(
             content()
         }
     }
+}
+
+/**
+ * Exact Staggered List Fade-In timing specification (matching Web SCSS spec):
+ * - Delay for 1-based item i (capped at 5): i * sin(45deg) * 100ms ~= i * 70.71ms (71, 141, 212, 283, 354ms).
+ * - Duration: 500ms, easing: EaseOut (fast initial appearance, gentle settle, no overshoot).
+ * - Movement: translationY(-15% of item height) -> 0, alpha 0 -> 1.
+ * - Robustness: reduced-motion instant visible, session-scoped no-rerun tracking by stable key,
+ *   and try/finally snapTo(1f) so cancelled animations never leave an item hidden.
+ */
+object DueTodayStagger {
+    val STEP_MS: Double = sin(Math.PI / 4.0) * 100.0
+    const val DURATION_MS: Int = 500
+    const val MAX_INDEX: Int = 5
+    const val MAX_DELAY_MS: Long = 354L
+    const val OFFSET_FRACTION: Float = -0.15f
+
+    fun delayMillisFor(index1Based: Int): Long {
+        val clamped = index1Based.coerceIn(1, MAX_INDEX)
+        return (clamped * STEP_MS).roundToLong().coerceAtMost(MAX_DELAY_MS)
+    }
+}
+
+object StaggeredListRegistry {
+    private val seenKeys: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+
+    fun hasSeen(key: String): Boolean = seenKeys.contains(key)
+
+    fun markSeen(key: String): Boolean = seenKeys.add(key)
+
+    fun clear() {
+        seenKeys.clear()
+    }
+}
+
+fun Modifier.staggerListFadeIn(
+    index1Based: Int,
+    itemKey: String
+): Modifier = composed {
+    val reducedMotion = rememberReducedMotionEnabled()
+    val alreadySeenOnMount = remember(itemKey) { StaggeredListRegistry.hasSeen(itemKey) }
+    val shouldAnimate = !reducedMotion && !alreadySeenOnMount
+    val progress = remember(itemKey) { Animatable(if (shouldAnimate) 0f else 1f) }
+    var itemHeightPx by remember(itemKey) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(itemKey, reducedMotion) {
+        if (reducedMotion || !shouldAnimate) {
+            StaggeredListRegistry.markSeen(itemKey)
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        StaggeredListRegistry.markSeen(itemKey)
+        try {
+            delay(DueTodayStagger.delayMillisFor(index1Based))
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = DueTodayStagger.DURATION_MS,
+                    easing = EaseOut
+                )
+            )
+        } finally {
+            progress.snapTo(1f)
+        }
+    }
+
+    this
+        .onSizeChanged { size ->
+            if (size.height > 0) {
+                itemHeightPx = size.height.toFloat()
+            }
+        }
+        .graphicsLayer {
+            val p = if (reducedMotion) 1f else progress.value.coerceIn(0f, 1f)
+            if (p < 0.999f) {
+                alpha = p
+                translationY = DueTodayStagger.OFFSET_FRACTION * itemHeightPx * (1f - p)
+            } else {
+                alpha = 1f
+                translationY = 0f
+            }
+        }
 }

@@ -91,6 +91,7 @@ import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.directionalSlideTransition
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.staggerListFadeIn
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.theme.tickerContentTransform
 import com.example.ui.util.ClassLiveStatus
@@ -422,7 +423,7 @@ fun ClassScheduleScreen(
                     onClick = { onEditClassClick(session) },
                     nowMinute = nowMinute,
                     modifier = Modifier
-                        .tabStaggeredEntrance(3 + idx)
+                        .staggerListFadeIn(index1Based = idx + 1, itemKey = "classes_session_${session.id}")
                         .testTag("class_session_card_${session.id}")
                 )
             }

@@ -22,6 +22,7 @@ import {
   toTimeInputValue,
   validateNoteReminderDraft
 } from './note-reminder.js?v=2';
+import { markStaggerItem, observeScrollReveals } from './scroll-reveal.js?v=2';
 
 function createModalShell(title, onClose, bodyChildren, footerChildren = []) {
   const backdrop = el(
@@ -2617,10 +2618,11 @@ export function renderAllAnnouncementsModal({
       const color = courseColor(ann.courseColorIndex ?? 0);
       const snippet = String(ann.messagePlain || '').replace(/\s+/g, ' ').trim();
       listHost.appendChild(
-        el(
-          'div',
-          { className: `announcement-card announcement-card-shell${isRead ? '' : ' unread'}` },
-          el('div', { className: 'accent-bar', style: { backgroundColor: color } }),
+        markStaggerItem(
+          el(
+            'div',
+            { className: `announcement-card announcement-card-shell${isRead ? '' : ' unread'}` },
+            el('div', { className: 'accent-bar', style: { backgroundColor: color } }),
           el(
             'div',
             { className: 'item-body' },
@@ -2702,8 +2704,23 @@ export function renderAllAnnouncementsModal({
                   : null
             )
           )
+        ),
+        `modal:ann:${key}`,
+        { group: 'modal-ann' }
         )
       );
+    }
+
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (listHost.isConnected) {
+          observeScrollReveals(listHost, {
+            scope: 'announcements-modal',
+            controllerId: 'announcements-modal',
+            scrollRoot: listHost.closest('.modal-sheet') || listHost
+          });
+        }
+      });
     }
   }
 

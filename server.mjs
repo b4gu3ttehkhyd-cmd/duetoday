@@ -223,9 +223,9 @@ function readLocalWebVersion() {
     // Fall back to baseline
   }
   return {
-    version: 'v154',
-    versionNumber: 154,
-    swCacheName: 'duetoday-shell-v154'
+    version: 'v156',
+    versionNumber: 156,
+    swCacheName: 'duetoday-shell-v156'
   };
 }
 
@@ -279,8 +279,8 @@ async function resolveWebVersionInfo(forceRefresh = false) {
   }
   return {
     ...local,
-    versionNumber: localNum || 154,
-    version: `v${localNum || 154}`
+    versionNumber: localNum || 156,
+    version: `v${localNum || 156}`
   };
 }
 

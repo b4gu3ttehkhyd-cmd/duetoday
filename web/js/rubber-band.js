@@ -8,16 +8,15 @@
  *   symmetrically capped at min(120px, 22% of viewport height) at both ends.
  * - Release spring: stiffness 439, damping 41.9 (critically damped, 0 overshoot),
  *   settling cleanly to exact 0 in 442ms.
- * - Single-unit animation: drives one `--y` offset on the entire `.workspace-stack`
- *   content unit and notifies synchronous frame listeners (including the fullscreen
- *   WebGL Liquid Glass stage `#lg-gl`) in the exact same animation frame so words,
- *   headings, pill navigation, buttons, toggles, and cards never separate.
- * - Hold-until-release: while pointer/touch is held down (pulling or paused in the
- *   stretched position), holds the stretch steadily with zero auto-return until
- *   release/cancel; for PC wheel/trackpad, keeps stretch stable while wheel input
- *   or momentum is arriving and gently springs back once input genuinely stops.
+ * - Single-unit animation: drives one `--y` offset on `.workspace-stack` via CSS
+ *   `translate` (independent of child card `transform` animations) and notifies
+ *   synchronous frame listeners (including the WebGL Liquid Glass stage `#lg-gl`)
+ *   in the exact same animation frame.
+ * - Hold-until-release & immediate bounce back: holds stretch ONLY while touch/pointer
+ *   is actually down; immediately springs back to 0 on touchend, touchcancel, pointerup,
+ *   pointercancel, mouseup, lostpointercapture, window blur, contextmenu, dragstart,
+ *   or pointer leaving with button released. Never remains stuck displaced.
  * - Respects `prefers-reduced-motion: reduce` (no bounce, instant return to 0).
- * - Never blocks navigation clicks, taps, horizontal swipes, or normal scrolling.
  */
 
 export const RUBBER_BAND_STIFFNESS = 439;
@@ -176,10 +175,10 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
 
   const win = options.windowObj || (hasGlobalWindow ? window : null);
   const doc = options.documentObj || (typeof document !== 'undefined' ? document : null);
-  const nowMs =
-    typeof options.now === 'function'
-      ? options.now
-      : () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+  const customClock = typeof options.now === 'function';
+  const nowMs = customClock
+    ? options.now
+    : () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
   const requestFrame =
     typeof options.requestFrame === 'function'
       ? options.requestFrame
@@ -213,10 +212,12 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
   let stretchRaf = 0;
   let spring = null; // { startY, startMs }
   let springRaf = 0;
+  let springSafetyTimer = 0;
 
   // Wheel / trackpad idle tracking (never fights continuous input or momentum)
   let wheelLastTs = 0;
   let wheelWatchdogRaf = 0;
+  let wheelSafetyTimer = 0;
 
   let suppressClickUntil = 0;
   let windowDragBound = false;
@@ -282,6 +283,10 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
       cancelFrame(springRaf);
       springRaf = 0;
     }
+    if (springSafetyTimer) {
+      clearTimeout(springSafetyTimer);
+      springSafetyTimer = 0;
+    }
     spring = null;
   };
 
@@ -289,6 +294,10 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
     if (wheelWatchdogRaf) {
       cancelFrame(wheelWatchdogRaf);
       wheelWatchdogRaf = 0;
+    }
+    if (wheelSafetyTimer) {
+      clearTimeout(wheelSafetyTimer);
+      wheelSafetyTimer = 0;
     }
   };
 
@@ -337,14 +346,16 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
     return Math.max(-maxD, Math.min(maxD, signedD));
   };
 
-  const stepSpring = (frameTs) => {
+  const stepSpring = () => {
     springRaf = 0;
     if (disposed || !spring) return;
     if (isReducedMotion()) {
       settleToZeroImmediate();
       return;
     }
-    const ts = typeof frameTs === 'number' && Number.isFinite(frameTs) ? frameTs : nowMs();
+    // Always use the exact same clock as `spring.startMs` so Safari/WebView rAF
+    // timestamp epoch differences can never freeze `elapsed` at 0.
+    const ts = nowMs();
     const elapsed = Math.max(0, ts - spring.startMs);
     if (elapsed >= RUBBER_BAND_SETTLE_MS) {
       settleToZeroImmediate();
@@ -378,6 +389,16 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
 
     spring = { startY: currentY, startMs: startTimestamp };
     springRaf = requestFrame(stepSpring);
+
+    // Wall-clock safety backstop in real browsers so suspended/throttled rAF can never leave displacement stuck
+    if (!customClock && typeof setTimeout === 'function') {
+      springSafetyTimer = setTimeout(() => {
+        springSafetyTimer = 0;
+        if (!disposed && spring) {
+          settleToZeroImmediate();
+        }
+      }, RUBBER_BAND_SETTLE_MS + 120);
+    }
   };
 
   const flushStretchFrame = () => {
@@ -412,7 +433,7 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
     }
   };
 
-  const checkWheelIdle = (frameTs) => {
+  const checkWheelIdle = () => {
     wheelWatchdogRaf = 0;
     if (disposed || drag || spring) return;
     if (Math.abs(getEffectiveY()) < SETTLE_EPSILON_PX) {
@@ -420,7 +441,7 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
       return;
     }
 
-    const ts = typeof frameTs === 'number' && Number.isFinite(frameTs) ? frameTs : nowMs();
+    const ts = nowMs();
     const idleFor = ts - wheelLastTs;
     if (idleFor >= RUBBER_BAND_WHEEL_IDLE_MS) {
       wheelOverPx = 0;
@@ -433,6 +454,19 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
   const ensureWheelIdleWatchdog = () => {
     if (!wheelWatchdogRaf) {
       wheelWatchdogRaf = requestFrame(checkWheelIdle);
+    }
+    if (!customClock && typeof setTimeout === 'function') {
+      if (wheelSafetyTimer) clearTimeout(wheelSafetyTimer);
+      wheelSafetyTimer = setTimeout(() => {
+        wheelSafetyTimer = 0;
+        if (!disposed && !drag && !spring && Math.abs(getEffectiveY()) >= SETTLE_EPSILON_PX) {
+          const ts = nowMs();
+          if (ts - wheelLastTs >= RUBBER_BAND_WHEEL_IDLE_MS - 10) {
+            wheelOverPx = 0;
+            startSpringReturn(getEffectiveY(), ts);
+          }
+        }
+      }, RUBBER_BAND_WHEEL_IDLE_MS + 40);
     }
   };
 
@@ -448,12 +482,18 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
     if (!windowDragBound || !win) return;
     windowDragBound = false;
     win.removeEventListener('pointermove', onPointerMove);
-    win.removeEventListener('pointerup', onPointerEnd);
-    win.removeEventListener('pointercancel', onPointerEnd);
-    win.removeEventListener('blur', onPointerEnd);
-    win.removeEventListener('dragstart', onPointerEnd);
+    win.removeEventListener('pointerup', onPointerEnd, true);
+    win.removeEventListener('pointercancel', onPointerEnd, true);
+    win.removeEventListener('mouseup', onMouseUp, true);
+    win.removeEventListener('touchend', onGlobalTouchEnd, true);
+    win.removeEventListener('touchcancel', onGlobalTouchCancel, true);
+    win.removeEventListener('blur', onForcedRelease);
+    win.removeEventListener('dragstart', onForcedRelease, true);
+    win.removeEventListener('contextmenu', onForcedRelease, true);
     if (doc && typeof doc.removeEventListener === 'function') {
       doc.removeEventListener('selectstart', onSelectStart);
+      doc.removeEventListener('pointerleave', onDocumentPointerLeave);
+      doc.removeEventListener('mouseleave', onDocumentPointerLeave);
     }
   };
 
@@ -464,6 +504,15 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
     }
     drag = null;
     startSpringReturn();
+  };
+
+  // Fail-safe release if displacement somehow exists without an active drag or spring
+  const ensureReleasedIfStretched = () => {
+    if (drag) {
+      finishDrag();
+    } else if (isActiveOrStretched() && !spring && !wheelWatchdogRaf) {
+      startSpringReturn();
+    }
   };
 
   function onVisibilityChange() {
@@ -551,19 +600,150 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
   };
 
   function onPointerMove(e) {
-    if (!drag || e.pointerId !== drag.pointerId) return;
+    if (!drag) {
+      // Defensive recovery: if mouse moves with no buttons down while somehow stuck stretched
+      if (
+        e &&
+        e.pointerType === 'mouse' &&
+        typeof e.buttons === 'number' &&
+        e.buttons === 0 &&
+        isActiveOrStretched() &&
+        !spring &&
+        !wheelWatchdogRaf
+      ) {
+        startSpringReturn();
+      }
+      return;
+    }
+    if (drag.pointerId !== null && typeof e.pointerId === 'number' && e.pointerId !== drag.pointerId) return;
     if (drag.pointerType === 'mouse' && typeof e.buttons === 'number' && (e.buttons & 1) === 0) {
       finishDrag();
       return;
     }
+    drag.pointerMovedAtY = e.clientY;
     handleVerticalStep(e.clientX, e.clientY);
   }
 
   function onPointerEnd(e) {
-    if (!drag) return;
-    if (e && typeof e.pointerId === 'number' && e.pointerId !== drag.pointerId) return;
+    if (!drag) {
+      ensureReleasedIfStretched();
+      return;
+    }
+    // Always finish on pointercancel or matching pointerId (or missing pointerId / touch)
+    if (
+      e &&
+      e.type !== 'pointercancel' &&
+      drag.pointerId !== null &&
+      typeof e.pointerId === 'number' &&
+      e.pointerId !== drag.pointerId
+    ) {
+      return;
+    }
     finishDrag();
   }
+
+  function onMouseUp() {
+    if (drag && drag.pointerType === 'mouse') {
+      finishDrag();
+      return;
+    }
+    ensureReleasedIfStretched();
+  }
+
+  function onGlobalTouchEnd(e) {
+    // When no touches remain active on screen, release unconditionally
+    if (!e || !e.touches || e.touches.length === 0) {
+      if (drag) {
+        finishDrag();
+      } else {
+        ensureReleasedIfStretched();
+      }
+      return;
+    }
+    if (drag && drag.touchId !== null) {
+      const stillDown = Array.from(e.touches).some((t) => t.identifier === drag.touchId);
+      if (!stillDown) {
+        finishDrag();
+      }
+    }
+  }
+
+  function onGlobalTouchCancel() {
+    if (drag) {
+      finishDrag();
+    } else {
+      ensureReleasedIfStretched();
+    }
+  }
+
+  function onForcedRelease() {
+    if (drag) {
+      finishDrag();
+    } else {
+      ensureReleasedIfStretched();
+    }
+  }
+
+  function onDocumentPointerLeave(e) {
+    if (!drag || drag.pointerType !== 'mouse') return;
+    // If the mouse left the viewport/iframe without the primary button held (or button state unknown), release
+    if (!e || typeof e.buttons !== 'number' || (e.buttons & 1) === 0) {
+      finishDrag();
+    }
+  }
+
+  const bindWindowDrag = () => {
+    if (windowDragBound || !win) return;
+    windowDragBound = true;
+    win.addEventListener('pointermove', onPointerMove, { passive: true });
+    win.addEventListener('pointerup', onPointerEnd, { capture: true, passive: true });
+    win.addEventListener('pointercancel', onPointerEnd, { capture: true, passive: true });
+    win.addEventListener('mouseup', onMouseUp, { capture: true, passive: true });
+    win.addEventListener('touchend', onGlobalTouchEnd, { capture: true, passive: true });
+    win.addEventListener('touchcancel', onGlobalTouchCancel, { capture: true, passive: true });
+    win.addEventListener('blur', onForcedRelease, { passive: true });
+    win.addEventListener('dragstart', onForcedRelease, { capture: true, passive: true });
+    win.addEventListener('contextmenu', onForcedRelease, { capture: true, passive: true });
+    if (doc && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('selectstart', onSelectStart);
+      doc.addEventListener('pointerleave', onDocumentPointerLeave, { passive: true });
+      doc.addEventListener('mouseleave', onDocumentPointerLeave, { passive: true });
+    }
+  };
+
+  const beginDragSession = ({ pointerId = null, touchId = null, pointerType = 'mouse', clientX, clientY, target }) => {
+    resetWheelTracking();
+    if (spring || pendingStretchY !== null || Math.abs(currentY) > SETTLE_EPSILON_PX) {
+      const caughtY = getEffectiveY();
+      cancelSpring();
+      cancelStretchRaf();
+      if (isInteractiveControlTarget(target)) {
+        // Settle cleanly so clicks on buttons/toggles/pills never shift mid-tap
+        settleToZeroImmediate();
+        overPx = 0;
+      } else {
+        overPx = invertRubberBandOffset(caughtY, getViewportHeight());
+      }
+    } else {
+      overPx = 0;
+    }
+
+    drag = {
+      pointerId,
+      touchId,
+      pointerType,
+      startX: clientX,
+      startY: clientY,
+      lastY: clientY,
+      touchLastY: clientY,
+      pointerMovedAtY: null,
+      axis: null,
+      target,
+      maxAbsOver: 0
+    };
+
+    bindWindowDrag();
+  };
 
   scrollEl.addEventListener(
     'pointerdown',
@@ -581,53 +761,58 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
         return;
       }
 
-      // Catch in-flight bounce seamlessly if user grabs the content;
-      // otherwise clear wheel state cleanly
-      resetWheelTracking();
-      if (spring || pendingStretchY !== null || Math.abs(currentY) > SETTLE_EPSILON_PX) {
-        const caughtY = getEffectiveY();
-        cancelSpring();
-        cancelStretchRaf();
-        if (isInteractiveControlTarget(e.target)) {
-          // Settle cleanly so clicks on buttons/toggles/pills never shift mid-tap
-          settleToZeroImmediate();
-          overPx = 0;
-        } else {
-          overPx = invertRubberBandOffset(caughtY, getViewportHeight());
-        }
-      } else {
-        overPx = 0;
-      }
-
-      drag = {
-        pointerId: e.pointerId,
+      beginDragSession({
+        pointerId: typeof e.pointerId === 'number' ? e.pointerId : null,
+        touchId: null,
         pointerType: e.pointerType || 'mouse',
-        startX: e.clientX,
-        startY: e.clientY,
-        lastY: e.clientY,
-        touchLastY: e.clientY,
-        axis: null,
-        target: e.target,
-        maxAbsOver: 0
-      };
+        clientX: e.clientX,
+        clientY: e.clientY,
+        target: e.target
+      });
+    },
+    { passive: true, signal }
+  );
 
-      if (!windowDragBound && win) {
-        windowDragBound = true;
-        win.addEventListener('pointermove', onPointerMove, { passive: true });
-        win.addEventListener('pointerup', onPointerEnd, { passive: true });
-        win.addEventListener('pointercancel', onPointerEnd, { passive: true });
-        win.addEventListener('blur', onPointerEnd, { passive: true });
-        win.addEventListener('dragstart', onPointerEnd, { passive: true });
-        if (doc && typeof doc.addEventListener === 'function') {
-          doc.addEventListener('selectstart', onSelectStart);
-        }
+  // Touch fallback: if a touch browser begins a gesture without pointerdown, or to record touchId
+  scrollEl.addEventListener(
+    'touchstart',
+    (e) => {
+      if (isReducedMotion()) {
+        if (isActiveOrStretched()) settleToZeroImmediate();
+        return;
+      }
+      if (!e.touches || e.touches.length !== 1) return;
+      if (isExcludedTarget(e.target)) return;
+      const t = e.touches[0];
+      if (drag && drag.pointerType === 'touch') {
+        drag.touchId = typeof t.identifier === 'number' ? t.identifier : null;
+        return;
+      }
+      if (!drag) {
+        beginDragSession({
+          pointerId: null,
+          touchId: typeof t.identifier === 'number' ? t.identifier : null,
+          pointerType: 'touch',
+          clientX: t.clientX,
+          clientY: t.clientY,
+          target: e.target
+        });
       }
     },
     { passive: true, signal }
   );
 
+  scrollEl.addEventListener(
+    'lostpointercapture',
+    () => {
+      if (drag) finishDrag();
+    },
+    { passive: true, signal }
+  );
+
   // Prevent browser pull-to-refresh / pointercancel ONLY when actively overscrolling via touch.
-  // Tracks `drag.touchLastY` independently of `drag.lastY` so pointermove ordering never zeroes step deltas.
+  // Tracks `drag.touchLastY` independently of `drag.lastY` so pointermove ordering never zeroes step deltas,
+  // and drives vertical stretch directly if a touch-only browser omits pointermove.
   scrollEl.addEventListener(
     'touchmove',
     (e) => {
@@ -638,6 +823,12 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
       drag.touchLastY = t.clientY;
       const totalDy = t.clientY - drag.startY;
       const totalDx = t.clientX - drag.startX;
+
+      // If pointermove did NOT already process this Y coordinate (e.g. iOS Safari after preventDefault),
+      // drive handleVerticalStep directly from touchmove so stretch tracks finger smoothly.
+      if (drag.pointerMovedAtY === null || Math.abs(drag.pointerMovedAtY - t.clientY) > 0.5) {
+        handleVerticalStep(t.clientX, t.clientY);
+      }
 
       if (Math.abs(overPx) > 0.01 || Math.abs(getEffectiveY()) > 0.01) {
         if (e.cancelable) e.preventDefault();
@@ -660,10 +851,8 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
 
   scrollEl.addEventListener(
     'touchend',
-    () => {
-      if (drag && drag.pointerType === 'touch') {
-        finishDrag();
-      }
+    (e) => {
+      onGlobalTouchEnd(e);
     },
     { passive: true, signal }
   );
@@ -671,9 +860,7 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
   scrollEl.addEventListener(
     'touchcancel',
     () => {
-      if (drag && drag.pointerType === 'touch') {
-        finishDrag();
-      }
+      onGlobalTouchCancel();
     },
     { passive: true, signal }
   );

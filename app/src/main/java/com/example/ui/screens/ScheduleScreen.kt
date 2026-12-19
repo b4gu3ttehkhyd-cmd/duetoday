@@ -73,6 +73,7 @@ import com.example.ui.theme.LocalAppThemeConfig
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.courseAccentColor
 import com.example.ui.theme.liquidGlassSurface
+import com.example.ui.theme.staggerListFadeIn
 import com.example.ui.theme.tabStaggeredEntrance
 import com.example.ui.util.DueBucket
 
@@ -685,7 +686,12 @@ fun ScheduleScreen(
                     key = { _, it -> "due_${group.bucket.name}_${it.id}" },
                     contentType = { _, _ -> "assignment_card" }
                 ) { idx, item ->
-                    Box(modifier = Modifier.tabStaggeredEntrance(groupStartSlot + idx)) {
+                    Box(
+                        modifier = Modifier.staggerListFadeIn(
+                            index1Based = idx + 1,
+                            itemKey = "due_item_${item.id}"
+                        )
+                    ) {
                         AssignmentCard(
                             item = item,
                             onClick = { onItemClick(item) },
