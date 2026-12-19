@@ -3,6 +3,10 @@ import {
   normalizeCanvasHost,
   normalizeProxyUrl
 } from './canvas.js?v=56';
+import {
+  convertIcsEventsToWorkspaceSnapshot,
+  parseIcsFeed
+} from './ics-parser.js?v=1';
 
 const DEFAULT_CANVAS_HOST = 'hkaa.instructure.com';
 
@@ -17,12 +21,18 @@ export function renderCanvasConnectModal({
   defaultProxyUrl,
   onClose,
   onConnectAndSync,
+  onImportIcsSnapshot,
+  onSkipToClasses,
   onDisconnect
 }) {
   const officialProxyUrl = normalizeProxyUrl(defaultProxyUrl || '');
   const hasSavedToken = Boolean(connection?.accessToken);
   let busy = false;
+  let activeMode = 'token'; // 'token' | 'calendar'
   let sessionOnly = Boolean(connection?.sessionOnly);
+  let helpExpanded = false;
+  let icsText = '';
+  let icsFileName = '';
 
   const errorBox = el('div', {
     id: 'canvas-connect-error',
@@ -50,6 +60,7 @@ export function renderCanvasConnectModal({
     errorBox.style.display = 'none';
     hostInput.removeAttribute('aria-invalid');
     tokenInput.removeAttribute('aria-invalid');
+    icsTextarea.removeAttribute('aria-invalid');
   };
 
   const initialHost = (connection?.schoolHost || '').trim() || DEFAULT_CANVAS_HOST;
@@ -109,6 +120,202 @@ export function renderCanvasConnectModal({
   });
   tokenInput.addEventListener('input', () => tokenInput.removeAttribute('aria-invalid'));
 
+  // Calendar feed (.ics) controls matching Android ConnectScreen.kt
+  const icsStatusLabel = el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Upload an exported Canvas calendar file or paste its BEGIN:VCALENDAR contents.');
+  const icsTextarea = el('textarea', {
+    id: 'canvas-ics-input',
+    className: 'textarea mono',
+    rows: '5',
+    placeholder: 'BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Problem Set 4 [MATH-201]\nDTSTART:20261221T235900Z\nEND:VEVENT\nEND:VCALENDAR',
+    onInput: (e) => {
+      icsText = e.target.value;
+      icsTextarea.removeAttribute('aria-invalid');
+      const preview = parseIcsFeed(icsText);
+      icsStatusLabel.textContent = preview.length
+        ? `Detected ${preview.length} calendar ${preview.length === 1 ? 'event' : 'events'} ready to import.`
+        : 'Paste valid iCalendar text (BEGIN:VCALENDAR) or choose a downloaded calendar file.';
+    }
+  });
+
+  const icsFileInput = el('input', {
+    type: 'file',
+    accept: '.ics,text/calendar',
+    style: { display: 'none' },
+    onChange: async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      clearError();
+      try {
+        const raw = await file.text();
+        icsText = raw;
+        icsFileName = file.name;
+        icsTextarea.value = raw;
+        const preview = parseIcsFeed(raw);
+        icsStatusLabel.textContent = preview.length
+          ? `Loaded ${icsFileName} — ${preview.length} ${preview.length === 1 ? 'event' : 'events'} ready to import.`
+          : `Loaded ${icsFileName}, but no VEVENT items were found.`;
+      } catch (err) {
+        showError(err?.message || 'Could not read calendar file.');
+      }
+    }
+  });
+
+  const tokenPane = el(
+    'div',
+    { className: 'stack-md' },
+    el(
+      'p',
+      { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
+      'Once connected with your read-only Canvas access token, DueToday automatically refreshes your Canvas courses, grades, announcements, and deadlines — keeping your token strictly on this device.'
+    ),
+    el(
+      'div',
+      { className: 'field' },
+      el('label', { className: 'field-label', for: 'canvas-host-input' }, 'School Canvas URL (required)'),
+      hostInput
+    ),
+    el(
+      'div',
+      { className: 'field' },
+      el('label', { className: 'field-label', for: 'canvas-token-input' }, 'Canvas Access Token (required)'),
+      tokenInput,
+      openCanvasSettingsLink,
+      el(
+        'span',
+        { id: 'canvas-token-hint', className: 'muted', style: { fontSize: '12px' } },
+        'In Canvas → Account → Settings → Approved Integrations → "+ New Access Token". Read-only sync; stays on this device only and can be revoked anytime in Canvas Settings.'
+      )
+    ),
+    el(
+      'label',
+      {
+        className: 'card-subtle',
+        style: { display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer' }
+      },
+      sessionOnlyCheckbox,
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '2px' } },
+        el('strong', { style: { fontSize: '13px' } }, 'Shared / school computer (optional — forget token when tab closes)'),
+        el(
+          'span',
+          { className: 'muted', style: { fontSize: '12px' } },
+          'Your token stays on this device only, is never stored in our cloud database, and is automatically wiped when you sign out.'
+        )
+      )
+    ),
+    el(
+      'div',
+      { className: 'card-subtle', style: { display: 'flex', alignItems: 'flex-start', gap: '10px' } },
+      icon('shield', 18),
+      el(
+        'div',
+        { className: 'stack-sm', style: { gap: '2px' } },
+        el('strong', { style: { fontSize: '13px' } }, 'Protected Read-Only Sync'),
+        el(
+          'span',
+          { className: 'muted', style: { fontSize: '12px' } },
+          'Requests route strictly through DueToday’s verified read-only proxy (GET only, no caching, no token logging, and never stored in Firestore).'
+        )
+      )
+    )
+  );
+
+  const calendarPane = el(
+    'div',
+    { className: 'stack-md', style: { display: 'none' } },
+    el(
+      'p',
+      { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
+      'Import deadlines directly from a Canvas Calendar Feed file — zero tokens or server proxy required. Great for offline use or schools that restrict Canvas API tokens.'
+    ),
+    el(
+      'div',
+      { className: 'row-wrap', style: { gap: '8px' } },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-tonal btn-sm',
+          onClick: () => icsFileInput.click()
+        },
+        icon('calendar', 15),
+        'Choose Calendar File'
+      ),
+      icsFileInput
+    ),
+    el(
+      'div',
+      { className: 'field' },
+      el('label', { className: 'field-label', for: 'canvas-ics-input' }, 'Or paste calendar feed text'),
+      icsTextarea,
+      icsStatusLabel
+    )
+  );
+
+  const helpContent = el(
+    'div',
+    { className: 'card-subtle stack-sm', style: { display: 'none', fontSize: '12.5px', lineHeight: '1.5' } },
+    el('strong', {}, 'How to get your Canvas link or token'),
+    el('span', { className: 'muted' }, '1. Sign in to Canvas on your school portal (e.g. hkaa.instructure.com).'),
+    el('span', { className: 'muted' }, '2. For full grades & announcements: open Account → Settings → Approved Integrations → + New Access Token.'),
+    el('span', { className: 'muted' }, '3. For Calendar Feed import: open Canvas Calendar → Calendar Feed → download or open the link and paste its contents here.')
+  );
+  const helpToggleBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-ghost btn-sm',
+      style: { justifyContent: 'space-between', width: '100%' },
+      onClick: () => {
+        helpExpanded = !helpExpanded;
+        helpContent.style.display = helpExpanded ? 'flex' : 'none';
+        helpToggleBtn.setAttribute('aria-expanded', String(helpExpanded));
+      }
+    },
+    el('span', { className: 'row-gap', style: { gap: '6px' } }, icon('info', 15), 'How to get your Canvas link or token'),
+    icon('arrowRight', 14)
+  );
+  helpToggleBtn.setAttribute('aria-expanded', 'false');
+
+  const tokenModeBtn = el(
+    'button',
+    {
+      type: 'button',
+      role: 'tab',
+      'aria-selected': 'true',
+      className: 'segment-btn selected',
+      onClick: () => switchMode('token')
+    },
+    'Access Token'
+  );
+  const calendarModeBtn = el(
+    'button',
+    {
+      type: 'button',
+      role: 'tab',
+      'aria-selected': 'false',
+      className: 'segment-btn',
+      onClick: () => switchMode('calendar')
+    },
+    'Calendar Feed'
+  );
+
+  function switchMode(nextMode) {
+    activeMode = nextMode;
+    clearError();
+    tokenModeBtn.classList.toggle('selected', activeMode === 'token');
+    tokenModeBtn.setAttribute('aria-selected', String(activeMode === 'token'));
+    calendarModeBtn.classList.toggle('selected', activeMode === 'calendar');
+    calendarModeBtn.setAttribute('aria-selected', String(activeMode === 'calendar'));
+    tokenPane.style.display = activeMode === 'token' ? 'flex' : 'none';
+    calendarPane.style.display = activeMode === 'calendar' ? 'flex' : 'none';
+    saveBtn.replaceChildren(
+      icon(activeMode === 'token' ? 'refresh' : 'calendar', 16),
+      activeMode === 'token' ? 'Connect & Auto-Sync' : 'Import Calendar Deadlines'
+    );
+  }
+
   const saveBtn = el(
     'button',
     {
@@ -117,8 +324,37 @@ export function renderCanvasConnectModal({
       onClick: async () => {
         if (busy) return;
         clearError();
+        if (activeMode === 'calendar') {
+          const raw = (icsText || icsTextarea.value || '').trim();
+          if (!raw) {
+            showError('Choose a Canvas calendar file or paste its text first.', icsTextarea);
+            return;
+          }
+          const events = parseIcsFeed(raw);
+          if (!events.length) {
+            showError('No valid calendar events were found in that feed. Check that it starts with BEGIN:VCALENDAR.', icsTextarea);
+            return;
+          }
+          const snapshot = convertIcsEventsToWorkspaceSnapshot(events);
+          busy = true;
+          saveBtn.disabled = true;
+          saveBtn.textContent = 'Importing…';
+          try {
+            if (typeof onImportIcsSnapshot === 'function') {
+              await onImportIcsSnapshot(snapshot);
+            }
+            onClose();
+          } catch (err) {
+            showError(err?.message || 'Could not import calendar feed.');
+            busy = false;
+            saveBtn.disabled = false;
+            switchMode('calendar');
+          }
+          return;
+        }
+
         if (!officialProxyUrl) {
-          showError('Automatic Canvas sync proxy is not configured on this deployment yet.');
+          showError('Automatic Canvas sync proxy is not configured on this deployment yet. Switch to Calendar Feed mode to import deadlines offline.');
           return;
         }
 
@@ -149,13 +385,27 @@ export function renderCanvasConnectModal({
           showError(err?.message || 'Canvas sync failed.');
           busy = false;
           saveBtn.disabled = false;
-          saveBtn.textContent = 'Connect & Auto-Sync';
+          switchMode('token');
         }
       }
     },
     icon('refresh', 16),
     'Connect & Auto-Sync'
   );
+
+  const modeBar = typeof onImportIcsSnapshot === 'function'
+    ? el(
+        'div',
+        {
+          className: 'segmented-control',
+          role: 'tablist',
+          'aria-label': 'Canvas connection method',
+          dataset: { lgSliderId: 'canvas-connect-mode' }
+        },
+        tokenModeBtn,
+        calendarModeBtn
+      )
+    : null;
 
   const backdrop = el(
     'div',
@@ -174,7 +424,7 @@ export function renderCanvasConnectModal({
       el(
         'div',
         { className: 'row-between' },
-        el('h2', { className: 'heading-md' }, 'Canvas Auto-Sync'),
+        el('h2', { className: 'heading-md' }, 'Connect Canvas'),
         el(
           'button',
           { type: 'button', className: 'icon-btn', 'aria-label': 'Close modal', onClick: onClose },
@@ -184,63 +434,28 @@ export function renderCanvasConnectModal({
       el(
         'div',
         { className: 'stack-md' },
+        modeBar,
         errorBox,
-        el(
-          'p',
-          { className: 'muted', style: { margin: '0', fontSize: '13.5px' } },
-          'Once connected with your read-only Canvas access token, DueToday automatically refreshes your Canvas courses, grades, announcements, and deadlines — keeping your token strictly on this device while syncing your planner across iPhone, Android, and Web.'
-        ),
-        el(
-          'div',
-          { className: 'field' },
-          el('label', { className: 'field-label', for: 'canvas-host-input' }, 'School Canvas URL (required)'),
-          hostInput
-        ),
-        el(
-          'div',
-          { className: 'field' },
-          el('label', { className: 'field-label', for: 'canvas-token-input' }, 'Canvas Access Token (required)'),
-          tokenInput,
-          openCanvasSettingsLink,
-          el(
-            'span',
-            { id: 'canvas-token-hint', className: 'muted', style: { fontSize: '12px' } },
-            'In Canvas → Account → Settings → Approved Integrations → "+ New Access Token". Read-only sync; stays on this device only and can be revoked anytime in Canvas Settings.'
-          )
-        ),
-        el(
-          'label',
-          {
-            className: 'card-subtle',
-            style: { display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer' }
-          },
-          sessionOnlyCheckbox,
-          el(
-            'div',
-            { className: 'stack-sm', style: { gap: '2px' } },
-            el('strong', { style: { fontSize: '13px' } }, 'Shared / school computer (optional — forget token when tab closes)'),
-            el(
-              'span',
-              { className: 'muted', style: { fontSize: '12px' } },
-              'Your token stays on this device only, is never stored in our cloud database, and is automatically wiped when you sign out.'
+        tokenPane,
+        calendarPane,
+        helpToggleBtn,
+        helpContent,
+        typeof onSkipToClasses === 'function'
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-ghost btn-sm',
+                style: { alignSelf: 'flex-start' },
+                onClick: () => {
+                  onClose();
+                  onSkipToClasses();
+                }
+              },
+              icon('classes', 15),
+              'Set up class schedule first'
             )
-          )
-        ),
-        el(
-          'div',
-          { className: 'card-subtle', style: { display: 'flex', alignItems: 'flex-start', gap: '10px' } },
-          icon('shield', 18),
-          el(
-            'div',
-            { className: 'stack-sm', style: { gap: '2px' } },
-            el('strong', { style: { fontSize: '13px' } }, 'Protected Read-Only Sync'),
-            el(
-              'span',
-              { className: 'muted', style: { fontSize: '12px' } },
-              'Requests route strictly through DueToday’s verified read-only proxy (GET only, no caching, no token logging, and never stored in Firestore).'
-            )
-          )
-        )
+          : null
       ),
       el(
         'div',
@@ -268,3 +483,4 @@ export function renderCanvasConnectModal({
 
   return backdrop;
 }
+

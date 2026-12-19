@@ -1514,91 +1514,106 @@ function createLiquidGlassNavController(tabs) {
     { passive: false }
   );
 
+  let dockPointerDown = false;
+  let dockSuppressClickUntil = 0;
+
+  dock.addEventListener(
+    'click',
+    (e) => {
+      if (performance.now() < dockSuppressClickUntil) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    },
+    true
+  );
+
+  tabButtons.forEach((btn, idx) => {
+    btn.addEventListener('click', () => {
+      cancelDockWheel();
+      selectByIndex(idx, true);
+    });
+  });
+
   dock.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     cancelDockWheel();
-    dragging = true;
+    dockSuppressClickUntil = 0;
+    dockPointerDown = true;
+    dragging = false;
     pointerMoved = false;
     activePointerId = e.pointerId;
-    try {
-      dock.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic events
-    }
     startClientX = lastClientX = e.clientX;
     startBubbleX = x;
     wake();
   });
 
   dock.addEventListener('pointermove', (e) => {
-    if (!dragging || (activePointerId !== null && e.pointerId !== activePointerId)) return;
+    if (!dockPointerDown || (activePointerId !== null && e.pointerId !== activePointerId)) return;
     const deltaTotal = e.clientX - startClientX;
-    if (Math.abs(deltaTotal) > 6) {
+    if (!pointerMoved) {
+      if (Math.abs(deltaTotal) <= 6) return;
       pointerMoved = true;
+      dragging = true;
+      try {
+        dock.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic events
+      }
     }
-    if (!pointerMoved) return;
     tx = Math.max(5, Math.min(dock.clientWidth - w - 5, startBubbleX + deltaTotal));
     vx = (e.clientX - lastClientX) * 45;
     lastClientX = e.clientX;
-
-    // Live-switch tabs as soon as the sliding glass lens crosses into the next slot
-    const bubbleCenter = tx + w * 0.5;
-    let best = activeIdx;
-    let bestDist = Infinity;
-    tabButtons.forEach((btn, i) => {
-      const center = btn.offsetLeft + btn.offsetWidth * 0.5 + 5;
-      const dist = Math.abs(bubbleCenter - center);
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = i;
-      }
-    });
-    if (best !== activeIdx && tabs[best]) {
-      activeIdx = best;
-      tabButtons.forEach((btn, i) => {
-        btn.setAttribute('aria-selected', i === activeIdx ? 'true' : 'false');
-        btn.classList.toggle('is-active', i === activeIdx);
-      });
-      if (typeof onSelectCb === 'function') {
-        onSelectCb(tabs[best].id);
-      }
-    }
-
     wake();
   });
 
   const finishPointer = (e) => {
-    if (!dragging) return;
+    if (!dockPointerDown) return;
     if (activePointerId !== null && e.pointerId !== undefined && e.pointerId !== activePointerId) {
       return;
     }
+    const wasDrag = pointerMoved;
+    const pid = activePointerId;
+    dockPointerDown = false;
     dragging = false;
+    pointerMoved = false;
     activePointerId = null;
 
-    const dockRect = dock.getBoundingClientRect();
-    const relX = pointerMoved ? tx + w * 0.5 : e.clientX - dockRect.left;
-    let best = activeIdx;
-    let bestDist = Infinity;
-    tabButtons.forEach((btn, i) => {
-      const center = btn.offsetLeft + btn.offsetWidth * 0.5 + 5;
-      const dist = Math.abs(relX - center);
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = i;
+    if (wasDrag) {
+      dockSuppressClickUntil = performance.now() + 260;
+      try {
+        if (pid !== null && typeof dock.releasePointerCapture === 'function') {
+          dock.releasePointerCapture(pid);
+        }
+      } catch {
+        // Ignore
       }
-    });
-    if (!pointerMoved || best !== activeIdx) {
-      selectByIndex(best, true);
-    } else {
-      measureTabGeometry(false);
-      wake();
+      const bubbleCenter = tx + w * 0.5;
+      let best = activeIdx;
+      let bestDist = Infinity;
+      tabButtons.forEach((btn, i) => {
+        const center = btn.offsetLeft + btn.offsetWidth * 0.5 + 5;
+        const dist = Math.abs(bubbleCenter - center);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = i;
+        }
+      });
+      if (best !== activeIdx) {
+        selectByIndex(best, true);
+      } else {
+        measureTabGeometry(false);
+        wake();
+      }
     }
   };
 
   dock.addEventListener('pointerup', finishPointer);
   dock.addEventListener('pointercancel', () => {
-    if (!dragging) return;
+    if (!dockPointerDown) return;
+    dockPointerDown = false;
     dragging = false;
+    pointerMoved = false;
     activePointerId = null;
     measureTabGeometry(false);
     wake();
@@ -2355,11 +2370,38 @@ function attachLiquidGlassSlider(track) {
     true
   );
 
+  // Sync activeIdx immediately after native button clicks (even without MutationObserver)
+  track.addEventListener('click', () => {
+    if (dragging) return;
+    const nextIdx = resolveActiveIdx();
+    if (nextIdx !== activeIdx) {
+      activeIdx = nextIdx;
+      const g = getButtonGeom(activeIdx);
+      if (g) {
+        tx = g.start;
+        tw = g.size;
+        startLoop();
+      }
+    }
+  });
+
   track.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (track.dataset.lgDisabled === '1') return;
     if (!initialized && !measureTarget(false)) return;
     clearWheelState();
+    suppressClickUntil = 0;
+
+    // Refresh activeIdx from DOM in case a button click updated classes synchronously
+    const domIdx = resolveActiveIdx();
+    if (domIdx !== activeIdx) {
+      activeIdx = domIdx;
+      const dg = getButtonGeom(activeIdx);
+      if (dg) {
+        tx = dg.start;
+        tw = dg.size;
+      }
+    }
 
     pointerDown = true;
     dragging = false;
@@ -2412,22 +2454,6 @@ function attachLiquidGlassSlider(track) {
     applyThumbTransform();
     saveState(nearest);
     startLoop();
-
-    // Live-switch as soon as the glass lens enters another unlocked segment
-    if (
-      activeSliderDrag &&
-      activeSliderDrag.sliderId === sliderId &&
-      nearest !== activeSliderDrag.lastTriggeredIdx
-    ) {
-      const targetBtn = buttons[nearest];
-      const isLockedTarget = Boolean(targetBtn && targetBtn.dataset.locked === '1');
-      if (targetBtn && !isLockedTarget) {
-        activeSliderDrag.lastTriggeredIdx = nearest;
-        activeIdx = nearest;
-        saveState(nearest);
-        targetBtn.click();
-      }
-    }
   }
 
   track.addEventListener('pointermove', (e) => {
@@ -2448,6 +2474,11 @@ function attachLiquidGlassSlider(track) {
 
       const wasInactive = track.classList.contains('is-inactive');
       dragging = true;
+      try {
+        track.setPointerCapture(pointerId);
+      } catch {
+        // Ignore synthetic capture failures
+      }
       track.classList.remove('is-inactive');
       track.classList.add('is-dragging');
       vx = 0;
@@ -2475,11 +2506,20 @@ function attachLiquidGlassSlider(track) {
     }
     if (!pointerDown) return;
     const wasDragging = dragging;
+    const pid = pointerId;
 
     pointerDown = false;
     dragging = false;
     pointerId = null;
     track.classList.remove('is-dragging');
+
+    try {
+      if (wasDragging && pid !== null && typeof track.releasePointerCapture === 'function') {
+        track.releasePointerCapture(pid);
+      }
+    } catch {
+      // Ignore
+    }
 
     buttons.forEach((btn) => {
       btn.classList.remove('is-drag-target', 'is-drag-muted');

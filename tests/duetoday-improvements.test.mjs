@@ -313,7 +313,7 @@ test('A/B/Versions: monotonic v159 / 1.0.196 versions, clean support email, sync
 
   const swJs = readRepoFile('web/sw.js');
   assert.match(swJs, /CACHE_NAME\s*=\s*'duetoday-shell-v159'/);
-  assert.doesNotMatch(swJs, /rubber-band\.js/);
+  assert.match(swJs, /rubber-band\.js/);
   assert.match(swJs, /\.\/js\/scroll-reveal\.js\?v=2/);
   assert.doesNotMatch(swJs, /\/ai\.js/);
 
@@ -415,16 +415,22 @@ test('Feedback type pill wraps cleanly and stays contained inside its container 
   assert.match(segBtnRule[0], /white-space:\s*normal/);
 });
 
-test('Web uses normal native scrolling (rubber-band removed) while Android keeps full rubber-band overscroll across all 6 tabs', () => {
-  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'web/js/rubber-band.js')), false, 'web/js/rubber-band.js must be removed');
+test('Both Web and Android implement exact Android rubber-band overscroll physics (439 / 41.9 / 0.55) with reduced-motion support', () => {
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'web/js/rubber-band.js')), true, 'web/js/rubber-band.js must exist');
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'web/js/android-springs.js')), true, 'web/js/android-springs.js must exist');
 
   const stylesCss = readRepoFile('web/styles.css');
-  assert.doesNotMatch(stylesCss, /\.rubber-band-list/);
+  assert.match(stylesCss, /\.rubber-band-list/);
 
   const appJs = readRepoFile('web/js/app.js');
-  const demoJs = readRepoFile('web/js/sample-demo.js');
-  assert.doesNotMatch(appJs, /rubber-band\.js|attachRubberBandOverscroll|registerRubberBandSync/);
-  assert.doesNotMatch(demoJs, /rubber-band\.js|attachRubberBandOverscroll|registerRubberBandSync/);
+  const springsJs = readRepoFile('web/js/android-springs.js');
+  const rubberBandJs = readRepoFile('web/js/rubber-band.js');
+  assert.match(appJs, /rubber-band\.js/);
+  assert.match(appJs, /attachRubberBandOverscroll/);
+  assert.match(springsJs, /STIFFNESS:\s*439/);
+  assert.match(springsJs, /DAMPING:\s*41\.9/);
+  assert.match(springsJs, /RESISTANCE:\s*0\.55/);
+  assert.match(rubberBandJs, /isReducedMotionPreferred/);
 
   const motionKt = readRepoFile('app/src/main/java/com/example/ui/theme/Motion.kt');
   const mainActivityKt = readRepoFile('app/src/main/java/com/example/MainActivity.kt');

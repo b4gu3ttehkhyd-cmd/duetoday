@@ -13040,3 +13040,454 @@ body:not(.no-webgl) #app-root .switch.on {
   color: var(--text-muted);
 }
 
+/* ============================================================================
+   ANDROID MOTION & RUBBER-BAND OVERSCROLL + WIDGET STUDIO (Android Port)
+   ============================================================================ */
+
+:root {
+  --android-ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --android-ease-elegant: cubic-bezier(0.16, 1, 0.3, 1);
+  --android-ease-fast-out-slow-in: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.rubber-band-list {
+  will-change: transform;
+  transform-origin: center top;
+}
+
+/* Android tactile press-scale feedback (Motion.kt pressScale 0.975) */
+.btn:active:not(:disabled),
+.chip:active:not(:disabled),
+.day-pill:active:not(:disabled),
+.grade-card:active:not(:disabled),
+.exam-countdown-chip:active:not(:disabled) {
+  transform: scale(0.972);
+  transition: transform 90ms var(--android-ease-out-expo);
+}
+
+.item-card {
+  transition: transform 160ms var(--android-ease-out-expo), box-shadow 180ms var(--android-ease-out-expo), border-color 180ms ease;
+}
+
+.item-card:active {
+  transform: scale(0.986);
+}
+
+.switch::after,
+.switch::before {
+  transition-timing-function: var(--android-ease-out-expo);
+}
+
+/* ---------- ANDROID WIDGET STUDIO OVERLAY ---------- */
+
+.widget-studio-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  animation: widgetStudioEnter 280ms var(--android-ease-elegant) both;
+}
+
+@keyframes widgetStudioEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.widget-studio-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  flex-shrink: 0;
+}
+
+.widget-studio-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: 20px 20px calc(48px + env(safe-area-inset-bottom, 0px));
+}
+
+.widget-studio-inner {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ws-widget-tabs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 6px;
+  scrollbar-width: none;
+}
+
+.ws-widget-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.ws-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .ws-studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ws-preview-col {
+  position: sticky;
+  top: 0;
+}
+
+@media (max-width: 900px) {
+  .ws-preview-col {
+    position: static;
+  }
+}
+
+.ws-wallpaper-stage {
+  border-radius: 26px;
+  padding: 20px 18px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  box-shadow: var(--shadow-md);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  transition: background 260ms var(--android-ease-elegant);
+}
+
+.ws-wallpaper-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ws-wallpaper-dots {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ws-wp-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  transition: transform 150ms var(--android-ease-out-expo), border-color 150ms ease;
+}
+
+.ws-wp-dot.selected {
+  transform: scale(1.16);
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
+}
+
+.ws-widget-frame {
+  width: 100%;
+  margin: 0 auto;
+  transition: max-width 240ms var(--android-ease-out-expo);
+}
+
+.ws-widget-frame.size-4x1 { max-width: 440px; }
+.ws-widget-frame.size-2x2 { max-width: 252px; }
+.ws-widget-frame.size-4x2 { max-width: 440px; }
+.ws-widget-frame.size-4x3 { max-width: 440px; }
+
+.ws-widget-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition:
+    border-radius 200ms var(--android-ease-out-expo),
+    padding 200ms var(--android-ease-out-expo),
+    background 220ms ease,
+    border-color 220ms ease;
+}
+
+.ws-w-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ws-w-title {
+  font-family: var(--font-display);
+  font-size: 1em;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.ws-w-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.78em;
+  font-weight: 700;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.ws-w-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ws-widget-frame.size-2x2 .ws-w-metrics {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ws-w-metric {
+  border-radius: 12px;
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+}
+
+.ws-w-metric-val {
+  font-size: 1.25em;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.ws-w-metric-lbl {
+  font-size: 0.72em;
+  font-weight: 600;
+}
+
+.ws-w-next-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  font-size: 0.84em;
+  border-left: 3px solid currentColor;
+}
+
+.ws-w-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ws-w-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ws-w-bar {
+  width: 3.5px;
+  height: 26px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.ws-w-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ws-w-row-title {
+  font-size: 0.88em;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-w-row-title.is-done {
+  text-decoration: line-through;
+  opacity: 0.65;
+}
+
+.ws-w-row-sub {
+  font-size: 0.74em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-w-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  border: 1.5px solid currentColor;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 140ms var(--android-ease-out-expo), background 160ms ease;
+}
+
+.ws-w-check:active {
+  transform: scale(0.88);
+}
+
+.ws-w-empty {
+  padding: 12px 6px;
+  text-align: center;
+  font-size: 0.84em;
+}
+
+.ws-w-focus-clock {
+  font-size: 2.35em;
+  font-weight: 700;
+  line-height: 1.05;
+  text-align: center;
+  letter-spacing: -0.02em;
+  padding: 4px 0;
+}
+
+.ws-w-focus-goal {
+  text-align: center;
+  font-size: 0.8em;
+}
+
+.ws-w-focus-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.ws-w-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-family: var(--font-display);
+  font-size: 0.82em;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 130ms var(--android-ease-out-expo);
+}
+
+.ws-w-action-btn:active {
+  transform: scale(0.95);
+}
+
+.ws-w-grade-hero {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+}
+
+.widget-studio-overlay .chip.selected .muted {
+  color: currentColor;
+  opacity: 0.74;
+}
+
+.ws-w-grades-avg {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 0 4px;
+}
+
+.ws-w-grades-avg-val {
+  font-size: 1.85em;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.ws-w-grades-avg-sub {
+  font-size: 0.76em;
+}
+
+.ws-w-grade-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.86em;
+}
+
+.ws-w-grade-bar-track {
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  width: 100%;
+}
+
+.ws-w-grade-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 260ms var(--android-ease-out-expo);
+}
+
+.ws-opacity-slider {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .widget-studio-overlay,
+  .rubber-band-list,
+  .ws-widget-card,
+  .ws-w-grade-bar-fill,
+  .btn:active:not(:disabled),
+  .chip:active:not(:disabled),
+  .item-card,
+  .item-card:active {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+

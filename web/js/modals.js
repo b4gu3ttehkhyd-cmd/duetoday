@@ -181,7 +181,17 @@ function personalNoteFingerprint(n) {
   ]);
 }
 
-export function renderClassModal({ session, defaultDay, getLatestSession, onReloadLatest, onClose, onSave, onDelete }) {
+export function renderClassModal({
+  session,
+  defaultDay,
+  syncedCourses = [],
+  onImportFromScreenshot,
+  getLatestSession,
+  onReloadLatest,
+  onClose,
+  onSave,
+  onDelete
+}) {
   const isEdit = Boolean(session?.docId);
   const baseFingerprint = isEdit ? classSessionFingerprint(session) : '';
   let conflictState = null; // null | 'updated' | 'deleted'
@@ -290,18 +300,88 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
     swatchRow.appendChild(btn);
   });
 
-  const leadSelect = el(
-    'select',
-    {
-      className: 'select',
-      onChange: (e) => { draft.reminderMinutesBefore = Number(e.target.value); }
-    },
-    ...[5, 10, 15, 30, 60].map((m) => {
-      const opt = el('option', { value: String(m) }, `${m} minutes before`);
-      if (m === draft.reminderMinutesBefore) opt.selected = true;
-      return opt;
-    })
-  );
+  // Android AddEditClassSheet.kt: Quick-fill chips from synced Canvas courses
+  const quickFillSection = !isEdit && Array.isArray(syncedCourses) && syncedCourses.length > 0
+    ? el(
+        'div',
+        { className: 'field' },
+        el('span', { className: 'field-label' }, 'Quick-Fill from Canvas Courses'),
+        el(
+          'div',
+          { className: 'chip-scroll', style: { paddingBottom: '2px' } },
+          ...syncedCourses.slice(0, 12).map((course) =>
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'chip',
+                onClick: () => {
+                  draft.className = course.name || course.courseCode || '';
+                  draft.courseCode = course.courseCode || '';
+                  nameInput.value = draft.className;
+                  codeInput.value = draft.courseCode;
+                  if (Number.isFinite(Number(course.colorIndex))) {
+                    draft.colorIndex = Number(course.colorIndex) % COURSE_PALETTE.length;
+                    swatchBtns.forEach((b, i) => b.classList.toggle('selected', i === draft.colorIndex));
+                  }
+                }
+              },
+              el('span', { className: 'course-dot', style: { backgroundColor: courseColor(course.colorIndex ?? 0) } }),
+              course.courseCode || course.name || 'Course'
+            )
+          )
+        )
+      )
+    : null;
+
+  // Android AddEditClassSheet.kt: Import from timetable screenshot shortcut
+  const screenshotImportCard = !isEdit && typeof onImportFromScreenshot === 'function'
+    ? el(
+        'button',
+        {
+          type: 'button',
+          className: 'card-subtle row-between',
+          style: { width: '100%', textAlign: 'left', cursor: 'pointer', gap: '10px', border: '1px solid var(--border-subtle)' },
+          onClick: () => {
+            onClose();
+            onImportFromScreenshot();
+          }
+        },
+        el(
+          'div',
+          { className: 'row-gap', style: { gap: '10px', minWidth: '0' } },
+          icon('scan', 18),
+          el(
+            'div',
+            { className: 'stack-sm', style: { gap: '1px' } },
+            el('strong', { style: { fontSize: '13.5px' } }, 'Import from Timetable Screenshot'),
+            el('span', { className: 'muted', style: { fontSize: '12px' } }, 'Scan a photo of your weekly schedule to add multiple classes at once')
+          )
+        ),
+        icon('arrowRight', 16)
+      )
+    : null;
+
+  const leadChipButtons = [];
+  const leadChipRow = el('div', { className: 'chip-row' });
+  [5, 10, 15, 30, 60].forEach((m) => {
+    const chip = el(
+      'button',
+      {
+        type: 'button',
+        className: `chip${draft.reminderMinutesBefore === m ? ' selected' : ''}`,
+        onClick: () => {
+          draft.reminderMinutesBefore = m;
+          leadChipButtons.forEach((entry) => {
+            entry.btn.classList.toggle('selected', entry.minutes === m);
+          });
+        }
+      },
+      `${m}m before`
+    );
+    leadChipButtons.push({ minutes: m, btn: chip });
+    leadChipRow.appendChild(chip);
+  });
 
   const reminderSwitch = el('button', {
     type: 'button',
@@ -320,8 +400,8 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
   const leadWrap = el(
     'div',
     { className: 'field', style: { display: draft.reminderEnabled ? 'flex' : 'none' } },
-    el('label', { className: 'field-label' }, 'Reminder Lead Time (Android app)'),
-    leadSelect
+    el('label', { className: 'field-label' }, 'Reminder Lead Time'),
+    leadChipRow
   );
 
   let deleteBtn = null;
@@ -443,6 +523,8 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
   const body = [
     conflictBox,
     errorBox,
+    screenshotImportCard,
+    quickFillSection,
     el('div', { className: 'field' }, el('label', { className: 'field-label' }, 'Class Name *'), nameInput),
     el(
       'div',
@@ -466,7 +548,7 @@ export function renderClassModal({ session, defaultDay, getLatestSession, onRelo
       reminderSwitch
     ),
     leadWrap
-  ];
+  ].filter(Boolean);
 
   const footer = [];
   if (isEdit) {

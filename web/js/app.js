@@ -178,6 +178,22 @@ import {
   isDailyRecurringNote,
   isNoteReminderPast
 } from './note-reminder.js?v=2';
+import { attachRubberBandOverscroll } from './rubber-band.js?v=1';
+import { renderWidgetStudioScreen } from './widget-studio.js?v=1';
+import { buildWorkspaceIcsExport } from './ics-parser.js?v=1';
+import {
+  LOCAL_WORKSPACE_UID,
+  isLocalWorkspaceSessionActive,
+  loadLocalWorkspaceData,
+  parseImportedWorkspaceBackup,
+  resetLocalWorkspaceData,
+  saveLocalWorkspaceData,
+  setLocalWorkspaceSessionActive
+} from './local-store.js?v=1';
+import {
+  createBrowserReminderScheduler,
+  fireBrowserNotification
+} from './reminder-engine.js?v=1';
 
 const FALLBACK_WEB_APP_VERSION = 'v159';
 
@@ -256,6 +272,8 @@ const state = {
   authError: null,
   showLanding: true,
   demoMode: false,
+  isLocalWorkspace: false,
+  widgetStudioOpen: false,
   activeTab: 'today',
   theme: loadSavedTheme(),
   customTheme: loadCustomThemePalette(loadSavedTheme()),
@@ -352,6 +370,10 @@ let unsubAuthState = null;
 let startupAuthWatchdogTimer = null;
 let onboardingCheckedUid = '';
 let pendingOnboardingTimer = null;
+let activeRubberBandDetach = null;
+let activeOverlayRubberBandDetach = null;
+let activeWidgetStudioRubberBandDetach = null;
+let browserReminderScheduler = null;
 
 const STARTUP_INIT_FIREBASE_TIMEOUT_MS = 8500;
 const STARTUP_EMAIL_LINK_TIMEOUT_MS = 8000;
@@ -1211,6 +1233,8 @@ window.addEventListener('keydown', (e) => {
     }
     if (state.modal) {
       closeModal();
+    } else if (state.widgetStudioOpen) {
+      closeWidgetStudio();
     } else if (state.detailNoteDocId) {
       closeNoteDetailScreen();
     } else if (state.detailItemKey) {
@@ -1448,9 +1472,204 @@ async function handleDeleteMyDataAndAccount() {
   }
 }
 
+function stopBrowserReminderEngine() {
+  if (browserReminderScheduler) {
+    browserReminderScheduler.stop();
+    browserReminderScheduler = null;
+  }
+}
+
+function startBrowserReminderEngine() {
+  stopBrowserReminderEngine();
+  browserReminderScheduler = createBrowserReminderScheduler({
+    getSnapshot: () => ({
+      profile: state.profile,
+      classes: state.classes,
+      items: state.items,
+      notes: state.notes
+    }),
+    onFallbackToast: (msg) => {
+      showToast(msg, { durationMs: 6500 });
+    }
+  });
+  browserReminderScheduler.start();
+}
+
+function syncLocalWorkspaceSnapshot() {
+  if (!state.isLocalWorkspace) return;
+  saveLocalWorkspaceData({
+    profile: state.profile,
+    courses: state.courses,
+    classes: state.classes,
+    notes: state.notes,
+    items: state.items,
+    announcements: state.announcements
+  });
+}
+
+function enterLocalWorkspace({ resetEmpty = false, resetSample = false } = {}) {
+  stopCanvasAutoSyncLoop();
+  stopFocusTicker();
+  if (unsubWorkspace) {
+    unsubWorkspace();
+    unsubWorkspace = null;
+  }
+  const data = resetSample
+    ? resetLocalWorkspaceData({ empty: false })
+    : resetEmpty
+      ? resetLocalWorkspaceData({ empty: true })
+      : loadLocalWorkspaceData();
+
+  state.isLocalWorkspace = true;
+  state.demoMode = false;
+  state.showLanding = false;
+  state.booting = false;
+  state.bootError = null;
+  state.authBusy = false;
+  state.authError = null;
+  state.syncError = null;
+  state.cloudSyncing = false;
+  state.widgetStudioOpen = false;
+  state.activeTab = 'today';
+  state.detailNoteDocId = null;
+  clearDetailItemState();
+
+  state.profile = data.profile || {
+    userId: LOCAL_WORKSPACE_UID,
+    displayName: 'Alex Chen',
+    email: 'Local Workspace (This Device)',
+    showCompletedInToday: true,
+    morningSummaryEnabled: true,
+    morningSummaryHour: 7,
+    morningSummaryMinute: 30,
+    assignmentRemindersEnabled: true,
+    assignmentReminderLeadHours: 12,
+    classRemindersEnabled: true
+  };
+  state.user = {
+    uid: LOCAL_WORKSPACE_UID,
+    displayName: state.profile.displayName || 'Alex Chen',
+    email: state.profile.email || 'Local Workspace (This Device)'
+  };
+  state.courses = Array.isArray(data.courses) ? data.courses : [];
+  state.classes = Array.isArray(data.classes) ? data.classes : [];
+  state.notes = Array.isArray(data.notes) ? data.notes : [];
+  state.items = dedupeAcademicItems(Array.isArray(data.items) ? data.items : []);
+  state.announcements = Array.isArray(data.announcements) ? data.announcements : [];
+  state.workspaceLoaded = true;
+  state.canvasConn = loadSavedCanvasConnection(LOCAL_WORKSPACE_UID);
+  state.hiddenDueCourseIds = loadHiddenDueCourseIds(LOCAL_WORKSPACE_UID);
+  state.excludedGradeCourseIds = loadExcludedGradeCourseIds(LOCAL_WORKSPACE_UID);
+  state.announcementsCollapsed = loadAnnouncementsCollapsed(LOCAL_WORKSPACE_UID);
+  state.dismissedAnnouncementIds = loadDismissedAnnouncementIds(LOCAL_WORKSPACE_UID);
+
+  setLocalWorkspaceSessionActive(true);
+  reconcileFocusTimer();
+  startBrowserReminderEngine();
+  pendingNavAnim = 'tab-fade';
+  render();
+}
+
+function openWidgetStudio() {
+  state.detailNoteDocId = null;
+  clearDetailItemState();
+  state.widgetStudioOpen = true;
+  render();
+}
+
+function closeWidgetStudio() {
+  if (!state.widgetStudioOpen) return;
+  state.widgetStudioOpen = false;
+  render();
+}
+
+async function handleImportIcsSnapshot(snapshot) {
+  const uid = state.user?.uid;
+  if (!uid || !snapshot) throw new Error('Workspace is not ready yet.');
+  const mergedCoursesById = new Map();
+  for (const c of state.courses || []) {
+    mergedCoursesById.set(String(c.courseId ?? c.docId), c);
+  }
+  for (const c of snapshot.courses || []) {
+    const key = String(c.courseId ?? c.docId);
+    if (!mergedCoursesById.has(key)) mergedCoursesById.set(key, c);
+  }
+  const combinedItems = [...(state.items || []), ...(snapshot.items || [])];
+  applyCanvasSnapshotLocally(uid, {
+    courses: Array.from(mergedCoursesById.values()),
+    items: combinedItems,
+    announcements: state.announcements,
+    syncedAtMillis: Date.now()
+  });
+  if (state.isLocalWorkspace) {
+    syncLocalWorkspaceSnapshot();
+  }
+  showToast(`Imported ${(snapshot.items || []).length} deadlines from Calendar Feed`);
+  render();
+}
+
+function handleExportCalendarIcs() {
+  try {
+    const ics = buildWorkspaceIcsExport({
+      classes: state.classes || [],
+      items: state.items || [],
+      courses: state.courses || []
+    });
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `duetoday-schedule-${stamp}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+    showToast('Exported schedule & deadlines (.ics) for Google / Apple Calendar');
+  } catch (err) {
+    showToast(err?.message || 'Could not export calendar file');
+  }
+}
+
+async function handleImportBackupJson(file) {
+  if (!file) return;
+  try {
+    const rawText = await file.text();
+    const parsed = parseImportedWorkspaceBackup(rawText);
+    state.courses = parsed.courses;
+    state.classes = parsed.classes;
+    state.notes = parsed.notes;
+    state.items = dedupeAcademicItems(parsed.items);
+    state.announcements = parsed.announcements;
+    if (parsed.preferences) {
+      state.profile = {
+        ...(state.profile || {}),
+        ...parsed.preferences
+      };
+    }
+    if (state.isLocalWorkspace) {
+      syncLocalWorkspaceSnapshot();
+    } else if (state.user?.uid) {
+      saveCachedCanvasData(state.user.uid, {
+        courses: state.courses,
+        items: state.items,
+        announcements: state.announcements,
+        syncedAtMillis: Date.now()
+      });
+    }
+    showToast(`Restored ${state.classes.length} classes, ${state.items.length} deadlines & ${state.notes.length} notes`);
+    render();
+  } catch (err) {
+    showToast(err?.message || 'Could not restore JSON backup');
+  }
+}
+
 function resetWorkspaceStateForAccountSwitch() {
   stopCanvasAutoSyncLoop();
   stopFocusTicker();
+  stopBrowserReminderEngine();
+  state.isLocalWorkspace = false;
+  state.widgetStudioOpen = false;
   pendingCloudCanvasMirror = null;
   cloudMirrorInFlight = false;
   inFlightItemToggles.clear();
@@ -1509,6 +1728,16 @@ function resetWorkspaceStateForAccountSwitch() {
 
 async function handleSignOut() {
   if (state.signOutBusy) return;
+  if (state.isLocalWorkspace) {
+    syncLocalWorkspaceSnapshot();
+    setLocalWorkspaceSessionActive(false);
+    resetWorkspaceStateForAccountSwitch();
+    state.user = null;
+    state.showLanding = true;
+    showToast('Returned to main website · Local workspace saved on this device');
+    render();
+    return;
+  }
   state.signOutBusy = true;
   authSessionGeneration += 1;
   const leavingUser = state.user;
@@ -2346,14 +2575,18 @@ async function executeToggleItem(item) {
   const applyLocalStatus = (patch) => {
     const idSet = new Set(targetDocIds);
     state.items = state.items.map((it) => (idSet.has(it.docId) ? { ...it, ...patch } : it));
-    saveCachedCanvasData(uid, { courses: state.courses, items: state.items, announcements: state.announcements });
+    if (state.isLocalWorkspace) {
+      syncLocalWorkspaceSnapshot();
+    } else {
+      saveCachedCanvasData(uid, { courses: state.courses, items: state.items, announcements: state.announcements });
+    }
     render();
   };
 
   try {
     if (!markAsDue) markCheckCompletedNow(item.docId);
     applyLocalStatus(nextState);
-    if (cloudDocIds.length) {
+    if (!state.isLocalWorkspace && cloudDocIds.length) {
       await updateAcademicItemStatus(uid, cloudDocIds, nextState);
     }
     let undoRan = false;
@@ -2365,7 +2598,7 @@ async function executeToggleItem(item) {
         inFlightItemToggles.add(item.docId);
         try {
           applyLocalStatus(prevState);
-          if (cloudDocIds.length) {
+          if (!state.isLocalWorkspace && cloudDocIds.length) {
             await updateAcademicItemStatus(uid, cloudDocIds, prevState);
           }
           showToast('Undone');
@@ -2407,9 +2640,20 @@ async function executeToggleNote(note) {
   if (inFlightNoteMutations.has(note.docId)) return;
   inFlightNoteMutations.add(note.docId);
   const prevDone = Boolean(note.completed);
+  const setNoteCompletedLocal = (val) => {
+    state.notes = state.notes.map((n) =>
+      n.docId === note.docId ? { ...n, completed: Boolean(val), updatedAtMillis: Date.now() } : n
+    );
+    syncLocalWorkspaceSnapshot();
+    render();
+  };
   try {
     if (!prevDone) markCheckCompletedNow(note.docId);
-    await toggleNoteFieldCloud(uid, note, 'completed', !prevDone);
+    if (state.isLocalWorkspace) {
+      setNoteCompletedLocal(!prevDone);
+    } else {
+      await toggleNoteFieldCloud(uid, note, 'completed', !prevDone);
+    }
     let undoRan = false;
     showToast(prevDone ? 'Marked as due' : 'Marked as done', {
       actionLabel: 'Undo',
@@ -2418,7 +2662,11 @@ async function executeToggleNote(note) {
         undoRan = true;
         inFlightNoteMutations.add(note.docId);
         try {
-          await toggleNoteFieldCloud(uid, note, 'completed', prevDone);
+          if (state.isLocalWorkspace) {
+            setNoteCompletedLocal(prevDone);
+          } else {
+            await toggleNoteFieldCloud(uid, note, 'completed', prevDone);
+          }
           showToast('Undone');
         } catch (err) {
           undoRan = false;
@@ -2442,7 +2690,15 @@ async function handleToggleNotePin(note, { showFeedback = false } = {}) {
   inFlightNoteMutations.add(note.docId);
   const nextPinned = !note.pinned;
   try {
-    await toggleNoteFieldCloud(uid, note, 'pinned', nextPinned);
+    if (state.isLocalWorkspace) {
+      state.notes = state.notes.map((n) =>
+        n.docId === note.docId ? { ...n, pinned: nextPinned, updatedAtMillis: Date.now() } : n
+      );
+      syncLocalWorkspaceSnapshot();
+      render();
+    } else {
+      await toggleNoteFieldCloud(uid, note, 'pinned', nextPinned);
+    }
     if (showFeedback) showToast(nextPinned ? 'Pinned note' : 'Unpinned note');
   } catch (err) {
     showToast(err?.message || 'Could not update pin');
@@ -2467,7 +2723,14 @@ function requestDeleteNote(note) {
         const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
           ? CSS.escape(note.docId)
           : String(note.docId).replace(/"/g, '\\"');
-        await collapseRowAndRun(`[data-row-id="${escapedId}"]`, () => deletePersonalNoteCloud(uid, note.docId));
+        await collapseRowAndRun(`[data-row-id="${escapedId}"]`, async () => {
+          if (state.isLocalWorkspace) {
+            state.notes = state.notes.filter((n) => n.docId !== note.docId);
+            syncLocalWorkspaceSnapshot();
+          } else {
+            await deletePersonalNoteCloud(uid, note.docId);
+          }
+        });
         if (state.detailNoteDocId === note.docId) {
           state.detailNoteDocId = null;
         }
@@ -2539,7 +2802,12 @@ function handleReturnToMainWebsite() {
     clearTimeout(pendingItemDetailCloseTimer);
     pendingItemDetailCloseTimer = null;
   }
+  if (state.isLocalWorkspace) {
+    syncLocalWorkspaceSnapshot();
+    setLocalWorkspaceSessionActive(false);
+  }
   landingAnimDone = false;
+  state.widgetStudioOpen = false;
   state.detailNoteDocId = null;
   clearDetailItemState();
   state.showLanding = true;
@@ -2553,9 +2821,13 @@ async function setAnnouncementReadState(announcement, nextRead) {
   state.announcements = state.announcements.map((a) =>
     (a.announcementId || a.docId) === key ? { ...a, read: Boolean(nextRead) } : a
   );
-  saveCachedCanvasData(uid, { courses: state.courses, items: state.items, announcements: state.announcements });
+  if (state.isLocalWorkspace) {
+    syncLocalWorkspaceSnapshot();
+  } else {
+    saveCachedCanvasData(uid, { courses: state.courses, items: state.items, announcements: state.announcements });
+  }
   render();
-  if (announcement.docId && !String(announcement.docId).startsWith('local_')) {
+  if (!state.isLocalWorkspace && announcement.docId && !String(announcement.docId).startsWith('local_')) {
     try {
       await updateAnnouncementReadCloud(uid, announcement.docId, Boolean(nextRead));
     } catch (err) {
@@ -2587,9 +2859,13 @@ async function handleMarkAllAnnouncementsRead() {
     .filter((a) => !a.read && a.docId && !String(a.docId).startsWith('local_'))
     .map((a) => a.docId);
   state.announcements = state.announcements.map((a) => ({ ...a, read: true }));
-  saveCachedCanvasData(uid, { courses: state.courses, items: state.items, announcements: state.announcements });
+  if (state.isLocalWorkspace) {
+    syncLocalWorkspaceSnapshot();
+  } else {
+    saveCachedCanvasData(uid, { courses: state.courses, items: state.items, announcements: state.announcements });
+  }
   render();
-  if (unreadDocIds.length) {
+  if (!state.isLocalWorkspace && unreadDocIds.length) {
     try {
       await markAllAnnouncementsReadCloud(uid, unreadDocIds);
     } catch (err) {
@@ -3006,8 +3282,7 @@ function render() {
           openModal({ type: 'emailAuth', initialMode: 'chooser', intent: 'getstarted' });
         },
         onOpenDemo: () => {
-          state.demoMode = true;
-          render();
+          enterLocalWorkspace();
         },
         onCancelSignIn: cancelSignIn,
         onRetrySignIn: handleSignIn,
@@ -3039,17 +3314,48 @@ function render() {
 
   const switchedTab = navAnim === 'tab-next' || navAnim === 'tab-prev' || navAnim === 'tab-fade';
 
+  if (activeRubberBandDetach) {
+    activeRubberBandDetach();
+    activeRubberBandDetach = null;
+  }
+  if (activeOverlayRubberBandDetach) {
+    activeOverlayRubberBandDetach();
+    activeOverlayRubberBandDetach = null;
+  }
+  if (activeWidgetStudioRubberBandDetach) {
+    activeWidgetStudioRubberBandDetach();
+    activeWidgetStudioRubberBandDetach = null;
+  }
+
   appRoot.appendChild(renderWorkspaceShell(navAnim));
 
   const newMain = appRoot.querySelector('.workspace-main');
   if (newMain) {
     newMain.scrollTop = switchedTab ? 0 : prevMainScrollTop;
+    const stackTarget = newMain.querySelector('.workspace-stack');
+    if (stackTarget) {
+      activeRubberBandDetach = attachRubberBandOverscroll(newMain, stackTarget);
+    }
     observeScrollReveals(newMain, {
       scope: state.activeTab,
       controllerId: 'workspace-main',
       scrollRoot: newMain,
       onReveal: wakeLiquidGlassStage
     });
+  }
+  const detailOverlay = appRoot.querySelector('.note-detail-overlay');
+  if (detailOverlay) {
+    const detailInner = detailOverlay.firstElementChild;
+    if (detailInner) {
+      activeOverlayRubberBandDetach = attachRubberBandOverscroll(detailOverlay, detailInner);
+    }
+  }
+  const widgetStudioScroll = appRoot.querySelector('.widget-studio-scroll');
+  if (widgetStudioScroll) {
+    const widgetStudioInner = widgetStudioScroll.querySelector('.widget-studio-inner');
+    if (widgetStudioInner) {
+      activeWidgetStudioRubberBandDetach = attachRubberBandOverscroll(widgetStudioScroll, widgetStudioInner);
+    }
   }
   const newRail = appRoot.querySelector('.desktop-rail');
   if (newRail) {
@@ -3386,12 +3692,45 @@ function renderWorkspaceShell(navAnim) {
     }
   }
 
+  let widgetStudioOverlay = null;
+  if (state.widgetStudioOpen) {
+    const studio = renderWidgetStudioScreen({
+      uid: state.user?.uid || LOCAL_WORKSPACE_UID,
+      courses: state.courses,
+      classes: state.classes,
+      items: state.items,
+      notes: state.notes,
+      focusState: state.focus,
+      excludedGradeCourseIds: state.excludedGradeCourseIds,
+      appTheme: document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light',
+      onBack: closeWidgetStudio,
+      onToggleItemDone: requestToggleItem,
+      onToggleNoteDone: requestToggleNote,
+      onToggleFocusRun: handleToggleFocusRun,
+      onResetFocus: handleResetFocus,
+      onToggleCourseGradeExcluded: toggleCourseGradeExcluded,
+      onToast: showToast
+    });
+    widgetStudioOverlay = studio?.root || studio;
+  }
+
   const skipLink = el('a', { href: '#main-content', className: 'skip-link' }, 'Skip to main content');
-  return el('div', { className: 'workspace-shell' }, skipLink, desktopRail, main, fab, mobileNav, assignmentDetailOverlay, noteDetailOverlay);
+  return el(
+    'div',
+    { className: 'workspace-shell' },
+    skipLink,
+    desktopRail,
+    main,
+    fab,
+    mobileNav,
+    assignmentDetailOverlay,
+    noteDetailOverlay,
+    widgetStudioOverlay
+  );
 }
 
 function renderMobileFab() {
-  if (state.detailNoteDocId || state.detailItemKey) return null;
+  if (state.detailNoteDocId || state.detailItemKey || state.widgetStudioOpen) return null;
   if (state.activeTab === 'classes') {
     return el(
       'button',
@@ -3499,39 +3838,53 @@ function renderTodayTab(container, { shouldStagger = false } = {}) {
             syncSubtitle
           )
         ),
-        canvasState.mode === 'connected'
-          ? el(
-              'button',
-              {
-                type: 'button',
-                className: `btn btn-tonal btn-sm${state.canvasSyncing ? ' is-syncing' : ''}`,
-                disabled: state.canvasSyncing,
-                onClick: () => runCanvasSync({ silent: false })
-              },
-              icon('refresh', 16),
-              state.canvasSyncing ? 'Syncing…' : 'Sync Canvas'
-            )
-          : canvasState.mode === 'synced_no_local_token'
+        el(
+          'div',
+          { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm',
+              onClick: openWidgetStudio
+            },
+            icon('widgets', 15),
+            'Widgets'
+          ),
+          canvasState.mode === 'connected'
             ? el(
                 'button',
                 {
                   type: 'button',
-                  className: 'btn btn-tonal btn-sm',
-                  onClick: () => openModal({ type: 'canvasConnect' })
+                  className: `btn btn-tonal btn-sm${state.canvasSyncing ? ' is-syncing' : ''}`,
+                  disabled: state.canvasSyncing,
+                  onClick: () => runCanvasSync({ silent: false })
                 },
                 icon('refresh', 16),
-                'Reconnect on this device to refresh'
+                state.canvasSyncing ? 'Syncing…' : 'Sync Canvas'
               )
-            : el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'btn btn-primary btn-sm',
-                  onClick: () => openModal({ type: 'canvasConnect' })
-                },
-                icon('cloud', 16),
-                'Link Canvas'
-              )
+            : canvasState.mode === 'synced_no_local_token'
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-tonal btn-sm',
+                    onClick: () => openModal({ type: 'canvasConnect' })
+                  },
+                  icon('refresh', 16),
+                  'Reconnect on this device to refresh'
+                )
+              : el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-primary btn-sm',
+                    onClick: () => openModal({ type: 'canvasConnect' })
+                  },
+                  icon('cloud', 16),
+                  'Link Canvas'
+                )
+        )
       ),
       'today:header'
     ),
@@ -4284,6 +4637,98 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
       dayAnimClass ? emptyCard : markScrollReveal(emptyCard, `classes:day-${state.selectedClassDay}:empty`)
     );
   }
+
+  // Android ClassScheduleScreen.kt: Alma Student Portal quick-access card + Class Reminders quick card
+  const classRemindersOn = Boolean(state.profile?.classRemindersEnabled);
+  container.appendChild(
+    markScrollReveal(
+      el(
+        'div',
+        { className: 'card-subtle row-between', style: { flexWrap: 'wrap', gap: '10px', alignItems: 'center' } },
+        el(
+          'div',
+          { className: 'row-gap', style: { gap: '10px', minWidth: '0' } },
+          icon('globe', 18),
+          el(
+            'div',
+            { className: 'stack-sm', style: { gap: '2px' } },
+            el('strong', { style: { fontSize: '14px' } }, 'Alma Student Portal'),
+            el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Check your official HKAA timetable and attendance on Alma')
+          )
+        ),
+        el(
+          'a',
+          {
+            href: 'https://hkaa.getalma.com',
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            className: 'btn btn-tonal btn-sm'
+          },
+          icon('external', 14),
+          'Open Alma'
+        )
+      ),
+      'classes:alma'
+    )
+  );
+
+  container.appendChild(
+    markScrollReveal(
+      el(
+        'div',
+        { className: 'card-subtle stack-sm', style: { gap: '10px' } },
+        el(
+          'div',
+          { className: 'switch-row' },
+          el(
+            'div',
+            { className: 'stack-sm', style: { gap: '2px' } },
+            el('strong', { style: { fontSize: '14px' } }, 'Class Reminders'),
+            el('span', { className: 'muted', style: { fontSize: '12.5px' } }, 'Alert before each scheduled class period using browser notifications')
+          ),
+          el('button', {
+            type: 'button',
+            role: 'switch',
+            'aria-checked': String(classRemindersOn),
+            'aria-label': 'Toggle class reminders',
+            className: `switch${classRemindersOn ? ' on' : ''}`,
+            onClick: async () => {
+              const nextVal = !classRemindersOn;
+              if (state.isLocalWorkspace) {
+                state.profile = { ...(state.profile || {}), classRemindersEnabled: nextVal };
+                syncLocalWorkspaceSnapshot();
+                showToast(nextVal ? 'Class reminders enabled' : 'Class reminders paused');
+                render();
+              } else if (state.user?.uid) {
+                try {
+                  await updateReminderPreferencesCloud(state.user.uid, { classRemindersEnabled: nextVal });
+                  showToast(nextVal ? 'Class reminders enabled' : 'Class reminders paused');
+                } catch (err) {
+                  showToast(err?.message || 'Could not update reminder setting');
+                }
+              }
+            }
+          })
+        ),
+        el(
+          'div',
+          { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+          el('span', { className: 'muted', style: { fontSize: '12px' } }, 'Configure morning summary & lead times in Account → Reminders.'),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-ghost btn-sm',
+              onClick: () => navigateToTab('account')
+            },
+            icon('bell', 14),
+            'Reminder Settings'
+          )
+        )
+      ),
+      'classes:reminders'
+    )
+  );
 }
 
 function openAssignmentsForClassSession(session) {
@@ -4311,6 +4756,13 @@ function renderClassCard(session, showLiveStatus) {
       ? 'badge-primary'
       : 'badge-neutral';
 
+  const matchedCourse = findCourseForClassSession(session, state.courses);
+  const matchedCourseId = matchedCourse ? String(matchedCourse.courseId ?? matchedCourse.docId ?? '') : '';
+  const courseGradeLabel =
+    matchedCourse && !state.excludedGradeCourseIds.has(matchedCourseId)
+      ? formatCourseGrade(matchedCourse)
+      : null;
+
   const metaParts = [formatTimeRange(session.startMinuteOfDay, session.endMinuteOfDay)];
   if (session.location) metaParts.push(session.location);
   if (session.instructor) metaParts.push(session.instructor);
@@ -4335,10 +4787,22 @@ function renderClassCard(session, showLiveStatus) {
           'div',
           { className: 'row-between', style: { alignItems: 'flex-start', gap: '8px' } },
           el('h3', { className: 'item-title' }, classLabel),
-          statusInfo ? el('span', { className: `badge ${badgeClass}` }, statusInfo.label) : null
+          el(
+            'div',
+            { className: 'row-gap', style: { gap: '6px', flexShrink: '0' } },
+            courseGradeLabel ? el('span', { className: 'badge badge-primary mono' }, courseGradeLabel) : null,
+            statusInfo ? el('span', { className: `badge ${badgeClass}` }, statusInfo.label) : null
+          )
         ),
         session.courseCode ? el('span', { className: 'muted mono', style: { fontSize: '12px' } }, session.courseCode) : null,
-        el('div', { className: 'item-meta' }, metaParts.join(' • '))
+        el(
+          'div',
+          { className: 'item-meta' },
+          el('span', {}, metaParts.join(' • ')),
+          session.reminderEnabled
+            ? el('span', { className: 'badge badge-neutral', style: { marginLeft: '6px', fontSize: '11px' } }, icon('bell', 11), `${session.reminderMinutesBefore || 15}m`)
+            : null
+        )
       )
     ),
     el(
@@ -5181,31 +5645,48 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
             'div',
             { className: 'account-card-badges' },
             el('span', { className: 'badge', title: 'Web app version' }, `Web ${getDisplayedWebVersion()}`),
-            hasPasswordLogin
+            !state.isLocalWorkspace && hasPasswordLogin
               ? el('span', { className: 'badge badge-primary', title: 'You can sign in with Gmail & password on school Wi-Fi' }, 'Email Login Ready')
               : null,
             el(
               'span',
-              { className: state.syncError ? 'badge badge-warn' : 'badge badge-tertiary' },
-              state.cloudSyncing ? 'Syncing...' : state.syncError ? 'Cloud Paused' : 'Cloud Active'
+              { className: state.isLocalWorkspace ? 'badge badge-primary' : state.syncError ? 'badge badge-warn' : 'badge badge-tertiary' },
+              state.isLocalWorkspace
+                ? 'Saved on This Device'
+                : state.cloudSyncing
+                  ? 'Syncing...'
+                  : state.syncError
+                    ? 'Cloud Paused'
+                    : 'Cloud Active'
             )
           )
         ),
         el(
           'div',
           { className: 'row-wrap' },
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-tonal btn-sm',
-              disabled: state.cloudSyncing,
-              onClick: handleRetryCloudSync
-            },
-            icon('refresh', 16),
-            state.cloudSyncing ? 'Syncing Cloud...' : 'Sync Cloud'
-          ),
-          !hasPasswordLogin && email
+          state.isLocalWorkspace
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-primary btn-sm',
+                  onClick: () => openModal({ type: 'emailAuth', initialMode: 'chooser', intent: 'signin' })
+                },
+                icon('cloud', 16),
+                'Sign In for Cloud Sync'
+              )
+            : el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-tonal btn-sm',
+                  disabled: state.cloudSyncing,
+                  onClick: handleRetryCloudSync
+                },
+                icon('refresh', 16),
+                state.cloudSyncing ? 'Syncing Cloud...' : 'Sync Cloud'
+              ),
+          !state.isLocalWorkspace && !hasPasswordLogin && email
             ? el(
                 'button',
                 {
@@ -5238,7 +5719,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
               onClick: handleSignOut
             },
             icon('logout', 16),
-            state.signOutBusy ? 'Signing Out…' : 'Sign Out'
+            state.isLocalWorkspace ? 'Exit Workspace' : state.signOutBusy ? 'Signing Out…' : 'Sign Out'
           )
         )
       ),
@@ -5326,6 +5807,12 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
             'aria-label': 'Show completed items in Today',
             className: `switch${showCompleted ? ' on' : ''}`,
             onClick: async () => {
+              if (state.isLocalWorkspace) {
+                state.profile = { ...(state.profile || {}), showCompletedInToday: !showCompleted };
+                syncLocalWorkspaceSnapshot();
+                render();
+                return;
+              }
               try {
                 await updateShowCompletedPref(state.user.uid, !showCompleted);
               } catch (err) {
@@ -5368,6 +5855,80 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
         )
       ),
       'account:display'
+    ),
+    markScrollReveal(
+      el(
+        'div',
+        { className: 'card stack-md' },
+        el(
+          'div',
+          { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+          el(
+            'div',
+            { className: 'row-gap', style: { gap: '8px' } },
+            icon('widgets', 18),
+            el('h2', { className: 'heading-md' }, 'Samsung & Home Widgets')
+          ),
+          el('span', { className: 'badge badge-primary' }, '6 Live Widgets')
+        ),
+        el(
+          'p',
+          { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
+          'Customize all 6 DueToday widgets with Samsung One UI glass presets, wallpaper previews, opacity, corners, density, and interactive controls.'
+        ),
+        el(
+          'div',
+          { className: 'row-wrap', style: { gap: '8px' } },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary btn-sm',
+              onClick: openWidgetStudio
+            },
+            icon('widgets', 16),
+            'Open Widget Studio'
+          )
+        )
+      ),
+      'account:widget-studio'
+    ),
+    markScrollReveal(
+      el(
+        'div',
+        { className: 'card stack-md' },
+        el(
+          'div',
+          { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+          el(
+            'div',
+            { className: 'row-gap', style: { gap: '8px' } },
+            icon('calendar', 18),
+            el('h2', { className: 'heading-md' }, 'Google Calendar & Tasks Export')
+          ),
+          el('span', { className: 'badge badge-neutral' }, 'RFC 5545 .ics')
+        ),
+        el(
+          'p',
+          { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
+          'Download your weekly class timetable and upcoming Canvas deadlines as a standard calendar file ready to import into Google Calendar, Apple Calendar, or Outlook. (Direct background Google Workspace OAuth sync is Android-only.)'
+        ),
+        el(
+          'div',
+          { className: 'row-wrap', style: { gap: '8px' } },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-tonal btn-sm',
+              onClick: handleExportCalendarIcs
+            },
+            icon('download', 15),
+            'Export Schedule & Deadlines (.ics)'
+          )
+        )
+      ),
+      'account:calendar-export'
     ),
     markScrollReveal(renderReminderPreferencesCard(), 'account:reminders'),
     markScrollReveal(
@@ -5500,6 +6061,14 @@ function renderReminderPreferencesCard() {
       const hrs = Number(safePatch.assignmentReminderLeadHours);
       if (!Number.isInteger(hrs) || hrs < 1 || hrs > 168) return;
       safePatch.assignmentReminderLeadHours = hrs;
+    }
+    if (state.isLocalWorkspace) {
+      state.profile = { ...(state.profile || {}), ...safePatch };
+      syncLocalWorkspaceSnapshot();
+      state.reminderSavedAtMs = Date.now();
+      render();
+      if (toastMsg) showToast(`Saved · ${toastMsg}`);
+      return;
     }
     try {
       await updateReminderPreferencesCloud(uid, safePatch);
@@ -5716,9 +6285,23 @@ function renderReminderPreferencesCard() {
 }
 
 function renderDataAndPrivacyAccountCard() {
+  const backupFileInput = el('input', {
+    type: 'file',
+    accept: '.json,application/json',
+    style: { display: 'none' },
+    onChange: async (e) => {
+      const file = e.target.files?.[0];
+      if (file) {
+        await handleImportBackupJson(file);
+      }
+      e.target.value = '';
+    }
+  });
+
   return el(
     'div',
     { className: 'card stack-md' },
+    backupFileInput,
     el(
       'div',
       { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
@@ -5728,7 +6311,7 @@ function renderDataAndPrivacyAccountCard() {
     el(
       'p',
       { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
-      'Re-run guided setup anytime, export your courses, timetable, deadlines, and notes as JSON (Canvas tokens are never included), or permanently delete all your DueToday cloud data and account.'
+      'Re-run guided setup anytime, export or restore your courses, timetable, deadlines, and notes as JSON (Canvas tokens are never included), or reset your workspace.'
     ),
     el(
       'div',
@@ -5759,21 +6342,73 @@ function renderDataAndPrivacyAccountCard() {
         {
           type: 'button',
           className: 'btn btn-outline btn-sm',
+          onClick: () => backupFileInput.click()
+        },
+        icon('refresh', 15),
+        'Restore Backup (JSON)'
+      ),
+      state.isLocalWorkspace
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm',
+              onClick: () => {
+                enterLocalWorkspace({ resetSample: true });
+                showToast('Sample semester workspace restored');
+              }
+            },
+            icon('refresh', 15),
+            'Reset Sample Data'
+          )
+        : null,
+      state.isLocalWorkspace
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-outline btn-sm',
+              onClick: () => {
+                enterLocalWorkspace({ resetEmpty: true });
+                showToast('Started with an empty local workspace');
+              }
+            },
+            icon('trash', 15),
+            'Start Empty'
+          )
+        : null,
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-outline btn-sm',
           onClick: () => openModal({ type: 'feedback', initialCategory: 'bug' })
         },
         icon('mail', 15),
         'Send feedback directly to DueToday'
       ),
+      !state.isLocalWorkspace
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-danger btn-sm',
+              disabled: deleteAccountInFlight,
+              onClick: () => openModal({ type: 'deleteAccount' })
+            },
+            icon('trash', 15),
+            'Delete My Data & Account'
+          )
+        : null
+    ),
+    el(
+      'div',
+      { className: 'info-callout', style: { fontSize: '12.5px', lineHeight: '1.5' } },
+      el('strong', {}, 'Web & Android Platform Capabilities'),
       el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-danger btn-sm',
-          disabled: deleteAccountInFlight,
-          onClick: () => openModal({ type: 'deleteAccount' })
-        },
-        icon('trash', 15),
-        'Delete My Data & Account'
+        'span',
+        { className: 'muted' },
+        'Browser-native equivalents power offline persistence (localStorage), notifications, timetable scanning, Widget Studio previews, and .ics calendar export. OS Home Screen widget pinning, exact closed-app AlarmManager wakes, system-overlay Screen Assist, and native APK self-updates remain Android-only.'
       )
     ),
     el(
@@ -6021,6 +6656,35 @@ function renderModal() {
         onSaveDrafts: async (drafts) => {
           const uid = state.user?.uid;
           if (!uid) throw new Error('Please sign in before importing classes.');
+          if (state.isLocalWorkspace) {
+            const added = [];
+            for (const d of drafts || []) {
+              const days = Array.isArray(d.daysOfWeek) && d.daysOfWeek.length ? d.daysOfWeek : [d.dayOfWeek || 1];
+              for (const day of days) {
+                added.push({
+                  docId: makeMsgId('cls'),
+                  className: String(d.className || 'Class').trim(),
+                  courseCode: String(d.courseCode || '').trim(),
+                  location: String(d.location || '').trim(),
+                  instructor: String(d.instructor || '').trim(),
+                  dayOfWeek: Number(day) || 1,
+                  startMinuteOfDay: Number(d.startMinuteOfDay) || 540,
+                  endMinuteOfDay: Number(d.endMinuteOfDay) || 590,
+                  colorIndex: Number(d.colorIndex) || 0,
+                  reminderEnabled: d.reminderEnabled !== false,
+                  reminderMinutesBefore: Number(d.reminderMinutesBefore) || 15,
+                  updatedAtMillis: Date.now()
+                });
+              }
+            }
+            state.classes = [...state.classes, ...added].sort(
+              (a, b) => (a.dayOfWeek - b.dayOfWeek) || (a.startMinuteOfDay - b.startMinuteOfDay)
+            );
+            syncLocalWorkspaceSnapshot();
+            render();
+            showToast(`Imported ${added.length} class ${added.length === 1 ? 'session' : 'sessions'}`);
+            return;
+          }
           const count = await saveExtractedClassesBatchCloud(uid, drafts);
           showToast(`Imported ${count} class ${count === 1 ? 'session' : 'sessions'}`);
         }
@@ -6031,18 +6695,90 @@ function renderModal() {
       renderClassModal({
         session: state.modal.session || null,
         defaultDay: state.modal.defaultDay || state.selectedClassDay,
+        syncedCourses: state.courses,
+        onImportFromScreenshot: () => openModal({ type: 'scanSchedule' }),
         getLatestSession: (docId) => state.classes.find((c) => c.docId === docId) || null,
         onReloadLatest: (latest) => openModal({ type: 'class', session: latest }),
         onClose: closeModal,
         onSave: async (payload) => {
           const uid = state.user?.uid;
           if (!uid) throw new Error('Please sign in before saving a class.');
+          if (state.isLocalWorkspace) {
+            const days = Array.isArray(payload.daysOfWeek) && payload.daysOfWeek.length ? payload.daysOfWeek : [1];
+            const nowMs = Date.now();
+            if (payload.editingDocId) {
+              const primaryDay = Number(days[0]) || 1;
+              state.classes = state.classes.map((c) =>
+                c.docId === payload.editingDocId
+                  ? {
+                      ...c,
+                      className: payload.className.trim(),
+                      courseCode: (payload.courseCode || '').trim(),
+                      location: (payload.location || '').trim(),
+                      instructor: (payload.instructor || '').trim(),
+                      dayOfWeek: primaryDay,
+                      startMinuteOfDay: payload.startMinuteOfDay,
+                      endMinuteOfDay: payload.endMinuteOfDay,
+                      colorIndex: payload.colorIndex,
+                      reminderEnabled: Boolean(payload.reminderEnabled),
+                      reminderMinutesBefore: Number(payload.reminderMinutesBefore) || 15,
+                      updatedAtMillis: nowMs
+                    }
+                  : c
+              );
+              for (const extraDay of days.slice(1)) {
+                state.classes.push({
+                  docId: makeMsgId('cls'),
+                  className: payload.className.trim(),
+                  courseCode: (payload.courseCode || '').trim(),
+                  location: (payload.location || '').trim(),
+                  instructor: (payload.instructor || '').trim(),
+                  dayOfWeek: Number(extraDay) || 1,
+                  startMinuteOfDay: payload.startMinuteOfDay,
+                  endMinuteOfDay: payload.endMinuteOfDay,
+                  colorIndex: payload.colorIndex,
+                  reminderEnabled: Boolean(payload.reminderEnabled),
+                  reminderMinutesBefore: Number(payload.reminderMinutesBefore) || 15,
+                  updatedAtMillis: nowMs
+                });
+              }
+            } else {
+              for (const day of days) {
+                state.classes.push({
+                  docId: makeMsgId('cls'),
+                  className: payload.className.trim(),
+                  courseCode: (payload.courseCode || '').trim(),
+                  location: (payload.location || '').trim(),
+                  instructor: (payload.instructor || '').trim(),
+                  dayOfWeek: Number(day) || 1,
+                  startMinuteOfDay: payload.startMinuteOfDay,
+                  endMinuteOfDay: payload.endMinuteOfDay,
+                  colorIndex: payload.colorIndex,
+                  reminderEnabled: Boolean(payload.reminderEnabled),
+                  reminderMinutesBefore: Number(payload.reminderMinutesBefore) || 15,
+                  updatedAtMillis: nowMs
+                });
+              }
+            }
+            state.classes.sort((a, b) => (a.dayOfWeek - b.dayOfWeek) || (a.startMinuteOfDay - b.startMinuteOfDay));
+            syncLocalWorkspaceSnapshot();
+            render();
+            showToast(payload.editingDocId ? 'Class updated' : 'Class added');
+            return;
+          }
           await saveClassSessionsCloud(uid, payload);
           showToast(payload.editingDocId ? 'Class updated' : 'Class added');
         },
         onDelete: async (docId) => {
           const uid = state.user?.uid;
           if (!uid) throw new Error('Please sign in before deleting a class.');
+          if (state.isLocalWorkspace) {
+            state.classes = state.classes.filter((c) => c.docId !== docId);
+            syncLocalWorkspaceSnapshot();
+            render();
+            showToast('Class deleted');
+            return;
+          }
           await deleteClassSessionCloud(uid, docId);
           showToast('Class deleted');
         }
@@ -6058,12 +6794,70 @@ function renderModal() {
         onSave: async (payload) => {
           const uid = state.user?.uid;
           if (!uid) throw new Error('Please sign in before saving a note.');
+          if (state.isLocalWorkspace) {
+            const nowMs = Date.now();
+            if (payload.editingDocId) {
+              state.notes = state.notes.map((n) =>
+                n.docId === payload.editingDocId
+                  ? {
+                      ...n,
+                      title: String(payload.title || '').trim(),
+                      body: String(payload.body || ''),
+                      colorIndex: Number(payload.colorIndex) || 0,
+                      pinned: Boolean(payload.pinned),
+                      completed: Boolean(payload.completed),
+                      remindAtMillis: payload.remindAtMillis ?? null,
+                      reminderRecurrence: payload.reminderRecurrence ?? null,
+                      reminderStartMillis: payload.reminderStartMillis ?? null,
+                      reminderEndMillis: payload.reminderEndMillis ?? null,
+                      reminderMinuteOfDay: payload.reminderMinuteOfDay ?? null,
+                      attachments: Array.isArray(payload.attachments) ? payload.attachments : n.attachments || [],
+                      updatedAtMillis: nowMs
+                    }
+                  : n
+              );
+            } else {
+              state.notes = [
+                {
+                  docId: makeMsgId('note'),
+                  title: String(payload.title || '').trim(),
+                  body: String(payload.body || ''),
+                  colorIndex: Number(payload.colorIndex) || 0,
+                  pinned: Boolean(payload.pinned),
+                  completed: Boolean(payload.completed),
+                  remindAtMillis: payload.remindAtMillis ?? null,
+                  reminderRecurrence: payload.reminderRecurrence ?? null,
+                  reminderStartMillis: payload.reminderStartMillis ?? null,
+                  reminderEndMillis: payload.reminderEndMillis ?? null,
+                  reminderMinuteOfDay: payload.reminderMinuteOfDay ?? null,
+                  attachments: Array.isArray(payload.attachments) ? payload.attachments : [],
+                  createdAtMillis: nowMs,
+                  updatedAtMillis: nowMs
+                },
+                ...state.notes
+              ];
+            }
+            syncLocalWorkspaceSnapshot();
+            render();
+            showToast(payload.editingDocId ? 'Note updated' : 'Note added');
+            return;
+          }
           await savePersonalNoteCloud(uid, payload);
           showToast(payload.editingDocId ? 'Note updated' : 'Note added');
         },
         onDelete: async (docId) => {
           const uid = state.user?.uid;
           if (!uid) throw new Error('Please sign in before deleting a note.');
+          if (state.isLocalWorkspace) {
+            state.notes = state.notes.filter((n) => n.docId !== docId);
+            if (state.detailNoteDocId === docId) {
+              state.detailNoteDocId = null;
+            }
+            syncLocalWorkspaceSnapshot();
+            render();
+            showToast('Note deleted');
+            return;
+          }
           await deletePersonalNoteCloud(uid, docId);
           if (state.detailNoteDocId === docId) {
             state.detailNoteDocId = null;
@@ -6079,6 +6873,8 @@ function renderModal() {
         defaultProxyUrl: getCanvasProxyUrl(),
         onClose: closeModal,
         onConnectAndSync: handleConnectAndSyncCanvas,
+        onImportIcsSnapshot: handleImportIcsSnapshot,
+        onSkipToClasses: () => navigateToTab('classes'),
         onDisconnect: handleDisconnectCanvas
       })
     );
@@ -6109,6 +6905,13 @@ function renderModal() {
           openModal({ type: 'class', defaultDay: state.selectedClassDay });
         },
         onSaveReminders: async (prefs) => {
+          if (state.isLocalWorkspace) {
+            state.profile = { ...(state.profile || {}), ...prefs };
+            syncLocalWorkspaceSnapshot();
+            render();
+            showToast('Reminder preferences saved');
+            return;
+          }
           await updateReminderPreferencesCloud(state.user.uid, prefs);
           showToast('Reminder preferences saved');
         }
@@ -6152,8 +6955,7 @@ function renderModal() {
         onCancelGoogle: cancelSignIn,
         onOpenDemo: () => {
           closeModal();
-          state.demoMode = true;
-          render();
+          enterLocalWorkspace();
         },
         onOpenPrivacy: openPrivacyModal,
         onOpenTerms: openTermsModal
@@ -6426,6 +7228,10 @@ async function bootstrap() {
   state.firebaseReady = Boolean(fbResult?.ready);
 
   if (!fbResult?.ready) {
+    if (isLocalWorkspaceSessionActive()) {
+      enterLocalWorkspace();
+      return;
+    }
     const reason = String(fbResult?.reason || '');
     const isTransientFailure =
       reason === 'init_timeout' ||
@@ -6447,7 +7253,7 @@ async function bootstrap() {
           message:
             reason === 'init_timeout' || reason === 'sdk_load_timeout'
               ? 'Connecting to sign-in services timed out. Check your internet connection or school Wi-Fi and tap Retry.'
-              : 'Could not reach sign-in services right now. Tap Retry to try again, or explore the interactive demo.'
+              : 'Could not reach sign-in services right now. Tap Retry to try again, or open the interactive workspace.'
         }
       : null;
     render();
@@ -6672,6 +7478,7 @@ async function bootstrap() {
             if (cachedData.announcements?.length) state.announcements = cachedData.announcements;
           }
           reconcileFocusTimer();
+          startBrowserReminderEngine();
           attachWorkspaceSubscription(user);
           startCanvasAutoSyncLoop({ triggerIfStale: true });
           if (isAdminUser(user)) {
@@ -6681,6 +7488,12 @@ async function bootstrap() {
           console.warn('Workspace startup warning:', setupErr?.message || setupErr);
         }
       } else if (!initialAuthResolved) {
+        if (isLocalWorkspaceSessionActive()) {
+          enterLocalWorkspace();
+          initialAuthResolved = true;
+          handleInitialUrlIntent();
+          return;
+        }
         state.showLanding = true;
       }
     } finally {
