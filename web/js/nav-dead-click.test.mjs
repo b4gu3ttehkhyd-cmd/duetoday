@@ -969,7 +969,7 @@ test('real handler dispatch: dragging desktop rail and mobile dock switches tabs
   assert.deepEqual(dockSwitches, ['classes', 'due']);
 });
 
-test('Horizontal segmented slider (To Do / All / Done): live drag, horizontal wheel/trackpad scroll, vertical trackpad pass-through, and click', async () => {
+test('Horizontal segmented slider (To Do / All / Done): live drag, vertical & horizontal wheel/trackpad scroll, boundary pass-through, and click', async () => {
   const dom = createMockDOM();
   dom.setGlobals();
   const { enhanceLiquidGlassSliders } = await import(`./liquid-glass-nav.js?seg=${Date.now()}`);
@@ -1072,7 +1072,8 @@ test('Horizontal segmented slider (To Do / All / Done): live drag, horizontal wh
   assert.equal(wheelBack.defaultPrevented, true, 'Discrete mouse wheel over segmented slider must be handled');
   assert.equal(active, 'all', 'Discrete mouse wheel must step segmented slider smoothly to All');
 
-  // 3. Horizontal trackpad swipe scrolls to To Do, while vertical trackpad scroll passes through
+  // 3. Vertical smooth wheel/trackpad scroll also glides horizontal slider right (next),
+  //    and horizontal trackpad swipe scrolls back left (prev)
   dom.advanceTime(600);
   const trackpadVert = {
     type: 'wheel',
@@ -1083,8 +1084,8 @@ test('Horizontal segmented slider (To Do / All / Done): live drag, horizontal wh
     isTrusted: true,
     deltaMode: 0,
     deltaX: 0,
-    deltaY: 14,
-    wheelDeltaY: -42,
+    deltaY: 42,
+    wheelDeltaY: -126,
     shiftKey: false,
     ctrlKey: false,
     defaultPrevented: false,
@@ -1095,7 +1096,59 @@ test('Horizontal segmented slider (To Do / All / Done): live drag, horizontal wh
     _isImmediateStopped: () => false
   };
   buttons[1].dispatchEvent(trackpadVert);
-  assert.equal(trackpadVert.defaultPrevented, false, 'Vertical trackpad scroll must pass through');
+  dom.advanceTime(220);
+  assert.equal(trackpadVert.defaultPrevented, true, 'Vertical wheel/trackpad scroll over segmented slider must move it');
+  assert.equal(active, 'done', 'Vertical wheel down must advance segmented slider to Done');
+
+  // At the end (Done), vertical wheel down releases so page scrolling is never trapped
+  dom.advanceTime(600);
+  const atEndVert = {
+    type: 'wheel',
+    target: buttons[2],
+    currentTarget: buttons[2],
+    bubbles: true,
+    cancelable: true,
+    isTrusted: true,
+    deltaMode: 0,
+    deltaX: 0,
+    deltaY: 60,
+    wheelDeltaY: -120,
+    shiftKey: false,
+    ctrlKey: false,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+    _isPropStopped: () => false,
+    _isImmediateStopped: () => false
+  };
+  buttons[2].dispatchEvent(atEndVert);
+  assert.equal(atEndVert.defaultPrevented, false, 'Vertical wheel down at Done must pass through to page scroll');
+  assert.equal(active, 'done');
+
+  // Step back to All so horizontal swipe test can verify All -> To Do
+  dom.advanceTime(600);
+  buttons[2].dispatchEvent({
+    type: 'wheel',
+    target: buttons[2],
+    currentTarget: buttons[2],
+    bubbles: true,
+    cancelable: true,
+    isTrusted: true,
+    deltaMode: 0,
+    deltaX: -60,
+    deltaY: 0,
+    wheelDeltaY: 0,
+    shiftKey: false,
+    ctrlKey: false,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+    _isPropStopped: () => false,
+    _isImmediateStopped: () => false
+  });
+  dom.advanceTime(600);
   assert.equal(active, 'all');
 
   const trackpadHoriz = {
@@ -1135,7 +1188,7 @@ test('Horizontal segmented slider (To Do / All / Done): live drag, horizontal wh
   assert.equal(active, 'done', 'Plain click on segmented slider button must select it');
 });
 
-test('Mon-Sun day-strip slider: live drag across days, horizontal wheel/trackpad/Shift+wheel scrolling, vertical trackpad pass-through, and click', async () => {
+test('Mon-Sun day-strip slider: live drag across days, vertical & horizontal wheel/trackpad/Shift+wheel scrolling, and click', async () => {
   const dom = createMockDOM();
   dom.setGlobals();
   const { enhanceLiquidGlassSliders } = await import(`./liquid-glass-nav.js?daystrip=${Date.now()}`);
@@ -1269,8 +1322,7 @@ test('Mon-Sun day-strip slider: live drag across days, horizontal wheel/trackpad
     _isImmediateStopped: () => false
   };
   buttons[4].dispatchEvent(trackpadVert);
-  assert.equal(trackpadVert.defaultPrevented, false, 'Vertical trackpad scroll must pass through');
-  assert.equal(activeDay, 5);
+  assert.equal(trackpadVert.defaultPrevented, true, 'Vertical wheel/trackpad scroll over Mon-Sun slider must move it');
 
   const trackpadHoriz = {
     type: 'wheel',

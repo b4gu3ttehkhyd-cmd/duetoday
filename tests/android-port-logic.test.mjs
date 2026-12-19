@@ -113,7 +113,7 @@ test('Wheel classifier identifies trackpad scrolling while preserving discrete m
   assert.equal(isTrackpad({ deltaMode: 0, deltaX: 0, deltaY: 100, wheelDeltaY: -120 }, 2600), false);
 });
 
-test('Horizontal pill rows scroll on discrete mouse wheel, horizontal trackpad swipe, and Shift+wheel without trapping vertical trackpad scrolling', () => {
+test('Horizontal pill rows scroll on vertical wheel, horizontal trackpad swipe, and Shift+wheel', () => {
   // Discrete mouse wheel vertical scroll over a horizontal pill row scrolls it horizontally
   assert.equal(
     resolveHorizontalContainerWheelDelta({ deltaMode: 0, deltaX: 0, deltaY: 100, shiftKey: false }, false),
@@ -136,9 +136,19 @@ test('Horizontal pill rows scroll on discrete mouse wheel, horizontal trackpad s
     30
   );
 
-  // Trackpad vertical scroll passes through (does not trap page scrolling)
+  // Vertical smooth wheel/trackpad scroll over horizontal controls also scrolls right/left
   assert.equal(
     resolveHorizontalContainerWheelDelta({ deltaMode: 0, deltaX: 2, deltaY: 28, shiftKey: false }, true),
+    28
+  );
+  assert.equal(
+    resolveHorizontalContainerWheelDelta({ deltaMode: 0, deltaX: 0, deltaY: -22, shiftKey: true }, true),
+    -22
+  );
+
+  // Pinch zoom never scrolls horizontally
+  assert.equal(
+    resolveHorizontalContainerWheelDelta({ deltaMode: 0, deltaX: 0, deltaY: 40, shiftKey: false, ctrlKey: true }, true),
     0
   );
 });

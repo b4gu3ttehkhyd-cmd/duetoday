@@ -64,21 +64,18 @@ export function normalizeWheelDelta(e, axis = 'y') {
 }
 
 /**
- * Resolves wheel delta for a horizontal pill/scroll container:
- * - Genuine horizontal swipe (|deltaX| > |deltaY|) or Shift+wheel always scrolls horizontally.
- * - Discrete mouse wheels (which only have a vertical wheel, !isTrackpad) scroll horizontal
- *   pill rows directly using deltaY.
- * - Vertical trackpad gestures (isTrackpad && !shiftKey && |deltaY| >= |deltaX|) return 0
- *   so vertical page scrolling on a trackpad is never trapped.
+ * Resolves wheel delta for a horizontal slider, bar, or pill/scroll container:
+ * - Genuine horizontal swipe (|deltaX| > |deltaY|) or Shift+wheel always takes priority.
+ * - Vertical wheel scrolling (deltaY) also drives horizontal movement (down = right/next,
+ *   up = left/previous) for both mouse wheels and trackpads.
+ * - Boundary checks in each handler release vertical scrolling at start/end so page scrolling
+ *   is never trapped when already at the end in that direction.
  */
-export function resolveHorizontalContainerWheelDelta(e, isTrackpad = false) {
+export function resolveHorizontalContainerWheelDelta(e, _isTrackpad = false) {
   if (!e || e.ctrlKey) return 0;
   const directX = normalizeWheelDelta(e, 'x');
   if (directX) return directX;
-  if (!isTrackpad) {
-    return normalizeWheelDelta(e, 'y');
-  }
-  return 0;
+  return normalizeWheelDelta(e, 'y');
 }
 
 /**
@@ -618,42 +615,52 @@ function handleHorizontalScrollContainerWheel(container, e, isTrackpad) {
   const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
   if (maxScroll <= 1) return false;
 
-  const normPx = resolveHorizontalContainerWheelDelta(e, isTrackpad);
+  const directX = normalizeWheelDelta(e, 'x');
+  const normPx = directX || normalizeWheelDelta(e, 'y');
   if (!normPx) return false;
 
+  const isHorizontalGesture = Boolean(directX);
   const rb = getOrCreateHorizontalRubberBand(container);
+  const existing = scrollAnimMap.get(container);
+  const currentPos = container.scrollLeft;
+  const currentTarget = existing ? existing.target : currentPos;
+  const atLeft = currentPos <= 0.75 && currentTarget <= 0.75;
+  const atRight = currentPos >= maxScroll - 0.75 && currentTarget >= maxScroll - 0.75;
+  const pushingPastLeft = atLeft && normPx < 0;
+  const pushingPastRight = atRight && normPx > 0;
+  const pullingOpposite = (rb.offset > 0 && normPx > 0) || (rb.offset < 0 && normPx < 0);
 
   // Trackpad scrolling gets normal horizontal scrolling with NO rubber-band overscroll.
   if (isTrackpad) {
     if (rb.offset !== 0) {
       rb.snapZero();
     }
-    const existing = scrollAnimMap.get(container);
-    const currentPos = container.scrollLeft;
-    const currentTarget = existing ? existing.target : currentPos;
-    if (normPx > 0 && currentPos >= maxScroll - 0.75 && currentTarget >= maxScroll - 0.75) {
+    if (pushingPastLeft || pushingPastRight) {
       cancelScrollAnim(container);
-      // Prevent browser horizontal overscroll/back-swipe bounce while keeping zero rubber-band
-      e.preventDefault();
-      e.stopPropagation();
-      return true;
-    }
-    if (normPx < 0 && currentPos <= 0.75 && currentTarget <= 0.75) {
-      cancelScrollAnim(container);
-      e.preventDefault();
-      e.stopPropagation();
-      return true;
+      if (isHorizontalGesture) {
+        // Prevent browser horizontal overscroll/back-swipe bounce while keeping zero rubber-band
+        e.preventDefault();
+        e.stopPropagation();
+        return true;
+      }
+      // Vertical wheel at the start/end must release so page scrolling is never trapped
+      return false;
     }
   } else {
-    // Discrete mouse wheel keeps Android horizontal rubber-band overscroll at bounds.
-    const currentPos = container.scrollLeft;
-    const atLeft = currentPos <= 0.75;
-    const atRight = currentPos >= maxScroll - 0.75;
-    const pushingPastLeft = atLeft && normPx < 0;
-    const pushingPastRight = atRight && normPx > 0;
-    const pullingOpposite = (rb.offset > 0 && normPx > 0) || (rb.offset < 0 && normPx < 0);
-
-    if (pushingPastLeft || pushingPastRight || pullingOpposite) {
+    // Discrete mouse wheel keeps Android horizontal rubber-band overscroll on horizontal gestures,
+    // and releases vertical wheel scrolling at bounds so page scrolling is never trapped.
+    if (pushingPastLeft || pushingPastRight) {
+      cancelScrollAnim(container);
+      if (!isHorizontalGesture && !pullingOpposite) {
+        return false;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      const impulse = Math.max(-56, Math.min(56, -normPx * 0.42));
+      rb.pushWheelImpulse(impulse);
+      return true;
+    }
+    if (pullingOpposite) {
       cancelScrollAnim(container);
       e.preventDefault();
       e.stopPropagation();
@@ -681,8 +688,6 @@ function handleHorizontalScrollContainerWheel(container, e, isTrackpad) {
 
   bindScrollCancelListeners(container);
 
-  const existing = scrollAnimMap.get(container);
-  const currentPos = container.scrollLeft;
   let state = existing;
   if (!state) {
     state = {
