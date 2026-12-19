@@ -204,7 +204,6 @@ data class CloudCanvasIntegration(
     val mode: String = "",
     val schoolHost: String = "",
     val accessToken: String = "",
-    val icsFeedUrl: String = "",
     val proxyUrl: String = "",
     val studentName: String = "",
     val lastSyncMillis: Long = 0L,
@@ -529,17 +528,15 @@ object CloudPayloadMappers {
         mode: String,
         schoolHost: String,
         accessToken: String,
-        icsFeedUrl: String,
         studentName: String,
         lastSyncMillis: Long
     ): Map<String, Any> {
-        val safeMode = if (mode == "ICS_FEED") "ICS_FEED" else "CANVAS_API"
+        val safeMode = "CANVAS_API"
         return mapOf(
             "userId" to userId,
             "mode" to safeMode,
             "schoolHost" to schoolHost.trim().take(200),
             "accessToken" to accessToken.trim().take(2000),
-            "icsFeedUrl" to icsFeedUrl.trim().take(2000),
             "proxyUrl" to "",
             "studentName" to studentName.trim().take(160),
             "lastSyncMillis" to lastSyncMillis.coerceAtLeast(0L),
@@ -553,16 +550,14 @@ object CloudPayloadMappers {
         mode: String,
         schoolHost: String,
         accessToken: String,
-        icsFeedUrl: String,
         studentName: String,
         lastSyncMillis: Long
     ): Map<String, Any> {
-        val safeMode = if (mode == "ICS_FEED") "ICS_FEED" else "CANVAS_API"
+        val safeMode = "CANVAS_API"
         return mapOf(
             "mode" to safeMode,
             "schoolHost" to schoolHost.trim().take(200),
             "accessToken" to accessToken.trim().take(2000),
-            "icsFeedUrl" to icsFeedUrl.trim().take(2000),
             "studentName" to studentName.trim().take(160),
             "lastSyncMillis" to lastSyncMillis.coerceAtLeast(0L),
             "autoSyncEnabled" to true,

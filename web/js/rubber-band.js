@@ -41,6 +41,109 @@ function isInteractiveScrollChild(target, scrollEl) {
 }
 
 /**
+ * Classifies WheelEvents into trackpad (true) vs discrete mouse wheel (false)
+ * across macOS, Windows Precision Touchpads, ChromeOS, and Linux, using a short
+ * gesture latch so high-velocity trackpad flicks stay classified as trackpad.
+ */
+export function createWheelInputClassifier() {
+  let trackpadUntilTs = 0;
+  let lastWheelTs = 0;
+  let lastDeltaY = 0;
+  let rapidZeroModeCount = 0;
+
+  return function isTrackpadWheelEvent(e, nowOverride) {
+    if (!e) return false;
+    const now =
+      typeof nowOverride === 'number'
+        ? nowOverride
+        : typeof performance !== 'undefined'
+          ? performance.now()
+          : Date.now();
+    const dt = lastWheelTs > 0 ? Math.max(0, now - lastWheelTs) : Infinity;
+
+    // DOM_DELTA_LINE (1) or DOM_DELTA_PAGE (2) are discrete mouse wheels.
+    if (e.deltaMode && e.deltaMode !== 0) {
+      trackpadUntilTs = 0;
+      rapidZeroModeCount = 0;
+      lastWheelTs = now;
+      lastDeltaY = Number(e.deltaY) || 0;
+      return false;
+    }
+
+    const dx = Number(e.deltaX) || 0;
+    const dy = Number(e.deltaY) || 0;
+    const absDx = Math.abs(dx);
+    const absDy = Math.abs(dy);
+    const wdY =
+      typeof e.wheelDeltaY === 'number'
+        ? e.wheelDeltaY
+        : typeof e.wheelDelta === 'number'
+          ? e.wheelDelta
+          : null;
+    const absWdY = wdY !== null ? Math.abs(wdY) : null;
+
+    // Discrete mouse wheels on Blink/WebKit expose wheelDeltaY in exact multiples
+    // of 120, whereas trackpads typically report wheelDeltaY === -deltaY * 3 or
+    // non-120-multiple pixel values.
+    const hasExactMouseWheelDelta =
+      absWdY !== null && absWdY >= 120 && absWdY % 120 === 0;
+    const looksLikeTrackpad3xWheelDelta =
+      absWdY !== null && absDy > 0 && Math.abs(absWdY - absDy * 3) < 1;
+    const isDiscreteMouseDetent =
+      absDx === 0 &&
+      Number.isInteger(dy) &&
+      (absWdY !== null
+        ? hasExactMouseWheelDelta && !looksLikeTrackpad3xWheelDelta
+        : absDy >= 48);
+
+    const hasHorizontalDrift = absDx > 0;
+    const hasFractionalDelta = !Number.isInteger(dy) || !Number.isInteger(dx);
+    const hasNonDetentWheelDelta =
+      absWdY !== null && absWdY > 0 && absWdY % 120 !== 0;
+    const hasSmallPixelStep =
+      absDy > 0 &&
+      absDy < 48 &&
+      (!hasExactMouseWheelDelta || looksLikeTrackpad3xWheelDelta);
+
+    if (dt > 0 && dt < 28 && !isDiscreteMouseDetent) {
+      rapidZeroModeCount += 1;
+    } else if (dt > 80) {
+      rapidZeroModeCount = 0;
+    }
+    const hasTrackpadCadence = rapidZeroModeCount >= 2 && lastDeltaY !== dy;
+
+    const strongTrackpadSignal =
+      hasHorizontalDrift ||
+      hasFractionalDelta ||
+      hasNonDetentWheelDelta ||
+      hasSmallPixelStep ||
+      looksLikeTrackpad3xWheelDelta ||
+      hasTrackpadCadence;
+
+    const withinTrackpadGesture = now <= trackpadUntilTs;
+
+    lastWheelTs = now;
+    lastDeltaY = dy;
+
+    if (strongTrackpadSignal) {
+      trackpadUntilTs = now + 280;
+      return true;
+    }
+
+    if (withinTrackpadGesture) {
+      if (isDiscreteMouseDetent && dt >= 120) {
+        trackpadUntilTs = 0;
+        return false;
+      }
+      trackpadUntilTs = now + 220;
+      return true;
+    }
+
+    return !isDiscreteMouseDetent;
+  };
+}
+
+/**
  * Attaches Android DueTodayRubberBand overscroll physics to a scroll container
  * and translates its inner content element smoothly via GPU `translate3d`.
  */
@@ -68,6 +171,7 @@ export function attachRubberBandOverscroll(scrollEl, contentEl) {
   let springStartOffset = 0;
   let springStartVel = 0;
   let destroyed = false;
+  const isTrackpadWheel = createWheelInputClassifier();
 
   const applyTransform = (val) => {
     offset = val;
@@ -243,8 +347,18 @@ export function attachRubberBandOverscroll(scrollEl, contentEl) {
   const onWheel = (e) => {
     if (destroyed || isReducedMotionPreferred()) return;
     if (e.ctrlKey || e.defaultPrevented) return;
-    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.2) return;
     if (isInteractiveScrollChild(e.target, scrollEl)) return;
+
+    // Trackpad scrolling uses normal scrolling with no rubber-band overscroll;
+    // discrete mouse wheel and touch keep rubber-band overscroll intact.
+    if (isTrackpadWheel(e)) {
+      if (offset !== 0 || wheelSettleTimer) {
+        snapZeroImmediately();
+      }
+      return;
+    }
+
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.2) return;
 
     let deltaY = Number(e.deltaY) || 0;
     if (e.deltaMode === 1) deltaY *= 32;
@@ -266,7 +380,7 @@ export function attachRubberBandOverscroll(scrollEl, contentEl) {
     stopSpring();
     clearWheelTimer();
 
-    // Scale wheel impulse gently so mouse/trackpad overscroll feels plush, never jumpy
+    // Scale wheel impulse gently so mouse-wheel overscroll feels plush, never jumpy
     const impulse = Math.max(-68, Math.min(68, -deltaY * 0.42));
     if (rawPull === 0 && offset !== 0) {
       rawPull = invertRubberBandOffset(offset, scrollEl.clientHeight);

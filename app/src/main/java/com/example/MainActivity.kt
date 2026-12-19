@@ -789,7 +789,6 @@ fun DueTodayApp(
                 errorMessage = uiState.connectError,
                 canDismiss = uiState.canDismissConnectScreen,
                 onConnectToken = { domain, token -> viewModel.connectWithToken(domain, token) },
-                onConnectIcs = { icsUrl -> viewModel.connectWithIcs(icsUrl) },
                 onSkipToClasses = { viewModel.skipOnboardingToClasses() },
                 onDismiss = { viewModel.dismissConnectScreen() }
             )

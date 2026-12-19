@@ -180,7 +180,6 @@ import {
 } from './note-reminder.js?v=2';
 import { attachRubberBandOverscroll } from './rubber-band.js?v=1';
 import { renderWidgetStudioScreen } from './widget-studio.js?v=1';
-import { buildWorkspaceIcsExport } from './ics-parser.js?v=1';
 import {
   LOCAL_WORKSPACE_UID,
   isLocalWorkspaceSessionActive,
@@ -1583,54 +1582,6 @@ function closeWidgetStudio() {
   render();
 }
 
-async function handleImportIcsSnapshot(snapshot) {
-  const uid = state.user?.uid;
-  if (!uid || !snapshot) throw new Error('Workspace is not ready yet.');
-  const mergedCoursesById = new Map();
-  for (const c of state.courses || []) {
-    mergedCoursesById.set(String(c.courseId ?? c.docId), c);
-  }
-  for (const c of snapshot.courses || []) {
-    const key = String(c.courseId ?? c.docId);
-    if (!mergedCoursesById.has(key)) mergedCoursesById.set(key, c);
-  }
-  const combinedItems = [...(state.items || []), ...(snapshot.items || [])];
-  applyCanvasSnapshotLocally(uid, {
-    courses: Array.from(mergedCoursesById.values()),
-    items: combinedItems,
-    announcements: state.announcements,
-    syncedAtMillis: Date.now()
-  });
-  if (state.isLocalWorkspace) {
-    syncLocalWorkspaceSnapshot();
-  }
-  showToast(`Imported ${(snapshot.items || []).length} deadlines from Calendar Feed`);
-  render();
-}
-
-function handleExportCalendarIcs() {
-  try {
-    const ics = buildWorkspaceIcsExport({
-      classes: state.classes || [],
-      items: state.items || [],
-      courses: state.courses || []
-    });
-    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const stamp = new Date().toISOString().slice(0, 10);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `duetoday-schedule-${stamp}.ics`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 3000);
-    showToast('Exported schedule & deadlines (.ics) for Google / Apple Calendar');
-  } catch (err) {
-    showToast(err?.message || 'Could not export calendar file');
-  }
-}
-
 async function handleImportBackupJson(file) {
   if (!file) return;
   try {
@@ -2259,7 +2210,6 @@ function attachWorkspaceSubscription(user) {
             schoolHost: cloudDoc.schoolHost || localConn?.schoolHost || '',
             accessToken: localToken,
             proxyUrl: '',
-            icsFeedUrl: '',
             studentName: cloudDoc.studentName || localConn?.studentName || '',
             lastSyncMillis: Math.max(Number(cloudDoc.lastSyncMillis) || 0, Number(localConn?.lastSyncMillis) || 0),
             autoSyncEnabled: cloudDoc.autoSyncEnabled !== false,
@@ -2484,7 +2434,6 @@ async function handleConnectAndSyncCanvas({ schoolHost, accessToken, sessionOnly
   const nextConn = {
     schoolHost: snapshot.schoolHost || schoolHost || '',
     accessToken,
-    icsFeedUrl: '',
     proxyUrl: '',
     studentName: snapshot.studentName || '',
     lastSyncMillis: Date.now(),
@@ -5893,43 +5842,6 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
       ),
       'account:widget-studio'
     ),
-    markScrollReveal(
-      el(
-        'div',
-        { className: 'card stack-md' },
-        el(
-          'div',
-          { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
-          el(
-            'div',
-            { className: 'row-gap', style: { gap: '8px' } },
-            icon('calendar', 18),
-            el('h2', { className: 'heading-md' }, 'Google Calendar & Tasks Export')
-          ),
-          el('span', { className: 'badge badge-neutral' }, 'RFC 5545 .ics')
-        ),
-        el(
-          'p',
-          { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
-          'Download your weekly class timetable and upcoming Canvas deadlines as a standard calendar file ready to import into Google Calendar, Apple Calendar, or Outlook. (Direct background Google Workspace OAuth sync is Android-only.)'
-        ),
-        el(
-          'div',
-          { className: 'row-wrap', style: { gap: '8px' } },
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-tonal btn-sm',
-              onClick: handleExportCalendarIcs
-            },
-            icon('download', 15),
-            'Export Schedule & Deadlines (.ics)'
-          )
-        )
-      ),
-      'account:calendar-export'
-    ),
     markScrollReveal(renderReminderPreferencesCard(), 'account:reminders'),
     markScrollReveal(
       renderThemeStudioCard({
@@ -6408,7 +6320,7 @@ function renderDataAndPrivacyAccountCard() {
       el(
         'span',
         { className: 'muted' },
-        'Browser-native equivalents power offline persistence (localStorage), notifications, timetable scanning, Widget Studio previews, and .ics calendar export. OS Home Screen widget pinning, exact closed-app AlarmManager wakes, system-overlay Screen Assist, and native APK self-updates remain Android-only.'
+        'Browser-native equivalents power offline persistence (localStorage), notifications, timetable scanning, Widget Studio previews, and JSON backup export/restore. OS Home Screen widget pinning, exact closed-app AlarmManager wakes, system-overlay Screen Assist, and native APK self-updates remain Android-only.'
       )
     ),
     el(
@@ -6873,7 +6785,6 @@ function renderModal() {
         defaultProxyUrl: getCanvasProxyUrl(),
         onClose: closeModal,
         onConnectAndSync: handleConnectAndSyncCanvas,
-        onImportIcsSnapshot: handleImportIcsSnapshot,
         onSkipToClasses: () => navigateToTab('classes'),
         onDisconnect: handleDisconnectCanvas
       })

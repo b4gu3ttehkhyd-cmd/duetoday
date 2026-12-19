@@ -177,7 +177,7 @@ export function canonicalAcademicKeys(item) {
     : 'none';
   if (normTitle) {
     const cid = String(item?.courseId || '').trim();
-    if (cid && !cid.startsWith('ics_') && !cid.startsWith('ctx_')) {
+    if (cid && !cid.startsWith('ctx_')) {
       keys.push(`sig:cid:${cid}::${normTitle}::${dueMin}`);
     }
     const cname = String(item?.courseName || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -194,7 +194,6 @@ function academicItemPriority(item) {
   if (rawId.startsWith('asgn_') || rawId.startsWith('plan_')) score += 100;
   else if (rawId.startsWith('evt_')) score += 60;
   else if (rawId.startsWith('assign_') || rawId.startsWith('planner_note_') || rawId.startsWith('calendar_event_')) score += 25;
-  else if (rawId.startsWith('ics_')) score += 10;
   if (item?.descriptionPlain) score += 2;
   if (item?.htmlUrl) score += 2;
   return score;

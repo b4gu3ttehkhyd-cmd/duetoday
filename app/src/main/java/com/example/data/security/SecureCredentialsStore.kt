@@ -17,8 +17,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 enum class ConnectionMode {
     NONE,
-    CANVAS_API,
-    ICS_FEED
+    CANVAS_API
 }
 
 @Immutable
@@ -48,7 +47,7 @@ data class AccountMetadata(
 }
 
 /**
- * Encrypts school Canvas access tokens and private calendar feed URLs using Android Keystore
+ * Encrypts school Canvas access tokens using Android Keystore
  * AES-256-GCM before storing them in private SharedPreferences.
  */
 class SecureCredentialsStore(context: Context) {
@@ -81,24 +80,6 @@ class SecureCredentialsStore(context: Context) {
             .putString(KEY_SCHOOL_HOST, schoolHost)
             .putString(KEY_STUDENT_NAME, studentName)
             .putString(KEY_SECRET_PAYLOAD, encryptedToken)
-            .putLong(KEY_LAST_SYNC, syncTimeMillis)
-            .putBoolean(KEY_ONBOARDING_SKIPPED, false)
-            .apply()
-        _metadata.value = readMetadata()
-    }
-
-    fun saveIcsConnection(
-        icsUrl: String,
-        schoolHost: String,
-        syncTimeMillis: Long
-    ) {
-        val encryptedUrl = encryptSecret(icsUrl)
-        prefs.edit()
-            .putString(KEY_MODE, ConnectionMode.ICS_FEED.name)
-            .putString(KEY_BASE_URL, "https://$schoolHost/")
-            .putString(KEY_SCHOOL_HOST, schoolHost)
-            .putString(KEY_STUDENT_NAME, "")
-            .putString(KEY_SECRET_PAYLOAD, encryptedUrl)
             .putLong(KEY_LAST_SYNC, syncTimeMillis)
             .putBoolean(KEY_ONBOARDING_SKIPPED, false)
             .apply()

@@ -1244,13 +1244,13 @@ function createLiquidGlassNavController(tabs) {
     } else if (dockWheelActive && !dragging) {
       const avgStep = getDockAvgStep();
       const prevX = x;
-      x = stepCriticallyDamped(x, dockWheelTargetX, dt, 13, avgStep * 3.4);
-      vx = Math.max(-avgStep * 3.4, Math.min(avgStep * 3.4, (x - prevX) / Math.max(0.004, dt)));
+      x = stepCriticallyDamped(x, dockWheelTargetX, dt, 17, avgStep * 4.8);
+      vx = Math.max(-avgStep * 4.8, Math.min(avgStep * 4.8, (x - prevX) / Math.max(0.004, dt)));
 
       const nearest = findDockClosestIndex(x + w * 0.5);
       const nearestBtn = tabButtons[nearest];
       if (nearestBtn && nearestBtn.offsetWidth >= 4) {
-        w = stepCriticallyDamped(w, nearestBtn.offsetWidth, dt, 14);
+        w = stepCriticallyDamped(w, nearestBtn.offsetWidth, dt, 18);
       }
       if (nearest !== activeIdx && tabs[nearest]) {
         activeIdx = nearest;
@@ -1271,9 +1271,9 @@ function createLiquidGlassNavController(tabs) {
     } else if (dockWheelSettling && !dragging) {
       const avgStep = getDockAvgStep();
       const prevX = x;
-      x = stepCriticallyDamped(x, tx, dt, 14, avgStep * 4.0);
-      w = stepCriticallyDamped(w, tw, dt, 14);
-      vx = Math.max(-avgStep * 4.0, Math.min(avgStep * 4.0, (x - prevX) / Math.max(0.004, dt)));
+      x = stepCriticallyDamped(x, tx, dt, 18, avgStep * 5.4);
+      w = stepCriticallyDamped(w, tw, dt, 18);
+      vx = Math.max(-avgStep * 5.4, Math.min(avgStep * 5.4, (x - prevX) / Math.max(0.004, dt)));
       vw = 0;
       if (Math.abs(tx - x) < 0.25 && Math.abs(tw - w) < 0.25) {
         x = tx;
@@ -1478,7 +1478,7 @@ function createLiquidGlassNavController(tabs) {
       e.preventDefault();
       e.stopPropagation();
 
-      const stepFrac = computeSliderWheelStepFraction(normPx);
+      const stepFrac = computeSliderWheelStepFraction(normPx, { stepPxRef: 64, maxEventFrac: 0.78 });
       if (!stepFrac) return;
 
       if (reduceMotion) {
@@ -1487,8 +1487,8 @@ function createLiquidGlassNavController(tabs) {
           dockWheelReducedAccum = 0;
         }
         dockWheelReducedAccum += stepFrac;
-        if (Math.abs(dockWheelReducedAccum) < 0.45) return;
-        if (now - dockWheelLastReducedAt < 240) {
+        if (Math.abs(dockWheelReducedAccum) < 0.38) return;
+        if (now - dockWheelLastReducedAt < 180) {
           dockWheelReducedAccum = 0;
           return;
         }
@@ -1504,11 +1504,11 @@ function createLiquidGlassNavController(tabs) {
       }
       dockWheelSettling = false;
       dockWheelActive = true;
-      const maxLead = bounds.avgStep * 0.72;
+      const maxLead = bounds.avgStep * 0.95;
       const rawNext = dockWheelTargetX + stepFrac * bounds.avgStep;
       const leadClamped = Math.max(x - maxLead, Math.min(x + maxLead, rawNext));
       dockWheelTargetX = Math.max(bounds.minX, Math.min(bounds.maxX, leadClamped));
-      dockWheelSettleAt = performance.now() + 150;
+      dockWheelSettleAt = performance.now() + 120;
       wake();
     },
     { passive: false }
@@ -2156,14 +2156,14 @@ function attachLiquidGlassSlider(track) {
           : wheelMem.targetPos;
         wheelMem.targetPos = clampedTarget;
 
-        x = stepCriticallyDamped(x, clampedTarget, dt, 13, avgStep * 3.4);
-        vx = Math.max(-avgStep * 3.4, Math.min(avgStep * 3.4, (x - prevX) / dt));
+        x = stepCriticallyDamped(x, clampedTarget, dt, 17, avgStep * 4.8);
+        vx = Math.max(-avgStep * 4.8, Math.min(avgStep * 4.8, (x - prevX) / dt));
         vw = 0;
 
         const nearest = findClosestButtonIndex(x + w * 0.5);
         const nearestGeom = getButtonGeom(nearest);
         if (nearestGeom) {
-          w = stepCriticallyDamped(w, nearestGeom.size, dt, 14);
+          w = stepCriticallyDamped(w, nearestGeom.size, dt, 18);
         }
 
         if (nearest !== wheelMem.lastTriggeredIdx) {
@@ -2209,9 +2209,9 @@ function attachLiquidGlassSlider(track) {
         const range = getUnlockedSliderRange();
         const avgStep = range ? range.avgStep : 48;
         const prevX = x;
-        x = stepCriticallyDamped(x, tx, dt, 14, avgStep * 4.0);
-        w = stepCriticallyDamped(w, tw, dt, 14);
-        vx = Math.max(-avgStep * 4.0, Math.min(avgStep * 4.0, (x - prevX) / dt));
+        x = stepCriticallyDamped(x, tx, dt, 18, avgStep * 5.4);
+        w = stepCriticallyDamped(w, tw, dt, 18);
+        vx = Math.max(-avgStep * 5.4, Math.min(avgStep * 5.4, (x - prevX) / dt));
         vw = 0;
         if (Math.abs(tx - x) < 0.25 && Math.abs(tw - w) < 0.25) {
           x = tx;
@@ -2297,7 +2297,7 @@ function attachLiquidGlassSlider(track) {
     e.preventDefault();
     e.stopPropagation();
 
-    const stepFrac = computeSliderWheelStepFraction(normPx);
+    const stepFrac = computeSliderWheelStepFraction(normPx, { stepPxRef: 64, maxEventFrac: 0.78 });
     if (!stepFrac) return true;
 
     if (reduceMotion) {
@@ -2306,8 +2306,8 @@ function attachLiquidGlassSlider(track) {
         reducedWheelAccum = 0;
       }
       reducedWheelAccum += stepFrac;
-      if (Math.abs(reducedWheelAccum) < 0.45) return true;
-      if (now - reducedWheelLastStepAt < 240) {
+      if (Math.abs(reducedWheelAccum) < 0.38) return true;
+      if (now - reducedWheelLastStepAt < 180) {
         reducedWheelAccum = 0;
         return true;
       }
@@ -2341,11 +2341,11 @@ function attachLiquidGlassSlider(track) {
     track.classList.remove('is-inactive');
 
     // Proportional capped glide with bounded lead so one scroll never jumps to start/end
-    const maxLead = range.avgStep * 0.72;
+    const maxLead = range.avgStep * 0.95;
     const rawNext = mem.targetPos + stepFrac * range.avgStep;
     const leadClamped = Math.max(x - maxLead, Math.min(x + maxLead, rawNext));
     mem.targetPos = Math.max(range.minPos, Math.min(range.maxPos, leadClamped));
-    mem.settleAt = performance.now() + 150;
+    mem.settleAt = performance.now() + 120;
 
     startLoop();
     return true;

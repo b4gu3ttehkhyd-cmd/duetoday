@@ -143,10 +143,9 @@ service cloud.firestore {
     function isValidCanvasIntegration(data, userId) {
       return data.userId == userId &&
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-        data.mode in ['CANVAS_API', 'ICS_FEED'] &&
+        data.mode == 'CANVAS_API' &&
         data.schoolHost is string && data.schoolHost.size() <= 200 &&
         data.accessToken is string && data.accessToken == '' &&
-        data.icsFeedUrl is string && data.icsFeedUrl.size() <= 2000 &&
         data.proxyUrl is string && data.proxyUrl == '' &&
         data.studentName is string && data.studentName.size() <= 160 &&
         data.lastSyncMillis is int && data.lastSyncMillis >= 0 &&
@@ -649,12 +648,12 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
           integrationId == 'canvas' &&
           incoming().keys().hasAll([
-            'userId', 'mode', 'schoolHost', 'accessToken', 'icsFeedUrl',
+            'userId', 'mode', 'schoolHost', 'accessToken',
             'proxyUrl', 'studentName', 'lastSyncMillis', 'autoSyncEnabled',
             'createdAt', 'updatedAt'
           ]) &&
           incoming().keys().hasOnly([
-            'userId', 'mode', 'schoolHost', 'accessToken', 'icsFeedUrl',
+            'userId', 'mode', 'schoolHost', 'accessToken',
             'proxyUrl', 'studentName', 'lastSyncMillis', 'autoSyncEnabled',
             'createdAt', 'updatedAt'
           ]) &&
@@ -666,7 +665,7 @@ service cloud.firestore {
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'mode', 'schoolHost', 'accessToken', 'icsFeedUrl',
+            'mode', 'schoolHost', 'accessToken',
             'proxyUrl', 'studentName', 'lastSyncMillis', 'autoSyncEnabled',
             'updatedAt'
           ]);

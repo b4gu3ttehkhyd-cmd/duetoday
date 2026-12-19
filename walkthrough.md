@@ -7,7 +7,7 @@ A full defensive audit was completed against the 26 findings across DueToday's F
 ### Already Fixed Prior to Audit
 
 1. **Web Calendar Summary Parsing (`web/js/canvas.js`, `web/js/security-utils.js`)**
-   - `parseCanvasIcsText` bounds input length, line count, event count, and field sizes, and delegates bracket suffix parsing to linear-time `splitCanvasBracketSummary` (`.endsWith(']')`, `.lastIndexOf('[')`, `.slice()` — zero backtracking regexes).
+   - `splitCanvasBracketSummary` uses linear-time string slicing (`.endsWith(']')`, `.lastIndexOf('[')`, `.slice()` — zero backtracking regexes).
 
 ### Fixed Across Firestore Rules, Server, Worker, Web & Android
 
@@ -30,10 +30,9 @@ A full defensive audit was completed against the 26 findings across DueToday's F
    - Bound widget snapshots and remote adapter queries to `ownerUid`, returning empty/signed-out states when logged out or mismatched.
    - Signed widget buttons and list fill-in templates with an app-private HMAC-SHA256 token tied to `(ownerUid, appWidgetId, kindId, action, targetId)`, verified placed widget kinds/actions, and rotated the HMAC secret on sign-out/account switch.
 5. **Private Host/Redirect SSRF Blocks & Workspace Calendar Ownership (`UrlSecurityValidator.kt`, `CanvasRepository.kt`, `GoogleWorkspaceSyncManager.kt`)**
-   - Added `safePublicDns` (blocking loopback, RFC1918, link-local/metadata `169.254.0.0/16`, CGNAT, and private IPv6/IPv4-mapped addresses) and `executeWithSafeRedirects` (re-validating redirects and stripping `Authorization`/`Cookie` on cross-origin hops) across Canvas API and `.ics` requests while preserving `hkaa.instructure.com`.
+   - Added `safePublicDns` (blocking loopback, RFC1918, link-local/metadata `169.254.0.0/16`, CGNAT, and private IPv6/IPv4-mapped addresses) and `executeWithSafeRedirects` (re-validating redirects and stripping `Authorization`/`Cookie` on cross-origin hops) across Canvas API requests while preserving `hkaa.instructure.com`.
    - Restricted Google Workspace sync via `minAccessRole=owner` and `isOwnedDueTodayCalendarEntry` so shared writer calendars named `DueToday` or primary calendars cannot be targeted.
-6. **Bounded Parsers, Regexes & OCR Memory (`IcsFeedParser.kt`, `ScheduleScreenshotExtractor.kt`, `web/js/schedule-scanner.js`)**
-   - Replaced quadratic Android `.ics` unfolding with single-pass `StringBuilder` bounded by char count (2 MB), raw lines (60k), field length (16 KB), and wall time (2.5s).
+6. **Bounded Parsers, Regexes & OCR Memory (`ScheduleScreenshotExtractor.kt`, `web/js/schedule-scanner.js`)**
    - Bounded Web title cleanup (`cleanCardTitle`, `extractTrailingRoomLinear`) and OCR canvas dimensions (`<= 2x` upscale, `<= 2400px` edge, `<= 4.5M` px), fixing a misplaced `finally` cleanup block inside `web/js/schedule-scanner.js`.
    - Bounded Android screenshot streams (15 MB) with single-pass byte decode and `computeBoundedOcrDimensions` (`<= 2400px` edge, `<= 4.5M` px).
 

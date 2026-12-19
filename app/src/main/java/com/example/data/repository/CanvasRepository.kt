@@ -32,7 +32,6 @@ import com.example.data.remote.CanvasEnrollmentGradesDto
 import com.example.data.remote.CanvasPlannerItemDto
 import com.example.data.remote.CanvasUserDto
 import com.example.data.remote.FlexiblePlannerSubmissionAdapter
-import com.example.data.remote.IcsFeedParser
 import com.example.data.focus.FocusTimerStore
 import com.example.data.security.AccountMetadata
 import com.example.data.security.ConnectionMode
@@ -74,7 +73,6 @@ import okhttp3.CacheControl
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
@@ -529,16 +527,6 @@ class CanvasRepository(
                                             syncTimeMillis = cloudCanvas.lastSyncMillis
                                         )
                                     }
-                                } else if (cloudCanvas.mode == "ICS_FEED" && cloudCanvas.icsFeedUrl.isNotBlank()) {
-                                    val validIcs = UrlSecurityValidator.normalizeAndValidateIcsUrl(cloudCanvas.icsFeedUrl)
-                                        .getOrNull()
-                                    if (validIcs != null) {
-                                        credentialsStore.saveIcsConnection(
-                                            icsUrl = validIcs,
-                                            schoolHost = UrlSecurityValidator.extractHostDisplay(validIcs),
-                                            syncTimeMillis = cloudCanvas.lastSyncMillis
-                                        )
-                                    }
                                 }
                             }
                         } else if (!handledInitialIntegration) {
@@ -770,16 +758,6 @@ class CanvasRepository(
                 schoolHost = meta.schoolHost,
                 // Keep Canvas access tokens strictly on-device in Android Keystore (never stored in Firestore).
                 accessToken = "",
-                icsFeedUrl = "",
-                studentName = meta.studentName,
-                lastSyncMillis = meta.lastSyncEpochMillis
-            )
-            ConnectionMode.ICS_FEED -> syncRepo.upsertCanvasIntegration(
-                userId = uid,
-                mode = "ICS_FEED",
-                schoolHost = meta.schoolHost,
-                accessToken = "",
-                icsFeedUrl = secret,
                 studentName = meta.studentName,
                 lastSyncMillis = meta.lastSyncEpochMillis
             )
@@ -795,7 +773,6 @@ class CanvasRepository(
         mode: String,
         schoolHost: String,
         accessToken: String,
-        icsFeedUrl: String,
         studentName: String,
         lastSyncMillis: Long,
         courses: List<CourseEntity>,
@@ -839,7 +816,6 @@ class CanvasRepository(
                                 schoolHost = schoolHost,
                                 // Never store plaintext Canvas API tokens in Firestore.
                                 accessToken = "",
-                                icsFeedUrl = icsFeedUrl,
                                 studentName = studentName,
                                 lastSyncMillis = lastSyncMillis
                             )
@@ -924,13 +900,6 @@ class CanvasRepository(
         return fetchAndCacheCanvasApi(baseUrl = baseUrl, accessToken = token, persistCredentials = true)
     }
 
-    suspend fun connectWithIcsFeed(rawIcsUrl: String): Result<SyncSummary> {
-        val validUrl = UrlSecurityValidator.normalizeAndValidateIcsUrl(rawIcsUrl)
-            .getOrElse { return Result.failure(it) }
-
-        return fetchAndCacheIcsFeed(icsUrl = validUrl, persistCredentials = true)
-    }
-
     suspend fun syncNow(): Result<SyncSummary> {
         val meta = accountMetadata.value
         val secret = credentialsStore.readSecret()
@@ -940,13 +909,6 @@ class CanvasRepository(
                     Result.failure(IllegalStateException("Canvas credentials are missing. Re-link your account."))
                 } else {
                     fetchAndCacheCanvasApi(baseUrl = meta.baseUrl, accessToken = secret, persistCredentials = false)
-                }
-            }
-            ConnectionMode.ICS_FEED -> {
-                if (secret.isNullOrBlank()) {
-                    Result.failure(IllegalStateException("Canvas calendar link is missing. Re-link your account."))
-                } else {
-                    fetchAndCacheIcsFeed(icsUrl = secret, persistCredentials = false)
                 }
             }
             ConnectionMode.NONE -> {
@@ -2047,7 +2009,6 @@ class CanvasRepository(
                 mode = "CANVAS_API",
                 schoolHost = schoolHost,
                 accessToken = accessToken,
-                icsFeedUrl = "",
                 studentName = studentName,
                 lastSyncMillis = now,
                 courses = finalCourses,
@@ -2069,7 +2030,7 @@ class CanvasRepository(
             val suggestion = UrlSecurityValidator.suggestCanvasHostCorrection(baseUrl)
             val friendly = when (e.code()) {
                 401 -> "Canvas rejected that Access Token (401). Double-check the token or generate a new one in Canvas Settings."
-                403 -> "Access denied (403). Your school may restrict API access — try linking with the Calendar Feed (.ics) tab instead."
+                403 -> "Access denied (403). Verify your Canvas Access Token permissions in Canvas Settings."
                 404 -> if (suggestion != null) {
                     "Canvas wasn't found at that URL (404). Did you mean $suggestion?"
                 } else {
@@ -2083,7 +2044,7 @@ class CanvasRepository(
             val friendly = if (suggestion != null) {
                 "That address returned a webpage instead of Canvas. Check the spelling — did you mean $suggestion?"
             } else {
-                "That URL didn't return a Canvas API response (got a webpage instead of JSON). Double-check your school's Canvas domain or try the Calendar Link tab."
+                "That URL didn't return a Canvas API response (got a webpage instead of JSON). Double-check your school's Canvas domain."
             }
             Result.failure(IOException(friendly, e))
         } catch (e: JsonDataException) {
@@ -2091,7 +2052,7 @@ class CanvasRepository(
             val friendly = if (suggestion != null) {
                 "Unexpected response from that URL. Check the spelling — did you mean $suggestion?"
             } else {
-                "Canvas returned an unexpected response format. Double-check your school's Canvas URL or try the Calendar Link tab."
+                "Canvas returned an unexpected response format. Double-check your school's Canvas URL."
             }
             Result.failure(IOException(friendly, e))
         } catch (e: UnknownHostException) {
@@ -2135,141 +2096,6 @@ class CanvasRepository(
             ?.takeIf { it.isNotEmpty() }
 
         return score to grade
-    }
-
-    // --- Real Canvas Calendar Feed (.ics) Sync ---
-
-    private suspend fun fetchAndCacheIcsFeed(
-        icsUrl: String,
-        persistCredentials: Boolean
-    ): Result<SyncSummary> = withContext(Dispatchers.IO) {
-        try {
-            ensureLocalAccountIsolation()
-            val validatedIcsUrl = UrlSecurityValidator.normalizeAndValidateIcsUrl(icsUrl).getOrElse {
-                throw IOException(it.message ?: "Only public HTTPS Canvas calendar feed links are allowed.")
-            }
-            val client = sharedOkHttpClient.newBuilder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .dns(UrlSecurityValidator.safePublicDns)
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .build()
-
-            val request = Request.Builder()
-                .url(validatedIcsUrl)
-                .cacheControl(CacheControl.FORCE_NETWORK)
-                .header("Cache-Control", "no-cache, no-store")
-                .header("Accept", "text/calendar, text/plain;q=0.9")
-                .build()
-
-            val bodyText = UrlSecurityValidator.executeWithSafeRedirects(
-                client = client,
-                initialRequest = request,
-                allowCrossOriginRedirects = true
-            ).use { response ->
-                if (!response.isSuccessful) {
-                    val msg = when (response.code) {
-                        401, 403 -> "Calendar feed access denied (${response.code}). Copy a fresh Calendar Feed link from Canvas."
-                        404 -> "Calendar feed not found (404). Check that you copied the full .ics link."
-                        else -> "Server returned HTTP ${response.code} for the calendar feed."
-                    }
-                    throw IOException(msg)
-                }
-                val body = response.body ?: throw IOException("Calendar feed response was empty.")
-                val bytes = body.source().use { source ->
-                    source.request(5L * 1024L * 1024L)
-                    val buffer = source.buffer
-                    val readLen = minOf(buffer.size, 5L * 1024L * 1024L)
-                    buffer.readByteArray(readLen)
-                }
-                String(bytes, Charsets.UTF_8)
-            }
-
-            if (!bodyText.contains("BEGIN:VCALENDAR", ignoreCase = true)) {
-                throw IOException("That link didn't return a valid Canvas .ics calendar feed. Make sure you copied the Calendar Feed URL from Canvas Calendar.")
-            }
-
-            val now = System.currentTimeMillis()
-            val preservedLocalDone = if (persistCredentials) {
-                emptySet()
-            } else {
-                canvasDao.getLocallyCompletedIds().toSet()
-            }
-            val parsedEvents = IcsFeedParser.parse(bodyText)
-
-            val cutoffMillis = now - TimeUnit.DAYS.toMillis(14)
-            val relevantEvents = parsedEvents.filter { it.dueAtMillis == null || it.dueAtMillis >= cutoffMillis }
-
-            val coursesByName = LinkedHashMap<String, CourseEntity>()
-            val items = relevantEvents.map { ev ->
-                val course = coursesByName.getOrPut(ev.courseName) {
-                    val cid = "ics_course_${abs(ev.courseName.hashCode())}"
-                    CourseEntity(
-                        id = cid,
-                        name = ev.courseName,
-                        courseCode = ev.courseName,
-                        colorIndex = stableColorIndex(cid, coursesByName.size)
-                    )
-                }
-                AcademicItemEntity(
-                    id = ev.uid,
-                    courseId = course.id,
-                    courseName = course.name,
-                    courseColorIndex = course.colorIndex,
-                    title = ev.title,
-                    itemType = ev.itemType,
-                    dueAtMillis = ev.dueAtMillis,
-                    isAllDay = ev.isAllDay,
-                    pointsPossible = null,
-                    descriptionPlain = ev.descriptionPlain,
-                    htmlUrl = ev.htmlUrl,
-                    canvasSubmitted = false,
-                    canvasGraded = false,
-                    canvasMissing = false,
-                    localCompleted = preservedLocalDone.contains(ev.uid),
-                    syncedAtMillis = now
-                )
-            }
-
-            val finalCourses = coursesByName.values.sortedBy { it.name.lowercase() }
-            canvasDao.replaceCache(finalCourses, items)
-            rescheduleRemindersInternal()
-
-            val schoolHost = UrlSecurityValidator.extractHostDisplay(icsUrl)
-            if (persistCredentials) {
-                credentialsStore.saveIcsConnection(
-                    icsUrl = icsUrl,
-                    schoolHost = schoolHost,
-                    syncTimeMillis = now
-                )
-            } else {
-                credentialsStore.updateLastSync(now)
-            }
-
-            // Mirror ICS feed courses & items to Firestore asynchronously so sync finishes immediately
-            launchCloudMirrorAfterCanvasSync(
-                mode = "ICS_FEED",
-                schoolHost = schoolHost,
-                accessToken = "",
-                icsFeedUrl = icsUrl,
-                studentName = "",
-                lastSyncMillis = now,
-                courses = finalCourses,
-                items = items,
-                pruneCourses = persistCredentials || finalCourses.isNotEmpty(),
-                syncItems = true,
-                pruneItems = persistCredentials || items.isNotEmpty()
-            )
-
-            Result.success(SyncSummary(courseCount = finalCourses.size, itemCount = items.size))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: UnknownHostException) {
-            Result.failure(IOException("Couldn't reach the Canvas calendar server. Check your internet connection.", e))
-        } catch (e: Exception) {
-            Result.failure(IOException(e.message ?: "Unable to fetch Canvas calendar feed.", e))
-        }
     }
 
     private inline fun <T> runCatchingNonCancellation(block: () -> T): Result<T> =

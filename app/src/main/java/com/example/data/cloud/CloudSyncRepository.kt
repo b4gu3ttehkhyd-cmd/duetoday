@@ -1424,7 +1424,6 @@ class CloudSyncRepository(
         mode: String,
         schoolHost: String,
         accessToken: String,
-        icsFeedUrl: String,
         studentName: String,
         lastSyncMillis: Long
     ): Result<Unit> {
@@ -1440,7 +1439,6 @@ class CloudSyncRepository(
                             mode = mode,
                             schoolHost = schoolHost,
                             accessToken = accessToken,
-                            icsFeedUrl = icsFeedUrl,
                             studentName = studentName,
                             lastSyncMillis = lastSyncMillis
                         )
@@ -1452,7 +1450,6 @@ class CloudSyncRepository(
                             mode = mode,
                             schoolHost = schoolHost,
                             accessToken = accessToken,
-                            icsFeedUrl = icsFeedUrl,
                             studentName = studentName,
                             lastSyncMillis = lastSyncMillis
                         )

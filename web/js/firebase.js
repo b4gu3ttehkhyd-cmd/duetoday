@@ -3396,12 +3396,10 @@ export async function saveCanvasIntegrationCloud(uid, conn) {
 
   // Security guarantee: NEVER store raw Canvas access tokens or custom proxy URLs in Firestore.
   // Tokens remain strictly device-local (or session-only on shared computers).
-  // Keep `icsFeedUrl: ''` in the payload to satisfy existing Cloud Firestore schema validation rules.
   const fields = {
     mode: 'CANVAS_API',
     schoolHost: schoolHost.slice(0, 200),
     accessToken: '',
-    icsFeedUrl: '',
     proxyUrl: '',
     studentName: String(conn.studentName || '').trim().slice(0, 160),
     lastSyncMillis: Math.max(0, Math.round(Number(conn.lastSyncMillis) || 0)),

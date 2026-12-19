@@ -42,7 +42,6 @@ const APP_SHELL_ASSETS = [
   './js/motion-effects.js?v=1',
   './js/android-springs.js?v=1',
   './js/rubber-band.js?v=1',
-  './js/ics-parser.js?v=1',
   './js/local-store.js?v=1',
   './js/reminder-engine.js?v=1',
   './js/widget-studio.js?v=1',

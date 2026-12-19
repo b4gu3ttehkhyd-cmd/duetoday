@@ -1034,7 +1034,6 @@ fun AccountCoursesScreen(
                             Text(
                                 text = when (uiState.account.mode) {
                                     ConnectionMode.CANVAS_API -> stringResource(R.string.courses_account_connected_api)
-                                    ConnectionMode.ICS_FEED -> stringResource(R.string.courses_account_connected_ics)
                                     ConnectionMode.NONE -> stringResource(R.string.courses_account_not_connected)
                                 },
                                 style = MaterialTheme.typography.titleMedium,

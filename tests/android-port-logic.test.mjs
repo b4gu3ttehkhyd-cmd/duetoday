@@ -9,13 +9,7 @@ import {
   invertRubberBandOffset,
   measureSpringSettleMs
 } from '../web/js/android-springs.js';
-import {
-  buildWorkspaceIcsExport,
-  convertIcsEventsToWorkspaceSnapshot,
-  parseIcsDateTime,
-  parseIcsFeed,
-  splitCanvasBracketSummary
-} from '../web/js/ics-parser.js';
+import { createWheelInputClassifier } from '../web/js/rubber-band.js';
 import {
   buildDefaultLocalSeed,
   buildEmptyLocalWorkspace,
@@ -104,78 +98,28 @@ test('Underdamped and overdamped Android springs converge cleanly to target', ()
   assert.ok(Math.abs(overdamped.value) < 0.5);
 });
 
-/* ---------- 2. ICS CALENDAR FEED PARSER & EXPORTER ---------- */
+test('Wheel classifier identifies trackpad scrolling while preserving discrete mouse wheel rubber-band', () => {
+  const isTrackpad = createWheelInputClassifier();
 
-test('ICS parser handles RFC 5545 line unfolding, Canvas [Course] brackets, UTC/all-day dates, and type inference', () => {
-  // Per RFC 5545 Section 3.1, unfolding removes CRLF + a single leading whitespace char,
-  // so folding before a space uses two leading spaces (fold marker + preserved space).
-  const sampleIcs = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'BEGIN:VEVENT',
-    'UID:event-quiz-1',
-    'SUMMARY:Chapter 4 Reading Quiz [AP Calculus',
-    '  BC]',
-    'DTSTART:20261224T150000Z',
-    'DESCRIPTION:<p>Covers <b>Taylor series</b> &amp; convergence.</p>',
-    'URL:https://hkaa.instructure.com/courses/101/quizzes/55',
-    'END:VEVENT',
-    'BEGIN:VEVENT',
-    'UID:event-allday-2',
-    'SUMMARY:Lab Reflection Discussion [AP Physics 1]',
-    'DTSTART;VALUE=DATE:20261226',
-    'END:VEVENT',
-    'END:VCALENDAR'
-  ].join('\r\n');
+  // Windows/Linux Chromium mouse wheel (deltaMode=0, wheelDeltaY=±120, integer deltaY=100)
+  assert.equal(isTrackpad({ deltaMode: 0, deltaX: 0, deltaY: 100, wheelDeltaY: -120 }, 1000), false);
+  assert.equal(isTrackpad({ deltaMode: 0, deltaX: 0, deltaY: -120, wheelDeltaY: 120 }, 1050), false);
 
-  const events = parseIcsFeed(sampleIcs);
-  assert.equal(events.length, 2);
+  // Firefox discrete mouse wheel (DOM_DELTA_LINE)
+  assert.equal(isTrackpad({ deltaMode: 1, deltaX: 0, deltaY: 3 }, 1200), false);
 
-  assert.equal(events[0].title, 'Chapter 4 Reading Quiz');
-  assert.equal(events[0].courseName, 'AP Calculus BC');
-  assert.equal(events[0].itemType, 'QUIZ');
-  assert.equal(events[0].isAllDay, false);
-  assert.match(events[0].descriptionPlain, /Taylor series & convergence/);
+  // macOS / Windows Precision trackpad: small pixel steps, fractional deltas, horizontal drift, 3x wheelDeltaY
+  assert.equal(isTrackpad({ deltaMode: 0, deltaX: 0, deltaY: 6, wheelDeltaY: -18 }, 2000), true);
+  // Fast trackpad flick continuation frame (even with large pixel delta) stays latched as trackpad
+  assert.equal(isTrackpad({ deltaMode: 0, deltaX: 0, deltaY: 80, wheelDeltaY: -240 }, 2016), true);
+  assert.equal(isTrackpad({ deltaMode: 0, deltaX: -1, deltaY: 54 }, 2032), true);
+  assert.equal(isTrackpad({ deltaMode: 0, deltaX: 0, deltaY: 14.5, wheelDeltaY: -43 }, 2048), true);
 
-  assert.equal(events[1].title, 'Lab Reflection Discussion');
-  assert.equal(events[1].courseName, 'AP Physics 1');
-  assert.equal(events[1].itemType, 'EVENT');
-  assert.equal(events[1].isAllDay, true);
-
-  const snap = convertIcsEventsToWorkspaceSnapshot(events);
-  assert.equal(snap.courses.length, 2);
-  assert.equal(snap.items.length, 2);
-  assert.equal(snap.items[0].itemType, 'QUIZ');
-  assert.equal(snap.items[1].allDay, true);
+  // After gesture pause, a clean mouse wheel detent resumes mouse classification
+  assert.equal(isTrackpad({ deltaMode: 0, deltaX: 0, deltaY: 100, wheelDeltaY: -120 }, 2600), false);
 });
 
-test('ICS helper functions handle bracket splitting, malformed inputs, and export round-trip', () => {
-  assert.deepEqual(splitCanvasBracketSummary('Essay Draft [ENG-101]'), {
-    title: 'Essay Draft',
-    courseName: 'ENG-101'
-  });
-  assert.deepEqual(splitCanvasBracketSummary('Plain Event'), {
-    title: 'Plain Event',
-    courseName: 'Canvas Calendar'
-  });
-  assert.equal(parseIcsDateTime('not-a-date'), null);
-  assert.deepEqual(parseIcsFeed(''), []);
-
-  const seed = buildDefaultLocalSeed(Date.UTC(2026, 11, 19, 10, 0, 0));
-  const exported = buildWorkspaceIcsExport({
-    classes: seed.classes,
-    items: seed.items,
-    courses: seed.courses,
-    nowMs: Date.UTC(2026, 11, 19, 10, 0, 0)
-  });
-  assert.match(exported, /^BEGIN:VCALENDAR/);
-  assert.match(exported, /END:VCALENDAR$/);
-  assert.match(exported, /RRULE:FREQ=WEEKLY;BYDAY=/);
-  const reParsed = parseIcsFeed(exported);
-  assert.ok(reParsed.length >= seed.classes.length, 'exported ICS should parse back cleanly');
-});
-
-/* ---------- 3. LOCAL WORKSPACE SEED & BACKUP RESTORE ---------- */
+/* ---------- 2. LOCAL WORKSPACE SEED & BACKUP RESTORE ---------- */
 
 test('Local workspace seed, empty reset, and JSON backup restore validate safely', () => {
   const seed = buildDefaultLocalSeed();

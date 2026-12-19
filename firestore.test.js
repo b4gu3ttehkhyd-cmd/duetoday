@@ -576,7 +576,6 @@ test("CanvasIntegration: owner CRUD succeeds on doc 'canvas'; list, invalid payl
     mode: "CANVAS_API",
     schoolHost: "hkaa.instructure.com",
     accessToken: "",
-    icsFeedUrl: "",
     proxyUrl: "",
     studentName: "Alice Student",
     lastSyncMillis: Date.now() - 5000,

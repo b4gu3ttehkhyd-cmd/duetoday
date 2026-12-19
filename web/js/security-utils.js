@@ -100,7 +100,7 @@ export function sanitizeDisplayName(raw, maxLength = MAX_DISPLAY_NAME_LENGTH) {
 }
 
 /**
- * Sanitizes untrusted imported text (ICS titles, descriptions, schedule text) with explicit bounds.
+ * Sanitizes untrusted imported text (titles, descriptions, schedule text) with explicit bounds.
  */
 export function sanitizeImportedText(raw, maxLength = 500, { preserveNewlines = false } = {}) {
   let str = String(raw ?? '');
@@ -142,7 +142,7 @@ export function safeJsonParse(rawText, { maxLength = 2_000_000, fallback = null 
 }
 
 /**
- * Linear-time parser for Canvas ICS summary lines of the form "Title [Course Name]"
+ * Linear-time parser for Canvas summary lines of the form "Title [Course Name]"
  * without backtracking regexes.
  */
 export function splitCanvasBracketSummary(rawSummary) {

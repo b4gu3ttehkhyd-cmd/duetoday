@@ -8,7 +8,6 @@ import com.example.ai.ScreenAssistUiState
 import com.example.data.cloud.AiAccessReason
 import com.example.data.cloud.evaluateAiAccess
 import com.example.data.cloud.isAdminAiEmail
-import com.example.data.remote.IcsFeedParser
 import com.example.data.security.UrlSecurityValidator
 import com.example.data.workspace.GoogleWorkspaceSyncManager
 import com.example.widgets.DueTodayWidgetKind
@@ -37,32 +36,6 @@ import java.net.UnknownHostException
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class SecurityHardeningTest {
-
-    @Test
-    fun `M2 ICS unfolding runs linearly on 5000 continuation lines and rejects over-2MB feed`() {
-        val sb = StringBuilder()
-        sb.append("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:evt1\nSUMMARY:Essay [HIST-101]\nDTSTART:20261220T120000Z\nDESCRIPTION:")
-        repeat(5000) { idx ->
-            sb.append("seg").append(idx).append("\r\n ")
-        }
-        sb.append("\nEND:VEVENT\nEND:VCALENDAR\n")
-
-        val t0 = System.nanoTime()
-        val parsed = IcsFeedParser.parse(sb.toString())
-        val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
-        assertTrue("Expected linear unfolding (<500ms), got ${elapsedMs}ms", elapsedMs < 500L)
-        assertEquals(1, parsed.size)
-        assertEquals("Essay", parsed.first().title)
-
-        val oversized = "X".repeat(2_050_000)
-        var threw = false
-        try {
-            IcsFeedParser.parse(oversized)
-        } catch (_: IllegalArgumentException) {
-            threw = true
-        }
-        assertTrue("Expected IllegalArgumentException for >2MB feed", threw)
-    }
 
     @Test
     fun `L1 OCR dimension bounds cap longest edge and total pixel budget`() {
@@ -126,11 +99,6 @@ class SecurityHardeningTest {
     @Test
     fun `L6 and L7 UrlSecurityValidator blocks private hosts, metadata IPs, private DNS, and unsafe or token-leaking redirects while preserving HKAA Canvas`() {
         assertTrue(UrlSecurityValidator.normalizeAndValidateCanvasBaseUrl("hkaa.instructure.com").isSuccess)
-        assertTrue(
-            UrlSecurityValidator.normalizeAndValidateIcsUrl(
-                "https://hkaa.instructure.com/feeds/calendars/user_abc.ics"
-            ).isSuccess
-        )
 
         val blockedUrls = listOf(
             "http://hkaa.instructure.com",
@@ -144,7 +112,7 @@ class SecurityHardeningTest {
             "https://[::ffff:127.0.0.1]/"
         )
         for (bad in blockedUrls) {
-            assertTrue("Expected blocked URL: $bad", UrlSecurityValidator.normalizeAndValidateIcsUrl(bad).isFailure)
+            assertTrue("Expected blocked URL: $bad", UrlSecurityValidator.normalizeAndValidateCanvasBaseUrl(bad).isFailure)
         }
 
         // DNS check blocks public domain resolving to metadata IP 169.254.169.254
@@ -180,7 +148,7 @@ class SecurityHardeningTest {
         try {
             UrlSecurityValidator.executeWithSafeRedirects(
                 redirectToPrivateClient,
-                Request.Builder().url("https://hkaa.instructure.com/feeds/calendars/test.ics".toHttpUrl()).build()
+                Request.Builder().url("https://hkaa.instructure.com/api/v1/courses".toHttpUrl()).build()
             ).close()
         } catch (_: IOException) {
             redirectBlocked = true
@@ -200,7 +168,7 @@ class SecurityHardeningTest {
                         .protocol(Protocol.HTTP_1_1)
                         .code(302)
                         .message("Found")
-                        .header("Location", "https://cdn.instructure.com/calendar.ics")
+                        .header("Location", "https://cdn.instructure.com/api/v1/courses")
                         .body("".toResponseBody())
                         .build()
                 } else {
@@ -211,7 +179,7 @@ class SecurityHardeningTest {
                         .protocol(Protocol.HTTP_1_1)
                         .code(200)
                         .message("OK")
-                        .body("BEGIN:VCALENDAR\nEND:VCALENDAR".toResponseBody())
+                        .body("[]".toResponseBody())
                         .build()
                 }
             }
@@ -219,7 +187,7 @@ class SecurityHardeningTest {
         val okRes = UrlSecurityValidator.executeWithSafeRedirects(
             crossOriginClient,
             Request.Builder()
-                .url("https://hkaa.instructure.com/calendar.ics".toHttpUrl())
+                .url("https://hkaa.instructure.com/api/v1/courses".toHttpUrl())
                 .header("Authorization", "Bearer secret_token")
                 .header("Cookie", "session=secret")
                 .build(),

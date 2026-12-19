@@ -132,7 +132,6 @@ export function normalizeCanvasConnectionRecord(raw) {
     schoolHost: normalizeCanvasHost(raw.schoolHost || ''),
     accessToken,
     proxyUrl: '',
-    icsFeedUrl: '',
     studentName: String(raw.studentName || '').trim(),
     lastSyncMillis: Number(raw.lastSyncMillis) || 0,
     autoSyncEnabled: raw.autoSyncEnabled !== false,

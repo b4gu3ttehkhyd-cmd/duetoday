@@ -433,7 +433,7 @@
         },
         "mode": {
           "type": "string",
-          "enum": ["CANVAS_API", "ICS_FEED"],
+          "enum": ["CANVAS_API"],
           "description": "Active Canvas connection type."
         },
         "schoolHost": {
@@ -442,11 +442,7 @@
         },
         "accessToken": {
           "type": "string",
-          "description": "Canvas Personal Access Token (owner-private; empty for ICS_FEED)."
-        },
-        "icsFeedUrl": {
-          "type": "string",
-          "description": "Canvas Calendar .ics feed URL (owner-private; empty for CANVAS_API)."
+          "description": "Canvas Personal Access Token (owner-private; kept empty in Firestore)."
         },
         "proxyUrl": {
           "type": "string",
@@ -480,7 +476,6 @@
         "mode",
         "schoolHost",
         "accessToken",
-        "icsFeedUrl",
         "proxyUrl",
         "studentName",
         "lastSyncMillis",
