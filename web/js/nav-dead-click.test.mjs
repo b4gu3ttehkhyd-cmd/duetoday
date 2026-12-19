@@ -835,3 +835,136 @@ test('real handler dispatch: mobile dock taps, jitter, wheel + tap, drags, and l
   assert.equal(dom.window._captureLog.some((c) => c.phase === 'pointermove'), true);
   assert.equal(dom.window._captureLog.some((c) => c.phase === 'pointerdown'), false);
 });
+
+test('real handler dispatch: dragging desktop rail and mobile dock switches tabs immediately during drag as pill passes each tab', async () => {
+  const dom = createMockDOM();
+  dom.setGlobals();
+  const { enhanceLiquidGlassSliders, getLiquidGlassBottomNav } = await import(
+    './liquid-glass-nav.js?test=live-drag-switch'
+  );
+
+  // 1. Desktop rail live drag: Today (0) -> Classes (1) -> Due (2) -> Focus (3) before pointerup
+  let railActive = 'today';
+  const railSwitches = [];
+  const { root, buttons } = dom.buildDesktopRail('desktop-rail-live-drag', RAIL_TABS, (id) => {
+    railActive = id;
+    railSwitches.push(id);
+  });
+  enhanceLiquidGlassSliders(root);
+
+  const dispatchRail = (type, init) => {
+    const cap = dom.window._capturedPointers.get(init.pointerId) || buttons[0];
+    cap.dispatchEvent({
+      type,
+      target: cap,
+      currentTarget: cap,
+      bubbles: true,
+      cancelable: true,
+      isTrusted: true,
+      pointerId: init.pointerId,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: type === 'pointerup' ? 0 : 1,
+      clientX: init.x,
+      clientY: init.y,
+      preventDefault() {},
+      stopPropagation() {},
+      stopImmediatePropagation() {},
+      _isPropStopped: () => false,
+      _isImmediateStopped: () => false
+    });
+  };
+
+  dispatchRail('pointerdown', { pointerId: 301, x: 50, y: buttons[0]._rect.top + 22 });
+  assert.equal(railActive, 'today');
+
+  // Drag past Classes (1) -> switches immediately BEFORE pointerup
+  dispatchRail('pointermove', { pointerId: 301, x: 50, y: buttons[1]._rect.top + 22 });
+  assert.equal(railActive, 'classes', 'Desktop rail must switch to classes immediately during drag');
+
+  // Continue dragging past Due (2) -> switches immediately BEFORE pointerup
+  dispatchRail('pointermove', { pointerId: 301, x: 50, y: buttons[2]._rect.top + 22 });
+  assert.equal(railActive, 'due', 'Desktop rail must switch to due immediately during drag');
+
+  // Continue dragging past Focus (3) -> switches immediately BEFORE pointerup
+  dispatchRail('pointermove', { pointerId: 301, x: 50, y: buttons[3]._rect.top + 22 });
+  assert.equal(railActive, 'focus', 'Desktop rail must switch to focus immediately during drag');
+  assert.deepEqual(railSwitches, ['classes', 'due', 'focus']);
+
+  // Release on Focus -> stays Focus with no duplicate switch
+  dispatchRail('pointerup', { pointerId: 301, x: 50, y: buttons[3]._rect.top + 22 });
+  assert.equal(railActive, 'focus');
+  assert.deepEqual(railSwitches, ['classes', 'due', 'focus']);
+
+  // 2. Mobile dock live drag: Today (0) -> Classes (1) -> Due (2) before pointerup
+  const dockTabs = [
+    { id: 'today', label: 'Today', icon: 'today' },
+    { id: 'classes', label: 'Classes', icon: 'classes' },
+    { id: 'due', label: 'Due', icon: 'due' },
+    { id: 'focus', label: 'Focus', icon: 'timer' },
+    { id: 'notes', label: 'Notes', icon: 'notes' }
+  ];
+  let dockActive = 'today';
+  const dockSwitches = [];
+  const wrap = getLiquidGlassBottomNav({
+    tabs: dockTabs,
+    activeTab: dockActive,
+    focusRunning: false,
+    theme: 'dark',
+    onSelectTab: (id) => {
+      dockActive = id;
+      dockSwitches.push(id);
+    },
+    scrollContainer: null
+  });
+  dom.body.appendChild(wrap);
+  const dock = wrap.querySelector('.lg-dock');
+  const dockButtons = dock.querySelectorAll('button');
+  dock.offsetWidth = 350;
+  dock.offsetHeight = 64;
+  dock.clientWidth = 350;
+  dock.clientHeight = 64;
+  dock._rect = { left: 20, top: 700, width: 350, height: 64, right: 370, bottom: 764 };
+  dockButtons.forEach((b, i) => {
+    b.offsetLeft = 6 + i * 68;
+    b.offsetWidth = 66;
+    b.offsetTop = 6;
+    b.offsetHeight = 52;
+    b._rect = { left: 26 + i * 68, top: 706, width: 66, height: 52, right: 92 + i * 68, bottom: 758 };
+  });
+  dom.advanceTime(60);
+
+  const dispatchDock = (type, init) => {
+    const cap = dom.window._capturedPointers.get(init.pointerId) || dockButtons[0];
+    cap.dispatchEvent({
+      type,
+      target: cap,
+      currentTarget: cap,
+      bubbles: true,
+      cancelable: true,
+      isTrusted: true,
+      pointerId: init.pointerId,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: type === 'pointerup' ? 0 : 1,
+      clientX: init.x,
+      clientY: init.y,
+      preventDefault() {},
+      stopPropagation() {},
+      stopImmediatePropagation() {},
+      _isPropStopped: () => false,
+      _isImmediateStopped: () => false
+    });
+  };
+
+  dispatchDock('pointerdown', { pointerId: 302, x: dockButtons[0]._rect.left + 33, y: 730 });
+  dispatchDock('pointermove', { pointerId: 302, x: dockButtons[1]._rect.left + 33, y: 730 });
+  assert.equal(dockActive, 'classes', 'Mobile dock must switch to classes immediately during drag');
+  dispatchDock('pointermove', { pointerId: 302, x: dockButtons[2]._rect.left + 33, y: 730 });
+  assert.equal(dockActive, 'due', 'Mobile dock must switch to due immediately during drag');
+  assert.deepEqual(dockSwitches, ['classes', 'due']);
+
+  dispatchDock('pointerup', { pointerId: 302, x: dockButtons[2]._rect.left + 33, y: 730 });
+  assert.equal(dockActive, 'due');
+  assert.deepEqual(dockSwitches, ['classes', 'due']);
+});

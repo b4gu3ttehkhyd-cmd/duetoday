@@ -10,6 +10,7 @@ import {
   measureSpringSettleMs
 } from '../web/js/android-springs.js';
 import { createWheelInputClassifier } from '../web/js/rubber-band.js';
+import { resolveHorizontalContainerWheelDelta } from '../web/js/wheel-scroll.js';
 import {
   buildDefaultLocalSeed,
   buildEmptyLocalWorkspace,
@@ -117,6 +118,36 @@ test('Wheel classifier identifies trackpad scrolling while preserving discrete m
 
   // After gesture pause, a clean mouse wheel detent resumes mouse classification
   assert.equal(isTrackpad({ deltaMode: 0, deltaX: 0, deltaY: 100, wheelDeltaY: -120 }, 2600), false);
+});
+
+test('Horizontal pill rows scroll on discrete mouse wheel, horizontal trackpad swipe, and Shift+wheel without trapping vertical trackpad scrolling', () => {
+  // Discrete mouse wheel vertical scroll over a horizontal pill row scrolls it horizontally
+  assert.equal(
+    resolveHorizontalContainerWheelDelta({ deltaMode: 0, deltaX: 0, deltaY: 100, shiftKey: false }, false),
+    100
+  );
+  assert.equal(
+    resolveHorizontalContainerWheelDelta({ deltaMode: 1, deltaX: 0, deltaY: -3, shiftKey: false }, false),
+    -72
+  );
+
+  // Trackpad two-finger horizontal swipe scrolls horizontally
+  assert.equal(
+    resolveHorizontalContainerWheelDelta({ deltaMode: 0, deltaX: 24, deltaY: 2, shiftKey: false }, true),
+    24
+  );
+
+  // Trackpad Shift+wheel scrolls horizontally
+  assert.equal(
+    resolveHorizontalContainerWheelDelta({ deltaMode: 0, deltaX: 0, deltaY: 30, shiftKey: true }, true),
+    30
+  );
+
+  // Trackpad vertical scroll passes through (does not trap page scrolling)
+  assert.equal(
+    resolveHorizontalContainerWheelDelta({ deltaMode: 0, deltaX: 2, deltaY: 28, shiftKey: false }, true),
+    0
+  );
 });
 
 /* ---------- 2. LOCAL WORKSPACE SEED & BACKUP RESTORE ---------- */

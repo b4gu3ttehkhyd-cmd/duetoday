@@ -1544,11 +1544,17 @@ function createLiquidGlassNavController(tabs) {
     pointerMoved = false;
     activePointerId = e.pointerId;
     startClientX = lastClientX = e.clientX;
-    startBubbleX = x;
+    const dockRect = dock.getBoundingClientRect();
+    const localX = e.clientX - dockRect.left;
+    if (localX >= x && localX <= x + w) {
+      startBubbleX = x;
+    } else {
+      startBubbleX = Math.max(5, Math.min(Math.max(5, dock.clientWidth - w - 5), localX - w * 0.5));
+    }
     wake();
   });
 
-  dock.addEventListener('pointermove', (e) => {
+  const handleDockPointerMove = (e) => {
     if (!dockPointerDown || (activePointerId !== null && e.pointerId !== activePointerId)) return;
     const deltaTotal = e.clientX - startClientX;
     if (!pointerMoved) {
@@ -1561,11 +1567,27 @@ function createLiquidGlassNavController(tabs) {
         // Ignore synthetic events
       }
     }
-    tx = Math.max(5, Math.min(dock.clientWidth - w - 5, startBubbleX + deltaTotal));
+    tx = Math.max(5, Math.min(Math.max(5, dock.clientWidth - w - 5), startBubbleX + deltaTotal));
     vx = (e.clientX - lastClientX) * 45;
     lastClientX = e.clientX;
+
+    const nearest = findDockClosestIndex(tx + w * 0.5);
+    const nearestBtn = tabButtons[nearest];
+    if (nearestBtn && nearestBtn.offsetWidth >= 4) {
+      tw = nearestBtn.offsetWidth;
+    }
+    if (nearest !== activeIdx && tabs[nearest]) {
+      activeIdx = nearest;
+      tabButtons.forEach((btn, i) => {
+        btn.setAttribute('aria-selected', i === activeIdx ? 'true' : 'false');
+        btn.classList.toggle('is-active', i === activeIdx);
+      });
+      if (typeof onSelectCb === 'function') {
+        onSelectCb(tabs[nearest].id);
+      }
+    }
     wake();
-  });
+  };
 
   const finishPointer = (e) => {
     if (!dockPointerDown) return;
@@ -1588,17 +1610,7 @@ function createLiquidGlassNavController(tabs) {
       } catch {
         // Ignore
       }
-      const bubbleCenter = tx + w * 0.5;
-      let best = activeIdx;
-      let bestDist = Infinity;
-      tabButtons.forEach((btn, i) => {
-        const center = btn.offsetLeft + btn.offsetWidth * 0.5 + 5;
-        const dist = Math.abs(bubbleCenter - center);
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = i;
-        }
-      });
+      const best = findDockClosestIndex(tx + w * 0.5);
       if (best !== activeIdx) {
         selectByIndex(best, true);
       } else {
@@ -1608,16 +1620,22 @@ function createLiquidGlassNavController(tabs) {
     }
   };
 
-  dock.addEventListener('pointerup', finishPointer);
-  dock.addEventListener('pointercancel', () => {
+  const handleDockPointerCancel = (e) => {
     if (!dockPointerDown) return;
+    if (activePointerId !== null && e.pointerId !== undefined && e.pointerId !== activePointerId) {
+      return;
+    }
     dockPointerDown = false;
     dragging = false;
     pointerMoved = false;
     activePointerId = null;
     measureTabGeometry(false);
     wake();
-  });
+  };
+
+  window.addEventListener('pointermove', handleDockPointerMove, { passive: true });
+  window.addEventListener('pointerup', finishPointer);
+  window.addEventListener('pointercancel', handleDockPointerCancel);
 
   tabButtons.forEach((btn, idx) => {
     btn.addEventListener('keydown', (e) => {
@@ -1768,6 +1786,7 @@ function ensureGlobalSliderDragListeners() {
     'pointermove',
     (e) => {
       if (!activeSliderDrag || e.pointerId !== activeSliderDrag.pointerId) return;
+      if (activeSliderDrag.lastEvent === e) return;
       if (typeof activeSliderDrag.handleMove === 'function') {
         activeSliderDrag.handleMove(e);
       }
@@ -2439,6 +2458,7 @@ function attachLiquidGlassSlider(track) {
     if (activeSliderDrag && activeSliderDrag.sliderId === sliderId) {
       activeSliderDrag.lastClientPos = lastClientPos;
       activeSliderDrag.dragVelocity = dragVelocity;
+      activeSliderDrag.lastEvent = e;
     }
 
     const nextPos = Math.max(bounds.minPos, Math.min(bounds.maxPos - w, startThumbPos + deltaPos));
@@ -2453,6 +2473,27 @@ function attachLiquidGlassSlider(track) {
     setHoverHighlight(nearest);
     applyThumbTransform();
     saveState(nearest);
+
+    // Switch tab/page immediately during the drag as the pill passes each tab
+    if (
+      activeSliderDrag &&
+      activeSliderDrag.sliderId === sliderId &&
+      nearest !== activeSliderDrag.lastTriggeredIdx
+    ) {
+      const targetBtn = buttons[nearest];
+      const isLocked = Boolean(targetBtn && targetBtn.dataset.locked === '1');
+      if (targetBtn && !isLocked) {
+        activeSliderDrag.lastTriggeredIdx = nearest;
+        activeIdx = nearest;
+        if (nearestGeom) {
+          tx = nearestGeom.start;
+          tw = nearestGeom.size;
+        }
+        saveState(nearest);
+        targetBtn.click();
+      }
+    }
+
     startLoop();
   }
 
@@ -2493,6 +2534,7 @@ function attachLiquidGlassSlider(track) {
         lastClientPos,
         dragVelocity: 0,
         lastTriggeredIdx: wasInactive ? -1 : activeIdx,
+        lastEvent: e,
         handleMove: handleLiveDragMove,
         handleEnd: finishDrag
       };

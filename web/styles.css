@@ -2859,10 +2859,38 @@ a:hover {
   min-height: 46px;
   overflow-x: auto;
   overflow-y: hidden;
+  overscroll-behavior-x: none;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  cursor: grab;
   padding: 4px 2px;
   scroll-padding-inline: 2px;
   scrollbar-width: none;
+}
+
+.chip-scroll.is-h-dragging,
+.theme-preset-strip.is-h-dragging,
+.ws-widget-tabs.is-h-dragging,
+.is-h-dragging {
+  cursor: grabbing !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.is-h-dragging * {
+  cursor: grabbing !important;
+}
+
+.h-rb-active > * {
+  transform: translate3d(var(--h-rb-x, 0px), 0, 0);
+  will-change: transform;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .h-rb-active > * {
+    transform: none !important;
+  }
 }
 
 .card > .chip-scroll {
@@ -10118,6 +10146,10 @@ body.no-webgl #app-root :is(
   display: flex;
   gap: 8px;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: none;
+  -webkit-overflow-scrolling: touch;
+  cursor: grab;
   padding: 2px 0 6px;
   scrollbar-width: none;
 }
@@ -13135,6 +13167,10 @@ body:not(.no-webgl) #app-root .switch.on {
   display: flex;
   gap: 8px;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: none;
+  -webkit-overflow-scrolling: touch;
+  cursor: grab;
   padding: 2px 0 6px;
   scrollbar-width: none;
 }

@@ -20,7 +20,7 @@ import {
 
 const activeControllers = new WeakMap();
 
-function isInteractiveScrollChild(target, scrollEl) {
+function isInteractiveScrollChild(target, scrollEl, { includeHorizontalScrollers = false } = {}) {
   let node = target instanceof Element ? target : null;
   while (node && node !== scrollEl) {
     if (
@@ -34,6 +34,12 @@ function isInteractiveScrollChild(target, scrollEl) {
     const oy = style.overflowY;
     if ((oy === 'auto' || oy === 'scroll') && node.scrollHeight > node.clientHeight + 4) {
       return true;
+    }
+    if (includeHorizontalScrollers) {
+      const ox = style.overflowX;
+      if ((ox === 'auto' || ox === 'scroll') && node.scrollWidth > node.clientWidth + 1) {
+        return true;
+      }
     }
     node = node.parentElement;
   }
@@ -347,7 +353,7 @@ export function attachRubberBandOverscroll(scrollEl, contentEl) {
   const onWheel = (e) => {
     if (destroyed || isReducedMotionPreferred()) return;
     if (e.ctrlKey || e.defaultPrevented) return;
-    if (isInteractiveScrollChild(e.target, scrollEl)) return;
+    if (isInteractiveScrollChild(e.target, scrollEl, { includeHorizontalScrollers: true })) return;
 
     // Trackpad scrolling uses normal scrolling with no rubber-band overscroll;
     // discrete mouse wheel and touch keep rubber-band overscroll intact.

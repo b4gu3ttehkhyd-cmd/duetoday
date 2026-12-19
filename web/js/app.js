@@ -4850,7 +4850,6 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
   dueResultsHost = el('div', { className: 'stack-md' });
 
   const canvasState = getCanvasConnectionState();
-  const isDueIcsMode = canvasState.mode === 'connected' && canvasState.connectionType === 'ics';
 
   appendNodes(
     container,
@@ -4877,7 +4876,7 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
                   onClick: () => runCanvasSync({ silent: false })
                 },
                 icon('refresh', 15),
-                state.canvasSyncing ? 'Syncing…' : isDueIcsMode ? 'Refresh Feed' : 'Sync'
+                state.canvasSyncing ? 'Syncing…' : 'Sync'
               )
             : canvasState.mode === 'synced_no_local_token'
               ? el(
@@ -7427,7 +7426,7 @@ function initMainTabSwipeGesture() {
     while (node && node !== appRoot) {
       if (
         node.matches(
-          '.lg-nav-wrapper, .lg-slider-ready, [data-lg-slider-id], input, textarea, select, [contenteditable="true"], .theme-preset-strip, .chip-row'
+          '.lg-nav-wrapper, .lg-slider-ready, [data-lg-slider-id], input, textarea, select, [contenteditable="true"], .chip-scroll, .theme-preset-strip, .ws-widget-tabs, .chip-row'
         )
       ) {
         return true;

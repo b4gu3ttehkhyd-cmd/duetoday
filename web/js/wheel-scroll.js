@@ -7,6 +7,15 @@
  * - Preserves touch, pointer drag, keyboard, and native scrollbar interactions.
  */
 
+import {
+  ANDROID_SPRINGS,
+  RUBBER_BAND_CONSTANTS,
+  computeRubberBandOffset,
+  evaluateSpringAtTime,
+  invertRubberBandOffset
+} from './android-springs.js?v=1';
+import { createWheelInputClassifier } from './rubber-band.js?v=1';
+
 const LINE_DELTA_PX = 24;
 const PAGE_DELTA_PX = 120;
 
@@ -52,6 +61,24 @@ export function normalizeWheelDelta(e, axis = 'y') {
   const mode = Number(e.deltaMode) || 0;
   const scale = mode === 1 ? LINE_DELTA_PX : mode === 2 ? PAGE_DELTA_PX : 1;
   return raw * scale;
+}
+
+/**
+ * Resolves wheel delta for a horizontal pill/scroll container:
+ * - Genuine horizontal swipe (|deltaX| > |deltaY|) or Shift+wheel always scrolls horizontally.
+ * - Discrete mouse wheels (which only have a vertical wheel, !isTrackpad) scroll horizontal
+ *   pill rows directly using deltaY.
+ * - Vertical trackpad gestures (isTrackpad && !shiftKey && |deltaY| >= |deltaX|) return 0
+ *   so vertical page scrolling on a trackpad is never trapped.
+ */
+export function resolveHorizontalContainerWheelDelta(e, isTrackpad = false) {
+  if (!e || e.ctrlKey) return 0;
+  const directX = normalizeWheelDelta(e, 'x');
+  if (directX) return directX;
+  if (!isTrackpad) {
+    return normalizeWheelDelta(e, 'y');
+  }
+  return 0;
 }
 
 /**
@@ -398,6 +425,160 @@ function handlePlainSegmentedWheel(container, e) {
   return true;
 }
 
+const hRubberBandMap = new WeakMap();
+const hSuppressClickUntilMap = new WeakMap();
+
+function getOrCreateHorizontalRubberBand(container) {
+  let rb = hRubberBandMap.get(container);
+  if (rb) return rb;
+
+  let offset = 0;
+  let velocity = 0;
+  let rawPull = 0;
+  let springRaf = 0;
+  let springStartTs = 0;
+  let springStartOffset = 0;
+  let springStartVel = 0;
+  let wheelSettleTimer = null;
+
+  const applyTransform = (val) => {
+    offset = val;
+    if (Math.abs(val) < 0.08) {
+      offset = 0;
+      container.classList.remove('h-rb-active');
+      container.style.removeProperty('--h-rb-x');
+      return;
+    }
+    container.classList.add('h-rb-active');
+    container.style.setProperty('--h-rb-x', `${val.toFixed(2)}px`);
+  };
+
+  const stopSpring = () => {
+    if (springRaf) {
+      cancelAnimationFrame(springRaf);
+      springRaf = 0;
+    }
+  };
+
+  const clearWheelTimer = () => {
+    if (wheelSettleTimer) {
+      clearTimeout(wheelSettleTimer);
+      wheelSettleTimer = null;
+    }
+  };
+
+  const snapZero = () => {
+    stopSpring();
+    clearWheelTimer();
+    rawPull = 0;
+    velocity = 0;
+    applyTransform(0);
+  };
+
+  const releaseSpring = () => {
+    stopSpring();
+    clearWheelTimer();
+    if (Math.abs(offset) < 0.1 || prefersReducedMotion()) {
+      snapZero();
+      return;
+    }
+    springStartTs = performance.now();
+    springStartOffset = offset;
+    springStartVel = Math.max(-1400, Math.min(1400, velocity * 0.35));
+    rawPull = 0;
+
+    const tick = (now) => {
+      if (!container.isConnected) {
+        springRaf = 0;
+        return;
+      }
+      const elapsedSec = Math.max(0, (now - springStartTs) / 1000);
+      const sample = evaluateSpringAtTime({
+        initialValue: springStartOffset,
+        targetValue: 0,
+        initialVelocity: springStartVel,
+        timeSeconds: elapsedSec,
+        stiffness: ANDROID_SPRINGS.rubberBandRelease.stiffness,
+        damping: ANDROID_SPRINGS.rubberBandRelease.damping,
+        mass: 1
+      });
+      const crossedZero =
+        (springStartOffset > 0 && sample.value < 0) ||
+        (springStartOffset < 0 && sample.value > 0);
+      if (
+        crossedZero ||
+        elapsedSec > 1.2 ||
+        (Math.abs(sample.value) <= RUBBER_BAND_CONSTANTS.SETTLE_EPSILON_PX &&
+          Math.abs(sample.velocity) <= RUBBER_BAND_CONSTANTS.SETTLE_VELOCITY_EPSILON)
+      ) {
+        springRaf = 0;
+        velocity = 0;
+        applyTransform(0);
+        return;
+      }
+      velocity = sample.velocity;
+      applyTransform(sample.value);
+      springRaf = requestAnimationFrame(tick);
+    };
+
+    springRaf = requestAnimationFrame(tick);
+  };
+
+  rb = {
+    get offset() {
+      return offset;
+    },
+    get rawPull() {
+      return rawPull;
+    },
+    setPull(nextRaw, dtSec = 0.016) {
+      if (prefersReducedMotion()) {
+        snapZero();
+        return;
+      }
+      stopSpring();
+      clearWheelTimer();
+      const span = Math.max(120, container.clientWidth || 320);
+      const maxRaw = Math.min(220, span * 0.48);
+      rawPull = Math.max(-maxRaw, Math.min(maxRaw, nextRaw));
+      const nextOffset = computeRubberBandOffset(rawPull, span);
+      velocity = (nextOffset - offset) / Math.max(0.008, dtSec);
+      applyTransform(nextOffset);
+    },
+    pushWheelImpulse(impulse) {
+      if (prefersReducedMotion()) {
+        snapZero();
+        return;
+      }
+      stopSpring();
+      clearWheelTimer();
+      const span = Math.max(120, container.clientWidth || 320);
+      if (rawPull === 0 && offset !== 0) {
+        rawPull = invertRubberBandOffset(offset, span);
+      }
+      const nextRaw = rawPull + impulse;
+      if ((rawPull > 0 && nextRaw <= 0) || (rawPull < 0 && nextRaw >= 0)) {
+        snapZero();
+        return;
+      }
+      const maxRaw = Math.min(200, span * 0.42);
+      rawPull = Math.max(-maxRaw, Math.min(maxRaw, nextRaw));
+      const nextOffset = computeRubberBandOffset(rawPull, span);
+      velocity = (nextOffset - offset) * 12;
+      applyTransform(nextOffset);
+      wheelSettleTimer = setTimeout(() => {
+        wheelSettleTimer = null;
+        releaseSpring();
+      }, 95);
+    },
+    releaseSpring,
+    snapZero
+  };
+
+  hRubberBandMap.set(container, rb);
+  return rb;
+}
+
 function isHorizontalScrollableElement(node) {
   if (!(node instanceof Element)) return false;
   if (
@@ -416,40 +597,92 @@ function isHorizontalScrollableElement(node) {
   return ox === 'auto' || ox === 'scroll';
 }
 
-function handleHorizontalScrollContainerWheel(container, e) {
+function findHorizontalScrollContainer(target) {
+  if (!(target instanceof Element)) return null;
+  if (
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], [data-lg-slider-id], .lg-dock, .chip-scroll-hint-btn'
+    )
+  ) {
+    return null;
+  }
+  let node = target;
+  while (node && node !== document.body && node !== document.documentElement) {
+    if (isHorizontalScrollableElement(node)) return node;
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function handleHorizontalScrollContainerWheel(container, e, isTrackpad) {
   const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
   if (maxScroll <= 1) return false;
 
-  const normPx = normalizeWheelDelta(e, 'x');
+  const normPx = resolveHorizontalContainerWheelDelta(e, isTrackpad);
   if (!normPx) return false;
 
-  const existing = scrollAnimMap.get(container);
-  const currentPos = container.scrollLeft;
-  const currentTarget = existing ? existing.target : currentPos;
+  const rb = getOrCreateHorizontalRubberBand(container);
 
-  // Release wheel at start/end so the page scrolls normally instead of trapping the wheel
-  if (normPx > 0 && currentPos >= maxScroll - 0.75 && currentTarget >= maxScroll - 0.75) {
-    cancelScrollAnim(container);
-    return false;
-  }
-  if (normPx < 0 && currentPos <= 0.75 && currentTarget <= 0.75) {
-    cancelScrollAnim(container);
-    return false;
+  // Trackpad scrolling gets normal horizontal scrolling with NO rubber-band overscroll.
+  if (isTrackpad) {
+    if (rb.offset !== 0) {
+      rb.snapZero();
+    }
+    const existing = scrollAnimMap.get(container);
+    const currentPos = container.scrollLeft;
+    const currentTarget = existing ? existing.target : currentPos;
+    if (normPx > 0 && currentPos >= maxScroll - 0.75 && currentTarget >= maxScroll - 0.75) {
+      cancelScrollAnim(container);
+      // Prevent browser horizontal overscroll/back-swipe bounce while keeping zero rubber-band
+      e.preventDefault();
+      e.stopPropagation();
+      return true;
+    }
+    if (normPx < 0 && currentPos <= 0.75 && currentTarget <= 0.75) {
+      cancelScrollAnim(container);
+      e.preventDefault();
+      e.stopPropagation();
+      return true;
+    }
+  } else {
+    // Discrete mouse wheel keeps Android horizontal rubber-band overscroll at bounds.
+    const currentPos = container.scrollLeft;
+    const atLeft = currentPos <= 0.75;
+    const atRight = currentPos >= maxScroll - 0.75;
+    const pushingPastLeft = atLeft && normPx < 0;
+    const pushingPastRight = atRight && normPx > 0;
+    const pullingOpposite = (rb.offset > 0 && normPx > 0) || (rb.offset < 0 && normPx < 0);
+
+    if (pushingPastLeft || pushingPastRight || pullingOpposite) {
+      cancelScrollAnim(container);
+      e.preventDefault();
+      e.stopPropagation();
+      const impulse = Math.max(-56, Math.min(56, -normPx * 0.42));
+      rb.pushWheelImpulse(impulse);
+      return true;
+    }
+    if (rb.offset !== 0) {
+      rb.releaseSpring();
+    }
   }
 
   e.preventDefault();
   e.stopPropagation();
 
-  const stepPx = computeScrollWheelStepPx(normPx, maxScroll);
+  const stepPx = isTrackpad
+    ? Math.max(-96, Math.min(96, normPx * 1.15))
+    : computeScrollWheelStepPx(normPx, maxScroll, { softKnee: 36, maxDelta: 96, gain: 0.95, hardCapPx: 88 });
   if (!stepPx) return true;
 
   if (prefersReducedMotion()) {
-    container.scrollLeft = Math.max(0, Math.min(maxScroll, currentPos + stepPx));
+    container.scrollLeft = Math.max(0, Math.min(maxScroll, container.scrollLeft + stepPx));
     return true;
   }
 
   bindScrollCancelListeners(container);
 
+  const existing = scrollAnimMap.get(container);
+  const currentPos = container.scrollLeft;
   let state = existing;
   if (!state) {
     state = {
@@ -460,12 +693,11 @@ function handleHorizontalScrollContainerWheel(container, e) {
     };
     scrollAnimMap.set(container, state);
   } else if (Math.abs(container.scrollLeft - state.pos) > 2) {
-    // Sync if external scroll (e.g., hint button or programmatic scroll) moved scrollLeft
     state.pos = container.scrollLeft;
     state.target = container.scrollLeft;
   }
 
-  const maxLead = Math.min(130, Math.max(48, maxScroll * 0.45));
+  const maxLead = Math.min(180, Math.max(64, maxScroll * 0.55));
   const rawNextTarget = state.target + stepPx;
   const leadClamped = Math.max(
     state.pos - maxLead,
@@ -473,7 +705,7 @@ function handleHorizontalScrollContainerWheel(container, e) {
   );
   state.target = Math.max(0, Math.min(maxScroll, leadClamped));
 
-  const maxSpeedPerSec = Math.min(920, Math.max(320, container.clientWidth * 1.15));
+  const maxSpeedPerSec = Math.min(1100, Math.max(380, container.clientWidth * 1.4));
 
   const tick = (now) => {
     const s = scrollAnimMap.get(container);
@@ -483,7 +715,6 @@ function handleHorizontalScrollContainerWheel(container, e) {
     }
     s.raf = 0;
 
-    // Abort smoothly if native scrollbar / touch moved scrollLeft externally
     if (Math.abs(container.scrollLeft - s.pos) > 3) {
       scrollAnimMap.delete(container);
       return;
@@ -495,7 +726,7 @@ function handleHorizontalScrollContainerWheel(container, e) {
     const dt = (now - s.lastTs) / 1000;
     s.lastTs = now;
 
-    s.pos = stepCriticallyDamped(s.pos, s.target, dt, 14, maxSpeedPerSec);
+    s.pos = stepCriticallyDamped(s.pos, s.target, dt, 16, maxSpeedPerSec);
     container.scrollLeft = s.pos;
 
     if (Math.abs(s.target - s.pos) > 0.4) {
@@ -513,9 +744,287 @@ function handleHorizontalScrollContainerWheel(container, e) {
   return true;
 }
 
+function initHorizontalPointerDragAndTouchRubberBand() {
+  // Capture-phase click guard: suppress click ONLY immediately after an actual horizontal drag,
+  // so plain clicks/taps on any pill always select it normally.
+  window.addEventListener(
+    'click',
+    (e) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) return;
+      let node = target;
+      while (node && node !== document.body && node !== document.documentElement) {
+        const until = hSuppressClickUntilMap.get(node);
+        if (until && performance.now() < until) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
+        node = node.parentElement;
+      }
+    },
+    true
+  );
+
+  // Mouse / pen click-and-drag horizontal scrolling with momentum & edge rubber-band
+  let activeDrag = null;
+
+  window.addEventListener('pointerdown', (e) => {
+    // Touch uses native horizontal scrolling + touch rubber-band handler below.
+    if (e.pointerType === 'touch') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    const container = findHorizontalScrollContainer(e.target);
+    if (!container) return;
+
+    const rb = getOrCreateHorizontalRubberBand(container);
+    cancelScrollAnim(container);
+
+    activeDrag = {
+      container,
+      rb,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      dragAnchorX: e.clientX,
+      startScrollLeft: container.scrollLeft,
+      lastX: e.clientX,
+      lastTs: performance.now(),
+      vx: 0,
+      dragging: false
+    };
+  });
+
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+      const { container, rb } = activeDrag;
+      if (!container.isConnected) {
+        activeDrag = null;
+        return;
+      }
+
+      const dx = e.clientX - activeDrag.startX;
+      const dy = e.clientY - activeDrag.startY;
+      const now = performance.now();
+      const dt = Math.max(0.008, (now - activeDrag.lastTs) / 1000);
+
+      if (!activeDrag.dragging) {
+        if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+          activeDrag = null;
+          return;
+        }
+        if (Math.abs(dx) < 5) return;
+
+        activeDrag.dragging = true;
+        activeDrag.dragAnchorX = e.clientX;
+        activeDrag.startScrollLeft = container.scrollLeft;
+        activeDrag.lastX = e.clientX;
+        activeDrag.lastTs = now;
+        container.classList.add('is-h-dragging');
+      }
+
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+
+      const moveDx = e.clientX - activeDrag.lastX;
+      activeDrag.vx = activeDrag.vx * 0.45 + (moveDx / dt) * 0.55;
+      activeDrag.lastX = e.clientX;
+      activeDrag.lastTs = now;
+
+      const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+      const desired = activeDrag.startScrollLeft - (e.clientX - activeDrag.dragAnchorX);
+
+      if (desired < 0) {
+        container.scrollLeft = 0;
+        rb.setPull(-desired, dt);
+      } else if (desired > maxScroll) {
+        container.scrollLeft = maxScroll;
+        rb.setPull(maxScroll - desired, dt);
+      } else {
+        if (rb.offset !== 0) rb.snapZero();
+        container.scrollLeft = desired;
+      }
+    },
+    { passive: false }
+  );
+
+  const finishPointerDrag = (e) => {
+    if (!activeDrag || (e.pointerId !== undefined && e.pointerId !== activeDrag.pointerId)) return;
+    const drag = activeDrag;
+    activeDrag = null;
+    drag.container.classList.remove('is-h-dragging');
+
+    if (!drag.dragging) return;
+
+    hSuppressClickUntilMap.set(drag.container, performance.now() + 260);
+
+    if (Math.abs(drag.rb.offset) > 0.1) {
+      drag.rb.releaseSpring();
+      return;
+    }
+
+    // Smooth horizontal release inertia for mouse drag
+    if (prefersReducedMotion() || Math.abs(drag.vx) < 70) return;
+
+    const container = drag.container;
+    const rb = drag.rb;
+    let vel = -drag.vx; // scrollLeft velocity (positive = scroll right)
+    let lastTs = performance.now();
+    const state = { pos: container.scrollLeft, target: container.scrollLeft, lastTs, raf: 0 };
+    scrollAnimMap.set(container, state);
+
+    const stepInertia = (now) => {
+      if (scrollAnimMap.get(container) !== state || !container.isConnected) return;
+      state.raf = 0;
+      const dt = Math.min(0.032, Math.max(0.004, (now - lastTs) / 1000));
+      lastTs = now;
+
+      const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+      const next = container.scrollLeft + vel * dt;
+      vel *= Math.exp(-6.5 * dt);
+
+      if (next <= 0 && vel < 0) {
+        container.scrollLeft = 0;
+        scrollAnimMap.delete(container);
+        rb.setPull(Math.min(72, Math.abs(vel) * 0.045), dt);
+        rb.releaseSpring();
+        return;
+      }
+      if (next >= maxScroll && vel > 0) {
+        container.scrollLeft = maxScroll;
+        scrollAnimMap.delete(container);
+        rb.setPull(-Math.min(72, Math.abs(vel) * 0.045), dt);
+        rb.releaseSpring();
+        return;
+      }
+
+      container.scrollLeft = Math.max(0, Math.min(maxScroll, next));
+      state.pos = container.scrollLeft;
+      state.target = container.scrollLeft;
+
+      if (Math.abs(vel) > 28) {
+        state.raf = requestAnimationFrame(stepInertia);
+      } else {
+        scrollAnimMap.delete(container);
+      }
+    };
+
+    state.raf = requestAnimationFrame(stepInertia);
+  };
+
+  window.addEventListener('pointerup', finishPointerDrag);
+  window.addEventListener('pointercancel', finishPointerDrag);
+
+  // Touch horizontal rubber-band overscroll at left/right boundaries (touch keeps rubber-band!)
+  let activeTouch = null;
+
+  window.addEventListener(
+    'touchstart',
+    (e) => {
+      if (prefersReducedMotion() || !e.touches || e.touches.length !== 1) return;
+      const container = findHorizontalScrollContainer(e.target);
+      if (!container) return;
+      const rb = getOrCreateHorizontalRubberBand(container);
+      const touch = e.touches[0];
+      activeTouch = {
+        container,
+        rb,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        lastX: touch.clientX,
+        lastTs: performance.now(),
+        pulling: Math.abs(rb.offset) > 0.5,
+        rawPull:
+          Math.abs(rb.offset) > 0.5
+            ? invertRubberBandOffset(rb.offset, Math.max(120, container.clientWidth || 320))
+            : 0
+      };
+    },
+    { passive: true }
+  );
+
+  window.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!activeTouch || !e.touches || e.touches.length !== 1) return;
+      const { container, rb } = activeTouch;
+      if (!container.isConnected) {
+        activeTouch = null;
+        return;
+      }
+      const touch = e.touches[0];
+      const dx = touch.clientX - activeTouch.lastX;
+      const totalDx = touch.clientX - activeTouch.startX;
+      const totalDy = touch.clientY - activeTouch.startY;
+      const now = performance.now();
+      const dt = Math.max(0.008, (now - activeTouch.lastTs) / 1000);
+      activeTouch.lastX = touch.clientX;
+      activeTouch.lastTs = now;
+
+      if (!activeTouch.pulling && Math.abs(totalDy) > Math.abs(totalDx) * 1.15 && Math.abs(totalDy) > 8) {
+        activeTouch = null;
+        return;
+      }
+
+      const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+      const atLeft = container.scrollLeft <= 1;
+      const atRight = container.scrollLeft >= maxScroll - 1;
+      const pullingLeftEdge = atLeft && dx > 0;
+      const pullingRightEdge = atRight && dx < 0;
+
+      if (!activeTouch.pulling) {
+        if (pullingLeftEdge || pullingRightEdge) {
+          activeTouch.pulling = true;
+          activeTouch.rawPull = dx;
+        } else {
+          return;
+        }
+      } else {
+        const nextRaw = activeTouch.rawPull + dx;
+        if (
+          (activeTouch.rawPull > 0 && nextRaw <= 0) ||
+          (activeTouch.rawPull < 0 && nextRaw >= 0)
+        ) {
+          activeTouch.rawPull = 0;
+          activeTouch.pulling = false;
+          rb.snapZero();
+          return;
+        }
+        activeTouch.rawPull = nextRaw;
+      }
+
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+      rb.setPull(activeTouch.rawPull, dt);
+    },
+    { passive: false }
+  );
+
+  const finishTouch = () => {
+    if (!activeTouch) return;
+    const { rb } = activeTouch;
+    activeTouch = null;
+    if (Math.abs(rb.offset) > 0.1) {
+      rb.releaseSpring();
+    } else {
+      rb.snapZero();
+    }
+  };
+
+  window.addEventListener('touchend', finishTouch, { passive: true });
+  window.addEventListener('touchcancel', finishTouch, { passive: true });
+}
+
 export function initGlobalHoverWheelScrolling() {
   if (globalHoverWheelBound || typeof window === 'undefined') return;
   globalHoverWheelBound = true;
+
+  const isTrackpadWheel = createWheelInputClassifier();
+  initHorizontalPointerDragAndTouchRubberBand();
 
   window.addEventListener(
     'wheel',
@@ -524,7 +1033,9 @@ export function initGlobalHoverWheelScrolling() {
       const target = e.target;
       if (!(target instanceof Element)) return;
 
-      // Skip inside text editors / selects / Liquid Glass tracks (which handle their own wheel)
+      const isTrackpad = isTrackpadWheel(e);
+
+      // Skip inside text editors / selects
       if (target.closest('textarea, select, [contenteditable="true"]')) return;
 
       // 1. Native <input type="range"> slider (directly hovered or inside .theme-slider-row)
@@ -536,8 +1047,7 @@ export function initGlobalHoverWheelScrolling() {
         return;
       }
 
-      // If inside a Liquid Glass slider or dock that chose to let the wheel pass through
-      // (e.g. at its boundary), do NOT steal it unless an outer horizontal scroller exists.
+      // 2. Non-Liquid-Glass segmented controls & every horizontal scrollable pill/chip row
       let node = target;
       while (node && node !== document.body && node !== document.documentElement) {
         if (
@@ -547,7 +1057,7 @@ export function initGlobalHoverWheelScrolling() {
           if (handlePlainSegmentedWheel(node, e)) return;
         }
         if (isHorizontalScrollableElement(node)) {
-          if (handleHorizontalScrollContainerWheel(node, e)) return;
+          if (handleHorizontalScrollContainerWheel(node, e, isTrackpad)) return;
         }
         node = node.parentElement;
       }
