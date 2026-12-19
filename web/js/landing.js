@@ -826,7 +826,17 @@ function renderInteractiveMotionShowcase({ onOpenDemo }) {
             { className: 'stack-sm', style: { gap: '2px' } },
             el('h2', { className: 'heading-md' }, 'See Canvas sync & timetable scanning in action')
           ),
-          el('div', { className: 'segmented', role: 'tablist', 'aria-label': 'Interactive preview mode' }, tabSyncBtn, tabScanBtn)
+          el(
+            'div',
+            {
+              className: 'segmented',
+              role: 'tablist',
+              'aria-label': 'Interactive preview mode',
+              dataset: { lgSliderId: 'landing-showcase-tabs' }
+            },
+            tabSyncBtn,
+            tabScanBtn
+          )
         ),
         stageHost
       ),
@@ -1167,8 +1177,8 @@ function renderFaqSection() {
       a: 'Yes. In the Sign In dialog, choose Email & Password or One-Time Email Link instead of the Google popup. If you signed in with Google earlier on a personal device, you can set a school login password in Account → Set School Login Password (or send a one-time link to the same email) to access the exact same workspace.'
     },
     {
-      q: 'How do I disconnect Canvas, revoke my token, or export and delete my data?',
-      a: 'To stop Canvas sync, click Account → Manage Canvas → Disconnect, and delete the "DueToday" token in Canvas (Profile → Settings → Approved Integrations). Signing out wipes locally stored tokens and cached coursework immediately. Under Account → Your Data & Privacy, you can export your courses, classes, deadlines, and notes as JSON (tokens are never included) or permanently delete your workspace data and account.'
+      q: 'How do I disconnect Canvas, revoke my token, or delete my data?',
+      a: 'To stop Canvas sync, click Account → Manage Canvas → Disconnect, and delete the "DueToday" token in Canvas (Profile → Settings → Approved Integrations). Signing out wipes locally stored tokens and cached coursework immediately. Under Account → Your Data & Privacy, you can permanently delete your workspace data and account.'
     },
     {
       q: 'Why does Android show a warning when installing the APK?',

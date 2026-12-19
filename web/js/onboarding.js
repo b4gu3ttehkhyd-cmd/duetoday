@@ -244,7 +244,7 @@ export function renderOnboardingWizardModal({
           el(
             'p',
             { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.55' } },
-            'You can manage your Canvas connection, scan your timetable, export your data, or rerun this setup guide anytime from the Account tab.'
+            'You can manage your Canvas connection, scan your timetable, or rerun this setup guide anytime from the Account tab.'
           )
         )
       );

@@ -2,8 +2,10 @@ import { el, icon } from './dom.js?v=86';
 import {
   computeSliderWheelStepFraction,
   normalizeWheelDelta,
+  resolveHorizontalContainerWheelDelta,
   stepCriticallyDamped
 } from './wheel-scroll.js?v=2';
+import { createWheelInputClassifier } from './rubber-band.js?v=1';
 
 /**
  * Liquid Optics Fullscreen WebGL Engine + Persistent Floating Bottom Navigation Dock
@@ -45,7 +47,7 @@ const VS =
 const FS = `precision highp float;
 varying vec2 v;
 uniform sampler2D bg;
-uniform vec4 r;
+uniform vec4 r,fadeX;
 uniform vec2 sz;
 uniform float ior,thk,bev,dsp,frs,cst,zoom,td,spc,fres,lm,lightM,eb,mr,va,tp,radPx,am,opa;
 uniform vec3 tint,accent,ld;
@@ -92,12 +94,14 @@ void main(){
   vec2 hb=h-ins;
   float d=sd(p,hb,rd);
   float al=(1.-smoothstep(-aa,aa,d))*clamp(opa,0.,1.);
+  vec2 bu=r.xy+v*r.zw;
+  if(fadeX.z>0.)al*=smoothstep(fadeX.x,fadeX.x+fadeX.z,bu.x);
+  if(fadeX.w>0.)al*=smoothstep(fadeX.y,fadeX.y-fadeX.w,bu.x);
   if(al<=.001)discard;
 
   float minD=min(sz.x,sz.y);
   float bw=mix(5.,min(26.,minD*.44),bev)/max(sz.y,1.);
   float ed=clamp(-d/max(bw,.02),0.,1.);
-  vec2 bu=r.xy+v*r.zw;
   float br=frs*.013,thS=thk/16.;
 
   if(ed>=.995&&isD<.5){
@@ -145,7 +149,7 @@ void main(){
 }`;
 
 const UNIFORM_NAMES = [
-  'bg', 'r', 'sz', 'ior', 'thk', 'bev', 'dsp', 'frs', 'cst',
+  'bg', 'r', 'fadeX', 'sz', 'ior', 'thk', 'bev', 'dsp', 'frs', 'cst',
   'zoom', 'td', 'spc', 'fres', 'lm', 'lightM', 'eb', 'mr', 'va',
   'tint', 'accent', 'ld', 'tp', 'radPx', 'am', 'opa'
 ];
@@ -554,6 +558,7 @@ function createLiquidGlassStageController() {
       list.push({
         node,
         isSegThumb: node.classList.contains('lg-seg-thumb'),
+        fadeWrap: node.closest('.chip-scroll-wrap.in-card'),
         trackSelfOpacity:
           node.classList.contains('detail-anim-stagger') ||
           node.classList.contains('anim-stagger') ||
@@ -772,6 +777,20 @@ function createLiquidGlassStageController() {
       gl.uniform1f(U.radPx, meta.radPx);
       gl.uniform1f(U.am, meta.am);
       gl.uniform1f(U.opa, surfOpa);
+      if (entry.fadeWrap && entry.fadeWrap.isConnected) {
+        const fwRect = clipRects.get(entry.fadeWrap) || entry.fadeWrap.getBoundingClientRect();
+        const fL = entry.fadeWrap.classList.contains('has-overflow-left') ? 28 / vw : 0;
+        const fR = entry.fadeWrap.classList.contains('has-overflow-right') ? 48 / vw : 0;
+        gl.uniform4f(
+          U.fadeX,
+          (fwRect.left - sL) / vw,
+          (fwRect.right - sL) / vw,
+          fL,
+          fR
+        );
+      } else {
+        gl.uniform4f(U.fadeX, 0, 1, 0, 0);
+      }
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
@@ -892,6 +911,20 @@ function createLiquidGlassStageController() {
     });
   }
 
+  if (modalRootEl && typeof MutationObserver !== 'undefined') {
+    new MutationObserver((mutations) => {
+      for (let i = 0; i < mutations.length; i++) {
+        if (mutations[i].type === 'childList') {
+          enhanceLiquidGlassSliders(modalRootEl);
+          break;
+        }
+      }
+    }).observe(modalRootEl, {
+      childList: true,
+      subtree: true
+    });
+  }
+
   if (typeof MutationObserver !== 'undefined') {
     new MutationObserver(() => syncThemeFromDom()).observe(document.documentElement, {
       attributes: true,
@@ -901,6 +934,9 @@ function createLiquidGlassStageController() {
 
   // Initial draw + enhance any already-rendered sliders
   enhanceLiquidGlassSliders(appRoot);
+  if (modalRootEl) {
+    enhanceLiquidGlassSliders(modalRootEl);
+  }
   syncThemeFromDom();
 
   return {
@@ -1451,6 +1487,8 @@ function createLiquidGlassNavController(tabs) {
     dockWheelReducedAccum = 0;
   }
 
+  const isDockTrackpadWheel = createWheelInputClassifier();
+
   dock.addEventListener(
     'wheel',
     (e) => {
@@ -1459,7 +1497,8 @@ function createLiquidGlassNavController(tabs) {
       const bounds = getDockBounds();
       if (!bounds) return;
 
-      const normPx = normalizeWheelDelta(e, 'x');
+      const isTrackpad = isDockTrackpadWheel(e);
+      const normPx = resolveHorizontalContainerWheelDelta(e, isTrackpad);
       if (!normPx) return;
 
       const atEnd =
@@ -1901,11 +1940,14 @@ function attachLiquidGlassSlider(track) {
   let startThumbPos = 0;
   let lastClientPos = 0;
   let dragVelocity = 0;
+  let dragTargetPos = x;
+  let dragTargetSize = w;
   let hoverIdx = activeIdx;
   let suppressClickUntil = 0;
   let wheelSettling = false;
   let reducedWheelAccum = 0;
   let reducedWheelLastStepAt = 0;
+  const isSliderTrackpadWheel = createWheelInputClassifier();
 
   function primaryClient(e) {
     return isVertical ? e.clientY : e.clientX;
@@ -2158,6 +2200,17 @@ function attachLiquidGlassSlider(track) {
     const wheelMem = sliderWheelMemory.get(sliderId);
 
     if (dragging) {
+      if (reduceMotion) {
+        x = dragTargetPos;
+        w = dragTargetSize;
+      } else {
+        const bounds = getTrackBounds();
+        x = stepCriticallyDamped(x, dragTargetPos, dt, 44);
+        w = stepCriticallyDamped(w, dragTargetSize, dt, 28);
+        if (bounds) {
+          x = Math.max(bounds.minPos, Math.min(bounds.maxPos - w, x));
+        }
+      }
       dragVelocity *= 0.78;
     } else if (wheelMem && wheelMem.active) {
       if (reduceMotion) {
@@ -2246,10 +2299,14 @@ function attachLiquidGlassSlider(track) {
         vx = 0;
         vw = 0;
       } else {
-        const ax = (tx - x) * CFG.stiffness - vx * CFG.damping;
+        // Horizontal segmented controls use a crisp near-critically-damped glide (~210ms, no wobble);
+        // vertical desktop rail keeps its responsive optical spring.
+        const stiffness = isVertical ? CFG.stiffness : 420;
+        const damping = isVertical ? CFG.damping : 39;
+        const ax = (tx - x) * stiffness - vx * damping;
         vx += ax * dt;
         x += vx * dt;
-        const aw = (tw - w) * CFG.stiffness - vw * CFG.damping;
+        const aw = (tw - w) * stiffness - vw * damping;
         vw += aw * dt;
         w += vw * dt;
       }
@@ -2294,7 +2351,10 @@ function attachLiquidGlassSlider(track) {
     const range = getUnlockedSliderRange();
     if (!range) return false;
 
-    const normPx = normalizeWheelDelta(e, isVertical ? 'y' : 'x');
+    const isTrackpad = isSliderTrackpadWheel(e);
+    const normPx = isVertical
+      ? normalizeWheelDelta(e, 'y')
+      : resolveHorizontalContainerWheelDelta(e, isTrackpad);
     if (!normPx) return false;
 
     const existing = sliderWheelMemory.get(sliderId);
@@ -2454,7 +2514,7 @@ function attachLiquidGlassSlider(track) {
     const deltaPos = curClientPos - startClientPos;
     const frameDelta = curClientPos - lastClientPos;
     lastClientPos = curClientPos;
-    dragVelocity = frameDelta * 56;
+    dragVelocity = dragVelocity * 0.4 + frameDelta * 56 * 0.6;
     if (activeSliderDrag && activeSliderDrag.sliderId === sliderId) {
       activeSliderDrag.lastClientPos = lastClientPos;
       activeSliderDrag.dragVelocity = dragVelocity;
@@ -2462,19 +2522,25 @@ function attachLiquidGlassSlider(track) {
     }
 
     const nextPos = Math.max(bounds.minPos, Math.min(bounds.maxPos - w, startThumbPos + deltaPos));
-    x = nextPos;
-
-    const nearest = findClosestButtonIndex(x + w * 0.5);
+    const nearest = findClosestButtonIndex(nextPos + w * 0.5);
     const nearestGeom = getButtonGeom(nearest);
-    if (nearestGeom) {
-      w += (nearestGeom.size - w) * 0.35;
+    dragTargetSize = nearestGeom ? nearestGeom.size : w;
+    dragTargetPos = Math.max(bounds.minPos, Math.min(bounds.maxPos - dragTargetSize, nextPos));
+    if (reduceMotion) {
+      x = dragTargetPos;
+      w = dragTargetSize;
+    } else {
+      // Responsive direct blend on move + smooth rAF follow in tick()
+      x += (dragTargetPos - x) * 0.68;
+      w += (dragTargetSize - w) * 0.35;
       x = Math.max(bounds.minPos, Math.min(bounds.maxPos - w, x));
     }
+
     setHoverHighlight(nearest);
     applyThumbTransform();
     saveState(nearest);
 
-    // Switch tab/page immediately during the drag as the pill passes each tab
+    // Switch tab/page/segment immediately during the drag as the pill passes each segment
     if (
       activeSliderDrag &&
       activeSliderDrag.sliderId === sliderId &&
@@ -2525,6 +2591,8 @@ function attachLiquidGlassSlider(track) {
       vx = 0;
       vw = 0;
       x = startThumbPos;
+      dragTargetPos = startThumbPos;
+      dragTargetSize = w;
       ensureGlobalSliderDragListeners();
       activeSliderDrag = {
         sliderId,
@@ -2582,7 +2650,7 @@ function attachLiquidGlassSlider(track) {
       return;
     }
 
-    const snappedIdx = findClosestButtonIndex(x + w * 0.5);
+    const snappedIdx = findClosestButtonIndex(dragTargetPos + dragTargetSize * 0.5);
     const snappedBtn = buttons[snappedIdx];
     const isLockedTarget = Boolean(snappedBtn && snappedBtn.dataset.locked === '1');
     const settleIdx = isLockedTarget ? activeIdx : snappedIdx;
@@ -2719,6 +2787,8 @@ function attachLiquidGlassSlider(track) {
       startThumbPos = activeSliderDrag.startThumbPos;
       lastClientPos = activeSliderDrag.lastClientPos;
       dragVelocity = activeSliderDrag.dragVelocity;
+      dragTargetPos = x;
+      dragTargetSize = w;
       track.classList.remove('is-inactive');
       track.classList.add('is-dragging');
       setHoverHighlight(activeSliderDrag.lastTriggeredIdx);
@@ -2773,6 +2843,8 @@ function attachLiquidGlassSlider(track) {
     activeSliderDrag.handleMove = handleLiveDragMove;
     activeSliderDrag.handleEnd = finishDrag;
     if (measureTarget(true)) {
+      dragTargetPos = x;
+      dragTargetSize = w;
       setHoverHighlight(activeSliderDrag.lastTriggeredIdx);
       applyThumbTransform();
       startLoop();

@@ -576,42 +576,74 @@ export function renderFocusTab(
               'Pick an open assignment, note, or custom study goal below (optional).'
             ),
         (openItems.length || activeNotes.length)
-          ? el(
-              'div',
-              { className: 'chip-scroll', 'aria-label': 'Pick an assignment or note' },
-              ...openItems.map((item) => {
-                const selected = focusState.linkedTaskId === `item:${item.docId}`;
-                return el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: `chip${selected ? ' selected' : ''}`,
-                    onClick: () => (selected ? onClearGoal() : onLinkItem(item))
-                  },
-                  el('span', {
-                    className: 'course-dot',
-                    style: { backgroundColor: courseColor(item.courseColorIndex ?? 0) }
-                  }),
-                  el('span', { className: 'focus-chip-text' }, item.title || 'Untitled assignment')
-                );
-              }),
-              ...activeNotes.map((note) => {
-                const selected = focusState.linkedTaskId === `note:${note.docId}`;
-                return el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: `chip${selected ? ' selected' : ''}`,
-                    onClick: () => (selected ? onClearGoal() : onLinkNote(note))
-                  },
-                  el('span', {
-                    className: 'course-dot',
-                    style: { backgroundColor: courseColor(note.colorIndex ?? 0) }
-                  }),
-                  el('span', { className: 'focus-chip-text' }, note.title || 'Note')
-                );
-              })
-            )
+          ? (() => {
+              const strip = el(
+                'div',
+                { className: 'chip-scroll', 'aria-label': 'Pick an assignment or note' },
+                ...openItems.map((item) => {
+                  const selected = focusState.linkedTaskId === `item:${item.docId}`;
+                  return el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: `chip${selected ? ' selected' : ''}`,
+                      onClick: () => (selected ? onClearGoal() : onLinkItem(item))
+                    },
+                    el('span', {
+                      className: 'course-dot',
+                      style: { backgroundColor: courseColor(item.courseColorIndex ?? 0) }
+                    }),
+                    el('span', { className: 'focus-chip-text' }, item.title || 'Untitled assignment')
+                  );
+                }),
+                ...activeNotes.map((note) => {
+                  const selected = focusState.linkedTaskId === `note:${note.docId}`;
+                  return el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: `chip${selected ? ' selected' : ''}`,
+                      onClick: () => (selected ? onClearGoal() : onLinkNote(note))
+                    },
+                    el('span', {
+                      className: 'course-dot',
+                      style: { backgroundColor: courseColor(note.colorIndex ?? 0) }
+                    }),
+                    el('span', { className: 'focus-chip-text' }, note.title || 'Note')
+                  );
+                })
+              );
+              const clipBox = el('div', { className: 'chip-scroll-clip' }, strip);
+              const scrollHintBtn = el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'chip-scroll-hint-btn',
+                  'aria-label': 'Scroll more assignments',
+                  title: 'More assignments',
+                  onClick: () => {
+                    strip.scrollBy({ left: 180, behavior: 'smooth' });
+                  }
+                },
+                icon('arrowRight', 14)
+              );
+              const wrap = el('div', { className: 'chip-scroll-wrap in-card' }, clipBox, scrollHintBtn);
+              const updateFade = () => {
+                const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+                const hasLeft = strip.scrollLeft > 4;
+                const hasRight = maxScroll - strip.scrollLeft > 6;
+                wrap.classList.toggle('has-overflow-left', hasLeft);
+                wrap.classList.toggle('has-overflow-right', hasRight);
+              };
+              strip.addEventListener('scroll', updateFade, { passive: true });
+              if (typeof ResizeObserver !== 'undefined') {
+                const ro = new ResizeObserver(updateFade);
+                ro.observe(wrap);
+                ro.observe(strip);
+              }
+              requestAnimationFrame(updateFade);
+              return wrap;
+            })()
           : null,
         el(
           'div',

@@ -184,7 +184,6 @@ import {
   LOCAL_WORKSPACE_UID,
   isLocalWorkspaceSessionActive,
   loadLocalWorkspaceData,
-  parseImportedWorkspaceBackup,
   resetLocalWorkspaceData,
   saveLocalWorkspaceData,
   setLocalWorkspaceSessionActive
@@ -292,7 +291,6 @@ const state = {
   cloudSyncing: false,
   workspaceLoaded: false,
   signOutBusy: false,
-  exportBusy: false,
 
   // Tab UI filter state
   selectedClassDay: currentIsoDayOfWeek(),
@@ -347,6 +345,9 @@ let dueCourseWrapHost = null;
 let dueCourseHost = null;
 let dueHiddenBannerHost = null;
 let dueResultsHost = null;
+let classesDayStripHost = null;
+let classesDayHeadingHost = null;
+let classesDayListHost = null;
 let pendingSwWaitingWorker = null;
 let swUpdateToastShown = false;
 let swUpdateApplying = false;
@@ -1179,10 +1180,19 @@ function navigateToTab(tabId) {
 
 function selectClassDay(dayIso) {
   const prev = state.selectedClassDay;
+  if (dayIso === prev && classesDayStripHost?.isConnected) return;
+  state.selectedClassDay = dayIso;
+  if (
+    classesDayStripHost?.isConnected &&
+    classesDayHeadingHost?.isConnected &&
+    classesDayListHost?.isConnected
+  ) {
+    updateClassesDayOnly(prev);
+    return;
+  }
   if (dayIso !== prev) {
     pendingNavAnim = dayIso > prev ? 'day-next' : 'day-prev';
   }
-  state.selectedClassDay = dayIso;
   render();
 }
 
@@ -1363,62 +1373,6 @@ function purgePerUserLocalStorage(uid) {
   }
 }
 
-function handleExportMyData() {
-  if (!state.user || state.booting || state.exportBusy) return;
-  if (!state.workspaceLoaded) {
-    showToast('Still loading your workspace — try exporting again in a moment.');
-    return;
-  }
-  state.exportBusy = true;
-  render();
-  const payload = {
-    exportedAtIso: new Date().toISOString(),
-    app: 'DueToday (duetodays.com)',
-    note: 'Canvas access tokens are stored strictly on-device and are intentionally excluded from this export.',
-    account: {
-      uid: state.user.uid,
-      email: state.profile?.email || state.user.email || '',
-      displayName: state.profile?.displayName || state.user.displayName || ''
-    },
-    preferences: {
-      showCompletedInToday: state.profile?.showCompletedInToday !== false,
-      morningSummaryEnabled: state.profile?.morningSummaryEnabled !== false,
-      morningSummaryHour: state.profile?.morningSummaryHour ?? 7,
-      morningSummaryMinute: state.profile?.morningSummaryMinute ?? 30,
-      assignmentRemindersEnabled: state.profile?.assignmentRemindersEnabled !== false,
-      assignmentReminderLeadHours: state.profile?.assignmentReminderLeadHours ?? 12,
-      classRemindersEnabled: Boolean(state.profile?.classRemindersEnabled),
-      theme: state.theme
-    },
-    courses: state.courses || [],
-    classes: state.classes || [],
-    academicItems: state.items || [],
-    announcements: state.announcements || [],
-    notes: state.notes || []
-  };
-  try {
-    const json = JSON.stringify(payload, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const stamp = new Date().toISOString().slice(0, 10);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `duetoday-export-${stamp}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 3000);
-    showToast('Exported your DueToday data (JSON) — Canvas tokens excluded');
-  } catch (err) {
-    showToast(err?.message || 'Could not export data right now');
-  } finally {
-    setTimeout(() => {
-      state.exportBusy = false;
-      render();
-    }, 1000);
-  }
-}
-
 async function handleDeleteMyDataAndAccount() {
   if (deleteAccountInFlight) return;
   const targetUser = state.user;
@@ -1582,39 +1536,6 @@ function closeWidgetStudio() {
   render();
 }
 
-async function handleImportBackupJson(file) {
-  if (!file) return;
-  try {
-    const rawText = await file.text();
-    const parsed = parseImportedWorkspaceBackup(rawText);
-    state.courses = parsed.courses;
-    state.classes = parsed.classes;
-    state.notes = parsed.notes;
-    state.items = dedupeAcademicItems(parsed.items);
-    state.announcements = parsed.announcements;
-    if (parsed.preferences) {
-      state.profile = {
-        ...(state.profile || {}),
-        ...parsed.preferences
-      };
-    }
-    if (state.isLocalWorkspace) {
-      syncLocalWorkspaceSnapshot();
-    } else if (state.user?.uid) {
-      saveCachedCanvasData(state.user.uid, {
-        courses: state.courses,
-        items: state.items,
-        announcements: state.announcements,
-        syncedAtMillis: Date.now()
-      });
-    }
-    showToast(`Restored ${state.classes.length} classes, ${state.items.length} deadlines & ${state.notes.length} notes`);
-    render();
-  } catch (err) {
-    showToast(err?.message || 'Could not restore JSON backup');
-  }
-}
-
 function resetWorkspaceStateForAccountSwitch() {
   stopCanvasAutoSyncLoop();
   stopFocusTicker();
@@ -1639,7 +1560,6 @@ function resetWorkspaceStateForAccountSwitch() {
   state.cloudSyncing = false;
   state.workspaceLoaded = false;
   state.signOutBusy = false;
-  state.exportBusy = false;
   state.dueSearch = '';
   state.dueCourseId = null;
   state.hiddenDueCourseIds = new Set();
@@ -3165,6 +3085,9 @@ function render() {
   dueCourseHost = null;
   dueHiddenBannerHost = null;
   dueResultsHost = null;
+  classesDayStripHost = null;
+  classesDayHeadingHost = null;
+  classesDayListHost = null;
   if (state.booting) {
     const existingBoot = appRoot.firstElementChild;
     if (existingBoot && existingBoot.classList?.contains('boot-screen')) {
@@ -4423,122 +4346,54 @@ function renderAnnouncementRowCard(ann) {
 
 /* ---------- CLASSES TAB ---------- */
 
-function renderClassesTab(container, { shouldStagger = false, navAnim = null } = {}) {
+function updateClassesDayOnly(prevDay = state.selectedClassDay) {
+  if (!classesDayStripHost || !classesDayHeadingHost || !classesDayListHost) return;
   const todayIso = currentIsoDayOfWeek();
-  const countByDay = new Map();
-  for (const c of state.classes) {
-    const d = Number(c.dayOfWeek);
-    countByDay.set(d, (countByDay.get(d) || 0) + 1);
-  }
   const selectedSessions = state.classes.filter((c) => Number(c.dayOfWeek) === state.selectedClassDay);
   const isToday = state.selectedClassDay === todayIso;
 
-  appendNodes(
-    container,
-    markScrollReveal(
-      el(
-        'div',
-        { className: 'row-between' },
-        el(
-          'div',
-          { className: 'stack-sm', style: { gap: '2px' } },
-          el('span', { className: 'eyebrow' }, 'WEEKLY TIMETABLE'),
-          el('h1', { className: 'heading-lg' }, 'Class Schedule')
-        ),
-        el(
-          'div',
-          { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
-          el(
+  const pills = classesDayStripHost.querySelectorAll('.day-pill');
+  pills.forEach((btn, idx) => {
+    const d = idx + 1;
+    const isSel = state.selectedClassDay === d;
+    btn.classList.toggle('selected', isSel);
+    btn.setAttribute('aria-selected', String(isSel));
+  });
+
+  classesDayHeadingHost.replaceChildren(
+    el(
+      'div',
+      { className: 'row-gap', style: { gap: '8px' } },
+      el('h2', { className: 'heading-md' }, fullDayLabel(state.selectedClassDay)),
+      isToday
+        ? el('span', { className: 'badge badge-primary' }, 'Today')
+        : el(
             'button',
             {
               type: 'button',
-              className: 'btn btn-tonal btn-sm',
-              onClick: () => openModal({ type: 'scanSchedule' })
+              className: 'btn btn-ghost btn-sm',
+              style: { minHeight: '30px', padding: '0 8px' },
+              onClick: () => selectClassDay(todayIso)
             },
-            icon('scan', 16),
-            'Scan Schedule'
-          ),
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'btn btn-primary btn-sm desktop-only',
-              onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
-            },
-            icon('plus', 16),
-            'Add Class'
+            'Back to Today'
           )
-        )
-      ),
-      'classes:header'
     ),
-    markScrollReveal(
-      el(
-        'div',
-        {
-          className: 'day-strip',
-          role: 'tablist',
-          'aria-label': 'Select day of the week',
-          dataset: { lgSliderId: 'class-day-strip' }
-        },
-        ...[1, 2, 3, 4, 5, 6, 7].map((d) => {
-          const count = countByDay.get(d) || 0;
-          const selected = state.selectedClassDay === d;
-          const pillToday = d === todayIso;
-          return el(
-            'button',
-            {
-              type: 'button',
-              role: 'tab',
-              'aria-selected': String(selected),
-              className: `day-pill${selected ? ' selected' : ''}${pillToday ? ' today' : ''}`,
-              onClick: () => selectClassDay(d)
-            },
-            el('span', {}, shortDayLabel(d)),
-            count > 0
-              ? el('span', { className: 'day-dot', title: `${count} ${count === 1 ? 'class' : 'classes'}` })
-              : el('span', { style: { height: '5px' } })
-          );
-        })
-      ),
-      'classes:day-strip'
-    ),
-    markScrollReveal(
-      el(
-        'div',
-        { className: 'row-between' },
-        el(
-          'div',
-          { className: 'row-gap', style: { gap: '8px' } },
-          el('h2', { className: 'heading-md' }, fullDayLabel(state.selectedClassDay)),
-          isToday
-            ? el('span', { className: 'badge badge-primary' }, 'Today')
-            : el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'btn btn-ghost btn-sm',
-                  style: { minHeight: '30px', padding: '0 8px' },
-                  onClick: () => selectClassDay(todayIso)
-                },
-                'Back to Today'
-              )
-        ),
-        el('span', { className: 'muted', style: { fontSize: '13px' } }, `${selectedSessions.length} ${selectedSessions.length === 1 ? 'class' : 'classes'}`)
-      ),
-      'classes:day-heading'
+    el(
+      'span',
+      { className: 'muted', style: { fontSize: '13px' } },
+      `${selectedSessions.length} ${selectedSessions.length === 1 ? 'class' : 'classes'}`
     )
   );
 
   const dayAnimClass =
-    navAnim === 'day-next'
+    state.selectedClassDay > prevDay
       ? ' slide-next'
-      : navAnim === 'day-prev'
+      : state.selectedClassDay < prevDay
         ? ' slide-prev'
         : '';
 
   if (selectedSessions.length) {
-    container.appendChild(
+    classesDayListHost.replaceChildren(
       el(
         'div',
         { className: `stack-sm day-list-anim${dayAnimClass}` },
@@ -4582,10 +4437,113 @@ function renderClassesTab(container, { shouldStagger = false, navAnim = null } =
         )
       )
     );
-    container.appendChild(
+    classesDayListHost.replaceChildren(
       dayAnimClass ? emptyCard : markScrollReveal(emptyCard, `classes:day-${state.selectedClassDay}:empty`)
     );
   }
+
+  if (classesDayListHost.isConnected) {
+    observeScrollReveals(classesDayListHost, {
+      scope: 'classes',
+      controllerId: 'classes-day-list',
+      scrollRoot: classesDayListHost.closest('.workspace-main'),
+      onReveal: wakeLiquidGlassStage
+    });
+    wakeLiquidGlassStage(420);
+  }
+}
+
+function renderClassesTab(container, { shouldStagger = false, navAnim = null } = {}) {
+  const todayIso = currentIsoDayOfWeek();
+  const countByDay = new Map();
+  for (const c of state.classes) {
+    const d = Number(c.dayOfWeek);
+    countByDay.set(d, (countByDay.get(d) || 0) + 1);
+  }
+
+  classesDayStripHost = el(
+    'div',
+    {
+      className: 'day-strip',
+      role: 'tablist',
+      'aria-label': 'Select day of the week',
+      dataset: { lgSliderId: 'class-day-strip' }
+    },
+    ...[1, 2, 3, 4, 5, 6, 7].map((d) => {
+      const count = countByDay.get(d) || 0;
+      const selected = state.selectedClassDay === d;
+      const pillToday = d === todayIso;
+      return el(
+        'button',
+        {
+          type: 'button',
+          role: 'tab',
+          'aria-selected': String(selected),
+          className: `day-pill${selected ? ' selected' : ''}${pillToday ? ' today' : ''}`,
+          onClick: () => selectClassDay(d)
+        },
+        el('span', {}, shortDayLabel(d)),
+        count > 0
+          ? el('span', { className: 'day-dot', title: `${count} ${count === 1 ? 'class' : 'classes'}` })
+          : el('span', { style: { height: '5px' } })
+      );
+    })
+  );
+
+  classesDayHeadingHost = el('div', { className: 'row-between' });
+  classesDayListHost = el('div', { className: 'stack-sm' });
+
+  appendNodes(
+    container,
+    markScrollReveal(
+      el(
+        'div',
+        { className: 'row-between' },
+        el(
+          'div',
+          { className: 'stack-sm', style: { gap: '2px' } },
+          el('span', { className: 'eyebrow' }, 'WEEKLY TIMETABLE'),
+          el('h1', { className: 'heading-lg' }, 'Class Schedule')
+        ),
+        el(
+          'div',
+          { className: 'row-gap', style: { gap: '8px', flexWrap: 'wrap' } },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-tonal btn-sm',
+              onClick: () => openModal({ type: 'scanSchedule' })
+            },
+            icon('scan', 16),
+            'Scan Schedule'
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary btn-sm desktop-only',
+              onClick: () => openModal({ type: 'class', defaultDay: state.selectedClassDay })
+            },
+            icon('plus', 16),
+            'Add Class'
+          )
+        )
+      ),
+      'classes:header'
+    ),
+    markScrollReveal(classesDayStripHost, 'classes:day-strip'),
+    markScrollReveal(classesDayHeadingHost, 'classes:day-heading'),
+    classesDayListHost
+  );
+
+  const initialPrev =
+    navAnim === 'day-next'
+      ? state.selectedClassDay - 1
+      : navAnim === 'day-prev'
+        ? state.selectedClassDay + 1
+        : state.selectedClassDay;
+  updateClassesDayOnly(initialPrev);
 
   // Android ClassScheduleScreen.kt: Alma Student Portal quick-access card + Class Reminders quick card
   const classRemindersOn = Boolean(state.profile?.classRemindersEnabled);
@@ -4783,6 +4741,7 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
     }
   });
 
+  const dueFilterBtns = [];
   const filterChips = el(
     'div',
     {
@@ -4795,8 +4754,8 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
       { id: 'todo', label: 'To Do' },
       { id: 'all', label: 'All' },
       { id: 'done', label: 'Done' }
-    ].map((f) =>
-      el(
+    ].map((f) => {
+      const btn = el(
         'button',
         {
           type: 'button',
@@ -4804,13 +4763,21 @@ function renderDueTab(container, { shouldStagger = false } = {}) {
           'aria-selected': String(state.dueFilter === f.id),
           className: `segment-btn${state.dueFilter === f.id ? ' selected' : ''}`,
           onClick: () => {
+            if (state.dueFilter === f.id) return;
             state.dueFilter = f.id;
-            render();
+            dueFilterBtns.forEach(({ id, el: b }) => {
+              const active = id === f.id;
+              b.classList.toggle('selected', active);
+              b.setAttribute('aria-selected', String(active));
+            });
+            updateDueResultsOnly();
           }
         },
         f.label
-      )
-    )
+      );
+      dueFilterBtns.push({ id: f.id, el: btn });
+      return btn;
+    })
   );
 
   dueCourseHost = el('div', { className: 'chip-scroll', 'aria-label': 'Filter by course' });
@@ -6196,23 +6163,9 @@ function renderReminderPreferencesCard() {
 }
 
 function renderDataAndPrivacyAccountCard() {
-  const backupFileInput = el('input', {
-    type: 'file',
-    accept: '.json,application/json',
-    style: { display: 'none' },
-    onChange: async (e) => {
-      const file = e.target.files?.[0];
-      if (file) {
-        await handleImportBackupJson(file);
-      }
-      e.target.value = '';
-    }
-  });
-
   return el(
     'div',
     { className: 'card stack-md' },
-    backupFileInput,
     el(
       'div',
       { className: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
@@ -6222,7 +6175,9 @@ function renderDataAndPrivacyAccountCard() {
     el(
       'p',
       { className: 'muted', style: { margin: '0', fontSize: '13.5px', lineHeight: '1.5' } },
-      'Re-run guided setup anytime, export or restore your courses, timetable, deadlines, and notes as JSON (Canvas tokens are never included), or reset your workspace.'
+      state.isLocalWorkspace
+        ? 'Re-run guided setup anytime, reset your local workspace, or send feedback.'
+        : 'Re-run guided setup anytime, send feedback, or permanently delete your workspace data and account.'
     ),
     el(
       'div',
@@ -6236,27 +6191,6 @@ function renderDataAndPrivacyAccountCard() {
         },
         icon('sparkle', 15),
         'Guided Setup'
-      ),
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-outline btn-sm',
-          disabled: state.exportBusy || !state.workspaceLoaded,
-          onClick: handleExportMyData
-        },
-        icon('download', 15),
-        state.exportBusy ? 'Exporting…' : !state.workspaceLoaded ? 'Loading Data…' : 'Export My Data (JSON)'
-      ),
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-outline btn-sm',
-          onClick: () => backupFileInput.click()
-        },
-        icon('refresh', 15),
-        'Restore Backup (JSON)'
       ),
       state.isLocalWorkspace
         ? el(
@@ -6319,7 +6253,7 @@ function renderDataAndPrivacyAccountCard() {
       el(
         'span',
         { className: 'muted' },
-        'Browser-native equivalents power offline persistence (localStorage), notifications, timetable scanning, Widget Studio previews, and JSON backup export/restore. OS Home Screen widget pinning, exact closed-app AlarmManager wakes, system-overlay Screen Assist, and native APK self-updates remain Android-only.'
+        'Browser-native equivalents power offline persistence (localStorage), notifications, timetable scanning, and Widget Studio previews. OS Home Screen widget pinning, exact closed-app AlarmManager wakes, system-overlay Screen Assist, and native APK self-updates remain Android-only.'
       )
     ),
     el(

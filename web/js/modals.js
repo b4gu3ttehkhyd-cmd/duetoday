@@ -1564,7 +1564,16 @@ export function renderScheduleScanModal({
     resultsHost.appendChild(list);
   }
 
-  const segmentedBar = el('div', { className: 'admin-seg-tabs', role: 'tablist' }, screenshotTabBtn, exactTabBtn);
+  const segmentedBar = el(
+    'div',
+    {
+      className: 'admin-seg-tabs',
+      role: 'tablist',
+      dataset: { lgSliderId: 'modal-schedule-import-tabs' }
+    },
+    screenshotTabBtn,
+    exactTabBtn
+  );
 
   const body = [
     segmentedBar,
@@ -3077,7 +3086,16 @@ export function renderCourseVisibilityModal({
     'Grades & Avg'
   );
 
-  const segmentedBar = el('div', { className: 'admin-seg-tabs', role: 'tablist' }, dueTabBtn, gradesTabBtn);
+  const segmentedBar = el(
+    'div',
+    {
+      className: 'admin-seg-tabs',
+      role: 'tablist',
+      dataset: { lgSliderId: 'modal-course-visibility-tabs' }
+    },
+    dueTabBtn,
+    gradesTabBtn
+  );
   let modalHeadingEl = null;
 
   function renderContent() {

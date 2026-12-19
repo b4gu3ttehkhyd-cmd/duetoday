@@ -968,3 +968,370 @@ test('real handler dispatch: dragging desktop rail and mobile dock switches tabs
   assert.equal(dockActive, 'due');
   assert.deepEqual(dockSwitches, ['classes', 'due']);
 });
+
+test('Horizontal segmented slider (To Do / All / Done): live drag, horizontal wheel/trackpad scroll, vertical trackpad pass-through, and click', async () => {
+  const dom = createMockDOM();
+  dom.setGlobals();
+  const { enhanceLiquidGlassSliders } = await import(`./liquid-glass-nav.js?seg=${Date.now()}`);
+
+  const root = dom.document.createElement('div');
+  const track = dom.document.createElement('div');
+  track.className = 'segmented';
+  track.setAttribute('data-lg-slider-id', 'due-status-filter');
+
+  const options = ['todo', 'all', 'done'];
+  let active = 'todo';
+  const switches = [];
+
+  const buttons = options.map((id, i) => {
+    const btn = dom.document.createElement('button');
+    btn.className = `seg-btn${id === active ? ' selected' : ''}`;
+    btn.textContent = id;
+    btn.offsetLeft = 4 + i * 96;
+    btn.offsetTop = 4;
+    btn.offsetWidth = 94;
+    btn.offsetHeight = 36;
+    btn._rect = { left: 24 + i * 96, top: 124, width: 94, height: 36, right: 118 + i * 96, bottom: 160 };
+    btn.addEventListener('click', () => {
+      if (active === id) return;
+      active = id;
+      switches.push(id);
+      buttons.forEach((b, idx) => b.classList.toggle('selected', options[idx] === id));
+    });
+    track.appendChild(btn);
+    return btn;
+  });
+
+  track.offsetWidth = 296;
+  track.offsetHeight = 44;
+  track.clientWidth = 296;
+  track.clientHeight = 44;
+  track._rect = { left: 20, top: 120, width: 296, height: 44, right: 316, bottom: 164 };
+
+  root.appendChild(track);
+  dom.body.appendChild(root);
+  enhanceLiquidGlassSliders(root);
+  dom.advanceTime(40);
+
+  // 1. Live horizontal drag switches selection immediately during pointermove (before pointerup)
+  const dispatchPtr = (type, init) => {
+    const cap = dom.window._capturedPointers.get(init.pointerId) || buttons[0];
+    cap.dispatchEvent({
+      type,
+      target: cap,
+      currentTarget: cap,
+      bubbles: true,
+      cancelable: true,
+      isTrusted: true,
+      pointerId: init.pointerId,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: type === 'pointerup' ? 0 : 1,
+      clientX: init.x,
+      clientY: init.y,
+      preventDefault() {},
+      stopPropagation() {},
+      stopImmediatePropagation() {},
+      _isPropStopped: () => false,
+      _isImmediateStopped: () => false
+    });
+  };
+
+  dispatchPtr('pointerdown', { pointerId: 401, x: buttons[0]._rect.left + 40, y: 142 });
+  dispatchPtr('pointermove', { pointerId: 401, x: buttons[1]._rect.left + 40, y: 142 });
+  assert.equal(active, 'all', 'Segmented slider must switch to All immediately during drag');
+  dispatchPtr('pointermove', { pointerId: 401, x: buttons[2]._rect.left + 40, y: 142 });
+  assert.equal(active, 'done', 'Segmented slider must switch to Done immediately during drag');
+  dispatchPtr('pointerup', { pointerId: 401, x: buttons[2]._rect.left + 40, y: 142 });
+  assert.deepEqual(switches, ['all', 'done']);
+
+  // 2. Discrete mouse wheel scrolls backward across segments
+  dom.advanceTime(600);
+  const wheelBack = {
+    type: 'wheel',
+    target: buttons[2],
+    currentTarget: buttons[2],
+    bubbles: true,
+    cancelable: true,
+    isTrusted: true,
+    deltaMode: 0,
+    deltaX: 0,
+    deltaY: -100,
+    wheelDeltaY: 120,
+    shiftKey: false,
+    ctrlKey: false,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+    _isPropStopped: () => false,
+    _isImmediateStopped: () => false
+  };
+  buttons[2].dispatchEvent(wheelBack);
+  dom.advanceTime(220);
+  assert.equal(wheelBack.defaultPrevented, true, 'Discrete mouse wheel over segmented slider must be handled');
+  assert.equal(active, 'all', 'Discrete mouse wheel must step segmented slider smoothly to All');
+
+  // 3. Horizontal trackpad swipe scrolls to To Do, while vertical trackpad scroll passes through
+  dom.advanceTime(600);
+  const trackpadVert = {
+    type: 'wheel',
+    target: buttons[1],
+    currentTarget: buttons[1],
+    bubbles: true,
+    cancelable: true,
+    isTrusted: true,
+    deltaMode: 0,
+    deltaX: 0,
+    deltaY: 14,
+    wheelDeltaY: -42,
+    shiftKey: false,
+    ctrlKey: false,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+    _isPropStopped: () => false,
+    _isImmediateStopped: () => false
+  };
+  buttons[1].dispatchEvent(trackpadVert);
+  assert.equal(trackpadVert.defaultPrevented, false, 'Vertical trackpad scroll must pass through');
+  assert.equal(active, 'all');
+
+  const trackpadHoriz = {
+    type: 'wheel',
+    target: buttons[1],
+    currentTarget: buttons[1],
+    bubbles: true,
+    cancelable: true,
+    isTrusted: true,
+    deltaMode: 0,
+    deltaX: -60,
+    deltaY: 0,
+    wheelDeltaY: 0,
+    shiftKey: false,
+    ctrlKey: false,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+    _isPropStopped: () => false,
+    _isImmediateStopped: () => false
+  };
+  buttons[1].dispatchEvent(trackpadHoriz);
+  dom.advanceTime(220);
+  assert.equal(trackpadHoriz.defaultPrevented, true, 'Horizontal trackpad swipe over segmented slider must be handled');
+  assert.equal(active, 'todo', 'Horizontal trackpad swipe must step segmented slider to To Do');
+
+  // 4. Plain click selects target segment cleanly
+  dom.advanceTime(600);
+  dom.simulatePointerGesture(buttons[2], {
+    pointerId: 402,
+    startX: buttons[2]._rect.left + 40,
+    startY: 142,
+    endX: buttons[2]._rect.left + 40,
+    endY: 142
+  });
+  assert.equal(active, 'done', 'Plain click on segmented slider button must select it');
+});
+
+test('Mon-Sun day-strip slider: live drag across days, horizontal wheel/trackpad/Shift+wheel scrolling, vertical trackpad pass-through, and click', async () => {
+  const dom = createMockDOM();
+  dom.setGlobals();
+  const { enhanceLiquidGlassSliders } = await import(`./liquid-glass-nav.js?daystrip=${Date.now()}`);
+
+  const root = dom.document.createElement('div');
+  const track = dom.document.createElement('div');
+  track.className = 'day-strip';
+  track.setAttribute('data-lg-slider-id', 'class-day-strip');
+
+  const days = [1, 2, 3, 4, 5, 6, 7];
+  const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  let activeDay = 1;
+  const switches = [];
+
+  const buttons = days.map((d, i) => {
+    const btn = dom.document.createElement('button');
+    btn.className = `day-pill${d === activeDay ? ' selected' : ''}`;
+    btn.textContent = labels[i];
+    btn.offsetLeft = 4 + i * 64;
+    btn.offsetTop = 4;
+    btn.offsetWidth = 60;
+    btn.offsetHeight = 48;
+    btn._rect = { left: 24 + i * 64, top: 164, width: 60, height: 48, right: 84 + i * 64, bottom: 212 };
+    btn.addEventListener('click', () => {
+      if (activeDay === d) return;
+      activeDay = d;
+      switches.push(d);
+      buttons.forEach((b, idx) => {
+        const isSel = days[idx] === d;
+        b.classList.toggle('selected', isSel);
+        b.setAttribute('aria-selected', String(isSel));
+      });
+    });
+    track.appendChild(btn);
+    return btn;
+  });
+
+  track.offsetWidth = 456;
+  track.offsetHeight = 56;
+  track.clientWidth = 456;
+  track.clientHeight = 56;
+  track._rect = { left: 20, top: 160, width: 456, height: 56, right: 476, bottom: 216 };
+
+  root.appendChild(track);
+  dom.body.appendChild(root);
+  enhanceLiquidGlassSliders(root);
+  dom.advanceTime(40);
+
+  // 1. Live horizontal drag switches day immediately during pointermove (Mon -> Tue -> Wed -> Thu)
+  const dispatchPtr = (type, init) => {
+    const cap = dom.window._capturedPointers.get(init.pointerId) || buttons[0];
+    cap.dispatchEvent({
+      type,
+      target: cap,
+      currentTarget: cap,
+      bubbles: true,
+      cancelable: true,
+      isTrusted: true,
+      pointerId: init.pointerId,
+      pointerType: 'touch',
+      button: 0,
+      buttons: type === 'pointerup' ? 0 : 1,
+      clientX: init.x,
+      clientY: init.y,
+      preventDefault() {},
+      stopPropagation() {},
+      stopImmediatePropagation() {},
+      _isPropStopped: () => false,
+      _isImmediateStopped: () => false
+    });
+  };
+
+  dispatchPtr('pointerdown', { pointerId: 501, x: buttons[0]._rect.left + 30, y: 188 });
+  dispatchPtr('pointermove', { pointerId: 501, x: buttons[1]._rect.left + 30, y: 188 });
+  assert.equal(activeDay, 2, 'Day slider must switch to Tue immediately during drag');
+  dispatchPtr('pointermove', { pointerId: 501, x: buttons[2]._rect.left + 30, y: 188 });
+  assert.equal(activeDay, 3, 'Day slider must switch to Wed immediately during drag');
+  dispatchPtr('pointermove', { pointerId: 501, x: buttons[3]._rect.left + 30, y: 188 });
+  assert.equal(activeDay, 4, 'Day slider must switch to Thu immediately during drag');
+  dispatchPtr('pointerup', { pointerId: 501, x: buttons[3]._rect.left + 30, y: 188 });
+  assert.deepEqual(switches, [2, 3, 4]);
+
+  // 2. Discrete mouse wheel steps forward (Thu -> Fri)
+  dom.advanceTime(600);
+  const wheelNext = {
+    type: 'wheel',
+    target: buttons[3],
+    currentTarget: buttons[3],
+    bubbles: true,
+    cancelable: true,
+    isTrusted: true,
+    deltaMode: 0,
+    deltaX: 0,
+    deltaY: 100,
+    wheelDeltaY: -120,
+    shiftKey: false,
+    ctrlKey: false,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+    _isPropStopped: () => false,
+    _isImmediateStopped: () => false
+  };
+  buttons[3].dispatchEvent(wheelNext);
+  dom.advanceTime(220);
+  assert.equal(wheelNext.defaultPrevented, true);
+  assert.equal(activeDay, 5, 'Mouse wheel over Mon-Sun slider must advance smoothly to Fri');
+
+  // 3. Trackpad horizontal swipe steps forward (Fri -> Sat), Shift+wheel steps backward (Sat -> Fri),
+  //    while vertical trackpad scroll passes through
+  dom.advanceTime(600);
+  const trackpadVert = {
+    type: 'wheel',
+    target: buttons[4],
+    currentTarget: buttons[4],
+    bubbles: true,
+    cancelable: true,
+    isTrusted: true,
+    deltaMode: 0,
+    deltaX: 0,
+    deltaY: 16,
+    wheelDeltaY: -48,
+    shiftKey: false,
+    ctrlKey: false,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+    _isPropStopped: () => false,
+    _isImmediateStopped: () => false
+  };
+  buttons[4].dispatchEvent(trackpadVert);
+  assert.equal(trackpadVert.defaultPrevented, false, 'Vertical trackpad scroll must pass through');
+  assert.equal(activeDay, 5);
+
+  const trackpadHoriz = {
+    type: 'wheel',
+    target: buttons[4],
+    currentTarget: buttons[4],
+    bubbles: true,
+    cancelable: true,
+    isTrusted: true,
+    deltaMode: 0,
+    deltaX: 60,
+    deltaY: 0,
+    wheelDeltaY: 0,
+    shiftKey: false,
+    ctrlKey: false,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+    _isPropStopped: () => false,
+    _isImmediateStopped: () => false
+  };
+  buttons[4].dispatchEvent(trackpadHoriz);
+  dom.advanceTime(220);
+  assert.equal(trackpadHoriz.defaultPrevented, true);
+  assert.equal(activeDay, 6, 'Horizontal trackpad swipe must advance Mon-Sun slider to Sat');
+
+  dom.advanceTime(600);
+  const shiftWheelBack = {
+    type: 'wheel',
+    target: buttons[5],
+    currentTarget: buttons[5],
+    bubbles: true,
+    cancelable: true,
+    isTrusted: true,
+    deltaMode: 0,
+    deltaX: 0,
+    deltaY: -60,
+    wheelDeltaY: 180,
+    shiftKey: true,
+    ctrlKey: false,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+    _isPropStopped: () => false,
+    _isImmediateStopped: () => false
+  };
+  buttons[5].dispatchEvent(shiftWheelBack);
+  dom.advanceTime(220);
+  assert.equal(shiftWheelBack.defaultPrevented, true);
+  assert.equal(activeDay, 5, 'Shift+wheel must step Mon-Sun slider back to Fri');
+
+  // 4. Plain click selects Sunday cleanly
+  dom.advanceTime(600);
+  dom.simulatePointerGesture(buttons[6], {
+    pointerId: 502,
+    startX: buttons[6]._rect.left + 30,
+    startY: 188,
+    endX: buttons[6]._rect.left + 30,
+    endY: 188
+  });
+  assert.equal(activeDay, 7, 'Plain click on Sun must select Sunday');
+});
+

@@ -15,12 +15,12 @@ DueToday helps HKAA students organize schoolwork in one place across Web, Androi
 ## Privacy, Security & Access Model
 - **Free with Zero Ads**: Completely free to use, with zero ads, no advertising trackers, and no paid features.
 - **Read-Only Canvas Access via Device Token**: Uses strictly read-only (`GET`) Canvas API requests through an allowlisted sync proxy. Canvas Access Tokens stay on the user's own device (encrypted with Android Keystore on Android, browser storage on Web, or `sessionStorage` in Session-Only Mode for shared/school computers) and are never stored in Cloud Firestore.
-- **Per-Student Data Isolation**: Each student's workspace is isolated to their own authenticated account, with self-serve JSON data export and permanent account/data deletion.
+- **Per-Student Data Isolation**: Each student's workspace is isolated to their own authenticated account, with self-serve permanent account and data deletion.
 - **Independent Project**: Built by an HKAA student for HKAA students; not an official Hong Kong Adventist Academy, Canvas, or Instructure service.
 
 ## Public Pages
 - [Home & Web App](https://duetodays.com/): Main landing page, interactive demo, and web planner.
-- [Privacy & Security Policy](https://duetodays.com/privacy.html): Plain-language data protection summary, token security, Session-Only Mode, and self-serve export/delete controls.
+- [Privacy & Security Policy](https://duetodays.com/privacy.html): Plain-language data protection summary, token security, Session-Only Mode, and self-serve account deletion controls.
 - [Terms of Use](https://duetodays.com/terms.html): Plain-language terms covering free independent student use, read-only Canvas access, and academic responsibility.
 - [Accessibility Statement](https://duetodays.com/accessibility.html): Keyboard navigation, screen-reader support, reduced-motion support, and honest limitations.
 

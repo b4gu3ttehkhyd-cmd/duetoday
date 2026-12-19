@@ -13,8 +13,7 @@ import { createWheelInputClassifier } from '../web/js/rubber-band.js';
 import { resolveHorizontalContainerWheelDelta } from '../web/js/wheel-scroll.js';
 import {
   buildDefaultLocalSeed,
-  buildEmptyLocalWorkspace,
-  parseImportedWorkspaceBackup
+  buildEmptyLocalWorkspace
 } from '../web/js/local-store.js';
 import { evaluateDueReminders } from '../web/js/reminder-engine.js';
 import {
@@ -150,9 +149,9 @@ test('Horizontal pill rows scroll on discrete mouse wheel, horizontal trackpad s
   );
 });
 
-/* ---------- 2. LOCAL WORKSPACE SEED & BACKUP RESTORE ---------- */
+/* ---------- 2. LOCAL WORKSPACE SEED & EMPTY RESET ---------- */
 
-test('Local workspace seed, empty reset, and JSON backup restore validate safely', () => {
+test('Local workspace seed and empty reset validate safely', () => {
   const seed = buildDefaultLocalSeed();
   assert.ok(seed.courses.length >= 4);
   assert.ok(seed.classes.length >= 6);
@@ -164,22 +163,6 @@ test('Local workspace seed, empty reset, and JSON backup restore validate safely
   assert.equal(empty.courses.length, 0);
   assert.equal(empty.classes.length, 0);
   assert.equal(empty.items.length, 0);
-
-  const backupJson = JSON.stringify({
-    courses: seed.courses,
-    classes: seed.classes,
-    academicItems: seed.items,
-    notes: seed.notes,
-    announcements: seed.announcements,
-    preferences: { showCompletedInToday: false, morningSummaryHour: 8 }
-  });
-  const restored = parseImportedWorkspaceBackup(backupJson);
-  assert.equal(restored.courses.length, seed.courses.length);
-  assert.equal(restored.items.length, seed.items.length);
-  assert.equal(restored.preferences.showCompletedInToday, false);
-  assert.equal(restored.preferences.morningSummaryHour, 8);
-
-  assert.throws(() => parseImportedWorkspaceBackup('not json'), /not valid JSON/i);
 });
 
 /* ---------- 4. WIDGET STUDIO CONFIG & GRADES PULSE LOGIC ---------- */

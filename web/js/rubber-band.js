@@ -25,7 +25,7 @@ function isInteractiveScrollChild(target, scrollEl, { includeHorizontalScrollers
   while (node && node !== scrollEl) {
     if (
       node.matches(
-        'input, textarea, select, [contenteditable="true"], .lg-nav-wrapper, [data-lg-slider-id], .ws-slider-track, .theme-hue-track'
+        'input, textarea, select, [contenteditable="true"], .lg-nav-wrapper, .lg-dock, [data-lg-slider-id], .segmented, .admin-seg-tabs, .day-strip, .ws-slider-track, .theme-hue-track'
       )
     ) {
       return true;

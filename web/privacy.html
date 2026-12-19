@@ -11,7 +11,7 @@
   <title>Privacy &amp; Security Policy — DueToday HKAA Student Planner</title>
   <meta
     name="description"
-    content="Learn how DueToday (duetodays.com) protects your account, device-only Canvas LMS tokens, coursework, timetable, personal notes, and self-serve export &amp; deletion controls."
+    content="Learn how DueToday (duetodays.com) protects your account, device-only Canvas LMS tokens, coursework, timetable, personal notes, and self-serve account deletion controls."
   />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="https://duetodays.com/privacy.html" />
@@ -22,14 +22,14 @@
   <meta property="og:title" content="Privacy &amp; Security Policy — DueToday HKAA Student Planner" />
   <meta
     property="og:description"
-    content="How DueToday protects your account, device-only Canvas LMS tokens, coursework, and self-serve export &amp; deletion controls."
+    content="How DueToday protects your account, device-only Canvas LMS tokens, coursework, and self-serve account deletion controls."
   />
   <meta property="og:image" content="https://duetodays.com/icons/og-share.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Privacy &amp; Security Policy — DueToday HKAA Student Planner" />
   <meta
     name="twitter:description"
-    content="How DueToday protects your account, device-only Canvas LMS tokens, coursework, and self-serve export &amp; deletion controls."
+    content="How DueToday protects your account, device-only Canvas LMS tokens, coursework, and self-serve account deletion controls."
   />
   <meta name="twitter:image" content="https://duetodays.com/icons/og-share.png" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
@@ -65,7 +65,7 @@
     </header>
 
     <main id="main-content" tabindex="-1" class="legal-main">
-      <article id="privacy-policy-article" data-privacy-rev="2026-12-19-v4" class="card legal-card stack-md">
+      <article id="privacy-policy-article" data-privacy-rev="2026-12-19-v5" class="card legal-card stack-md">
         <!-- PRIVACY_CONTENT_START (synced from web/js/privacy-content.js) -->
         <div class="legal-header">
           <span class="eyebrow">PRIVACY &amp; SECURITY</span>
@@ -74,7 +74,7 @@
           <div class="row-wrap" style="gap: 8px; margin-top: 4px;">
             <span class="badge badge-neutral">Updated December 19, 2026</span>
             <span class="badge badge-tertiary">Zero Ads / Device-Only Canvas Tokens</span>
-            <span class="badge badge-neutral">Self-Serve Export &amp; Delete</span>
+            <span class="badge badge-neutral">Self-Serve Account Deletion</span>
           </div>
         </div>
 
@@ -116,8 +116,8 @@
           </div>
           <div class="privacy-summary-item">
             <div class="privacy-summary-copy">
-              <h3 class="privacy-summary-item-title">Your controls: disconnect, revoke, export, or delete</h3>
-              <p class="privacy-summary-item-body">Disconnect Canvas anytime in <strong>Account → Canvas Auto-Sync → Manage Canvas → Disconnect</strong> (stops syncing and removes your saved token/connection metadata, while keeping already-synced coursework until you delete it). Revoke the “DueToday” token anytime in Canvas under <strong>Account/Profile → Settings → Approved Integrations</strong>. Use <strong>Account → Your Data &amp; Privacy</strong> to <strong>Export My Data (JSON)</strong> or <strong>Delete My Data &amp; Account</strong>.</p>
+              <h3 class="privacy-summary-item-title">Your controls: disconnect, revoke, or delete</h3>
+              <p class="privacy-summary-item-body">Disconnect Canvas anytime in <strong>Account → Canvas Auto-Sync → Manage Canvas → Disconnect</strong> (stops syncing and removes your saved token/connection metadata, while keeping already-synced coursework until you delete it). Revoke the “DueToday” token anytime in Canvas under <strong>Account/Profile → Settings → Approved Integrations</strong>. Use <strong>Account → Your Data &amp; Privacy</strong> to <strong>Delete My Data &amp; Account</strong>.</p>
             </div>
           </div>
           </div>
@@ -154,12 +154,11 @@
         </section>
 
         <section class="legal-section" id="privacy-sec-your-controls">
-          <h2 class="heading-md">5. Your Controls: Disconnect Canvas, Export Data &amp; Delete Your Account</h2>
+          <h2 class="heading-md">5. Your Controls: Disconnect Canvas &amp; Delete Your Account</h2>
           <p>You stay in control of your connection and data at all times:</p>
           <ul class="legal-list">
             <li><strong>Disconnect Canvas in DueToday: </strong>Open <strong>Account → Canvas Auto-Sync → Manage Canvas → Disconnect</strong>. This stops automatic Canvas syncing, removes your saved Canvas token and local Canvas cache from your browser, and deletes your <code>integrations/canvas</code> connection record in Cloud Firestore. Disconnecting stops future syncs, <strong>but does not automatically delete</strong> courses, assignments, grades, or announcements that were already synced into your cloud workspace — use Delete My Data &amp; Account below if you want already-synced data removed too.</li>
             <li><strong>Revoke Canvas access immediately: </strong>Delete the “DueToday” token anytime inside Canvas under <strong>Account/Profile → Settings → Approved Integrations</strong>.</li>
-            <li><strong>Export your data: </strong>Open <strong>Account → Your Data &amp; Privacy → Export My Data (JSON)</strong> to download a copy of your account info, preferences, courses, class timetable, synced assignments, announcements, and personal notes. Canvas access tokens are intentionally excluded from exports.</li>
             <li><strong>Delete your data &amp; account: </strong>Open <strong>Account → Your Data &amp; Privacy → Delete My Data &amp; Account</strong> to permanently delete your Firestore workspace collections (courses, class sessions, assignments, announcements, personal notes, Canvas connection metadata, user profile, online presence record, and any archived workspace records), wipe local browser tokens/caches/IndexedDB, and delete your Firebase Authentication account. If Firebase requires a recent login before deleting the credential, DueToday will prompt you to sign in once and complete removal.</li>
           </ul>
         </section>

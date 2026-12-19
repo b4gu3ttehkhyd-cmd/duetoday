@@ -364,7 +364,7 @@ function handleRangeInputWheel(input, e) {
   return true;
 }
 
-function handlePlainSegmentedWheel(container, e) {
+function handlePlainSegmentedWheel(container, e, isTrackpad = false) {
   const buttons = Array.from(container.querySelectorAll(':scope > button')).filter(
     (b) => !b.disabled && b.offsetParent !== null
   );
@@ -379,7 +379,7 @@ function handlePlainSegmentedWheel(container, e) {
   );
   if (activeIdx < 0) return false;
 
-  const normPx = normalizeWheelDelta(e, 'x');
+  const normPx = resolveHorizontalContainerWheelDelta(e, isTrackpad);
   if (!normPx) return false;
 
   // Release wheel at boundaries so normal page/modal scrolling is never trapped
@@ -1054,7 +1054,7 @@ export function initGlobalHoverWheelScrolling() {
           node.matches('.admin-seg-tabs, .segmented') &&
           !node.hasAttribute('data-lg-slider-id')
         ) {
-          if (handlePlainSegmentedWheel(node, e)) return;
+          if (handlePlainSegmentedWheel(node, e, isTrackpad)) return;
         }
         if (isHorizontalScrollableElement(node)) {
           if (handleHorizontalScrollContainerWheel(node, e, isTrackpad)) return;

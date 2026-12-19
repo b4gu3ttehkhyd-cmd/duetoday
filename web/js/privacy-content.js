@@ -10,7 +10,7 @@
  */
 
 export const PRIVACY_POLICY_CONTENT = {
-  revision: '2026-12-19-v4',
+  revision: '2026-12-19-v5',
   eyebrow: 'PRIVACY & SECURITY',
   title: 'Privacy & Security Policy',
   subtitle:
@@ -20,7 +20,7 @@ export const PRIVACY_POLICY_CONTENT = {
   badges: [
     { label: 'Updated December 19, 2026', tone: 'neutral' },
     { label: 'Zero Ads / Device-Only Canvas Tokens', tone: 'tertiary' },
-    { label: 'Self-Serve Export & Delete', tone: 'neutral' }
+    { label: 'Self-Serve Account Deletion', tone: 'neutral' }
   ],
   summary: {
     heading: 'How DueToday protects your data',
@@ -78,7 +78,7 @@ export const PRIVACY_POLICY_CONTENT = {
       },
       {
         icon: 'trash',
-        title: 'Your controls: disconnect, revoke, export, or delete',
+        title: 'Your controls: disconnect, revoke, or delete',
         body: [
           'Disconnect Canvas anytime in ',
           { strong: 'Account → Canvas Auto-Sync → Manage Canvas → Disconnect' },
@@ -87,8 +87,6 @@ export const PRIVACY_POLICY_CONTENT = {
           '. Use ',
           { strong: 'Account → Your Data & Privacy' },
           ' to ',
-          { strong: 'Export My Data (JSON)' },
-          ' or ',
           { strong: 'Delete My Data & Account' },
           '.'
         ]
@@ -177,7 +175,7 @@ export const PRIVACY_POLICY_CONTENT = {
     },
     {
       id: 'your-controls',
-      heading: '5. Your Controls: Disconnect Canvas, Export Data & Delete Your Account',
+      heading: '5. Your Controls: Disconnect Canvas & Delete Your Account',
       paragraphs: [['You stay in control of your connection and data at all times:']],
       bullets: [
         [
@@ -195,12 +193,6 @@ export const PRIVACY_POLICY_CONTENT = {
           'Delete the “DueToday” token anytime inside Canvas under ',
           { strong: 'Account/Profile → Settings → Approved Integrations' },
           '.'
-        ],
-        [
-          { strong: 'Export your data: ' },
-          'Open ',
-          { strong: 'Account → Your Data & Privacy → Export My Data (JSON)' },
-          ' to download a copy of your account info, preferences, courses, class timetable, synced assignments, announcements, and personal notes. Canvas access tokens are intentionally excluded from exports.'
         ],
         [
           { strong: 'Delete your data & account: ' },

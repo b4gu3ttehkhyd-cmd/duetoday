@@ -1233,48 +1233,76 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
       );
     }
 
-    container.appendChild(
-      markScrollReveal(
+    const demoDayHeaderHost = el('div', { className: 'stack-sm' });
+    const demoDayListHost = el('div', { className: 'stack-sm' });
+    const demoDayButtons = [];
+
+    const updateDemoClassDay = (prevDay = demo.day) => {
+      const nextSessions = DEMO_CLASSES_BY_DAY[demo.day] || [];
+      const nextDayMeta = DEMO_DAY_NAMES.find((d) => d.day === demo.day) || DEMO_DAY_NAMES[0];
+      demoDayButtons.forEach(({ btn, day }) => {
+        const isActive = demo.day === day;
+        btn.classList.toggle('active', isActive);
+        btn.classList.toggle('selected', isActive);
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      });
+      demoDayHeaderHost.replaceChildren(
+        sectionHeader(`${nextDayMeta.full} Schedule (${nextSessions.length})`)
+      );
+      const dayAnimClass =
+        demo.day > prevDay ? ' slide-next' : demo.day < prevDay ? ' slide-prev' : '';
+      demoDayListHost.replaceChildren(
         el(
           'div',
-          { className: 'day-strip', role: 'tablist', 'aria-label': 'Select day of week' },
-          ...DEMO_DAY_NAMES.map((d) => {
-            const count = (DEMO_CLASSES_BY_DAY[d.day] || []).length;
-            const active = demo.day === d.day;
-            return el(
-              'button',
-              {
-                type: 'button',
-                role: 'tab',
-                'aria-selected': active ? 'true' : 'false',
-                className: `day-pill${active ? ' active' : ''}`,
-                onClick: () => {
-                  demo.day = d.day;
-                  render();
-                }
-              },
-              el('span', { className: 'day-pill-name' }, d.short),
-              el('span', { className: 'day-pill-count mono' }, `${count} classes`)
-            );
-          })
-        ),
-        'demo:classes:days'
-      )
+          { className: `stack-sm day-list-anim${dayAnimClass}` },
+          ...nextSessions.map((s) =>
+            markStaggerItem(
+              renderDemoClassCard(s, demo.day === 1),
+              `demo:classes:item:${s.id}`,
+              { group: `demo-classes-day-${demo.day}` }
+            )
+          )
+        )
+      );
+    };
+
+    const demoDayStrip = el(
+      'div',
+      {
+        className: 'day-strip',
+        role: 'tablist',
+        'aria-label': 'Select day of week',
+        dataset: { lgSliderId: 'demo-class-day-strip' }
+      },
+      ...DEMO_DAY_NAMES.map((d) => {
+        const count = (DEMO_CLASSES_BY_DAY[d.day] || []).length;
+        const active = demo.day === d.day;
+        const btn = el(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            'aria-selected': active ? 'true' : 'false',
+            className: `day-pill${active ? ' active selected' : ''}`,
+            onClick: () => {
+              const prevDay = demo.day;
+              if (prevDay === d.day) return;
+              demo.day = d.day;
+              updateDemoClassDay(prevDay);
+            }
+          },
+          el('span', { className: 'day-pill-name' }, d.short),
+          el('span', { className: 'day-pill-count mono' }, `${count} classes`)
+        );
+        demoDayButtons.push({ btn, day: d.day });
+        return btn;
+      })
     );
 
-    container.appendChild(
-      markScrollReveal(
-        sectionHeader(`${selectedDayMeta.full} Schedule (${daySessions.length})`),
-        'demo:classes:list-header'
-      )
-    );
-    container.appendChild(
-      el(
-        'div',
-        { className: 'stack-sm' },
-        ...daySessions.map((s) => markStaggerItem(renderDemoClassCard(s, demo.day === 1), `demo:classes:item:${s.id}`, { group: `demo-classes-day-${demo.day}` }))
-      )
-    );
+    container.appendChild(markScrollReveal(demoDayStrip, 'demo:classes:days'));
+    container.appendChild(markScrollReveal(demoDayHeaderHost, 'demo:classes:list-header'));
+    container.appendChild(demoDayListHost);
+    updateDemoClassDay(demo.day);
   }
 
   function renderDueTab(container) {
@@ -1543,25 +1571,57 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
           'section',
           { className: 'card stack-sm' },
           el('h2', { className: 'heading-sm' }, 'Link an example assignment'),
-          el(
-            'div',
-            { className: 'chip-scroll' },
-            ...openItems.map((it) =>
-              el(
-                'button',
-                {
-                  type: 'button',
-                  className: `chip${demo.focus.linkedItemId === it.id ? ' selected' : ''}`,
-                  onClick: () => {
-                    demo.focus.linkedItemId = it.id;
-                    render();
-                  }
-                },
-                el('span', { className: 'course-dot', style: { backgroundColor: it.color } }),
-                it.title
+          (() => {
+            const strip = el(
+              'div',
+              { className: 'chip-scroll' },
+              ...openItems.map((it) =>
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: `chip${demo.focus.linkedItemId === it.id ? ' selected' : ''}`,
+                    onClick: () => {
+                      demo.focus.linkedItemId = it.id;
+                      render();
+                    }
+                  },
+                  el('span', { className: 'course-dot', style: { backgroundColor: it.color } }),
+                  it.title
+                )
               )
-            )
-          )
+            );
+            const clipBox = el('div', { className: 'chip-scroll-clip' }, strip);
+            const scrollHintBtn = el(
+              'button',
+              {
+                type: 'button',
+                className: 'chip-scroll-hint-btn',
+                'aria-label': 'Scroll more assignments',
+                title: 'More assignments',
+                onClick: () => {
+                  strip.scrollBy({ left: 180, behavior: 'smooth' });
+                }
+              },
+              icon('arrowRight', 14)
+            );
+            const wrap = el('div', { className: 'chip-scroll-wrap in-card' }, clipBox, scrollHintBtn);
+            const updateFade = () => {
+              const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+              const hasLeft = strip.scrollLeft > 4;
+              const hasRight = maxScroll - strip.scrollLeft > 6;
+              wrap.classList.toggle('has-overflow-left', hasLeft);
+              wrap.classList.toggle('has-overflow-right', hasRight);
+            };
+            strip.addEventListener('scroll', updateFade, { passive: true });
+            if (typeof ResizeObserver !== 'undefined') {
+              const ro = new ResizeObserver(updateFade);
+              ro.observe(wrap);
+              ro.observe(strip);
+            }
+            requestAnimationFrame(updateFade);
+            return wrap;
+          })()
         ),
         'demo:focus:link'
       )

@@ -70,7 +70,7 @@ export const TERMS_OF_USE_CONTENT = {
         [
           'You own the notes, timetable entries, and planner content you store in DueToday. See our ',
           { link: { text: 'Privacy & Security Policy', href: './privacy.html', modal: 'privacy' } },
-          ' for details on per-student data isolation, strictly essential browser storage and service worker caching (with zero advertising or tracking cookies), and how to export or permanently delete your data and account anytime inside Account settings. You can also review our ',
+          ' for details on per-student data isolation, strictly essential browser storage and service worker caching (with zero advertising or tracking cookies), and how to permanently delete your data and account anytime inside Account settings. You can also review our ',
           { link: { text: 'Accessibility Statement', href: './accessibility.html', modal: 'accessibility' } },
           '. We may update these terms as the app evolves; continued use of DueToday after updates means you accept the revised terms.'
         ]
