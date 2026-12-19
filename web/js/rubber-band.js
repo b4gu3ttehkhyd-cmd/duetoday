@@ -12,8 +12,10 @@
  *   content unit and notifies synchronous frame listeners (including the fullscreen
  *   WebGL Liquid Glass stage `#lg-gl`) in the exact same animation frame so words,
  *   headings, pill navigation, buttons, toggles, and cards never separate.
- * - Immediate release on pointer/touch end, discrete wheel click, or trackpad
- *   momentum decay — never hangs stuck waiting on a 2-second OS inertia tail.
+ * - Hold-until-release: while pointer/touch is held down (pulling or paused in the
+ *   stretched position), holds the stretch steadily with zero auto-return until
+ *   release/cancel; for PC wheel/trackpad, keeps stretch stable while wheel input
+ *   or momentum is arriving and gently springs back once input genuinely stops.
  * - Respects `prefers-reduced-motion: reduce` (no bounce, instant return to 0).
  * - Never blocks navigation clicks, taps, horizontal swipes, or normal scrolling.
  */
@@ -27,8 +29,7 @@ export const RUBBER_BAND_MAX_VIEWPORT_RATIO = 0.22;
 
 const LINE_DELTA_PX = 24;
 const PAGE_DELTA_PX = 120;
-const WHEEL_IDLE_MS = 38;
-const MOMENTUM_IGNORE_GAP_MS = 140;
+export const RUBBER_BAND_WHEEL_IDLE_MS = 140;
 const SETTLE_EPSILON_PX = 0.05;
 
 const globalFrameSyncListeners = new Set();
@@ -212,18 +213,10 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
   let stretchRaf = 0;
   let spring = null; // { startY, startMs }
   let springRaf = 0;
-  let autoSpringAfterCommit = false;
 
-  // Trackpad / wheel gesture & OS momentum detection state
-  let wheelDir = 0;
-  let wheelPeakAbsDy = 0;
-  let wheelPrevAbsDy = 0;
-  let wheelDecayStreak = 0;
+  // Wheel / trackpad idle tracking (never fights continuous input or momentum)
   let wheelLastTs = 0;
   let wheelWatchdogRaf = 0;
-  let wheelMomentumIgnoreDir = 0;
-  let wheelMomentumIgnoreTs = 0;
-  let wheelMomentumLastAbsDy = 0;
 
   let suppressClickUntil = 0;
   let windowDragBound = false;
@@ -282,7 +275,6 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
       stretchRaf = 0;
     }
     pendingStretchY = null;
-    autoSpringAfterCommit = false;
   };
 
   const cancelSpring = () => {
@@ -303,14 +295,7 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
   const resetWheelTracking = () => {
     cancelWheelWatchdog();
     wheelOverPx = 0;
-    wheelDir = 0;
-    wheelPeakAbsDy = 0;
-    wheelPrevAbsDy = 0;
-    wheelDecayStreak = 0;
     wheelLastTs = 0;
-    wheelMomentumIgnoreDir = 0;
-    wheelMomentumIgnoreTs = 0;
-    wheelMomentumLastAbsDy = 0;
   };
 
   const getEffectiveY = () => (pendingStretchY !== null ? pendingStretchY : currentY);
@@ -395,7 +380,7 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
     springRaf = requestFrame(stepSpring);
   };
 
-  const flushStretchFrame = (frameTs) => {
+  const flushStretchFrame = () => {
     stretchRaf = 0;
     if (disposed) return;
     if (isReducedMotion()) {
@@ -403,9 +388,7 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
       return;
     }
     const y = pendingStretchY;
-    const shouldAutoSpring = autoSpringAfterCommit;
     pendingStretchY = null;
-    autoSpringAfterCommit = false;
 
     if (y === null) return;
 
@@ -415,22 +398,15 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
     }
 
     commitOffset(y, true);
-
-    if (shouldAutoSpring) {
-      const ts = typeof frameTs === 'number' && Number.isFinite(frameTs) ? frameTs : nowMs();
-      spring = { startY: currentY, startMs: ts };
-      springRaf = requestFrame(stepSpring);
-    }
   };
 
-  const scheduleStretchCommit = (nextY, { autoSpringOnNextFrame = false } = {}) => {
+  const scheduleStretchCommit = (nextY) => {
     if (isReducedMotion()) {
       settleToZeroImmediate();
       return;
     }
     cancelSpring();
     pendingStretchY = nextY;
-    autoSpringAfterCommit = autoSpringOnNextFrame;
     if (!stretchRaf) {
       stretchRaf = requestFrame(flushStretchFrame);
     }
@@ -439,11 +415,14 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
   const checkWheelIdle = (frameTs) => {
     wheelWatchdogRaf = 0;
     if (disposed || drag || spring) return;
-    if (Math.abs(getEffectiveY()) < SETTLE_EPSILON_PX) return;
+    if (Math.abs(getEffectiveY()) < SETTLE_EPSILON_PX) {
+      resetWheelTracking();
+      return;
+    }
 
     const ts = typeof frameTs === 'number' && Number.isFinite(frameTs) ? frameTs : nowMs();
     const idleFor = ts - wheelLastTs;
-    if (idleFor >= WHEEL_IDLE_MS) {
+    if (idleFor >= RUBBER_BAND_WHEEL_IDLE_MS) {
       wheelOverPx = 0;
       startSpringReturn(getEffectiveY(), ts);
       return;
@@ -457,6 +436,14 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
     }
   };
 
+  function onSelectStart(e) {
+    if (drag && drag.pointerType === 'mouse' && (Math.abs(overPx) > 0.01 || Math.abs(getEffectiveY()) > 0.01)) {
+      if (e && e.cancelable !== false && typeof e.preventDefault === 'function') {
+        e.preventDefault();
+      }
+    }
+  }
+
   const unbindWindowDrag = () => {
     if (!windowDragBound || !win) return;
     windowDragBound = false;
@@ -465,8 +452,8 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
     win.removeEventListener('pointercancel', onPointerEnd);
     win.removeEventListener('blur', onPointerEnd);
     win.removeEventListener('dragstart', onPointerEnd);
-    if (doc) {
-      doc.removeEventListener('visibilitychange', onVisibilityChange);
+    if (doc && typeof doc.removeEventListener === 'function') {
+      doc.removeEventListener('selectstart', onSelectStart);
     }
   };
 
@@ -488,6 +475,10 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
       resetWheelTracking();
       settleToZeroImmediate();
     }
+  }
+
+  if (doc && typeof doc.addEventListener === 'function') {
+    doc.addEventListener('visibilitychange', onVisibilityChange, { passive: true, signal });
   }
 
   const handleVerticalStep = (clientX, clientY) => {
@@ -513,6 +504,7 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
       drag.axis = 'y';
     }
 
+    // While holding still in a stretched position, keep current offset steadily until release
     if (Math.abs(stepDy) < 0.01) return Math.abs(getEffectiveY()) > 0.01;
 
     if (Math.abs(getEffectiveY()) < 0.01 && hasScrollableInnerVerticalAncestor(drag.target, stepDy, scrollEl)) {
@@ -543,7 +535,7 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
     if (overPx !== 0) {
       const nextY = computeRubberBandOffset(overPx, h);
       drag.maxAbsOver = Math.max(drag.maxAbsOver, Math.abs(overPx));
-      scheduleStretchCommit(nextY, { autoSpringOnNextFrame: false });
+      scheduleStretchCommit(nextY);
       if (drag.pointerType === 'mouse' && drag.maxAbsOver > 6 && win) {
         try {
           win.getSelection?.()?.removeAllRanges?.();
@@ -613,6 +605,7 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
         startX: e.clientX,
         startY: e.clientY,
         lastY: e.clientY,
+        touchLastY: e.clientY,
         axis: null,
         target: e.target,
         maxAbsOver: 0
@@ -625,27 +618,39 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
         win.addEventListener('pointercancel', onPointerEnd, { passive: true });
         win.addEventListener('blur', onPointerEnd, { passive: true });
         win.addEventListener('dragstart', onPointerEnd, { passive: true });
-        if (doc) {
-          doc.addEventListener('visibilitychange', onVisibilityChange, { passive: true });
+        if (doc && typeof doc.addEventListener === 'function') {
+          doc.addEventListener('selectstart', onSelectStart);
         }
       }
     },
     { passive: true, signal }
   );
 
-  // Prevent browser pull-to-refresh / pointercancel ONLY when actively overscrolling via touch
+  // Prevent browser pull-to-refresh / pointercancel ONLY when actively overscrolling via touch.
+  // Tracks `drag.touchLastY` independently of `drag.lastY` so pointermove ordering never zeroes step deltas.
   scrollEl.addEventListener(
     'touchmove',
     (e) => {
       if (!drag || drag.pointerType !== 'touch' || isReducedMotion()) return;
       if (!e.touches || e.touches.length !== 1) return;
       const t = e.touches[0];
+      const touchStepDy = t.clientY - drag.touchLastY;
+      drag.touchLastY = t.clientY;
+      const totalDy = t.clientY - drag.startY;
+      const totalDx = t.clientX - drag.startX;
+
+      if (Math.abs(overPx) > 0.01 || Math.abs(getEffectiveY()) > 0.01) {
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
+
       const { atTop, atBottom } = getBoundaryState();
-      const stepHint = t.clientY - drag.lastY;
+      const pullIntent = Math.abs(touchStepDy) > 0.01 ? touchStepDy : totalDy;
+      const isVertical = Math.abs(totalDy) >= Math.abs(totalDx);
       const wouldOverscroll =
-        Math.abs(getEffectiveY()) > 0.01 ||
-        (Math.abs(t.clientY - drag.startY) > Math.abs(t.clientX - drag.startX) &&
-          ((atTop && stepHint > 0) || (atBottom && stepHint < 0)));
+        isVertical &&
+        ((atTop && pullIntent > 0) || (atBottom && pullIntent < 0)) &&
+        !hasScrollableInnerVerticalAncestor(drag.target, pullIntent, scrollEl);
       if (wouldOverscroll && e.cancelable) {
         e.preventDefault();
       }
@@ -674,8 +679,9 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
   );
 
   // Passive wheel/trackpad overscroll at top and bottom boundaries on desktop.
-  // Distinguishes active pulls from discrete mouse-wheel notches and OS trackpad
-  // momentum tails so release begins immediately instead of hanging for ~2 seconds.
+  // Keeps the stretch stable while continuous wheel input or trackpad momentum is arriving,
+  // never snaps back after a single wheel event, and starts the gentle 442ms spring return
+  // only after input has genuinely stopped for RUBBER_BAND_WHEEL_IDLE_MS.
   scrollEl.addEventListener(
     'wheel',
     (e) => {
@@ -695,10 +701,8 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
       if (absDy < 0.5) return;
 
       const pullDy = -dy;
-      const pullDir = pullDy > 0 ? 1 : -1;
       if (hasScrollableInnerVerticalAncestor(e.target, pullDy, scrollEl)) return;
 
-      const now = nowMs();
       const { atTop, atBottom } = getBoundaryState();
       const pushingBoundary = (atTop && pullDy > 0) || (atBottom && pullDy < 0);
 
@@ -710,69 +714,10 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
         return;
       }
 
-      // 1. Filter out trailing decaying OS momentum ticks after release has already started
-      if (wheelMomentumIgnoreDir === pullDir) {
-        const gap = now - wheelMomentumIgnoreTs;
-        const isFreshPush =
-          gap >= MOMENTUM_IGNORE_GAP_MS ||
-          absDy > Math.max(wheelMomentumLastAbsDy * 1.55 + 4, 18);
-        if (!isFreshPush) {
-          wheelMomentumIgnoreTs = now;
-          wheelMomentumLastAbsDy = Math.min(wheelMomentumLastAbsDy, absDy);
-          return;
-        }
-        wheelMomentumIgnoreDir = 0;
-        wheelMomentumLastAbsDy = 0;
-      } else if (wheelMomentumIgnoreDir !== 0) {
-        wheelMomentumIgnoreDir = 0;
-        wheelMomentumLastAbsDy = 0;
-      }
-
-      // 2. Track burst peak & monotonic decay to detect OS trackpad inertia vs active push
-      const dt = wheelLastTs > 0 ? now - wheelLastTs : Infinity;
-      const isNewBurst = dt > 120 || wheelDir !== pullDir;
-      const isDiscreteWheel =
-        mode !== 0 || (isNewBurst && absDy >= 90 && Number.isInteger(dyRaw));
-
-      if (isNewBurst) {
-        wheelDir = pullDir;
-        wheelPeakAbsDy = absDy;
-        wheelPrevAbsDy = absDy;
-        wheelDecayStreak = 0;
-      } else {
-        if (absDy > wheelPeakAbsDy) {
-          wheelPeakAbsDy = absDy;
-          wheelDecayStreak = 0;
-        } else if (absDy <= wheelPrevAbsDy * 0.94 + 0.25) {
-          wheelDecayStreak += 1;
-        } else if (absDy > wheelPrevAbsDy * 1.15 + 1.5) {
-          wheelDecayStreak = 0;
-        }
-        wheelPrevAbsDy = absDy;
-      }
-      wheelLastTs = now;
-
-      // 3. Detect trackpad OS inertia tail immediately and start the 442ms spring right away
-      const activeOffset = getEffectiveY();
-      const isMomentumTail =
-        !isDiscreteWheel &&
-        !isNewBurst &&
-        Math.abs(activeOffset) > 0.5 &&
-        ((wheelDecayStreak >= 2 && absDy < wheelPeakAbsDy * 0.75) ||
-          (wheelPeakAbsDy >= 8 && absDy <= 4) ||
-          wheelDecayStreak >= 3);
-
-      if (isMomentumTail) {
-        wheelMomentumIgnoreDir = pullDir;
-        wheelMomentumIgnoreTs = now;
-        wheelMomentumLastAbsDy = absDy;
-        wheelOverPx = 0;
-        startSpringReturn(activeOffset, now);
-        return;
-      }
-
-      // 4. Seamlessly catch an in-flight spring bounce if a fresh wheel push arrives
+      const now = nowMs();
       const h = getViewportHeight();
+
+      // Seamlessly catch an in-flight spring bounce if fresh wheel/trackpad input arrives
       if (spring) {
         const caughtY = currentY;
         cancelSpring();
@@ -781,16 +726,10 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
 
       wheelOverPx = clampRawInput(wheelOverPx + pullDy * 0.65, h);
       const nextY = computeRubberBandOffset(wheelOverPx, h);
+      wheelLastTs = now;
 
-      if (isDiscreteWheel) {
-        // Discrete mouse wheel notch: paint the elastic nudge on this frame, then begin
-        // the 442ms spring return immediately on the very next animation frame.
-        wheelOverPx = 0;
-        scheduleStretchCommit(nextY, { autoSpringOnNextFrame: true });
-      } else {
-        scheduleStretchCommit(nextY, { autoSpringOnNextFrame: false });
-        ensureWheelIdleWatchdog();
-      }
+      scheduleStretchCommit(nextY);
+      ensureWheelIdleWatchdog();
     },
     { passive: true, signal }
   );

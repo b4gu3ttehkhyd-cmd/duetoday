@@ -121,7 +121,7 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=3';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=6';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=7';
 import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -166,7 +166,7 @@ import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=2';
 import {
   attachRubberBandOverscroll,
   registerRubberBandSync
-} from './rubber-band.js?v=2';
+} from './rubber-band.js?v=3';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -183,7 +183,7 @@ import {
   isNoteReminderPast
 } from './note-reminder.js?v=2';
 
-const FALLBACK_WEB_APP_VERSION = 'v153';
+const FALLBACK_WEB_APP_VERSION = 'v154';
 let workspaceRubberBandCleanup = null;
 registerRubberBandSync(syncLiquidGlassStageNow);
 

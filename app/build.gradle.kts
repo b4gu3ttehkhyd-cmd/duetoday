@@ -17,8 +17,8 @@ android {
     minSdk = 24
     targetSdk = 36
     val ghRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()
-    versionCode = ghRunNumber?.plus(100) ?: 293
-    versionName = ghRunNumber?.let { "1.0.$it" } ?: "1.0.193"
+    versionCode = ghRunNumber?.plus(100) ?: 294
+    versionName = ghRunNumber?.let { "1.0.$it" } ?: "1.0.194"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

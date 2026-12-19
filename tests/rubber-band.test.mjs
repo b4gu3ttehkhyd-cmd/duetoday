@@ -8,6 +8,7 @@ import {
   RUBBER_BAND_SETTLE_MS,
   RUBBER_BAND_MAX_OFFSET_PX,
   RUBBER_BAND_MAX_VIEWPORT_RATIO,
+  RUBBER_BAND_WHEEL_IDLE_MS,
   getRubberBandMaxOffset,
   computeRubberBandOffset,
   invertRubberBandOffset,
@@ -392,13 +393,13 @@ test('Consistent modest overscroll cap at both top and bottom for long and short
   hShort.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: -100, deltaMode: 0, target: hShort.cardEl });
   hShort.stepFrame(16);
   assert.ok(hShort.getCurrentY() > 0 && hShort.getCurrentY() <= 120);
-  hShort.advanceMs(500);
+  hShort.advanceMs(RUBBER_BAND_WHEEL_IDLE_MS + 500);
   assert.equal(hShort.getCurrentY(), 0);
 
   hShort.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: 100, deltaMode: 0, target: hShort.cardEl });
   hShort.stepFrame(16);
   assert.ok(hShort.getCurrentY() < 0 && hShort.getCurrentY() >= -120);
-  hShort.advanceMs(500);
+  hShort.advanceMs(RUBBER_BAND_WHEEL_IDLE_MS + 500);
   assert.equal(hShort.getCurrentY(), 0);
   hShort.cleanup();
 });
@@ -444,18 +445,51 @@ test('Single shared offset/transform moves words, pill nav, cards, controls, and
   }
 });
 
-test('Immediate release scheduling on trackpad 2-second momentum tail (no 2-second hang)', () => {
+test('Pointer drag hold-and-pause keeps stretch indefinitely until release, then bounces gently to exact 0', () => {
   const h = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
 
-  // Simulate realistic macOS / Windows Precision Touchpad flick at top:
-  // Initial active push (0..32ms), followed by 2,000ms of decaying OS momentum ticks down to -1px
-  const momentumStream = [
-    -32, -44, -36, -24, -16, -11, -8, -6, -4, -3, -2, -2,
-    ...Array.from({ length: 110 }, () => -1) // ~1.76s of -1px trailing OS inertia
-  ];
+  h.scrollEl.dispatch('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 220, clientY: 120, target: h.cardEl });
+  h.win.dispatch('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 220, clientY: 260 });
+  h.stepFrame(16);
+  const heldY = h.getCurrentY();
+  assert.ok(heldY > 50 && heldY <= 120, `Expected visible stretch, got ${heldY}`);
 
-  let peakY = 0;
-  let settledAtMs = -1;
+  // Native text selection attempt while holding must be prevented so drag is not hijacked
+  const selRes = h.doc.dispatch('selectstart', { cancelable: true });
+  assert.equal(selRes.defaultPrevented, true);
+
+  // Hold completely still for 3 seconds: must NOT bounce back, spring back, or time out
+  h.advanceMs(3000);
+  assert.equal(h.getCurrentY(), heldY, 'Stretch must remain steady while pointer is held still');
+  assert.equal(h.listEl.hasAttribute('data-dragging'), true);
+
+  // Release -> bounces gently and settles cleanly at exact 0 in 442ms
+  h.win.dispatch('pointerup', { pointerId: 1 });
+  h.stepFrame(32);
+  const midBounceY = h.getCurrentY();
+  assert.ok(midBounceY > 0 && midBounceY < heldY, `Expected smooth return after release: ${heldY} -> ${midBounceY}`);
+
+  // Interrupting mid-bounce with a new pointerdown catches seamlessly without a jump
+  h.scrollEl.dispatch('pointerdown', { pointerId: 2, pointerType: 'mouse', button: 0, clientX: 220, clientY: 200, target: h.cardEl });
+  h.advanceMs(600);
+  assert.equal(h.getCurrentY(), midBounceY, 'Catching mid-bounce and holding must keep exact caught offset');
+
+  // pointercancel releases safely so it can never get stuck
+  h.win.dispatch('pointercancel', { pointerId: 2 });
+  h.advanceMs(460);
+  assert.equal(h.getCurrentY(), 0);
+  assert.equal(h.listEl.hasAttribute('data-dragging'), false);
+  assert.equal(h.listEl.style.translate, 'none');
+  assert.equal(h.pendingRafCount(), 0);
+  h.cleanup();
+});
+
+test('PC trackpad continuous momentum stays stable while arriving and bounces gently after input stops', () => {
+  const h = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
+
+  // Simulate trackpad pull followed by decaying continuous momentum
+  const momentumStream = [-28, -36, -30, -22, -16, -12, -8, -5, -3, -2];
+  let prevY = 0;
 
   for (let i = 0; i < momentumStream.length; i++) {
     h.scrollEl.dispatch('wheel', {
@@ -466,64 +500,60 @@ test('Immediate release scheduling on trackpad 2-second momentum tail (no 2-seco
     });
     h.stepFrame(16);
     const curY = h.getCurrentY();
-    if (curY > peakY) peakY = curY;
-    if (peakY > 10 && curY === 0 && settledAtMs === -1) {
-      settledAtMs = h.getNow();
-    }
+    // Must NEVER fight or yank back while momentum events are still arriving
+    assert.ok(curY >= prevY - 0.01 && curY <= 120, `Must not fight momentum at step ${i}: ${prevY} -> ${curY}`);
+    prevY = curY;
   }
 
-  assert.ok(peakY > 20 && peakY <= 120, `Expected visible overscroll before release, got ${peakY}`);
-  assert.ok(settledAtMs > 0 && settledAtMs < 650, `Expected return well under 650ms (no ~2s hang), settled at ${settledAtMs}ms`);
-  assert.equal(h.getCurrentY(), 0, 'Trailing -1px OS momentum must never re-stretch after settling');
-  assert.equal(h.listEl.hasAttribute('data-dragging'), false);
-  assert.equal(h.listEl.style.translate, 'none');
-  h.cleanup();
-});
-
-test('Immediate next-frame release on discrete PC mouse wheel and clean bottom overscroll', () => {
-  const h = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 800 });
-
-  // Single discrete mouse wheel notch pushing past bottom (deltaMode: 1 = lines)
-  h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: 3, deltaMode: 1, target: h.cardEl });
-  h.stepFrame(16);
-  const frame1Y = h.getCurrentY();
-  assert.ok(frame1Y < -10 && frame1Y >= -120, `Frame 1 should show bottom overscroll, got ${frame1Y}`);
-
-  // Very next animation frame (16ms later) MUST already be returning toward 0 (no debounce freeze!)
-  h.stepFrame(16);
-  const frame2Y = h.getCurrentY();
-  assert.ok(Math.abs(frame2Y) < Math.abs(frame1Y), `Release must start immediately on next frame: ${frame1Y} -> ${frame2Y}`);
-
-  // Settles cleanly at exact 0 at 442ms
-  h.advanceMs(442);
-  assert.equal(h.getCurrentY(), 0);
-  assert.equal(h.listEl.hasAttribute('data-dragging'), false);
-  assert.equal(h.listEl.style.getPropertyValue('--y'), '');
-  assert.equal(h.listEl.style.translate, 'none');
-  assert.equal(h.pendingRafCount(), 0);
-  h.cleanup();
-});
-
-test('Slow trackpad push without momentum releases within ~2 frames and cleans up completely', () => {
-  const h = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
-
-  for (let i = 0; i < 4; i++) {
-    h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: -10, deltaMode: 0, target: h.cardEl });
-    h.stepFrame(16);
-  }
   const peakY = h.getCurrentY();
-  assert.ok(peakY > 8);
+  assert.ok(peakY > 30 && peakY <= 120, `Expected capped stretch after momentum, got ${peakY}`);
 
-  // Stop sending wheel events: watchdog triggers spring return after ~38ms (~2-3 frames)
+  // During the short idle debounce, stretch stays stable
   h.advanceMs(64);
-  assert.ok(h.getCurrentY() < peakY, 'Spring return must begin right after trackpad stops');
+  assert.equal(h.getCurrentY(), peakY, 'Should not snap back before wheel idle debounce completes');
 
-  // Fully settled at exact 0 within 442ms of release start
+  // Once input has genuinely stopped past RUBBER_BAND_WHEEL_IDLE_MS, gentle spring return begins
+  h.advanceMs(RUBBER_BAND_WHEEL_IDLE_MS);
+  assert.ok(h.getCurrentY() < peakY, 'Spring return must begin after wheel input stops');
+
+  // Settles cleanly at exact 0 with zero leftover styles or rAFs
   h.advanceMs(460);
   assert.equal(h.getCurrentY(), 0);
   assert.equal(h.listEl.hasAttribute('data-dragging'), false);
   assert.equal(h.listEl.style.getPropertyValue('--y'), '');
   assert.equal(h.listEl.style.willChange, '');
+  assert.equal(h.listEl.style.translate, 'none');
+  assert.equal(h.pendingRafCount(), 0);
+  h.cleanup();
+});
+
+test('PC discrete mouse wheel notches stay stable across continuous turns and bounce gently on stop (bottom edge)', () => {
+  const h = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 800 });
+
+  // First discrete mouse wheel notch pushing past bottom (deltaMode: 1 = lines)
+  h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: 3, deltaMode: 1, target: h.cardEl });
+  h.stepFrame(16);
+  const notch1Y = h.getCurrentY();
+  assert.ok(notch1Y < -10 && notch1Y >= -120, `Notch 1 should show bottom overscroll, got ${notch1Y}`);
+
+  // Next frame (16ms later) MUST NOT immediately snap back (no single-event instant release)
+  h.stepFrame(16);
+  assert.equal(h.getCurrentY(), notch1Y, 'Single wheel notch must not immediately snap back on next frame');
+
+  // Second notch 64ms later accumulates smoothly deeper without fighting
+  h.advanceMs(64);
+  h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: 3, deltaMode: 1, target: h.cardEl });
+  h.stepFrame(16);
+  const notch2Y = h.getCurrentY();
+  assert.ok(notch2Y < notch1Y && notch2Y >= -120, `Notch 2 should deepen stretch smoothly: ${notch1Y} -> ${notch2Y}`);
+
+  // After wheel stops past RUBBER_BAND_WHEEL_IDLE_MS, gently springs back to exact 0
+  h.advanceMs(RUBBER_BAND_WHEEL_IDLE_MS + 32);
+  assert.ok(Math.abs(h.getCurrentY()) < Math.abs(notch2Y), 'Should begin gentle spring return once wheel stops');
+  h.advanceMs(460);
+  assert.equal(h.getCurrentY(), 0);
+  assert.equal(h.listEl.hasAttribute('data-dragging'), false);
+  assert.equal(h.listEl.style.getPropertyValue('--y'), '');
   assert.equal(h.listEl.style.translate, 'none');
   assert.equal(h.pendingRafCount(), 0);
   h.cleanup();
@@ -590,27 +620,49 @@ test('Interruption by opposite wheel, normal scroll, clicks on pills/buttons/tog
   assert.equal(h.scrollEl.listenerCount(), 0);
 });
 
-test('Phone touch overscroll prevents pull-to-refresh only when overscrolling and releases immediately on touchend', () => {
+test('Phone touch overscroll holds stretch while finger pauses (even with pointermove before touchmove) and releases on touchend/touchcancel', () => {
   const h = createHarness({ viewportHeight: 750, clientHeight: 750, scrollHeight: 1500, scrollTop: 0 });
 
   h.scrollEl.dispatch('pointerdown', { pointerId: 5, pointerType: 'touch', clientX: 180, clientY: 200, target: h.cardEl });
-  // Vertical pull down at top -> prevents default pull-to-refresh
+  // Chromium fires pointermove BEFORE touchmove on the same gesture frame;
+  // touchmove must still detect vertical overscroll and prevent pull-to-refresh!
+  h.win.dispatch('pointermove', { pointerId: 5, pointerType: 'touch', clientX: 180, clientY: 203 });
+  const tmInitial = h.scrollEl.dispatch('touchmove', {
+    cancelable: true,
+    touches: [{ clientX: 180, clientY: 203 }]
+  });
+  assert.equal(tmInitial.defaultPrevented, true, 'Initial small touch pull at top must prevent browser pull-to-refresh');
+
+  h.win.dispatch('pointermove', { pointerId: 5, pointerType: 'touch', clientX: 180, clientY: 260 });
   const tmOver = h.scrollEl.dispatch('touchmove', {
     cancelable: true,
     touches: [{ clientX: 180, clientY: 260 }]
   });
   assert.equal(tmOver.defaultPrevented, true);
-  h.win.dispatch('pointermove', { pointerId: 5, pointerType: 'touch', clientX: 180, clientY: 260 });
   h.stepFrame(16);
   const stretchedY = h.getCurrentY();
   assert.ok(stretchedY > 20 && stretchedY <= 120);
 
-  // Release via touchend -> starts returning on very next animation frame
+  // Pause and hold finger still for 2.5 seconds: must NOT auto-return while finger stays down
+  h.advanceMs(2500);
+  assert.equal(h.getCurrentY(), stretchedY, 'Touch hold-and-pause must keep content stretched until release');
+
+  // Release via touchend -> starts returning smoothly on next animation frame
   h.scrollEl.dispatch('touchend', {});
   h.stepFrame(16);
   assert.ok(h.getCurrentY() < stretchedY);
   h.advanceMs(442);
   assert.equal(h.getCurrentY(), 0);
+
+  // Verify touchcancel also releases cleanly without ever sticking
+  h.scrollEl.dispatch('pointerdown', { pointerId: 6, pointerType: 'touch', clientX: 180, clientY: 200, target: h.cardEl });
+  h.win.dispatch('pointermove', { pointerId: 6, pointerType: 'touch', clientX: 180, clientY: 300 });
+  h.stepFrame(16);
+  assert.ok(h.getCurrentY() > 25);
+  h.scrollEl.dispatch('touchcancel', {});
+  h.advanceMs(460);
+  assert.equal(h.getCurrentY(), 0);
+  assert.equal(h.pendingRafCount(), 0);
   h.cleanup();
 });
 

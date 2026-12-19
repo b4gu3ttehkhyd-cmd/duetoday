@@ -215,9 +215,10 @@ test('D.1 findCourseForClassSession maps class cards to matching Canvas courses'
   );
 });
 
-test('D.1 Classes tab label is preserved and class cards use sibling Edit buttons', () => {
+test('D.1 Classes tab label is preserved, class cards use sibling Edit buttons, and color bar is clipped inside rounded card corners', () => {
   const appJs = readRepoFile('web/js/app.js');
   const demoJs = readRepoFile('web/js/sample-demo.js');
+  const stylesCss = readRepoFile('web/styles.css');
 
   assert.match(appJs, /\{\s*id:\s*'classes',\s*label:\s*'Classes'/);
   assert.match(demoJs, /\{\s*id:\s*'classes',\s*label:\s*'Classes'/);
@@ -225,6 +226,17 @@ test('D.1 Classes tab label is preserved and class cards use sibling Edit button
   assert.match(appJs, /className:\s*'btn btn-ghost btn-sm class-card-edit-btn'/);
   assert.match(demoJs, /className:\s*'class-card-main-btn'/);
   assert.match(demoJs, /className:\s*'btn btn-ghost btn-sm class-card-edit-btn'/);
+
+  const classCardRowRule = stylesCss.match(/\.class-card-row\s*\{[\s\S]*?\}/);
+  assert.ok(classCardRowRule, '.class-card-row rule must exist');
+  assert.match(classCardRowRule[0], /overflow:\s*hidden/);
+  assert.match(classCardRowRule[0], /isolation:\s*isolate/);
+
+  const classCardBarRule = stylesCss.match(/\.class-card-row\s*>\s*\.accent-bar\s*\{[\s\S]*?\}/);
+  assert.ok(classCardBarRule, '.class-card-row > .accent-bar rule must exist');
+  assert.match(classCardBarRule[0], /width:\s*4px/);
+  assert.match(classCardBarRule[0], /border-radius:\s*0/);
+  assert.match(classCardBarRule[0], /pointer-events:\s*none/);
 });
 
 /* ---------- D.2 ANNOUNCEMENTS COLLAPSIBLE COUNT & PERSISTENCE ---------- */
@@ -297,26 +309,30 @@ test('D.3 normalizeWheelDelta never hijacks vertical scroll on horizontal contai
 
 /* ---------- A & B & VERSIONS: CLEANUP, COPY, LEGAL, METADATA ---------- */
 
-test('A/B/Versions: monotonic v153 / 1.0.193 versions, clean support email, synchronized Terms, llms.txt, and zero paid-AI/.ics', () => {
+test('A/B/Versions: monotonic v154 / 1.0.194 versions, clean support email, synchronized Terms, llms.txt, and zero paid-AI/.ics', () => {
   const webVer = JSON.parse(readRepoFile('web/web-version.json'));
-  assert.equal(webVer.version, 'v153');
-  assert.equal(webVer.versionNumber, 153);
-  assert.equal(webVer.swCacheName, 'duetoday-shell-v153');
+  assert.equal(webVer.version, 'v154');
+  assert.equal(webVer.versionNumber, 154);
+  assert.equal(webVer.swCacheName, 'duetoday-shell-v154');
 
   const swJs = readRepoFile('web/sw.js');
-  assert.match(swJs, /CACHE_NAME\s*=\s*'duetoday-shell-v153'/);
-  assert.match(swJs, /\.\/js\/rubber-band\.js\?v=2/);
+  assert.match(swJs, /CACHE_NAME\s*=\s*'duetoday-shell-v154'/);
+  assert.match(swJs, /\.\/js\/rubber-band\.js\?v=3/);
   assert.doesNotMatch(swJs, /\/ai\.js/);
 
   const indexHtml = readRepoFile('web/index.html');
-  assert.match(indexHtml, /name="duetoday-web-version"\s+content="v153"/);
+  assert.match(indexHtml, /name="duetoday-web-version"\s+content="v154"/);
   assert.match(indexHtml, /mailto:duetodaysupport@gmail\.com/);
   assert.doesNotMatch(indexHtml, /\.ics/i);
   assert.doesNotMatch(indexHtml, /b4gu3ttehkhyd@/i);
 
+  const serverMjs = readRepoFile('server.mjs');
+  assert.match(serverMjs, /version:\s*'v154'/);
+  assert.match(serverMjs, /swCacheName:\s*'duetoday-shell-v154'/);
+
   const gradle = readRepoFile('app/build.gradle.kts');
-  assert.match(gradle, /versionCode\s*=\s*.*:\s*293/);
-  assert.match(gradle, /"1\.0\.193"/);
+  assert.match(gradle, /versionCode\s*=\s*.*:\s*294/);
+  assert.match(gradle, /"1\.0\.194"/);
 
   // Dead paid-AI files removed
   for (const removed of [
