@@ -17,8 +17,7 @@ export const TERMS_OF_USE_CONTENT = {
   updatedDate: 'Updated December 19, 2026',
   contactEmail: 'duetodaysupport@gmail.com',
   badges: [
-    { label: 'Updated December 19, 2026', tone: 'neutral' },
-    { label: 'Free · Zero Ads · Independent Student Project', tone: 'tertiary' }
+    { label: 'Updated December 19, 2026', tone: 'neutral' }
   ],
   sections: [
     {
