@@ -958,4 +958,232 @@ test('Sustained hard trackpad pull hitting max hold cap still bounces back ONCE,
   hCoast.cleanup();
 });
 
+test('Repeated hard trackpad pulls in a row (mid-bounce, after pause, with trickling inertia, and with touchdown micro-jitter) each stretch smoothly and bounce ONCE with zero stutter', () => {
+  const h = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
+  const webGlFrames = [];
+  const unregisterSync = registerRubberBandSync((y) => {
+    webGlFrames.push({ t: h.getNow(), y, domY: h.listEl.style.getPropertyValue('--y') });
+  });
+
+  const assertMonotonicReturnSegment = (frames, label) => {
+    assert.ok(frames.length >= 3, `${label}: expected multiple bounce frames`);
+    for (let i = 1; i < frames.length; i++) {
+      assert.ok(
+        frames[i] <= frames[i - 1] + 0.01,
+        `${label}: bounce stutter/double-bounce at frame ${i}: ${frames[i - 1]} -> ${frames[i]}`
+      );
+    }
+  };
+
+  try {
+    // --- Pull #1: hard pull down -> short inertia -> starts bouncing back ---
+    let pull1Peak = 0;
+    for (const dy of [-45, -95, -135, -120, -85, -55, -32, -22, -15, -10, -7, -5, -4, -3, -2]) {
+      h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: dy, deltaMode: 0, cancelable: true, target: h.cardEl });
+      h.stepFrame(16);
+      pull1Peak = Math.max(pull1Peak, h.getCurrentY());
+    }
+    assert.equal(pull1Peak, 120, 'Pull #1 must reach 120px cap');
+
+    // Wait until Bounce #1 is actively returning (mid-bounce ~45-85px)
+    const bounce1Frames = [h.getCurrentY()];
+    for (let i = 0; i < 14; i++) {
+      h.stepFrame(16);
+      bounce1Frames.push(h.getCurrentY());
+      if (h.getCurrentY() < 85 && h.getCurrentY() > 35) break;
+    }
+    const caughtY1 = h.getCurrentY();
+    assert.ok(caughtY1 > 35 && caughtY1 < 115, `Expected Pull #2 to catch mid-bounce, got ${caughtY1}`);
+    assertMonotonicReturnSegment(bounce1Frames, 'Bounce #1');
+
+    // --- Pull #2: arrives mid-bounce after a 110ms finger-reposition pause (+ accidental +1.5px touchdown micro-jitter) ---
+    // Tiny +1.5px opposite micro-jitter must NOT teleport caughtY1 to 0!
+    h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: 1.5, deltaMode: 0, cancelable: true, target: h.cardEl });
+    h.stepFrame(16);
+    const afterJitterY = h.getCurrentY();
+    assert.ok(afterJitterY > 20, `Opposite micro-jitter must not teleport bounce to 0 (got ${afterJitterY})`);
+
+    // 110ms finger-reposition pause (spring keeps moving smoothly downward during pause)
+    h.advanceMs(96);
+    const beforePull2Y = h.getCurrentY();
+    assert.ok(beforePull2Y > 5 && beforePull2Y < afterJitterY, `Bounce #1 should stay smooth during reposition pause, got ${beforePull2Y}`);
+
+    // Pull #2 starts hard: MUST catch seamlessly on Tick 1 with ZERO drop or jump!
+    h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: -75, deltaMode: 0, cancelable: true, target: h.cardEl });
+    h.stepFrame(16);
+    const pull2Tick1Y = h.getCurrentY();
+    assert.ok(
+      pull2Tick1Y > beforePull2Y + 5,
+      `Pull #2 Tick 1 must catch smoothly without stuttering/dropping: ${beforePull2Y} -> ${pull2Tick1Y}`
+    );
+    let pull2Peak = pull2Tick1Y;
+    for (const dy of [-115, -130, -95, -60, -35, -22, -14, -9, -6, -4, -3, -2]) {
+      h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: dy, deltaMode: 0, cancelable: true, target: h.cardEl });
+      h.stepFrame(16);
+      pull2Peak = Math.max(pull2Peak, h.getCurrentY());
+    }
+    assert.equal(pull2Peak, 120, 'Pull #2 must reach 120px cap cleanly');
+
+    // Let Bounce #2 begin while OS inertia continues trickling (-2px per frame)
+    const bounce2Frames = [h.getCurrentY()];
+    for (let i = 0; i < 16; i++) {
+      h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: -2, deltaMode: 0, cancelable: true, target: h.cardEl });
+      h.stepFrame(16);
+      bounce2Frames.push(h.getCurrentY());
+      if (h.getCurrentY() < 95 && h.getCurrentY() > 30) break;
+    }
+    const beforePull3Y = h.getCurrentY();
+    assert.ok(beforePull3Y > 30 && beforePull3Y < 115, `Expected Bounce #2 mid-flight before Pull #3, got ${beforePull3Y}`);
+    assertMonotonicReturnSegment(bounce2Frames, 'Bounce #2');
+
+    // --- Pull #3: arrives mid-bounce with NO 95ms pause (only 16ms after trickling inertia), sudden fresh hard pull! ---
+    // Must catch immediately on Tick 1 without being poisoned by Pull #2!
+    h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: -80, deltaMode: 0, cancelable: true, target: h.cardEl });
+    h.stepFrame(16);
+    const pull3Tick1Y = h.getCurrentY();
+    assert.ok(
+      pull3Tick1Y > beforePull3Y + 5,
+      `Pull #3 Tick 1 must catch immediately even without pause: ${beforePull3Y} -> ${pull3Tick1Y}`
+    );
+    let pull3Peak = pull3Tick1Y;
+    for (const dy of [-120, -130, -95, -60, -30, -18, -10, -6, -3, -2]) {
+      h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: dy, deltaMode: 0, cancelable: true, target: h.cardEl });
+      h.stepFrame(16);
+      pull3Peak = Math.max(pull3Peak, h.getCurrentY());
+    }
+    assert.equal(pull3Peak, 120, 'Pull #3 must reach 120px cap cleanly');
+
+    // Let Bounce #3 complete all the way to 0 while tiny inertia ticks trickle
+    const bounce3Frames = [];
+    for (let i = 0; i < 45; i++) {
+      if (i < 25) {
+        h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: -1, deltaMode: 0, cancelable: true, target: h.cardEl });
+      }
+      h.stepFrame(16);
+      bounce3Frames.push(h.getCurrentY());
+    }
+    assertMonotonicReturnSegment(bounce3Frames, 'Bounce #3');
+    assert.equal(h.getCurrentY(), 0, 'Bounce #3 must settle cleanly to exact 0');
+
+    // --- Pull #4: arrives right after Bounce #3 settled while tail was still active ---
+    h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: -90, deltaMode: 0, cancelable: true, target: h.cardEl });
+    h.stepFrame(16);
+    assert.ok(h.getCurrentY() > 25, `Pull #4 right after settling must engage immediately on Tick 1, got ${h.getCurrentY()}`);
+    h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: -125, deltaMode: 0, cancelable: true, target: h.cardEl });
+    h.stepFrame(16);
+    const pull4Peak = h.getCurrentY();
+    assert.ok(pull4Peak > 60, `Pull #4 must stretch smoothly, got ${pull4Peak}`);
+
+    const bounce4Frames = [];
+    for (let i = 0; i < 45; i++) {
+      h.stepFrame(16);
+      bounce4Frames.push(h.getCurrentY());
+    }
+    assertMonotonicReturnSegment(bounce4Frames, 'Bounce #4');
+    assert.equal(h.getCurrentY(), 0, 'Bounce #4 must settle cleanly to exact 0');
+    assert.equal(h.listEl.hasAttribute('data-dragging'), false);
+    assert.equal(h.pendingRafCount(), 0);
+
+    // Every single frame across all 4 pulls kept DOM words, pills, cards, and WebGL stage locked in unison
+    for (const frame of webGlFrames) {
+      const expectedDom = frame.y === 0 ? '' : `${frame.y.toFixed(2)}px`;
+      assert.equal(frame.domY, expectedDom, `WebGL sync diverged from DOM at t=${frame.t}ms`);
+    }
+  } finally {
+    unregisterSync();
+    h.cleanup();
+  }
+});
+
+test('Rapid back-to-back trackpad pulls before idle bounce reset session cleanly and execute ONE smooth bounce on stop', () => {
+  const h = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
+  try {
+    // Pull #1 (~176ms): hard pull + brief decay
+    for (const dy of [-50, -100, -130, -110, -80, -50, -30, -20, -14, -10, -8]) {
+      h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: dy, deltaMode: 0, cancelable: true, target: h.cardEl });
+      h.stepFrame(16);
+    }
+    assert.equal(h.getCurrentY(), 120);
+
+    // Pull #2 arrives at t ~ 224ms (before Bounce #1 starts) -> resets session window cleanly
+    h.advanceMs(48);
+    for (const dy of [-60, -110, -135, -115, -90, -70, -55, -45, -40, -35, -30, -25, -20, -18, -16]) {
+      h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: dy, deltaMode: 0, cancelable: true, target: h.cardEl });
+      h.stepFrame(16);
+    }
+    // Total elapsed > 450ms since Pull #1 started, yet Pull #2 must NOT have been sliced off mid-pull
+    assert.equal(h.getCurrentY(), 120, 'Rapid Pull #2 must not be prematurely chopped by Pull #1 max-hold clock');
+
+    // Now input stops -> single smooth monotonic bounce back to 0
+    const returnFrames = [];
+    for (let i = 0; i < 45; i++) {
+      h.stepFrame(16);
+      returnFrames.push(h.getCurrentY());
+    }
+    let returning = false;
+    for (let i = 1; i < returnFrames.length; i++) {
+      if (!returning && returnFrames[i] < returnFrames[i - 1] - 0.01) returning = true;
+      else if (returning) {
+        assert.ok(
+          returnFrames[i] <= returnFrames[i - 1] + 0.01,
+          `Must bounce back monotonically once after rapid double pull: ${returnFrames[i - 1]} -> ${returnFrames[i]}`
+        );
+      }
+    }
+    assert.equal(h.getCurrentY(), 0);
+    assert.equal(h.pendingRafCount(), 0);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('Extreme 3x coalesced OS inertia spikes and stray late 1px ticks still produce strictly ONE single bounce back', () => {
+  const h = createHarness({ viewportHeight: 800, clientHeight: 800, scrollHeight: 1600, scrollTop: 0 });
+  try {
+    const activePull = [-45, -95, -135, -120, -88, -62];
+    const coalesced3xInertia = [
+      -60, -18, -17, -50, -15, -14, -42, -12, -11,
+      -34, -10, -9, -26, -8, -7, -19, -6, -5,
+      -14, -4, -3, -9, -3, -2, -5, -2, -1
+    ];
+
+    const ySeries = [];
+    for (const dy of [...activePull, ...coalesced3xInertia]) {
+      h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: dy, deltaMode: 0, cancelable: true, target: h.cardEl });
+      h.stepFrame(16);
+      ySeries.push(h.getCurrentY());
+    }
+
+    // Also inject stray late 1px inertia ticks spaced 110ms apart during/after settling
+    for (let k = 0; k < 5; k++) {
+      for (let f = 0; f < 7; f++) {
+        h.stepFrame(16);
+        ySeries.push(h.getCurrentY());
+      }
+      h.scrollEl.dispatch('wheel', { deltaX: 0, deltaY: -1, deltaMode: 0, cancelable: true, target: h.cardEl });
+      h.stepFrame(16);
+      ySeries.push(h.getCurrentY());
+    }
+
+    let phase = 'rising';
+    for (let i = 1; i < ySeries.length; i++) {
+      const prev = ySeries[i - 1];
+      const curr = ySeries[i];
+      if (phase === 'rising') {
+        if (curr < prev - 0.01) phase = 'returning';
+      } else if (phase === 'returning') {
+        assert.ok(curr <= prev + 0.01, `3x coalesced inertia caused double bounce at frame ${i}: ${prev} -> ${curr}`);
+        if (curr === 0) phase = 'settled';
+      } else {
+        assert.equal(curr, 0, `Stray late 1px tick caused micro-bounce at frame ${i}: ${curr}`);
+      }
+    }
+    assert.equal(phase, 'settled');
+    assert.equal(h.getCurrentY(), 0);
+  } finally {
+    h.cleanup();
+  }
+});
+
+
 

@@ -39,9 +39,18 @@ export const RUBBER_BAND_WHEEL_TAIL_VELOCITY_PX_S = 260;
 export const RUBBER_BAND_WHEEL_MICRO_DELTA_PX = 1.5;
 export const RUBBER_BAND_WHEEL_TAIL_RELEASE_SAMPLES = 2;
 export const RUBBER_BAND_WHEEL_TAIL_GAP_MS = 220;
-export const RUBBER_BAND_WHEEL_REENGAGE_MIN_DELTA_PX = 28;
-export const RUBBER_BAND_WHEEL_REENGAGE_RATIO = 1.65;
-export const RUBBER_BAND_WHEEL_REENGAGE_SAMPLES = 2;
+export const RUBBER_BAND_WHEEL_FRESH_PAUSE_MS = 95;
+export const RUBBER_BAND_WHEEL_FRESH_PAUSE_MIN_DELTA_PX = 6;
+export const RUBBER_BAND_WHEEL_TAIL_LOCK_MS = 40;
+export const RUBBER_BAND_WHEEL_SURGE_MIN_SMOOTH_PX = 14;
+export const RUBBER_BAND_WHEEL_SURGE_MIN_DELTA_PX = 18;
+export const RUBBER_BAND_WHEEL_SURGE_RATIO = 1.45;
+export const RUBBER_BAND_WHEEL_INSTANT_SURGE_MIN_DELTA_PX = 44;
+export const RUBBER_BAND_WHEEL_INSTANT_SURGE_MIN_SMOOTH_PX = 26;
+export const RUBBER_BAND_WHEEL_INSTANT_SURGE_RATIO = 2.2;
+export const RUBBER_BAND_WHEEL_REENGAGE_MIN_DELTA_PX = 18;
+export const RUBBER_BAND_WHEEL_REENGAGE_RATIO = 1.45;
+const WHEEL_OPPOSITE_JITTER_MAX_PX = 3;
 const WHEEL_COAST_ENTRY_DECAY_SAMPLES = 5;
 const WHEEL_COAST_ENTRY_GAP_MS = 80;
 const WHEEL_MIN_DT_MS = 8;
@@ -233,14 +242,17 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
 
   // Wheel / trackpad session & momentum-tail tracking.
   // A wheel gesture has no pointer/finger down and is NEVER held indefinitely:
-  // stretches once on active hand pull, releases into a single gentle 442ms spring return,
-  // and locks out leftover same-direction trackpad inertia so it can never bounce twice.
+  // stretches smoothly on active hand pull, releases into ONE single gentle 442ms
+  // spring return, and distinguishes same-flick decaying OS inertia from a genuine
+  // repeated hand pull so repeated hard trackpad pulls catch seamlessly without stutter.
   let wheelSessionActive = false;
   let wheelSessionStartTs = 0;
   let wheelLastActiveTs = 0;
   let wheelPrevEventTs = 0;
   let wheelPrevAbsDy = 0;
   let wheelPeakAbsDy = 0;
+  let wheelSessionLastSmoothAbsDy = 0;
+  let wheelSessionMinSmoothAbsDy = 0;
   let wheelEventCount = 0;
   let wheelDecayCount = 0;
   let wheelDirection = 0; // +1 (top overscroll pull-down) or -1 (bottom overscroll pull-up)
@@ -256,16 +268,18 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
   let scrollCoastPrevTs = 0;
   let scrollCoastDecayCount = 0;
 
-  // Post-release single-bounce lockout & momentum-tail absorption:
-  // Once bounce-back begins, ALL same-direction trackpad events during the entire 442ms
-  // spring return and throughout the continuing OS inertia tail are absorbed (using a
-  // decaying upper envelope, never Math.min, so 2x frame-coalescing jitter can never
-  // re-engage or cause a double bounce).
+  // Post-release single-bounce inertia filter:
+  // Tracks ONLY the decaying 2-sample smoothed floor of the inertia tail (never inflated),
+  // so 2x-3x frame-coalescing jitter can never double-bounce, while a genuine repeated
+  // hard pull (after a finger-reposition pause or fresh hand acceleration surge) catches
+  // seamlessly from `currentY` just like touch with zero drop or stutter.
   let wheelTailActive = false;
   let wheelTailDirection = 0;
-  let wheelTailEnvelopeAbsDy = 0;
+  let wheelTailPrevAbsDy = 0;
+  let wheelTailMinSmoothAbsDy = 0;
+  let wheelTailSurgeStreak = 0;
   let wheelTailLastTs = 0;
-  let wheelTailReengageStreak = 0;
+  let wheelTailStartTs = 0;
 
   let suppressClickUntil = 0;
   let windowDragBound = false;
@@ -364,9 +378,11 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
   const clearWheelTail = () => {
     wheelTailActive = false;
     wheelTailDirection = 0;
-    wheelTailEnvelopeAbsDy = 0;
+    wheelTailPrevAbsDy = 0;
+    wheelTailMinSmoothAbsDy = 0;
+    wheelTailSurgeStreak = 0;
     wheelTailLastTs = 0;
-    wheelTailReengageStreak = 0;
+    wheelTailStartTs = 0;
   };
 
   const resetWheelTracking = (clearTail = true) => {
@@ -378,6 +394,8 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
     wheelPrevEventTs = 0;
     wheelPrevAbsDy = 0;
     wheelPeakAbsDy = 0;
+    wheelSessionLastSmoothAbsDy = 0;
+    wheelSessionMinSmoothAbsDy = 0;
     wheelEventCount = 0;
     wheelDecayCount = 0;
     wheelDirection = 0;
@@ -514,20 +532,25 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
   const releaseWheelToSpring = (
     ts = nowMs(),
     tailDir = wheelDirection,
-    tailEnvelope = Math.max(wheelPrevAbsDy, wheelPeakAbsDy * 0.35),
+    lastAbsDy = wheelPrevAbsDy,
+    lastSmoothAbsDy = wheelSessionLastSmoothAbsDy,
     activateTail = !wheelLastWasDiscrete,
     lastEventTs = wheelPrevEventTs || ts
   ) => {
     const releaseY = getEffectiveY();
     const effectiveDir = tailDir || (releaseY > 0 ? 1 : releaseY < 0 ? -1 : 0);
     const shouldAbsorbTail = Boolean(activateTail && effectiveDir);
+    const safeLastAbsDy = Math.max(0, Number(lastAbsDy) || 0);
+    const safeLastSmooth = Math.max(safeLastAbsDy, Number(lastSmoothAbsDy) || 0);
     resetWheelTracking(false);
     if (shouldAbsorbTail) {
       wheelTailActive = true;
       wheelTailDirection = effectiveDir;
-      wheelTailEnvelopeAbsDy = Math.max(0, Number(tailEnvelope) || 0);
+      wheelTailPrevAbsDy = safeLastAbsDy;
+      wheelTailMinSmoothAbsDy = safeLastSmooth;
+      wheelTailSurgeStreak = 0;
       wheelTailLastTs = lastEventTs;
-      wheelTailReengageStreak = 0;
+      wheelTailStartTs = ts;
     } else {
       clearWheelTail();
     }
@@ -552,7 +575,8 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
       releaseWheelToSpring(
         ts,
         wheelDirection,
-        Math.max(wheelPrevAbsDy, wheelPeakAbsDy * 0.35),
+        wheelPrevAbsDy,
+        wheelSessionLastSmoothAbsDy,
         !wheelLastWasDiscrete,
         wheelPrevEventTs || ts
       );
@@ -596,7 +620,8 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
             releaseWheelToSpring(
               now,
               wheelDirection,
-              Math.max(wheelPrevAbsDy, wheelPeakAbsDy * 0.35),
+              wheelPrevAbsDy,
+              wheelSessionLastSmoothAbsDy,
               !wheelLastWasDiscrete,
               wheelPrevEventTs || now
             );
@@ -1040,6 +1065,12 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
       const pushingBoundary = (atTop && pullDy > 0) || (atBottom && pullDy < 0);
 
       if (!pushingBoundary) {
+        // Ignore tiny finger-reposition / touch-down micro-jitter on trackpads so
+        // an incidental 1-2px opposite tick between repeated pulls never teleports
+        // an active stretch or bounce straight to 0.
+        if (!isDiscreteWheel && absDy < WHEEL_OPPOSITE_JITTER_MAX_PX && isActiveOrStretched()) {
+          return;
+        }
         resetWheelTracking(true);
         if (isActiveOrStretched()) {
           settleToZeroImmediate();
@@ -1084,7 +1115,8 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
       if (absDy < 0.5) {
         if (wheelTailActive && dir === wheelTailDirection) {
           wheelTailLastTs = now;
-          wheelTailReengageStreak = 0;
+          wheelTailPrevAbsDy = absDy;
+          wheelTailMinSmoothAbsDy = Math.min(wheelTailMinSmoothAbsDy, absDy);
         }
         return;
       }
@@ -1103,58 +1135,75 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
       ) {
         wheelTailActive = true;
         wheelTailDirection = dir;
-        wheelTailEnvelopeAbsDy = Math.max(absDy, scrollCoastPrevAbsDy);
+        wheelTailPrevAbsDy = absDy;
+        wheelTailMinSmoothAbsDy = Math.max(absDy, scrollCoastPrevAbsDy);
         wheelTailLastTs = now;
-        wheelTailReengageStreak = 0;
+        wheelTailStartTs = now;
         clearScrollCoastTracking();
         return;
       }
       clearScrollCoastTracking();
 
-      // 1. Single-bounce lockout & post-release momentum-tail absorption:
-      // - While the 442ms spring bounce-back is in flight, NEVER cancel it or re-stretch on
-      //   same-direction trackpad wheel events (guarantees a single gentle bounce back).
-      // - After the spring settles to 0, continue absorbing the same flick's OS inertia tail
-      //   until a clean quiet gap (>220ms), direction reversal, discrete wheel click, or
-      //   sustained fresh acceleration well above the decaying upper envelope.
+      // 1. Single-bounce inertia filter & smooth repeated-pull catch:
+      // - Absorbs same-flick decaying OS inertia (even under 2x-3x frame-coalescing jitter,
+      //   because the 2-sample smoothed floor never inflates and a single 3x spike cannot
+      //   pass the two-tier surge check).
+      // - Immediately lets a genuine new hand pull (finger-reposition pause >= 95ms with
+      //   absDy >= 6, full quiet gap > 220ms, an immediate hard pull surge, or 2 consecutive
+      //   elevated pull ticks) catch `currentY` seamlessly just like touch — zero dropped
+      //   pulls, zero stutter, zero double bounce.
       if (wheelTailActive) {
         const gap = now - wheelTailLastTs;
         const sameDir = dir === wheelTailDirection;
+        const tailElapsed = now - wheelTailStartTs;
 
         if (isDiscreteWheel || !sameDir) {
           clearWheelTail();
-        } else if (spring) {
-          wheelTailLastTs = now;
-          wheelTailEnvelopeAbsDy = Math.max(absDy, wheelTailEnvelopeAbsDy * 0.94);
-          wheelTailReengageStreak = 0;
-          return;
         } else if (gap > RUBBER_BAND_WHEEL_TAIL_GAP_MS) {
           clearWheelTail();
+        } else if (
+          gap >= RUBBER_BAND_WHEEL_FRESH_PAUSE_MS &&
+          absDy >= RUBBER_BAND_WHEEL_FRESH_PAUSE_MIN_DELTA_PX
+        ) {
+          clearWheelTail();
         } else {
-          const envelopeBefore = wheelTailEnvelopeAbsDy;
-          const reengageThreshold = Math.max(
-            RUBBER_BAND_WHEEL_REENGAGE_MIN_DELTA_PX,
-            envelopeBefore * RUBBER_BAND_WHEEL_REENGAGE_RATIO
+          const smoothAbsDy = (wheelTailPrevAbsDy + absDy) * 0.5;
+          const instantSurgeThreshold = Math.max(
+            RUBBER_BAND_WHEEL_INSTANT_SURGE_MIN_SMOOTH_PX,
+            wheelTailMinSmoothAbsDy * RUBBER_BAND_WHEEL_INSTANT_SURGE_RATIO
           );
-          wheelTailLastTs = now;
+          const sustainedSurgeThreshold = Math.max(
+            RUBBER_BAND_WHEEL_SURGE_MIN_SMOOTH_PX,
+            wheelTailMinSmoothAbsDy * RUBBER_BAND_WHEEL_SURGE_RATIO
+          );
+          const isInstantHardPull =
+            tailElapsed >= RUBBER_BAND_WHEEL_TAIL_LOCK_MS &&
+            absDy >= RUBBER_BAND_WHEEL_INSTANT_SURGE_MIN_DELTA_PX &&
+            smoothAbsDy >= instantSurgeThreshold;
+          const isCandidateSurgeTick =
+            tailElapsed >= RUBBER_BAND_WHEEL_TAIL_LOCK_MS &&
+            absDy >= RUBBER_BAND_WHEEL_SURGE_MIN_DELTA_PX &&
+            smoothAbsDy >= sustainedSurgeThreshold;
 
-          if (absDy >= reengageThreshold) {
-            wheelTailReengageStreak += 1;
+          if (isInstantHardPull) {
+            clearWheelTail();
+          } else if (isCandidateSurgeTick && wheelTailSurgeStreak >= 1) {
+            clearWheelTail();
           } else {
-            wheelTailReengageStreak = 0;
-            wheelTailEnvelopeAbsDy = Math.max(absDy, envelopeBefore * 0.9);
-          }
-
-          if (wheelTailReengageStreak < RUBBER_BAND_WHEEL_REENGAGE_SAMPLES) {
+            wheelTailSurgeStreak = isCandidateSurgeTick ? wheelTailSurgeStreak + 1 : 0;
+            wheelTailLastTs = now;
+            wheelTailPrevAbsDy = absDy;
+            if (!isCandidateSurgeTick && smoothAbsDy < wheelTailMinSmoothAbsDy) {
+              wheelTailMinSmoothAbsDy = smoothAbsDy;
+            }
             return;
           }
-          clearWheelTail();
         }
       }
 
       const h = getViewportHeight();
 
-      // 2. Seamlessly catch an in-flight spring bounce ONLY on discrete wheel or opposite direction
+      // 2. Seamlessly catch an in-flight spring bounce on genuine fresh input (zero jump/stutter)
       if (spring) {
         const caughtY = currentY;
         cancelSpring();
@@ -1178,78 +1227,115 @@ export function attachRubberBandOverscroll(scrollEl, listEl, options = {}) {
         wheelPrevEventTs = now;
         wheelPrevAbsDy = absDy;
         wheelPeakAbsDy = absDy;
+        wheelSessionLastSmoothAbsDy = absDy;
+        wheelSessionMinSmoothAbsDy = absDy;
         wheelEventCount = 1;
         wheelDecayCount = 0;
         wheelDirection = dir;
       } else {
-        const sessionElapsed = now - wheelSessionStartTs;
-        const activeIdleFor = now - wheelLastActiveTs;
+        const gapFromPrev = now - wheelPrevEventTs;
+        const smoothAbsDy = (wheelPrevAbsDy + absDy) * 0.5;
+        const isFreshPullInSession =
+          !isDiscreteWheel &&
+          ((gapFromPrev >= RUBBER_BAND_WHEEL_FRESH_PAUSE_MS &&
+            absDy >= RUBBER_BAND_WHEEL_FRESH_PAUSE_MIN_DELTA_PX) ||
+            (wheelDecayCount >= 2 &&
+              absDy >= RUBBER_BAND_WHEEL_SURGE_MIN_DELTA_PX &&
+              smoothAbsDy >=
+                Math.max(
+                  24,
+                  wheelSessionMinSmoothAbsDy * 1.65
+                )));
 
-        // Hard cap: a wheel/trackpad gesture (no pointer down) can never postpone bounce-back indefinitely
-        if (
-          sessionElapsed >= RUBBER_BAND_WHEEL_MAX_HOLD_MS ||
-          activeIdleFor >= RUBBER_BAND_WHEEL_IDLE_MS
-        ) {
-          releaseWheelToSpring(
-            now,
-            dir,
-            Math.max(absDy, wheelPeakAbsDy * 0.35),
-            !isDiscreteWheel,
-            now
-          );
-          return;
-        }
-
-        const dt = Math.max(WHEEL_MIN_DT_MS, Math.min(WHEEL_MAX_DT_MS, now - wheelPrevEventTs));
-        const velocity = (absDy / dt) * 1000;
-        wheelEventCount += 1;
-
-        if (isDiscreteWheel) {
-          // Discrete line/page wheel detents are deliberate turns (still bounded by max session cap)
-          wheelPeakAbsDy = Math.max(wheelPeakAbsDy, absDy);
-          wheelDecayCount = 0;
+        if (isFreshPullInSession) {
+          // A genuine repeated pull arrived before the previous idle bounce even started:
+          // start a clean session window so this new pull is never cut off mid-gesture.
+          wheelSessionStartTs = now;
           wheelLastActiveTs = now;
           wheelPrevEventTs = now;
           wheelPrevAbsDy = absDy;
+          wheelPeakAbsDy = absDy;
+          wheelSessionLastSmoothAbsDy = absDy;
+          wheelSessionMinSmoothAbsDy = absDy;
+          wheelDecayCount = 0;
           isGenuineActiveInput = true;
         } else {
-          // Pixel-mode stream (precision trackpad / smooth wheel): track active hand pull vs decaying inertia
-          const isBelowTailThreshold =
-            (absDy <= RUBBER_BAND_WHEEL_TAIL_DELTA_PX &&
-              velocity <= RUBBER_BAND_WHEEL_TAIL_VELOCITY_PX_S) ||
-            (wheelPeakAbsDy >= 6 && absDy <= RUBBER_BAND_WHEEL_MICRO_DELTA_PX);
+          const sessionElapsed = now - wheelSessionStartTs;
+          const activeIdleFor = now - wheelLastActiveTs;
 
-          const isNonIncreasing = absDy <= wheelPrevAbsDy * 1.12;
-          const isDecayingFromPeak =
-            isNonIncreasing &&
-            (absDy <= wheelPeakAbsDy * 0.72 || absDy <= RUBBER_BAND_WHEEL_TAIL_DELTA_PX);
-
-          if (absDy > wheelPeakAbsDy) {
-            wheelPeakAbsDy = absDy;
-            wheelDecayCount = 0;
-          } else if (absDy > wheelPrevAbsDy * 1.25 && absDy >= 8) {
-            // Genuine fresh finger acceleration mid-gesture
-            wheelDecayCount = 0;
-          } else if (isDecayingFromPeak) {
-            wheelDecayCount += 1;
+          // Hard cap: a wheel/trackpad gesture (no pointer down) can never postpone bounce-back indefinitely
+          if (
+            sessionElapsed >= RUBBER_BAND_WHEEL_MAX_HOLD_MS ||
+            activeIdleFor >= RUBBER_BAND_WHEEL_IDLE_MS
+          ) {
+            releaseWheelToSpring(
+              now,
+              dir,
+              absDy,
+              smoothAbsDy,
+              !isDiscreteWheel,
+              now
+            );
+            return;
           }
 
-          const atOverscrollCap = Math.abs(getEffectiveY()) >= getRubberBandMaxOffset(h) - 0.5;
-          const isSustainedDecayAfterCap =
-            atOverscrollCap && wheelDecayCount >= 3 && absDy <= wheelPeakAbsDy * 0.55;
-          const isDeepSustainedDecay =
-            wheelDecayCount >= 5 && absDy <= wheelPeakAbsDy * 0.4;
+          const dt = Math.max(WHEEL_MIN_DT_MS, Math.min(WHEEL_MAX_DT_MS, gapFromPrev));
+          const velocity = (absDy / dt) * 1000;
+          wheelEventCount += 1;
 
-          if (isBelowTailThreshold || isSustainedDecayAfterCap || isDeepSustainedDecay) {
-            // Decaying inertia tail: stop advancing active timer so release happens cleanly once
-            isGenuineActiveInput = false;
-          } else {
-            isGenuineActiveInput = true;
+          if (isDiscreteWheel) {
+            // Discrete line/page wheel detents are deliberate turns (still bounded by max session cap)
+            wheelPeakAbsDy = Math.max(wheelPeakAbsDy, absDy);
+            wheelSessionLastSmoothAbsDy = absDy;
+            wheelDecayCount = 0;
             wheelLastActiveTs = now;
-          }
+            wheelPrevEventTs = now;
+            wheelPrevAbsDy = absDy;
+            isGenuineActiveInput = true;
+          } else {
+            // Pixel-mode stream (precision trackpad / smooth wheel): track active hand pull vs decaying inertia
+            const isBelowTailThreshold =
+              (absDy <= RUBBER_BAND_WHEEL_TAIL_DELTA_PX &&
+                velocity <= RUBBER_BAND_WHEEL_TAIL_VELOCITY_PX_S) ||
+              (wheelPeakAbsDy >= 6 && absDy <= RUBBER_BAND_WHEEL_MICRO_DELTA_PX);
 
-          wheelPrevEventTs = now;
-          wheelPrevAbsDy = absDy;
+            const isNonIncreasing = absDy <= wheelPrevAbsDy * 1.12;
+            const isDecayingFromPeak =
+              isNonIncreasing &&
+              (absDy <= wheelPeakAbsDy * 0.72 || absDy <= RUBBER_BAND_WHEEL_TAIL_DELTA_PX);
+
+            if (absDy > wheelPeakAbsDy) {
+              wheelPeakAbsDy = absDy;
+              wheelDecayCount = 0;
+            } else if (absDy > wheelPrevAbsDy * 1.25 && absDy >= 8) {
+              // Genuine fresh finger acceleration mid-gesture
+              wheelDecayCount = 0;
+            } else if (isDecayingFromPeak) {
+              wheelDecayCount += 1;
+            }
+
+            wheelSessionLastSmoothAbsDy = smoothAbsDy;
+            if (smoothAbsDy < wheelSessionMinSmoothAbsDy) {
+              wheelSessionMinSmoothAbsDy = smoothAbsDy;
+            }
+
+            const atOverscrollCap = Math.abs(getEffectiveY()) >= getRubberBandMaxOffset(h) - 0.5;
+            const isSustainedDecayAfterCap =
+              atOverscrollCap && wheelDecayCount >= 3 && absDy <= wheelPeakAbsDy * 0.55;
+            const isDeepSustainedDecay =
+              wheelDecayCount >= 5 && absDy <= wheelPeakAbsDy * 0.4;
+
+            if (isBelowTailThreshold || isSustainedDecayAfterCap || isDeepSustainedDecay) {
+              // Decaying inertia tail: stop advancing active timer so release happens cleanly once
+              isGenuineActiveInput = false;
+            } else {
+              isGenuineActiveInput = true;
+              wheelLastActiveTs = now;
+            }
+
+            wheelPrevEventTs = now;
+            wheelPrevAbsDy = absDy;
+          }
         }
       }
 

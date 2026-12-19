@@ -19,7 +19,7 @@ import {
 import {
   attachRubberBandOverscroll,
   registerRubberBandSync
-} from './rubber-band.js?v=5';
+} from './rubber-band.js?v=6';
 
 registerRubberBandSync(syncLiquidGlassStageNow);
 
