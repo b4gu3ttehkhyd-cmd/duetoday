@@ -7,14 +7,20 @@ import {
   enhanceLiquidGlassSliders,
   getLiquidGlassBottomNav,
   notifyLiquidGlassLayout,
+  syncLiquidGlassStageNow,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=118';
+} from './liquid-glass-nav.js?v=119';
 import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
 } from './scroll-reveal.js?v=1';
-import { attachRubberBandOverscroll } from './rubber-band.js?v=1';
+import {
+  attachRubberBandOverscroll,
+  registerRubberBandSync
+} from './rubber-band.js?v=2';
+
+registerRubberBandSync(syncLiquidGlassStageNow);
 
 /**
  * Interactive Sample Workspace Demo — 100% local, clearly labelled example data.

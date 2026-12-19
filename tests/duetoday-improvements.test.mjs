@@ -297,19 +297,19 @@ test('D.3 normalizeWheelDelta never hijacks vertical scroll on horizontal contai
 
 /* ---------- A & B & VERSIONS: CLEANUP, COPY, LEGAL, METADATA ---------- */
 
-test('A/B/Versions: monotonic v151 / 1.0.193 versions, clean support email, synchronized Terms, llms.txt, and zero paid-AI/.ics', () => {
+test('A/B/Versions: monotonic v153 / 1.0.193 versions, clean support email, synchronized Terms, llms.txt, and zero paid-AI/.ics', () => {
   const webVer = JSON.parse(readRepoFile('web/web-version.json'));
-  assert.equal(webVer.version, 'v151');
-  assert.equal(webVer.versionNumber, 151);
-  assert.equal(webVer.swCacheName, 'duetoday-shell-v151');
+  assert.equal(webVer.version, 'v153');
+  assert.equal(webVer.versionNumber, 153);
+  assert.equal(webVer.swCacheName, 'duetoday-shell-v153');
 
   const swJs = readRepoFile('web/sw.js');
-  assert.match(swJs, /CACHE_NAME\s*=\s*'duetoday-shell-v151'/);
-  assert.match(swJs, /\.\/js\/rubber-band\.js\?v=1/);
+  assert.match(swJs, /CACHE_NAME\s*=\s*'duetoday-shell-v153'/);
+  assert.match(swJs, /\.\/js\/rubber-band\.js\?v=2/);
   assert.doesNotMatch(swJs, /\/ai\.js/);
 
   const indexHtml = readRepoFile('web/index.html');
-  assert.match(indexHtml, /name="duetoday-web-version"\s+content="v151"/);
+  assert.match(indexHtml, /name="duetoday-web-version"\s+content="v153"/);
   assert.match(indexHtml, /mailto:duetodaysupport@gmail\.com/);
   assert.doesNotMatch(indexHtml, /\.ics/i);
   assert.doesNotMatch(indexHtml, /b4gu3ttehkhyd@/i);
@@ -413,9 +413,11 @@ test('Rubber-band overscroll formula and constants match spec (439 / 41.9 / 0.55
   assert.ok(Math.abs(computeRubberBandOffset(100, 800) - expectedPos) < 1e-9);
   assert.ok(Math.abs(computeRubberBandOffset(-100, 800) + expectedPos) < 1e-9);
 
-  // Asymptotically bounded below viewport height h even for huge drags
-  const huge = computeRubberBandOffset(100000, 800);
-  assert.ok(huge > 750 && huge < 800);
+  // Symmetrically capped at modest ceiling at both top and bottom even for huge drags
+  const hugePos = computeRubberBandOffset(100000, 800);
+  const hugeNeg = computeRubberBandOffset(-100000, 800);
+  assert.equal(hugePos, 120);
+  assert.equal(hugeNeg, -120);
 });
 
 test('Rubber-band overscroll CSS and Web/Android wiring cover all 6 tabs and respect reduced motion', () => {
@@ -431,7 +433,9 @@ test('Rubber-band overscroll CSS and Web/Android wiring cover all 6 tabs and res
   const appJs = readRepoFile('web/js/app.js');
   const demoJs = readRepoFile('web/js/sample-demo.js');
   assert.match(appJs, /attachRubberBandOverscroll\(newMain,\s*newStack\)/);
+  assert.match(appJs, /registerRubberBandSync\(syncLiquidGlassStageNow\)/);
   assert.match(demoJs, /attachRubberBandOverscroll\(main,\s*mainStack\)/);
+  assert.match(demoJs, /registerRubberBandSync\(syncLiquidGlassStageNow\)/);
 
   const motionKt = readRepoFile('app/src/main/java/com/example/ui/theme/Motion.kt');
   const mainActivityKt = readRepoFile('app/src/main/java/com/example/MainActivity.kt');

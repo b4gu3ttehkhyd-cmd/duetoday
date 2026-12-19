@@ -442,7 +442,7 @@ function createLiquidGlassStageController() {
   const appRoot = document.getElementById('app-root');
   if (!bgCanvas || !glCanvas) {
     document.body.classList.add('no-webgl');
-    return { notifyLayout() {}, wake() {}, setTheme() {}, forceRepaint() {} };
+    return { notifyLayout() {}, wake() {}, syncNow() {}, setTheme() {}, forceRepaint() {} };
   }
 
   const budget = isBudgetDevice();
@@ -832,15 +832,15 @@ function createLiquidGlassStageController() {
   }, { passive: true });
   window.addEventListener('pointerup', (ev) => {
     if (isEventInsideModal(ev)) return;
-    wake(360);
+    wake(500);
   }, { passive: true });
   window.addEventListener('transitionrun', (ev) => {
     if (isEventInsideModal(ev)) return;
-    wake(420);
+    wake(500);
   }, { capture: true, passive: true });
   window.addEventListener('transitionstart', (ev) => {
     if (isEventInsideModal(ev)) return;
-    wake(420);
+    wake(500);
   }, { capture: true, passive: true });
   window.addEventListener('transitionend', (ev) => {
     if (isEventInsideModal(ev)) return;
@@ -912,6 +912,15 @@ function createLiquidGlassStageController() {
     wake(durationMs = 180) {
       wake(durationMs);
     },
+    syncNow() {
+      if (!gl || !prog) return;
+      const now = performance.now();
+      renderFrame(now);
+      if (raf && now >= activeUntil) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    },
     setTheme(theme) {
       syncThemeFromDom(theme);
     },
@@ -943,6 +952,12 @@ export function notifyLiquidGlassLayout(theme) {
 export function wakeLiquidGlassStage(durationMs = 560) {
   if (stageController && typeof stageController.wake === 'function') {
     stageController.wake(durationMs);
+  }
+}
+
+export function syncLiquidGlassStageNow() {
+  if (stageController && typeof stageController.syncNow === 'function') {
+    stageController.syncNow();
   }
 }
 

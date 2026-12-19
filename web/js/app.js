@@ -121,7 +121,7 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=3';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=5';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=6';
 import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -154,15 +154,19 @@ import {
   getLiquidGlassBottomNav,
   initLiquidGlassStage,
   notifyLiquidGlassLayout,
+  syncLiquidGlassStageNow,
   wakeLiquidGlassStage
-} from './liquid-glass-nav.js?v=118';
+} from './liquid-glass-nav.js?v=119';
 import {
   markScrollReveal,
   observeScrollReveals,
   resetScrollRevealScope
 } from './scroll-reveal.js?v=1';
 import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=2';
-import { attachRubberBandOverscroll } from './rubber-band.js?v=1';
+import {
+  attachRubberBandOverscroll,
+  registerRubberBandSync
+} from './rubber-band.js?v=2';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -170,7 +174,7 @@ import {
   loadCustomThemePalette,
   renderThemeStudioCard,
   saveCustomThemePalette
-} from './theme-studio.js?v=112';
+} from './theme-studio.js?v=113';
 import { renderNoteDetailScreen } from './note-detail.js?v=5';
 import { renderAssignmentDetailScreen } from './assignment-detail.js?v=4';
 import {
@@ -179,8 +183,9 @@ import {
   isNoteReminderPast
 } from './note-reminder.js?v=2';
 
-const FALLBACK_WEB_APP_VERSION = 'v151';
+const FALLBACK_WEB_APP_VERSION = 'v153';
 let workspaceRubberBandCleanup = null;
+registerRubberBandSync(syncLiquidGlassStageNow);
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);

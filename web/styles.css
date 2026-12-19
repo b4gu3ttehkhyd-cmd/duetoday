@@ -2271,7 +2271,8 @@ a:hover {
     overflow-y: auto;
     overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
-    overscroll-behavior-y: contain;
+    overscroll-behavior-x: contain;
+    overscroll-behavior-y: none;
   }
 
   .workspace-stack {
@@ -2553,7 +2554,8 @@ a:hover {
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    overscroll-behavior: contain;
+    overscroll-behavior-x: contain;
+    overscroll-behavior-y: none;
     -webkit-overflow-scrolling: touch;
   }
 
@@ -13000,11 +13002,13 @@ body:not(.no-webgl) #app-root .switch.on {
 
 .rubber-band-list[data-dragging] {
   transition: none;
+  will-change: translate;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .rubber-band-list {
-    translate: 0 0px;
+    translate: none;
     transition: none !important;
+    will-change: auto !important;
   }
 }
