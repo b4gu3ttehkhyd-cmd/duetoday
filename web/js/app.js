@@ -121,7 +121,7 @@ import {
   isAccessibilityModalOpen,
   openAccessibilityModal
 } from './accessibility-modal.js?v=3';
-import { renderInteractiveDemoShell } from './sample-demo.js?v=4';
+import { renderInteractiveDemoShell } from './sample-demo.js?v=5';
 import { renderOnboardingWizardModal } from './onboarding.js?v=2';
 import {
   extractScheduleLocallyFromScreenshots,
@@ -162,6 +162,7 @@ import {
   resetScrollRevealScope
 } from './scroll-reveal.js?v=1';
 import { initGlobalHoverWheelScrolling } from './wheel-scroll.js?v=2';
+import { attachRubberBandOverscroll } from './rubber-band.js?v=1';
 import {
   DEFAULT_THEME_PALETTE,
   THEME_PRESETS,
@@ -178,7 +179,8 @@ import {
   isNoteReminderPast
 } from './note-reminder.js?v=2';
 
-const FALLBACK_WEB_APP_VERSION = 'v149';
+const FALLBACK_WEB_APP_VERSION = 'v151';
+let workspaceRubberBandCleanup = null;
 
 function parseWebVersionNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
@@ -2955,6 +2957,10 @@ function render() {
   } catch {
     // Ignore watchdog handoff errors
   }
+  if (typeof workspaceRubberBandCleanup === 'function') {
+    workspaceRubberBandCleanup();
+    workspaceRubberBandCleanup = null;
+  }
   appRoot.replaceChildren();
 
   if (state.demoMode) {
@@ -3045,6 +3051,10 @@ function render() {
   const newMain = appRoot.querySelector('.workspace-main');
   if (newMain) {
     newMain.scrollTop = switchedTab ? 0 : prevMainScrollTop;
+    const newStack = newMain.querySelector('.workspace-stack');
+    if (newStack) {
+      workspaceRubberBandCleanup = attachRubberBandOverscroll(newMain, newStack);
+    }
     observeScrollReveals(newMain, {
       scope: state.activeTab,
       controllerId: 'workspace-main',

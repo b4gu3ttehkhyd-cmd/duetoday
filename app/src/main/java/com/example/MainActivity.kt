@@ -176,6 +176,7 @@ import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.ui.theme.LiquidGlassFab
 import com.example.ui.theme.LocalTabEnteredAtMs
 import com.example.ui.theme.LocalTabEntranceKey
+import com.example.ui.theme.RubberBandOverscrollContainer
 import com.example.ui.theme.liquidGlassSurface
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.webFabPopTransition
@@ -1440,125 +1441,127 @@ private fun MainTabContent(
                 LocalTabEntranceKey provides meta.first,
                 LocalTabEnteredAtMs provides meta.second
             ) {
-                when (tab) {
-            AppTab.TODAY -> TodayScreen(
-                uiState = uiState,
-                appUpdateState = appUpdateState,
-                onOpenUpdateDownload = onOpenUpdateDownload,
-                onDismissUpdateBanner = { viewModel.dismissAppUpdateBanner() },
-                onSyncNow = { viewModel.syncCanvas() },
-                onOpenConnect = { viewModel.openConnectScreen() },
-                onItemClick = { viewModel.openItemDetail(it) },
-                onToggleComplete = onRequestToggleItem,
-                onOpenScheduleTab = { viewModel.selectTab(AppTab.DUE_DATES) },
-                onOpenClassesTab = { viewModel.selectTab(AppTab.CLASSES) },
-                onAddClassClick = {
-                    viewModel.selectClassDay(com.example.ui.util.DueDateFormatter.currentIsoDayOfWeek())
-                    viewModel.openAddClassSheet()
-                },
-                onImportScheduleScreenshotClick = onLaunchScheduleImport,
-                onEditClassClick = { viewModel.openEditClassSheet(it) },
-                onOpenNotesTab = { viewModel.selectTab(AppTab.NOTES) },
-                onAddNoteClick = { viewModel.openAddNoteSheet() },
-                onNoteClick = { viewModel.openNoteDetail(it) },
-                onToggleNoteComplete = onRequestToggleNote,
-                onToggleNotePin = { viewModel.toggleNotePinned(it) },
-                onCourseClick = { viewModel.openCourseInDueDates(it) },
-                onOpenAccountTab = { viewModel.selectTab(AppTab.ACCOUNT) },
-                onOpenGemini = { viewModel.openGeminiHelper() },
-                onAnnouncementClick = { viewModel.openAnnouncementDetail(it) },
-                onOpenAllAnnouncements = { viewModel.openAllAnnouncementsSheet() },
-                onOpenWidgetStudio = onOpenWidgetStudio,
-                listState = todayListState
-            )
+                RubberBandOverscrollContainer(key = tab) {
+                    when (tab) {
+                        AppTab.TODAY -> TodayScreen(
+                            uiState = uiState,
+                            appUpdateState = appUpdateState,
+                            onOpenUpdateDownload = onOpenUpdateDownload,
+                            onDismissUpdateBanner = { viewModel.dismissAppUpdateBanner() },
+                            onSyncNow = { viewModel.syncCanvas() },
+                            onOpenConnect = { viewModel.openConnectScreen() },
+                            onItemClick = { viewModel.openItemDetail(it) },
+                            onToggleComplete = onRequestToggleItem,
+                            onOpenScheduleTab = { viewModel.selectTab(AppTab.DUE_DATES) },
+                            onOpenClassesTab = { viewModel.selectTab(AppTab.CLASSES) },
+                            onAddClassClick = {
+                                viewModel.selectClassDay(com.example.ui.util.DueDateFormatter.currentIsoDayOfWeek())
+                                viewModel.openAddClassSheet()
+                            },
+                            onImportScheduleScreenshotClick = onLaunchScheduleImport,
+                            onEditClassClick = { viewModel.openEditClassSheet(it) },
+                            onOpenNotesTab = { viewModel.selectTab(AppTab.NOTES) },
+                            onAddNoteClick = { viewModel.openAddNoteSheet() },
+                            onNoteClick = { viewModel.openNoteDetail(it) },
+                            onToggleNoteComplete = onRequestToggleNote,
+                            onToggleNotePin = { viewModel.toggleNotePinned(it) },
+                            onCourseClick = { viewModel.openCourseInDueDates(it) },
+                            onOpenAccountTab = { viewModel.selectTab(AppTab.ACCOUNT) },
+                            onOpenGemini = { viewModel.openGeminiHelper() },
+                            onAnnouncementClick = { viewModel.openAnnouncementDetail(it) },
+                            onOpenAllAnnouncements = { viewModel.openAllAnnouncementsSheet() },
+                            onOpenWidgetStudio = onOpenWidgetStudio,
+                            listState = todayListState
+                        )
 
-            AppTab.CLASSES -> ClassScheduleScreen(
-                uiState = uiState,
-                onSelectDay = { viewModel.selectClassDay(it) },
-                onAddClassClick = { viewModel.openAddClassSheet() },
-                onImportFromScreenshotClick = onLaunchScheduleImport,
-                onEditClassClick = { viewModel.openEditClassSheet(it) },
-                onToggleReminders = { viewModel.setClassRemindersEnabled(it) },
-                onUpdateMorningSummary = { enabled, hour, minute ->
-                    viewModel.setMorningSummary(enabled, hour, minute)
-                },
-                onSendTestReminder = { viewModel.sendTestClassReminder() },
-                listState = classesListState
-            )
+                        AppTab.CLASSES -> ClassScheduleScreen(
+                            uiState = uiState,
+                            onSelectDay = { viewModel.selectClassDay(it) },
+                            onAddClassClick = { viewModel.openAddClassSheet() },
+                            onImportFromScreenshotClick = onLaunchScheduleImport,
+                            onEditClassClick = { viewModel.openEditClassSheet(it) },
+                            onToggleReminders = { viewModel.setClassRemindersEnabled(it) },
+                            onUpdateMorningSummary = { enabled, hour, minute ->
+                                viewModel.setMorningSummary(enabled, hour, minute)
+                            },
+                            onSendTestReminder = { viewModel.sendTestClassReminder() },
+                            listState = classesListState
+                        )
 
-            AppTab.DUE_DATES -> ScheduleScreen(
-                uiState = uiState,
-                onSearchChange = { viewModel.updateSearchQuery(it) },
-                onSelectCourse = { viewModel.selectCourseFilter(it) },
-                onSelectStatus = { viewModel.selectStatusFilter(it) },
-                onSelectAttention = { viewModel.selectDueAttentionFilter(it) },
-                onOpenCourseVisibility = { viewModel.openCourseVisibilitySheet() },
-                onToggleCourseVisibleInAll = { viewModel.toggleCourseVisibleInDueAll(it) },
-                onItemClick = { viewModel.openItemDetail(it) },
-                onToggleComplete = onRequestToggleItem,
-                onOpenConnect = { viewModel.openConnectScreen() },
-                onSyncNow = { viewModel.syncCanvas() },
-                listState = dueDatesListState
-            )
+                        AppTab.DUE_DATES -> ScheduleScreen(
+                            uiState = uiState,
+                            onSearchChange = { viewModel.updateSearchQuery(it) },
+                            onSelectCourse = { viewModel.selectCourseFilter(it) },
+                            onSelectStatus = { viewModel.selectStatusFilter(it) },
+                            onSelectAttention = { viewModel.selectDueAttentionFilter(it) },
+                            onOpenCourseVisibility = { viewModel.openCourseVisibilitySheet() },
+                            onToggleCourseVisibleInAll = { viewModel.toggleCourseVisibleInDueAll(it) },
+                            onItemClick = { viewModel.openItemDetail(it) },
+                            onToggleComplete = onRequestToggleItem,
+                            onOpenConnect = { viewModel.openConnectScreen() },
+                            onSyncNow = { viewModel.syncCanvas() },
+                            listState = dueDatesListState
+                        )
 
-            AppTab.FOCUS -> {
-                val focusState by viewModel.focusState.collectAsStateWithLifecycle()
-                FocusScreen(
-                    uiState = uiState,
-                    focusState = focusState,
-                    onSelectMode = { viewModel.selectFocusMode(it) },
-                    onStartOrResume = { viewModel.startOrResumeFocusTimer() },
-                    onPause = { viewModel.pauseFocusTimer() },
-                    onReset = { viewModel.resetFocusTimer() },
-                    onSkipPhase = { viewModel.skipFocusPhase() },
-                    onSelectPresetMinutes = { viewModel.setFocusPresetMinutes(it) },
-                    onAdjustMinutes = { viewModel.adjustFocusMinutes(it) },
-                    onLinkItem = { viewModel.linkFocusItem(it) },
-                    onLinkNote = { viewModel.linkFocusNote(it) },
-                    onSetCustomGoal = { viewModel.setCustomFocusGoal(it) },
-                    onClearGoal = { viewModel.clearFocusGoal() },
-                    onToggleSound = { viewModel.setFocusSoundEnabled(it) },
-                    onToggleAutoBreak = { viewModel.setFocusAutoStartBreak(it) },
-                    listState = focusListState
-                )
-            }
+                        AppTab.FOCUS -> {
+                            val focusState by viewModel.focusState.collectAsStateWithLifecycle()
+                            FocusScreen(
+                                uiState = uiState,
+                                focusState = focusState,
+                                onSelectMode = { viewModel.selectFocusMode(it) },
+                                onStartOrResume = { viewModel.startOrResumeFocusTimer() },
+                                onPause = { viewModel.pauseFocusTimer() },
+                                onReset = { viewModel.resetFocusTimer() },
+                                onSkipPhase = { viewModel.skipFocusPhase() },
+                                onSelectPresetMinutes = { viewModel.setFocusPresetMinutes(it) },
+                                onAdjustMinutes = { viewModel.adjustFocusMinutes(it) },
+                                onLinkItem = { viewModel.linkFocusItem(it) },
+                                onLinkNote = { viewModel.linkFocusNote(it) },
+                                onSetCustomGoal = { viewModel.setCustomFocusGoal(it) },
+                                onClearGoal = { viewModel.clearFocusGoal() },
+                                onToggleSound = { viewModel.setFocusSoundEnabled(it) },
+                                onToggleAutoBreak = { viewModel.setFocusAutoStartBreak(it) },
+                                listState = focusListState
+                            )
+                        }
 
-            AppTab.NOTES -> NotesScreen(
-                uiState = uiState,
-                onSelectFilter = { viewModel.selectNotesFilter(it) },
-                onAddNoteClick = { viewModel.openAddNoteSheet() },
-                onNoteClick = { viewModel.openNoteDetail(it) },
-                onToggleComplete = onRequestToggleNote,
-                onTogglePin = { viewModel.toggleNotePinned(it) },
-                listState = notesListState
-            )
+                        AppTab.NOTES -> NotesScreen(
+                            uiState = uiState,
+                            onSelectFilter = { viewModel.selectNotesFilter(it) },
+                            onAddNoteClick = { viewModel.openAddNoteSheet() },
+                            onNoteClick = { viewModel.openNoteDetail(it) },
+                            onToggleComplete = onRequestToggleNote,
+                            onTogglePin = { viewModel.toggleNotePinned(it) },
+                            listState = notesListState
+                        )
 
-            AppTab.ACCOUNT -> AccountCoursesScreen(
-                uiState = uiState,
-                geminiState = geminiState,
-                appUpdateState = appUpdateState,
-                onCheckForUpdates = { viewModel.checkForAppUpdates(manual = true) },
-                onOpenUpdateDownload = onOpenUpdateDownload,
-                onSyncNow = { viewModel.syncCanvas() },
-                onSyncCloudNow = { viewModel.syncCloudNow() },
-                onConnectOrSyncWorkspace = onConnectOrSyncWorkspace,
-                onDisconnectWorkspace = { viewModel.disconnectGoogleWorkspaceSync() },
-                onSignOut = onSignOut,
-                onUpdateLink = { viewModel.openConnectScreen() },
-                onDisconnect = { viewModel.disconnectCanvas() },
-                onCourseClick = { viewModel.openCourseInDueDates(it) },
-                onToggleShowCompleted = { viewModel.setShowCompletedInToday(it) },
-                onUpdateAssignmentReminders = { enabled, leadHours ->
-                    viewModel.setAssignmentReminderSettings(enabled, leadHours)
-                },
-                onOpenGeminiHelper = { viewModel.openGeminiHelper() },
-                onOpenTopUp = { viewModel.openGeminiHelper(openTopUp = true) },
-                onOpenAdminAiDialog = { viewModel.openAdminAiDialog() },
-                onOpenWidgetStudio = onOpenWidgetStudio,
-                onOpenCourseVisibility = { viewModel.openCourseVisibilitySheet(CourseVisibilityTab.DUE_DATES) },
-                onOpenGradeVisibility = { viewModel.openCourseVisibilitySheet(CourseVisibilityTab.GRADES) },
-                listState = accountListState
-            )
+                        AppTab.ACCOUNT -> AccountCoursesScreen(
+                            uiState = uiState,
+                            geminiState = geminiState,
+                            appUpdateState = appUpdateState,
+                            onCheckForUpdates = { viewModel.checkForAppUpdates(manual = true) },
+                            onOpenUpdateDownload = onOpenUpdateDownload,
+                            onSyncNow = { viewModel.syncCanvas() },
+                            onSyncCloudNow = { viewModel.syncCloudNow() },
+                            onConnectOrSyncWorkspace = onConnectOrSyncWorkspace,
+                            onDisconnectWorkspace = { viewModel.disconnectGoogleWorkspaceSync() },
+                            onSignOut = onSignOut,
+                            onUpdateLink = { viewModel.openConnectScreen() },
+                            onDisconnect = { viewModel.disconnectCanvas() },
+                            onCourseClick = { viewModel.openCourseInDueDates(it) },
+                            onToggleShowCompleted = { viewModel.setShowCompletedInToday(it) },
+                            onUpdateAssignmentReminders = { enabled, leadHours ->
+                                viewModel.setAssignmentReminderSettings(enabled, leadHours)
+                            },
+                            onOpenGeminiHelper = { viewModel.openGeminiHelper() },
+                            onOpenTopUp = { viewModel.openGeminiHelper(openTopUp = true) },
+                            onOpenAdminAiDialog = { viewModel.openAdminAiDialog() },
+                            onOpenWidgetStudio = onOpenWidgetStudio,
+                            onOpenCourseVisibility = { viewModel.openCourseVisibilitySheet(CourseVisibilityTab.DUE_DATES) },
+                            onOpenGradeVisibility = { viewModel.openCourseVisibilitySheet(CourseVisibilityTab.GRADES) },
+                            listState = accountListState
+                        )
+                    }
                 }
             }
         }

@@ -22,19 +22,26 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +56,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -57,11 +68,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Centralized spring and easing tokens tuned for 60/120Hz fluidity
@@ -726,3 +739,158 @@ fun DueTodayLogoMark(
     }
 }
 
+/**
+ * Rubber-band overscroll physics matching Web's exact specification:
+ * - Resistance formula: d * h * 0.55 / (h + 0.55 * d)
+ * - Release spring: stiffness 439, damping 41.9 (critically damped, zero overshoot, ~442ms settle)
+ * - Respects system reduced motion (`ANIMATOR_DURATION_SCALE == 0f`).
+ */
+object DueTodayRubberBand {
+    const val STIFFNESS: Float = 439f
+    const val DAMPING: Float = 41.9f
+    const val RESISTANCE: Float = 0.55f
+    const val SETTLE_MS: Int = 442
+
+    // Critical damping ratio: 41.9 / (2 * sqrt(439)) ~= 0.9999f (zero overshoot)
+    val DAMPING_RATIO: Float = (DAMPING / (2f * sqrt(STIFFNESS))).coerceIn(0f, 1f)
+
+    fun computeOffset(signedOverscrollPx: Float, viewportHeightPx: Float): Float {
+        val d = abs(signedOverscrollPx)
+        val h = viewportHeightPx.coerceAtLeast(1f)
+        if (d <= 0f) return 0f
+        val stretched = (d * h * RESISTANCE) / (h + RESISTANCE * d)
+        return if (signedOverscrollPx >= 0f) stretched else -stretched
+    }
+
+    fun invertOffset(displayedOffsetPx: Float, viewportHeightPx: Float): Float {
+        val y = abs(displayedOffsetPx)
+        val h = viewportHeightPx.coerceAtLeast(1f)
+        if (y <= 0f) return 0f
+        val clampedY = y.coerceAtMost(h * 0.95f)
+        val d = (clampedY * h) / (RESISTANCE * (h - clampedY))
+        return if (displayedOffsetPx >= 0f) d else -d
+    }
+
+    fun <T> settleSpring() = spring<T>(
+        dampingRatio = DAMPING_RATIO,
+        stiffness = STIFFNESS
+    )
+}
+
+/**
+ * Wraps a scrollable tab screen (`Today`, `Classes`, `Due`, `Focus`, `Notes`, `Account`)
+ * with soft top/bottom rubber-band overscroll and immediate gentle critically-damped bounce back.
+ * Disables default platform overscroll inside the container so stretch never double-fires,
+ * keeps all clicks and normal vertical/horizontal scrolling live, and respects reduced motion.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun RubberBandOverscrollContainer(
+    key: Any? = Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    val scope = rememberCoroutineScope()
+    val offsetAnim = remember(key) { Animatable(0f) }
+    val rawOverscrollPx = remember(key) { mutableFloatStateOf(0f) }
+    var viewportHeightPx by remember { mutableFloatStateOf(1f) }
+
+    LaunchedEffect(key, reducedMotion) {
+        if (reducedMotion) {
+            rawOverscrollPx.floatValue = 0f
+            offsetAnim.snapTo(0f)
+        }
+    }
+
+    val connection = remember(key, reducedMotion) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (reducedMotion || source != NestedScrollSource.UserInput) return Offset.Zero
+                val currentRaw = rawOverscrollPx.floatValue
+                if (currentRaw == 0f || available.y == 0f) return Offset.Zero
+
+                // Unwind active stretch smoothly before normal list scroll resumes
+                if ((currentRaw > 0f && available.y < 0f) || (currentRaw < 0f && available.y > 0f)) {
+                    val consumedY = if (abs(available.y) >= abs(currentRaw)) {
+                        rawOverscrollPx.floatValue = 0f
+                        -currentRaw
+                    } else {
+                        rawOverscrollPx.floatValue = currentRaw + available.y
+                        available.y
+                    }
+                    val target = DueTodayRubberBand.computeOffset(rawOverscrollPx.floatValue, viewportHeightPx)
+                    scope.launch { offsetAnim.snapTo(target) }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (reducedMotion || source != NestedScrollSource.UserInput || abs(available.y) < 0.01f) {
+                    return Offset.Zero
+                }
+                // Seamlessly catch mid-bounce without any pop
+                if (rawOverscrollPx.floatValue == 0f && abs(offsetAnim.value) > 0.5f) {
+                    rawOverscrollPx.floatValue = DueTodayRubberBand.invertOffset(offsetAnim.value, viewportHeightPx)
+                }
+                rawOverscrollPx.floatValue += available.y
+                val target = DueTodayRubberBand.computeOffset(rawOverscrollPx.floatValue, viewportHeightPx)
+                scope.launch { offsetAnim.snapTo(target) }
+                return Offset(0f, available.y)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (reducedMotion) return Velocity.Zero
+                if (rawOverscrollPx.floatValue != 0f || abs(offsetAnim.value) > 0.1f) {
+                    rawOverscrollPx.floatValue = 0f
+                    scope.launch {
+                        offsetAnim.animateTo(
+                            targetValue = 0f,
+                            animationSpec = DueTodayRubberBand.settleSpring()
+                        )
+                    }
+                    return Velocity(0f, available.y)
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (reducedMotion) return Velocity.Zero
+                if (rawOverscrollPx.floatValue != 0f || abs(offsetAnim.value) > 0.1f) {
+                    rawOverscrollPx.floatValue = 0f
+                    scope.launch {
+                        offsetAnim.animateTo(
+                            targetValue = 0f,
+                            animationSpec = DueTodayRubberBand.settleSpring()
+                        )
+                    }
+                    return Velocity(0f, available.y)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .onSizeChanged { size ->
+                    if (size.height > 0) {
+                        viewportHeightPx = size.height.toFloat()
+                    }
+                }
+                .nestedScroll(connection)
+                .graphicsLayer {
+                    translationY = if (reducedMotion) 0f else offsetAnim.value
+                }
+        ) {
+            content()
+        }
+    }
+}

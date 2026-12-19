@@ -14,6 +14,13 @@ import {
   formatAnnouncementsHeaderMeta
 } from '../web/js/formatters.js';
 import { normalizeWheelDelta } from '../web/js/wheel-scroll.js';
+import {
+  RUBBER_BAND_STIFFNESS,
+  RUBBER_BAND_DAMPING,
+  RUBBER_BAND_RESISTANCE,
+  RUBBER_BAND_SETTLE_MS,
+  computeRubberBandOffset
+} from '../web/js/rubber-band.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -290,25 +297,26 @@ test('D.3 normalizeWheelDelta never hijacks vertical scroll on horizontal contai
 
 /* ---------- A & B & VERSIONS: CLEANUP, COPY, LEGAL, METADATA ---------- */
 
-test('A/B/Versions: monotonic v149 / 1.0.192 versions, clean support email, synchronized Terms, llms.txt, and zero paid-AI/.ics', () => {
+test('A/B/Versions: monotonic v151 / 1.0.193 versions, clean support email, synchronized Terms, llms.txt, and zero paid-AI/.ics', () => {
   const webVer = JSON.parse(readRepoFile('web/web-version.json'));
-  assert.equal(webVer.version, 'v149');
-  assert.equal(webVer.versionNumber, 149);
-  assert.equal(webVer.swCacheName, 'duetoday-shell-v149');
+  assert.equal(webVer.version, 'v151');
+  assert.equal(webVer.versionNumber, 151);
+  assert.equal(webVer.swCacheName, 'duetoday-shell-v151');
 
   const swJs = readRepoFile('web/sw.js');
-  assert.match(swJs, /CACHE_NAME\s*=\s*'duetoday-shell-v149'/);
+  assert.match(swJs, /CACHE_NAME\s*=\s*'duetoday-shell-v151'/);
+  assert.match(swJs, /\.\/js\/rubber-band\.js\?v=1/);
   assert.doesNotMatch(swJs, /\/ai\.js/);
 
   const indexHtml = readRepoFile('web/index.html');
-  assert.match(indexHtml, /name="duetoday-web-version"\s+content="v149"/);
+  assert.match(indexHtml, /name="duetoday-web-version"\s+content="v151"/);
   assert.match(indexHtml, /mailto:duetodaysupport@gmail\.com/);
   assert.doesNotMatch(indexHtml, /\.ics/i);
   assert.doesNotMatch(indexHtml, /b4gu3ttehkhyd@/i);
 
   const gradle = readRepoFile('app/build.gradle.kts');
-  assert.match(gradle, /versionCode\s*=\s*.*:\s*292/);
-  assert.match(gradle, /"1\.0\.192"/);
+  assert.match(gradle, /versionCode\s*=\s*.*:\s*293/);
+  assert.match(gradle, /"1\.0\.193"/);
 
   // Dead paid-AI files removed
   for (const removed of [
@@ -371,3 +379,67 @@ test('A/B/Versions: monotonic v149 / 1.0.192 versions, clean support email, sync
   assert.match(appJs, /Send feedback directly to DueToday/);
   assert.doesNotMatch(landingJs, /View GitHub Releases|View releases|SHA-256/i);
 });
+
+/* ---------- FEEDBACK PILL OVERFLOW FIX & RUBBER-BAND OVERSCROLL ---------- */
+
+test('Feedback type pill wraps cleanly and stays contained inside its container at all widths', () => {
+  const stylesCss = readRepoFile('web/styles.css');
+  const segmentedRule = stylesCss.match(/\.feedback-modal-sheet\s+\.segmented\s*\{[\s\S]*?\}/);
+  assert.ok(segmentedRule, '.feedback-modal-sheet .segmented rule must exist');
+  assert.match(segmentedRule[0], /display:\s*flex/);
+  assert.match(segmentedRule[0], /flex-wrap:\s*wrap/);
+  assert.match(segmentedRule[0], /flex-shrink:\s*0/);
+  assert.match(segmentedRule[0], /border-radius:\s*20px/);
+  assert.match(segmentedRule[0], /overflow:\s*hidden/);
+  assert.match(segmentedRule[0], /box-sizing:\s*border-box/);
+
+  const segBtnRule = stylesCss.match(/\.feedback-modal-sheet\s+\.seg-btn\s*\{[\s\S]*?\}/);
+  assert.ok(segBtnRule, '.feedback-modal-sheet .seg-btn rule must exist');
+  assert.match(segBtnRule[0], /min-width:\s*0/);
+  assert.match(segBtnRule[0], /max-width:\s*100%/);
+  assert.match(segBtnRule[0], /border-radius:\s*14px/);
+  assert.match(segBtnRule[0], /white-space:\s*normal/);
+});
+
+test('Rubber-band overscroll formula and constants match spec (439 / 41.9 / 0.55 / 442ms)', () => {
+  assert.equal(RUBBER_BAND_STIFFNESS, 439);
+  assert.equal(RUBBER_BAND_DAMPING, 41.9);
+  assert.equal(RUBBER_BAND_RESISTANCE, 0.55);
+  assert.equal(RUBBER_BAND_SETTLE_MS, 442);
+
+  assert.equal(computeRubberBandOffset(0, 800), 0);
+
+  const expectedPos = (100 * 800 * 0.55) / (800 + 0.55 * 100);
+  assert.ok(Math.abs(computeRubberBandOffset(100, 800) - expectedPos) < 1e-9);
+  assert.ok(Math.abs(computeRubberBandOffset(-100, 800) + expectedPos) < 1e-9);
+
+  // Asymptotically bounded below viewport height h even for huge drags
+  const huge = computeRubberBandOffset(100000, 800);
+  assert.ok(huge > 750 && huge < 800);
+});
+
+test('Rubber-band overscroll CSS and Web/Android wiring cover all 6 tabs and respect reduced motion', () => {
+  const stylesCss = readRepoFile('web/styles.css');
+  assert.match(stylesCss, /\.rubber-band-list\s*\{[\s\S]*translate:\s*0\s+var\(--y,\s*0px\)/);
+  assert.match(
+    stylesCss,
+    /transition:\s*translate\s+442ms\s+linear\(0,\s*0\.067,\s*0\.206,\s*0\.36,\s*0\.501,\s*0\.621,\s*0\.718,\s*0\.792,\s*0\.849,\s*0\.891,\s*0\.922,\s*0\.945,\s*0\.961,\s*0\.973,\s*0\.981,\s*0\.987,\s*0\.991,\s*0\.994,\s*0\.996,\s*0\.997,\s*0\.998,\s*0\.999,\s*1\)/
+  );
+  assert.match(stylesCss, /\.rubber-band-list\[data-dragging\]\s*\{[\s\S]*transition:\s*none/);
+  assert.match(stylesCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*\.rubber-band-list[\s\S]*transition:\s*none/);
+
+  const appJs = readRepoFile('web/js/app.js');
+  const demoJs = readRepoFile('web/js/sample-demo.js');
+  assert.match(appJs, /attachRubberBandOverscroll\(newMain,\s*newStack\)/);
+  assert.match(demoJs, /attachRubberBandOverscroll\(main,\s*mainStack\)/);
+
+  const motionKt = readRepoFile('app/src/main/java/com/example/ui/theme/Motion.kt');
+  const mainActivityKt = readRepoFile('app/src/main/java/com/example/MainActivity.kt');
+  assert.match(motionKt, /const val STIFFNESS:\s*Float\s*=\s*439f/);
+  assert.match(motionKt, /const val DAMPING:\s*Float\s*=\s*41\.9f/);
+  assert.match(motionKt, /const val RESISTANCE:\s*Float\s*=\s*0\.55f/);
+  assert.match(motionKt, /fun RubberBandOverscrollContainer/);
+  assert.match(motionKt, /rememberReducedMotionEnabled\(\)/);
+  assert.match(mainActivityKt, /RubberBandOverscrollContainer\(key = tab\)/);
+});
+

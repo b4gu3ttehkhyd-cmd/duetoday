@@ -11694,21 +11694,41 @@ body::-webkit-scrollbar,
   overflow-y: auto;
 }
 
-.feedback-modal-sheet .segmented {
-  display: grid;
-  grid-template-columns: 1fr;
-  width: 100%;
+.feedback-modal-sheet > * {
+  flex-shrink: 0;
 }
 
-@media (min-width: 520px) {
-  .feedback-modal-sheet .segmented {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+.feedback-modal-sheet .segmented {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 6px;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  min-height: 0;
+  box-sizing: border-box;
+  border-radius: 20px;
+  overflow: hidden;
 }
 
 .feedback-modal-sheet .seg-btn {
-  padding: 9px 10px;
+  flex: 1 1 170px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border-radius: 14px;
   font-size: 12.5px;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.feedback-modal-sheet .seg-btn:focus-visible {
+  outline-offset: -2px;
 }
 
 .feedback-fallback-box {
@@ -12972,5 +12992,19 @@ body:not(.no-webgl) #app-root .switch.on {
   color: var(--text-muted);
 }
 
+/* Rubber-band overscroll on workspace tab lists (stiffness 439, damping 41.9, resistance 0.55, 442ms settle) */
+.rubber-band-list {
+  translate: 0 var(--y, 0px);
+  transition: translate 442ms linear(0, 0.067, 0.206, 0.36, 0.501, 0.621, 0.718, 0.792, 0.849, 0.891, 0.922, 0.945, 0.961, 0.973, 0.981, 0.987, 0.991, 0.994, 0.996, 0.997, 0.998, 0.999, 1);
+}
 
+.rubber-band-list[data-dragging] {
+  transition: none;
+}
 
+@media (prefers-reduced-motion: reduce) {
+  .rubber-band-list {
+    translate: 0 0px;
+    transition: none !important;
+  }
+}
