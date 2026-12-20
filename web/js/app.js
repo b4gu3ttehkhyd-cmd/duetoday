@@ -101,7 +101,7 @@ import {
   playPageSwarmTransition,
   startLandingSwarmIntro,
   suppressSwarmIntroForCurrentLoad
-} from './swarm-intro.js?v=7';
+} from './swarm-intro.js?v=8';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,

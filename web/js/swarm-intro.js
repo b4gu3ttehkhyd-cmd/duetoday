@@ -212,8 +212,16 @@ export function isDesktopSwarmAllowed() {
   }
 }
 
-function playIconIntroOverlay({ durationMs = 860, onComplete = null } = {}) {
+function playIconIntroOverlay({
+  durationMs = 860,
+  targetRoot = null,
+  handoffToSwarm = null,
+  onComplete = null
+} = {}) {
   if (typeof window === 'undefined' || typeof document === 'undefined' || !document.body) {
+    if (typeof handoffToSwarm === 'function') {
+      return handoffToSwarm();
+    }
     if (typeof onComplete === 'function') onComplete({ skipped: true, mode: 'none' });
     return null;
   }
@@ -232,6 +240,9 @@ function playIconIntroOverlay({ durationMs = 860, onComplete = null } = {}) {
   const prevScrollOverflowBody = document.body.style.overflow;
   document.documentElement.classList.add('swarm-scroll-locked');
   document.body.classList.add('swarm-scroll-locked');
+  if (targetRoot) {
+    targetRoot.classList.add('swarm-underlay-hidden', 'swarm-underlay-locked');
+  }
 
   const overlay = document.createElement('div');
   overlay.className = 'icon-intro-overlay';
@@ -252,18 +263,24 @@ function playIconIntroOverlay({ durationMs = 860, onComplete = null } = {}) {
   document.body.appendChild(overlay);
 
   let done = false;
+  let handedOff = false;
   let iconHoldTimer = null;
   let iconFadeTimer = null;
+  let iconRafId = 0;
+  let swarmCleanup = null;
 
-  const unlockAndRemove = () => {
+  const unlockAndRemoveStandalone = () => {
     document.documentElement.classList.remove('swarm-scroll-locked');
     document.body.classList.remove('swarm-scroll-locked');
     document.documentElement.style.overflow = prevScrollOverflowHtml;
     document.body.style.overflow = prevScrollOverflowBody;
+    if (targetRoot) {
+      targetRoot.classList.remove('swarm-underlay-hidden', 'swarm-underlay-locked');
+    }
     overlay.remove();
   };
 
-  const finish = ({ cancelled = false } = {}) => {
+  const finishIconOnly = ({ cancelled = false } = {}) => {
     if (done) return;
     done = true;
     if (iconHoldTimer) {
@@ -274,22 +291,57 @@ function playIconIntroOverlay({ durationMs = 860, onComplete = null } = {}) {
       window.clearTimeout(iconFadeTimer);
       iconFadeTimer = null;
     }
-    if (activeCleanup === cleanup) activeCleanup = null;
-    unlockAndRemove();
-    if (!cancelled && typeof onComplete === 'function') {
+    if (iconRafId) {
+      cancelAnimationFrame(iconRafId);
+      iconRafId = 0;
+    }
+    if (cancelled && swarmCleanup) {
+      const sc = swarmCleanup;
+      swarmCleanup = null;
+      sc();
+    }
+    if (activeCleanup === cleanup) {
+      activeCleanup = !cancelled && handedOff ? swarmCleanup : null;
+    }
+    if (handedOff) {
+      // Swarm overlay now owns scroll/pointer lock and targetRoot reveal
+      overlay.remove();
+    } else {
+      unlockAndRemoveStandalone();
+    }
+    if (!cancelled && !handedOff && typeof onComplete === 'function') {
       onComplete({ skipped: false, mode: 'icon' });
     }
   };
 
   iconHoldTimer = window.setTimeout(() => {
     if (done) return;
+    if (typeof handoffToSwarm === 'function') {
+      // Mount the short non-scrolling swarm underneath while the icon overlay is STILL opaque
+      // so the live cards underneath NEVER flash before the swarm builds them.
+      handedOff = true;
+      if (activeCleanup === cleanup) activeCleanup = null;
+      swarmCleanup = handoffToSwarm();
+      activeCleanup = cleanup;
+
+      // Wait one animation frame for the swarm overlay's first blank wireframe frame to paint,
+      // then smoothly crossfade the icon overlay away into the live swarm.
+      iconRafId = requestAnimationFrame(() => {
+        if (done) return;
+        overlay.classList.add('is-fading-out');
+        iconFadeTimer = window.setTimeout(() => {
+          finishIconOnly({ cancelled: false });
+        }, 230);
+      });
+      return;
+    }
     overlay.classList.add('is-fading-out');
     iconFadeTimer = window.setTimeout(() => {
-      finish({ cancelled: false });
+      finishIconOnly({ cancelled: false });
     }, 260);
   }, Math.max(400, durationMs));
 
-  const cleanup = () => finish({ cancelled: true });
+  const cleanup = () => finishIconOnly({ cancelled: true });
   activeCleanup = cleanup;
   return cleanup;
 }
@@ -843,11 +895,13 @@ export function startLandingSwarmIntro(
   }
 
   // For mobile / installed web apps: play the crisp icon animation first,
-  // then chain directly into the SHORT non-scrolling swarm animation.
+  // then mount the SHORT non-scrolling swarm underneath before fading the icon out
+  // so real web app cards never flash before the swarm builds them.
   if (!desktopAllowed && !skipIconIntro && !forceReplay && !ignoreAutostart) {
     hasPlayedThisPageLoad = true;
     return playIconIntroOverlay({
-      onComplete: () => {
+      targetRoot,
+      handoffToSwarm: () =>
         startLandingSwarmIntro(targetRoot, {
           durationMs: durationMs || 1400,
           forceReplay: true,
@@ -855,8 +909,7 @@ export function startLandingSwarmIntro(
           ignoreAutostart: true,
           skipIconIntro: true,
           onComplete
-        });
-      }
+        })
     });
   }
 
@@ -1164,7 +1217,7 @@ export function startLandingSwarmIntro(
       domNode: fb.domNode,
       revealAtMs:
         introMode === 'short'
-          ? 80
+          ? 240
           : estimateCameraArrivalMs(fb.docTop, vh, plan.scrollTimeline) + 25,
       done: false
     };
