@@ -778,6 +778,7 @@ a:hover {
 }
 
 .brand-btn {
+  position: relative;
   appearance: none;
   -webkit-appearance: none;
   border: none;
@@ -787,7 +788,21 @@ a:hover {
   width: fit-content;
   max-width: 100%;
   cursor: pointer;
-  border-radius: 12px;
+  border-radius: 14px;
+  touch-action: manipulation;
+  transition:
+    transform 0.24s var(--ease-spring),
+    opacity 0.2s var(--ease-standard);
+}
+
+.brand-btn:hover {
+  transform: translateY(-1px);
+}
+
+.brand-btn:active,
+.brand-btn.is-return-pressing {
+  transform: scale(0.955);
+  transition: transform 0.11s var(--ease-expo);
 }
 
 .brand-btn:focus-visible {
@@ -814,8 +829,43 @@ a:hover {
   filter: drop-shadow(0 6px 12px color-mix(in srgb, var(--primary) 26%, transparent));
 }
 
-.brand-lockup:active .brand-icon {
-  transform: scale(0.94);
+.brand-lockup:active .brand-icon,
+.brand-btn.is-return-pressing .brand-icon {
+  transform: scale(0.88) rotate(-6deg);
+  filter: drop-shadow(0 2px 10px color-mix(in srgb, var(--primary) 34%, transparent));
+  transition:
+    transform 0.11s var(--ease-expo),
+    filter 0.11s var(--ease-expo);
+}
+
+.back-to-main-btn {
+  touch-action: manipulation;
+  transition:
+    transform 0.24s var(--ease-spring),
+    box-shadow 0.24s var(--ease-standard),
+    background 0.2s var(--ease-standard),
+    border-color 0.2s var(--ease-standard);
+}
+
+.back-to-main-btn svg {
+  transition: transform 0.28s var(--ease-spring);
+  will-change: transform;
+}
+
+.back-to-main-btn:hover:not(:disabled) svg {
+  transform: scale(1.1) rotate(-10deg);
+}
+
+.back-to-main-btn:active:not(:disabled),
+.back-to-main-btn.is-return-pressing:not(:disabled) {
+  transform: scale(0.945);
+  transition: transform 0.11s var(--ease-expo);
+}
+
+.back-to-main-btn:active:not(:disabled) svg,
+.back-to-main-btn.is-return-pressing:not(:disabled) svg {
+  transform: scale(0.88) rotate(-18deg);
+  transition: transform 0.11s var(--ease-expo);
 }
 
 .brand-text {
@@ -916,11 +966,13 @@ a:hover {
 }
 
 .landing-nav-link {
+  position: relative;
   appearance: none;
   -webkit-appearance: none;
   border: 1px solid transparent;
   background: transparent;
   cursor: pointer;
+  touch-action: manipulation;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -941,6 +993,18 @@ a:hover {
     background-color 0.22s cubic-bezier(0.16, 1, 0.3, 1),
     border-color 0.22s cubic-bezier(0.16, 1, 0.3, 1),
     transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Invisible touch target expansion (~46px tall) without changing visual pill size or layout */
+.landing-nav-link::after {
+  content: '';
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  left: -2px;
+  right: -2px;
+  border-radius: 999px;
+  background: transparent;
 }
 
 .landing-nav-link:hover,
@@ -966,6 +1030,7 @@ a:hover {
 }
 
 .landing-nav-caret {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -973,6 +1038,18 @@ a:hover {
   transition:
     transform 0.26s cubic-bezier(0.16, 1, 0.3, 1),
     opacity 0.2s ease;
+}
+
+/* 44x44px invisible touch hit box around the dropdown arrow (0px right overhang past button edge) */
+.landing-nav-caret::after {
+  content: '';
+  position: absolute;
+  top: -15px;
+  bottom: -15px;
+  left: -18px;
+  right: -12px;
+  border-radius: 999px;
+  background: transparent;
 }
 
 .landing-nav-item.is-dropdown-open > .landing-nav-link .landing-nav-caret {
@@ -1141,6 +1218,8 @@ a:hover {
   }
 
   .landing-nav-link {
+    position: relative;
+    z-index: 60;
     width: auto;
   }
 
@@ -1148,7 +1227,7 @@ a:hover {
   .landing-nav-panel {
     display: block;
     position: absolute;
-    top: calc(100% + 12px);
+    top: calc(100% + 8px);
     left: 50%;
     width: min(760px, 100%);
     max-width: 100%;
@@ -1162,7 +1241,7 @@ a:hover {
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
-    transform: translate(-50%, -10px) scale(0.978);
+    transform: translate(-50%, -8px) scale(0.985);
     transform-origin: top center;
     will-change: opacity, transform;
     transition:
@@ -1171,14 +1250,14 @@ a:hover {
       visibility 0s linear 0.22s;
   }
 
-  /* Invisible hover bridge so moving pointer from nav item into dropdown never drops hover */
+  /* Invisible hover bridge spanning the entire vertical gap behind the trigger bar (triggers stay on z-index 60 above it) */
   .landing-nav-panel::before {
     content: '';
     position: absolute;
     left: 0;
     right: 0;
-    top: -18px;
-    height: 18px;
+    top: -22px;
+    height: 24px;
   }
 
   .landing-nav-item.is-dropdown-open > .landing-nav-panel {
@@ -2151,11 +2230,17 @@ a:hover {
   display: flex;
   flex-direction: column;
   gap: 0;
-  padding: 16px 18px;
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
-  border: 1px solid var(--outline);
+  padding: 18px 20px;
+  border-radius: 24px;
+  background: var(--lg-card-bg);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  border: 1px solid var(--lg-rim-border);
+  box-shadow: var(--lg-shadow-card);
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
+  overflow: hidden;
 }
 
 .feature-lead-preview-head {
@@ -10596,6 +10681,7 @@ body:not(.no-webgl) #app-root :where(
   .empty-state,
   .info-callout,
   .hero-preview-window,
+  .feature-lead-preview,
   .desktop-rail,
   .rail-slider-track,
   .segmented-control,
@@ -10750,6 +10836,7 @@ body.no-webgl #app-root :is(
   .detail-grade-card,
   .detail-comment-card,
   .feature-card,
+  .feature-lead-preview,
   .focus-hero-card,
   .desktop-rail,
   .segmented-control,
@@ -10773,6 +10860,7 @@ body.no-webgl #app-root :is(
   .detail-grade-card,
   .detail-comment-card,
   .feature-card,
+  .feature-lead-preview,
   .focus-hero-card,
   .desktop-rail,
   .segmented-control,
@@ -13563,6 +13651,11 @@ body:not(.no-webgl) #app-root .switch.on {
   transition: clip-path 0.28s var(--ease-expo), opacity 0.28s var(--ease-expo);
 }
 
+.theme-wipe-veil.is-route-wipe {
+  opacity: 0.42;
+  transition: clip-path 0.32s var(--ease-elegant), opacity 0.32s var(--ease-elegant);
+}
+
 .theme-wipe-veil.is-expanding {
   clip-path: circle(var(--wipe-r, 150vmax) at var(--wipe-x, 90%) var(--wipe-y, 40px));
   opacity: 0;
@@ -13789,9 +13882,14 @@ body:not(.no-webgl) #app-root .switch.on {
   .is-collapsing,
   .swipe-card-surface,
   .toast,
-  .theme-wipe-veil {
+  .theme-wipe-veil,
+  .brand-btn,
+  .brand-icon,
+  .back-to-main-btn,
+  .back-to-main-btn svg {
     animation: none !important;
     transition: none !important;
+    transform: none !important;
   }
 }
 

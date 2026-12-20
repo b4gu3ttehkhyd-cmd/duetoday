@@ -90,31 +90,37 @@ export function applyTriggerOriginToElement(targetEl, triggerEl = null) {
   targetEl.classList.add('has-trigger-origin');
 }
 
-/**
- * Dark/Light circular wipe spreading from the tapped theme toggle button.
- * Uses View Transitions API when available, with a smooth radial veil fallback.
- */
-export function runThemeCircularWipe(triggerElOrEvent, applyThemeFn) {
-  if (typeof applyThemeFn !== 'function') return;
-  if (isReducedMotion() || typeof document === 'undefined' || typeof window === 'undefined') {
-    applyThemeFn();
-    return;
-  }
+let returnTransitionInFlight = false;
 
-  let x = window.innerWidth - 44;
-  let y = 36;
+function resolveCircularOrigin(triggerElOrEvent, { preferBrandIcon = false, fallbackX = null, fallbackY = null } = {}) {
+  let x = fallbackX ?? window.innerWidth - 44;
+  let y = fallbackY ?? 36;
+  let triggerEl = null;
+
   if (triggerElOrEvent && typeof triggerElOrEvent === 'object') {
+    if (triggerElOrEvent.currentTarget instanceof Element) {
+      triggerEl = triggerElOrEvent.currentTarget;
+    } else if (triggerElOrEvent instanceof Element) {
+      triggerEl = triggerElOrEvent;
+    }
+
+    const iconEl = preferBrandIcon && triggerEl ? triggerEl.querySelector('.brand-icon') : null;
+    if (iconEl instanceof Element) {
+      const r = iconEl.getBoundingClientRect();
+      if (r.width > 0 || r.height > 0) {
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, triggerEl };
+      }
+    }
+
     if (typeof triggerElOrEvent.clientX === 'number' && triggerElOrEvent.clientX > 0) {
       x = triggerElOrEvent.clientX;
       y = triggerElOrEvent.clientY;
-    } else if (triggerElOrEvent.currentTarget instanceof Element) {
-      const r = triggerElOrEvent.currentTarget.getBoundingClientRect();
-      x = r.left + r.width / 2;
-      y = r.top + r.height / 2;
-    } else if (triggerElOrEvent instanceof Element) {
-      const r = triggerElOrEvent.getBoundingClientRect();
-      x = r.left + r.width / 2;
-      y = r.top + r.height / 2;
+    } else if (triggerEl) {
+      const r = triggerEl.getBoundingClientRect();
+      if (r.width > 0 || r.height > 0) {
+        x = r.left + r.width / 2;
+        y = r.top + r.height / 2;
+      }
     } else {
       const recent = getRecentTriggerOrigin();
       if (recent) {
@@ -129,6 +135,22 @@ export function runThemeCircularWipe(triggerElOrEvent, applyThemeFn) {
       y = recent.y;
     }
   }
+
+  return { x, y, triggerEl };
+}
+
+/**
+ * Dark/Light circular wipe spreading from the tapped theme toggle button.
+ * Uses View Transitions API when available, with a smooth radial veil fallback.
+ */
+export function runThemeCircularWipe(triggerElOrEvent, applyThemeFn) {
+  if (typeof applyThemeFn !== 'function') return;
+  if (isReducedMotion() || typeof document === 'undefined' || typeof window === 'undefined') {
+    applyThemeFn();
+    return;
+  }
+
+  const { x, y } = resolveCircularOrigin(triggerElOrEvent);
 
   const maxRadius = Math.hypot(
     Math.max(x, window.innerWidth - x),
@@ -179,6 +201,107 @@ export function runThemeCircularWipe(triggerElOrEvent, applyThemeFn) {
   applyThemeFn();
   requestAnimationFrame(() => veil.classList.add('is-expanding'));
   setTimeout(() => veil.remove(), 300);
+}
+
+/**
+ * Smooth circular morph/reveal when pressing the DueToday icon or "Back to Main Website"
+ * to glide from the workspace back to the main landing page (matching the theme circular wipe).
+ * Respects prefers-reduced-motion by switching immediately without animation.
+ */
+export function runReturnToMainTransition(triggerElOrEvent, applyReturnFn) {
+  if (typeof applyReturnFn !== 'function') return;
+  if (isReducedMotion() || typeof document === 'undefined' || typeof window === 'undefined') {
+    applyReturnFn();
+    return;
+  }
+  if (returnTransitionInFlight) return;
+  returnTransitionInFlight = true;
+
+  const { x, y, triggerEl } = resolveCircularOrigin(triggerElOrEvent, {
+    preferBrandIcon: true,
+    fallbackX: 64,
+    fallbackY: 42
+  });
+
+  if (triggerEl instanceof Element) {
+    triggerEl.classList.add('is-return-pressing');
+  }
+
+  const maxRadius = Math.hypot(
+    Math.max(x, window.innerWidth - x),
+    Math.max(y, window.innerHeight - y)
+  );
+  const duration = 320;
+  const easing = 'cubic-bezier(0.16, 1, 0.3, 1)';
+
+  const clearPressState = () => {
+    if (triggerEl instanceof Element) {
+      triggerEl.classList.remove('is-return-pressing');
+    }
+  };
+
+  if (typeof document.startViewTransition === 'function') {
+    try {
+      document.documentElement.classList.add('route-wiping');
+      const vt = document.startViewTransition(() => {
+        clearPressState();
+        applyReturnFn();
+      });
+      vt.ready
+        .then(() => {
+          document.documentElement.animate(
+            {
+              clipPath: [
+                `circle(0px at ${x}px ${y}px)`,
+                `circle(${Math.ceil(maxRadius)}px at ${x}px ${y}px)`
+              ]
+            },
+            {
+              duration,
+              easing,
+              pseudoElement: '::view-transition-new(root)'
+            }
+          );
+          document.documentElement.animate(
+            {
+              opacity: [1, 0.9],
+              transform: ['scale(1)', 'scale(0.985)']
+            },
+            {
+              duration,
+              easing,
+              pseudoElement: '::view-transition-old(root)'
+            }
+          );
+        })
+        .catch(() => {})
+        .finally(() => {
+          vt.finished.finally(() => {
+            document.documentElement.classList.remove('route-wiping');
+            clearPressState();
+            returnTransitionInFlight = false;
+          });
+        });
+      return;
+    } catch {
+      document.documentElement.classList.remove('route-wiping');
+    }
+  }
+
+  // Fallback radial wipe veil for browsers without View Transitions API
+  const veil = document.createElement('div');
+  veil.className = 'theme-wipe-veil is-route-wipe';
+  veil.style.setProperty('--wipe-x', `${Math.round(x)}px`);
+  veil.style.setProperty('--wipe-y', `${Math.round(y)}px`);
+  veil.style.setProperty('--wipe-r', `${Math.ceil(maxRadius)}px`);
+  document.body.appendChild(veil);
+  clearPressState();
+  applyReturnFn();
+  requestAnimationFrame(() => veil.classList.add('is-expanding'));
+  setTimeout(() => {
+    veil.remove();
+    returnTransitionInFlight = false;
+  }, duration + 30);
 }
 
 /**

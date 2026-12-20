@@ -396,11 +396,11 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
   }
   window.addEventListener('keydown', onDemoKeyDown);
 
-  function exitDemoSafely(callback) {
+  function exitDemoSafely(callback, triggerEvent) {
     window.removeEventListener('keydown', onDemoKeyDown);
     clearFocusTimer();
     resetAllScrollRevealScopes();
-    if (typeof callback === 'function') callback();
+    if (typeof callback === 'function') callback(triggerEvent);
   }
 
   function selectTab(nextTabId) {
@@ -1845,8 +1845,8 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
               'button',
               {
                 type: 'button',
-                className: 'btn btn-ghost btn-sm',
-                onClick: () => exitDemoSafely(onExitDemo)
+                className: 'btn btn-ghost btn-sm back-to-main-btn',
+                onClick: (e) => exitDemoSafely(onExitDemo, e)
               },
               icon('back', 15),
               'Back to Homepage'
@@ -2212,7 +2212,7 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
             'aria-label': 'DueToday — Back to landing page',
             title: 'Back to landing page',
             style: { padding: '2px 6px' },
-            onClick: () => exitDemoSafely(onExitDemo)
+            onClick: (e) => exitDemoSafely(onExitDemo, e)
           },
           el('img', { src: './icons/icon.svg', alt: 'DueToday', className: 'brand-icon', width: '36', height: '36' }),
           el(
@@ -2268,8 +2268,8 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
           'button',
           {
             type: 'button',
-            className: 'rail-btn',
-            onClick: () => exitDemoSafely(onExitDemo)
+            className: 'rail-btn back-to-main-btn',
+            onClick: (e) => exitDemoSafely(onExitDemo, e)
           },
           icon('back', 18),
           'Back to Homepage'
@@ -2332,8 +2332,8 @@ export function renderInteractiveDemoShell({ theme, onToggleTheme, onExitDemo, o
             'button',
             {
               type: 'button',
-              className: 'btn btn-outline btn-sm',
-              onClick: () => exitDemoSafely(onExitDemo)
+              className: 'btn btn-outline btn-sm back-to-main-btn',
+              onClick: (e) => exitDemoSafely(onExitDemo, e)
             },
             icon('back', 15),
             'Back to Homepage'

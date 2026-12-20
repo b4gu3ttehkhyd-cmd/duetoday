@@ -523,8 +523,10 @@ export function renderLandingHub({
   };
 
   const setOpenDropdown = (id) => {
+    const nextId = id || null;
     cancelCloseDropdown();
-    openDropdownId = id || null;
+    if (openDropdownId === nextId) return;
+    openDropdownId = nextId;
     navItemEls.forEach((itemEl, itemId) => {
       const isOpen = openDropdownId === itemId;
       itemEl.classList.toggle('is-dropdown-open', isOpen);
@@ -535,10 +537,18 @@ export function renderLandingHub({
     });
   };
 
-  const scheduleCloseDropdown = (delayMs = 150) => {
+  const scheduleCloseDropdown = (delayMs = 220) => {
     cancelCloseDropdown();
     closeDropdownTimer = setTimeout(() => {
       closeDropdownTimer = null;
+      if (
+        isDesktopNav() &&
+        navLinksEl &&
+        typeof navLinksEl.matches === 'function' &&
+        navLinksEl.matches(':hover')
+      ) {
+        return;
+      }
       setOpenDropdown(null);
     }, delayMs);
   };
@@ -1224,6 +1234,11 @@ export function renderLandingHub({
           'aria-haspopup': 'true',
           'aria-expanded': 'false',
           'aria-controls': panelId,
+          onPointerenter: (e) => {
+            if (e.pointerType === 'touch' || !isDesktopNav()) return;
+            cancelCloseDropdown();
+            setOpenDropdown(item.id);
+          },
           onPointerdown: (e) => {
             lastPointerType = e.pointerType || 'mouse';
           },
@@ -1279,14 +1294,9 @@ export function renderLandingHub({
           'aria-label': `${item.label} pages`,
           onPointerenter: (e) => {
             if (e.pointerType === 'touch' || !isDesktopNav()) return;
-            cancelCloseDropdown();
-            if (openDropdownId !== item.id) {
-              setOpenDropdown(item.id);
+            if (openDropdownId === item.id) {
+              cancelCloseDropdown();
             }
-          },
-          onPointerleave: (e) => {
-            if (e.pointerType === 'touch' || !isDesktopNav()) return;
-            scheduleCloseDropdown();
           }
         },
         el('div', { className: 'landing-nav-panel-inner' }, ...optionNodes)
@@ -1297,14 +1307,6 @@ export function renderLandingHub({
         {
           className: 'landing-nav-item',
           dataset: { navId: item.id },
-          onPointerenter: (e) => {
-            if (e.pointerType === 'touch' || !isDesktopNav()) return;
-            setOpenDropdown(item.id);
-          },
-          onPointerleave: (e) => {
-            if (e.pointerType === 'touch' || !isDesktopNav()) return;
-            scheduleCloseDropdown();
-          },
           onFocusin: () => {
             if (isDesktopNav()) {
               setOpenDropdown(item.id);
@@ -1320,6 +1322,17 @@ export function renderLandingHub({
       return itemEl;
     })
   );
+
+  navLinksEl.addEventListener('pointerenter', (e) => {
+    if (e.pointerType === 'touch' || !isDesktopNav()) return;
+    cancelCloseDropdown();
+  });
+
+  navLinksEl.addEventListener('pointerleave', (e) => {
+    if (e.pointerType === 'touch' || !isDesktopNav()) return;
+    if (e.relatedTarget && navLinksEl.contains(e.relatedTarget)) return;
+    scheduleCloseDropdown(220);
+  });
 
   navLinksEl.addEventListener('focusout', () => {
     setTimeout(() => {

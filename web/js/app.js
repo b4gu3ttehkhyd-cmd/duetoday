@@ -11,6 +11,7 @@ import {
   createWordmarkLettersNode,
   installTriggerOriginTracker,
   markCheckCompletedNow,
+  runReturnToMainTransition,
   runThemeCircularWipe,
   sortBySavedNoteOrder,
   wrapCardWithSwipeActions
@@ -2642,24 +2643,29 @@ function openAdminPresenceModal() {
   refreshAdminPanel({ silent: false });
 }
 
-function handleReturnToMainWebsite() {
-  if (pendingNoteDetailCloseTimer) {
-    clearTimeout(pendingNoteDetailCloseTimer);
-    pendingNoteDetailCloseTimer = null;
-  }
-  if (pendingItemDetailCloseTimer) {
-    clearTimeout(pendingItemDetailCloseTimer);
-    pendingItemDetailCloseTimer = null;
-  }
-  if (state.isLocalWorkspace) {
-    syncLocalWorkspaceSnapshot();
-    setLocalWorkspaceSessionActive(false);
-  }
-  landingAnimDone = false;
-  state.detailNoteDocId = null;
-  clearDetailItemState();
-  state.showLanding = true;
-  render();
+function handleReturnToMainWebsite(event) {
+  runReturnToMainTransition(event, () => {
+    if (pendingNoteDetailCloseTimer) {
+      clearTimeout(pendingNoteDetailCloseTimer);
+      pendingNoteDetailCloseTimer = null;
+    }
+    if (pendingItemDetailCloseTimer) {
+      clearTimeout(pendingItemDetailCloseTimer);
+      pendingItemDetailCloseTimer = null;
+    }
+    if (state.isLocalWorkspace) {
+      syncLocalWorkspaceSnapshot();
+      setLocalWorkspaceSessionActive(false);
+    }
+    landingAnimDone = false;
+    state.detailNoteDocId = null;
+    clearDetailItemState();
+    state.showLanding = true;
+    render();
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  });
 }
 
 async function setAnnouncementReadState(announcement, nextRead) {
@@ -3091,9 +3097,15 @@ function render() {
       renderInteractiveDemoShell({
         theme: state.theme,
         onToggleTheme: (e) => toggleTheme(e, { rerender: false }),
-        onExitDemo: () => {
-          state.demoMode = false;
-          render();
+        onExitDemo: (event) => {
+          runReturnToMainTransition(event, () => {
+            landingAnimDone = false;
+            state.demoMode = false;
+            render();
+            if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }
+          });
         },
         onCreateAccount: () => {
           state.demoMode = false;
@@ -5709,7 +5721,7 @@ function renderAccountTab(container, { shouldStagger = false } = {}) {
           ),
           el(
             'button',
-            { type: 'button', className: 'btn btn-outline btn-sm', onClick: handleReturnToMainWebsite },
+            { type: 'button', className: 'btn btn-outline btn-sm back-to-main-btn', onClick: handleReturnToMainWebsite },
             icon('globe', 16),
             'Back to Main Website'
           )

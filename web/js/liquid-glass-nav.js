@@ -339,6 +339,7 @@ const GLASS_SURFACE_SELECTOR = [
   '.empty-state',
   '.info-callout',
   '.hero-preview-window',
+  '.feature-lead-preview',
   '.desktop-rail',
   '.rail-slider-track',
   '.segmented-control',
@@ -433,6 +434,10 @@ function classifySurface(node) {
   }
   if (cl.contains('card-subtle') || cl.contains('detail-comment-card') || cl.contains('focus-stat-cell') || cl.contains('info-callout')) {
     return { tp: 0, zoom: 1.0, mr: 0.2, va: 0.8 * CFG.cardVeil, am: 0.0, radPx };
+  }
+
+  if (cl.contains('feature-lead-preview')) {
+    return { tp: 0, zoom: 1.0, mr: 0.24, va: 1.0 * CFG.cardVeil, am: 0.0, radPx };
   }
 
   // Standard Liquid Glass cards (.card, .item-card, .grade-card, .feature-card, etc.)
