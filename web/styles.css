@@ -168,7 +168,9 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100%;
+  max-width: 100%;
   overflow-x: clip;
+  overscroll-behavior-x: none;
   overscroll-behavior-y: none;
   background-color: var(--bg);
   color: var(--ink);
@@ -729,6 +731,9 @@ a:hover {
 .landing-shell {
   min-height: 100dvh;
   min-height: var(--app-height, 100dvh);
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
   background:
     radial-gradient(ellipse 90% 420px at 50% -80px, color-mix(in srgb, var(--primary) 9%, transparent), transparent 72%),
     var(--bg);
@@ -1985,6 +1990,9 @@ a:hover {
 
 .workspace-shell {
   min-height: 100dvh;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
   display: flex;
   flex-direction: column;
 }
@@ -1998,6 +2006,9 @@ a:hover {
   z-index: 1;
   flex: 1;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
   display: block;
   overscroll-behavior-x: contain;
   overscroll-behavior-y: none;
@@ -2670,7 +2681,7 @@ a:hover {
   min-height: 46px;
   overflow-x: auto;
   overflow-y: hidden;
-  overscroll-behavior-x: none;
+  overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y;
   cursor: grab;
@@ -2854,10 +2865,13 @@ a:hover {
   flex-shrink: 0;
   min-height: 44px;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   border-radius: 999px;
   border: 1px solid var(--outline);
   background: var(--surface);
   overflow: hidden;
+  overscroll-behavior-x: contain;
 }
 
 .segmented-control.segmented-4 {
@@ -3106,7 +3120,11 @@ a:hover {
   gap: 6px;
   padding: 6px;
   border-radius: 22px;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
+  overflow: hidden;
+  overscroll-behavior-x: contain;
 }
 
 .day-pill {
@@ -6427,6 +6445,8 @@ html.cts-capturing-clean .ai-screen-dock {
 .ai-shop-tabs {
   position: relative;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   min-height: 44px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -6436,6 +6456,7 @@ html.cts-capturing-clean .ai-screen-dock {
   background: color-mix(in srgb, var(--surface-variant) 70%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--outline) 65%, transparent);
   overflow: hidden;
+  overscroll-behavior-x: contain;
 }
 
 .ai-shop-tab-btn {
@@ -7031,6 +7052,8 @@ html.cts-capturing-clean .ai-screen-dock {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  max-width: 100%;
+  min-width: 0;
   padding: 2px 2px 12px;
   border-bottom: 1px solid color-mix(in srgb, var(--outline) 45%, transparent);
   flex-shrink: 0;
@@ -7038,10 +7061,13 @@ html.cts-capturing-clean .ai-screen-dock {
 
 .segmented-control.ai-model-slider {
   flex: 1 1 320px;
+  max-width: 100%;
   min-width: 0;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   min-height: 46px;
+  overflow: hidden;
+  overscroll-behavior-x: contain;
   background: var(--lg-cluster-bg);
   backdrop-filter: blur(20px) saturate(185%);
   -webkit-backdrop-filter: blur(20px) saturate(185%);
@@ -7932,10 +7958,15 @@ html.cts-capturing-clean .ai-screen-dock {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 4px;
   border-radius: 14px;
   background: var(--surface-alt);
   border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  overscroll-behavior-x: contain;
 }
 
 .admin-seg-btn {
@@ -8411,6 +8442,9 @@ html.cts-capturing-clean .ai-screen-dock {
   right: 0;
   bottom: 0;
   z-index: 32;
+  max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: contain;
   display: flex;
   justify-content: center;
   align-items: flex-end;
@@ -8444,9 +8478,13 @@ html.cts-capturing-clean .ai-screen-dock {
   position: relative;
   z-index: 2;
   width: min(100%, 496px);
+  max-width: 100%;
+  min-width: 0;
   height: 64px;
   padding: 5px;
   border-radius: 32px;
+  overflow: hidden;
+  overscroll-behavior-x: contain;
   display: flex;
   align-items: center;
   touch-action: none;
@@ -9130,6 +9168,8 @@ body {
 /* --- Draggable Liquid Glass Segmented Sliders (Due, Classes, Focus) --- */
 .lg-slider-ready {
   position: relative;
+  max-width: 100%;
+  min-width: 0;
   border-radius: 999px !important;
   padding: 4px !important;
   gap: 2px;
@@ -9138,6 +9178,7 @@ body {
   -webkit-user-select: none;
   cursor: grab;
   overflow: hidden;
+  overscroll-behavior-x: contain;
 }
 
 .lg-slider-ready.is-dragging {
@@ -10002,9 +10043,12 @@ body.no-webgl #app-root :is(
 .theme-preset-strip {
   display: flex;
   gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  overscroll-behavior-x: none;
+  overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   cursor: grab;
   padding: 2px 0 6px;
@@ -10952,8 +10996,12 @@ body::-webkit-scrollbar,
   flex-wrap: wrap;
   align-items: stretch;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
   padding: 5px;
   border-radius: 20px;
+  overflow: hidden;
+  overscroll-behavior-x: contain;
   background: color-mix(in srgb, var(--surface-variant) 86%, var(--surface) 14%);
   border: 1px solid color-mix(in srgb, var(--ink) 14%, var(--outline));
   backdrop-filter: blur(20px) saturate(180%);
@@ -11417,6 +11465,8 @@ body::-webkit-scrollbar,
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .demo-pulse-card {
@@ -12124,7 +12174,10 @@ body:not(.no-webgl) #app-root .switch.on {
 .chip-scroll-wrap {
   position: relative;
   width: 100%;
+  max-width: 100%;
   min-width: 0;
+  overflow-x: clip;
+  overscroll-behavior-x: contain;
 }
 
 .chip-scroll-wrap::before,
