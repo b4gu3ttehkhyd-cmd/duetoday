@@ -1043,7 +1043,7 @@ export function startLandingSwarmIntro(
       Math.round(window.scrollY || 0) !== lockedWindowScrollY
     ) {
       try {
-        window.scrollTo({ left: lockedWindowScrollX, top: lockedWindowScrollY, behavior: 'auto' });
+        window.scrollTo({ left: lockedWindowScrollX, top: lockedWindowScrollY, behavior: 'instant' });
       } catch {
         window.scrollTo(lockedWindowScrollX, lockedWindowScrollY);
       }

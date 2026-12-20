@@ -1143,6 +1143,32 @@ export function renderLandingHub({
     return VALID_LANDING_PAGES.has(resolved) ? resolved : null;
   }
 
+  function scrollLandingToTop() {
+    if (typeof document !== 'undefined' && document.documentElement) {
+      const root = document.documentElement;
+      const prevBehavior = root.style.scrollBehavior;
+      root.style.scrollBehavior = 'auto';
+      if (typeof window !== 'undefined') {
+        try {
+          window.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+        } catch {
+          window.scrollTo(0, 0);
+        }
+      }
+      root.scrollTop = 0;
+      if (document.body) document.body.scrollTop = 0;
+      void root.offsetHeight;
+      root.style.scrollBehavior = prevBehavior;
+    } else if (typeof window !== 'undefined') {
+      try {
+        window.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+      } catch {
+        window.scrollTo(0, 0);
+      }
+    }
+    if (topbarEl) topbarEl.classList.remove('is-scroll-hidden');
+  }
+
   function navigateLandingPage(pageId, triggerElOrEvent = null, { preferBrandIcon = false } = {}) {
     const validPage = resolveLandingPageId(pageId);
     const prevPage = activeLandingPage;
@@ -1150,6 +1176,7 @@ export function renderLandingHub({
     if (validPage === prevPage) {
       setOpenDropdown(null);
       setMobileMenuOpen(false);
+      scrollLandingToTop();
       return;
     }
 
@@ -1172,9 +1199,9 @@ export function renderLandingHub({
       syncNavActiveState();
       if (!mainEl) return;
       clearPageTransitionClasses();
-      if (topbarEl) topbarEl.classList.remove('is-scroll-hidden');
       mainEl.replaceChildren(...(validPage ? buildSubpageMainNodes(validPage) : buildHomeMainNodes()));
       clearScrollRevealPending(mainEl);
+      scrollLandingToTop();
       mainEl.focus({ preventScroll: true });
     };
 
@@ -1361,6 +1388,7 @@ export function renderLandingHub({
                 () => {
                   setOpenDropdown(null);
                   setMobileMenuOpen(false);
+                  scrollLandingToTop();
                 },
                 { mode: 'short', durationMs: 1350 }
               );

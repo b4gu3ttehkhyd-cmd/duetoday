@@ -1,4 +1,4 @@
-const CACHE_NAME = 'duetoday-shell-v173';
+const CACHE_NAME = 'duetoday-shell-v175';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -8,7 +8,7 @@ const APP_SHELL_ASSETS = [
   './styles.css?v=154',
   './js/canonical-redirect.js?v=2',
   './js/boot-watchdog.js?v=1',
-  './js/app.js?v=184',
+  './js/app.js?v=186',
   './js/privacy-theme.js?v=1',
   './js/privacy-content.js?v=3',
   './js/privacy-modal.js?v=4',
@@ -31,7 +31,7 @@ const APP_SHELL_ASSETS = [
   './js/assignment-detail.js?v=4',
   './js/note-detail.js?v=5',
   './js/note-reminder.js?v=2',
-  './js/landing.js?v=106',
+  './js/landing.js?v=108',
   './js/sample-demo.js?v=20',
   './js/onboarding.js?v=2',
   './js/modals.js?v=108',
@@ -41,7 +41,7 @@ const APP_SHELL_ASSETS = [
   './js/security-utils.js?v=2',
   './js/motion-effects.js?v=2',
   './js/swarm-intro-core.js?v=3',
-  './js/swarm-intro.js?v=8',
+  './js/swarm-intro.js?v=9',
   './js/android-springs.js?v=1',
   './js/rubber-band.js?v=1',
   './js/local-store.js?v=1',

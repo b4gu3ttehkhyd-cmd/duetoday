@@ -96,12 +96,12 @@ import {
   upsertAcademicItemSubmissionCloud,
   withFirestoreTimeout
 } from './firebase.js?v=95';
-import { renderLandingHub } from './landing.js?v=106';
+import { renderLandingHub } from './landing.js?v=108';
 import {
   playPageSwarmTransition,
   startLandingSwarmIntro,
   suppressSwarmIntroForCurrentLoad
-} from './swarm-intro.js?v=8';
+} from './swarm-intro.js?v=9';
 import {
   formatRelativePostedTime,
   renderAdminPresenceModal,
